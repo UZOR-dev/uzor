@@ -757,7 +757,7 @@ mod tests {
     const PAGE_HEIGHT: f64 = 842.0;
 
     fn out_dir() -> PathBuf {
-        PathBuf::from(r"./out")
+        PathBuf::from(std::env::var_os("UZOR_PROOF_OUT").unwrap_or_else(|| std::env::temp_dir().join("uzor-proof-out").into_os_string()))
     }
 
     fn write_proof(name: &str, bytes: &[u8]) {
