@@ -382,13 +382,17 @@ pub fn checkbox(id: &str, on: bool, label: &str) -> El {
 /// carries `.sel` (accent ring + dot). The hover highlight is
 /// `div.k-radio:hover` — set `--k-hover: transparent` to turn it off.
 pub fn radio_group(id: &str, opts: &[(&str, &str)], selected: usize) -> El {
-    // Pen-anchored baseline: the label's alphabetic baseline lands exactly at the
-    // row centre (16 px), matching app renderers that anchor text by pen rather
-    // than by line-box centering. margin-top = row/2 - baseline-in-line-box.
+    // Pen-anchored baseline matching the legacy canvas `Middle` convention the mlc
+    // renderers use (`draw_radio_group` compact): the pen sits at the row centre
+    // (16 px) and `Middle` drops the alphabetic baseline a further ascent/2 below
+    // it (sans-serif resolves to Roboto, hhea ascent 1900/2048). The DOM line box
+    // centres Inter's ascent+descent, so margin-top = row/2 + ascent/2 -
+    // baseline-in-line-box lands the label exactly on the legacy pen.
     let label_px = 13.0;
     let line_h = 16.0;
     let base_in = crate::ui::css_text::baseline(label_px, line_h, crate::ui::css_text::INTER);
-    let label_mt = 16.0 - base_in;
+    let middle = crate::ui::css_text::ROBOTO.ascent * label_px / 2.0;
+    let label_mt = 16.0 + middle - base_in;
     El::new("div.k-radio-group").id(id).children(opts.iter().enumerate().map(|(i, (key, label))| {
         El::new(if i == selected { "div.k-radio.sel" } else { "div.k-radio" })
             .id(format!("{id}:{key}"))
