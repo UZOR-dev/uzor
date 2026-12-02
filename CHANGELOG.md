@@ -2,6 +2,12 @@
 
 All crates in the workspace share one version.
 
+## 1.5.52
+
+- Release the whole workspace as one wave and require internal `1.5.52` packages, so Cargo cannot
+  mix a newer core with older framework/render packages. No API change in this release-engineering
+  commit.
+
 ## 1.5.41
 
 ### Plot math (`uzor-plot`)
