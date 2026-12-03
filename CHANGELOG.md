@@ -2,6 +2,15 @@
 
 All crates in the workspace share one version.
 
+## Unreleased
+
+- Add separate standard close and `FloatingControls::tray` control bundles. The tray button emits
+  `WindowIntent::HideToTrayRequested`; the standard button honours `ClosePolicy::AskApp` instead of
+  bypassing it and destroying the last native window.
+- Add `ProviderUsage` to tray/dashboard models: a provider glyph and its 5h/week rings share one
+  compact row. An unknown window stays a dash rather than becoming a zero reading. Existing
+  individual `Meter` rows remain supported.
+
 ## 1.5.56
 
 - Tray hover and context-menu overlays explicitly drop Windows caption/min/max/close styles and

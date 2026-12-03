@@ -682,10 +682,21 @@ impl<S: Spec> Kernel<S> {
                 self.conduct_window_all(now, fx);
             }
             A::CloseWindow => {
-                let fx = self
-                    .windows
-                    .apply(WindowOp::Cmd(crate::types::command::WindowCmd::Close(win)));
-                self.conduct_window_all(now, fx);
+                let tray = self
+                    .layout
+                    .view()
+                    .window(win)
+                    .and_then(|w| w.chrome_model().floating.as_ref().map(|c| c.close))
+                    == Some(crate::types::controls::CloseButton::HideToTray);
+                if tray {
+                    self.outbox.intents.push(Intent::Window(WindowIntent::HideToTrayRequested { win }));
+                } else {
+                    let fx = self.windows.apply(WindowOp::Lifecycle {
+                        win,
+                        input: crate::types::bus::WindowInput::CloseRequested,
+                    });
+                    self.conduct_window_all(now, fx);
+                }
             }
             A::CloseApp => {
                 let fx = self.windows.apply(WindowOp::Shutdown);

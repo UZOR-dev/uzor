@@ -42,6 +42,16 @@ impl ControlsPlacement {
     }
 }
 
+/// What the rightmost button of a floating control set asks the app to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloseButton {
+    /// Close the window under the runtime's [`ClosePolicy`](crate::ClosePolicy).
+    #[default]
+    Close,
+    /// Hide the window into the app's tray; the process stays alive.
+    HideToTray,
+}
+
 /// One floating control button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlButton {
@@ -49,7 +59,7 @@ pub enum ControlButton {
     Minimize,
     /// Maximize / restore.
     Maximize,
-    /// Close.
+    /// Close, or hide-to-tray when [`FloatingControls::close`] selects it.
     Close,
 }
 
@@ -129,6 +139,8 @@ impl WindowControlsStyle {
 pub struct FloatingControls {
     /// Corner.
     pub placement: ControlsPlacement,
+    /// Close or hide-to-tray for the last button.
+    pub close: CloseButton,
     /// Look.
     pub style: WindowControlsStyle,
     /// Height of the top drag band, logical px (`0` = no drag band).
@@ -150,7 +162,12 @@ pub struct FloatingControls {
 impl FloatingControls {
     /// Min, max and close in the platform's place, a 40 px drag band.
     pub fn new(style: WindowControlsStyle) -> Self {
-        Self { placement: ControlsPlacement::Auto, style, drag_height: 40.0, show_maximize: true, show_minimize: true, border: None, radius: 8.0 }
+        Self { placement: ControlsPlacement::Auto, close: CloseButton::Close, style, drag_height: 40.0, show_maximize: true, show_minimize: true, border: None, radius: 8.0 }
+    }
+
+    /// Min, max and hide-to-tray: closing the window never terminates the app.
+    pub fn tray(style: WindowControlsStyle) -> Self {
+        Self { close: CloseButton::HideToTray, ..Self::new(style) }
     }
 
     /// The buttons and their rects inside `viewport`, in paint order.
@@ -371,6 +388,15 @@ mod tests {
             assert_eq!(right.reserved_top(), 0.0);
             assert_eq!(left.reserved_top(), 0.0);
         }
+    }
+
+    #[test]
+    fn close_and_tray_are_separate_control_bundles() {
+        let style = WindowControlsStyle::default();
+        assert_eq!(FloatingControls::new(style.clone()).close, CloseButton::Close);
+        let tray = FloatingControls::tray(style);
+        assert_eq!(tray.close, CloseButton::HideToTray);
+        assert!(tray.show_minimize && tray.show_maximize);
     }
 
     #[test]

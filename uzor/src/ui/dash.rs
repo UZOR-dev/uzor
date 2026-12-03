@@ -816,6 +816,36 @@ impl Meter {
     }
 }
 
+/// One provider's short and long usage windows, drawn together by compact dashboard widgets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProviderUsage {
+    /// Stable provider id, used for its monochrome glyph.
+    pub provider: String,
+    /// Human-readable provider name.
+    pub name: String,
+    /// The provider's short (normally 5h) window; `None` is unknown, never zero.
+    pub five_h: Option<Meter>,
+    /// Its weekly window; `None` is unknown, never zero.
+    pub week: Option<Meter>,
+}
+
+impl ProviderUsage {
+    pub fn new(provider: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { provider: provider.into(), name: name.into(), ..Default::default() }
+    }
+    pub fn five_h(mut self, meter: Meter) -> Self {
+        self.five_h = Some(meter);
+        self
+    }
+    pub fn week(mut self, meter: Meter) -> Self {
+        self.week = Some(meter);
+        self
+    }
+    pub fn is_empty(&self) -> bool {
+        self.five_h.is_none() && self.week.is_none()
+    }
+}
+
 /// A ring alone (`span.d-ring`, `small` without text).
 pub fn ring(frac: f64, text: &str, small: bool) -> El {
     El::new(if small { "span.d-ring.small" } else { "span.d-ring" }).text(text).control(Control::ring(frac))

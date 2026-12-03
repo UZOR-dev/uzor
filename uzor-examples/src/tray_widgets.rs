@@ -6,7 +6,7 @@
 //! icon up with the flyout and the taskbar thumbnail.
 
 use uzor::render::RenderContext;
-use uzor::ui::dash::{Meter, TaskState};
+use uzor::ui::dash::{Meter, ProviderUsage, TaskState};
 use uzor::ui::dom::El;
 use uzor::ui::tray::{self, TrayAgent, TrayLabels, TrayLook, TrayModel, TrayStatus, TrayTask, TrayWidget};
 use uzor::ui::widgets::atomic::critter::{CritterFamily, CritterState};
@@ -71,10 +71,11 @@ impl TrayGallery {
                 TrayTask::new("t4", s("Документация HQ", "HQ docs"), TaskState::Done),
             ],
             counts: (2, 5, 12),
-            meters: vec![
-                Meter::new("5h", 0.34).note(s("сброс через 2 ч", "resets in 2 h")),
-                Meter::new(s("неделя", "week"), 0.61).note(s("сброс в пн", "resets Mon")),
-                Meter::new("codex", 0.12).note("5h"),
+            meters: Vec::new(),
+            usage: vec![
+                ProviderUsage::new("kimi", "Kimi").five_h(Meter::new("5h", 0.34)).week(Meter::new(s("неделя", "week"), 0.61)),
+                ProviderUsage::new("codex", "Codex").five_h(Meter::new("5h", 0.12)).week(Meter::new(s("неделя", "week"), 0.27)),
+                ProviderUsage::new("claude", "Claude").five_h(Meter::new("5h", 0.08)),
             ],
             agents: vec![
                 TrayAgent::new("a1", "scout").sub(s("гоняет тесты", "running tests")).state(CritterState::Working).status(TrayStatus::Live),
