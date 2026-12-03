@@ -143,9 +143,8 @@ fn create_window_with(
         win32::install_borderless_resize(&window);
     }
 
-    // Stay hidden. The host shows a visible spec on the next tick, after
-    // the app's Opened handler has set the icon. The taskbar button is
-    // born at ShowWindow and reads that icon.
+    // Stay hidden. The host shows a visible spec on the next tick. The icon was
+    // applied above, before the taskbar button is born at ShowWindow.
     let defer_show = spec.visible;
     window.request_redraw();
 
