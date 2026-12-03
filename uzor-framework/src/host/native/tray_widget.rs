@@ -107,6 +107,8 @@ struct Shared {
     rev: u64,
     /// `Some(true)`: show the flyout; `Some(false)`: hide it.
     show: Option<bool>,
+    /// The next show is the compact right-click menu, not the hover card.
+    context: bool,
 }
 
 /// The app's side of the tray widgets: cheap to clone, usable from any thread.
@@ -172,12 +174,26 @@ impl TrayWidgetHandle {
 
     /// Open the flyout now (a menu entry, a shortcut).
     pub fn show(&self) {
-        self.lock().show = Some(true);
+        let mut shared = self.lock();
+        shared.show = Some(true);
+        shared.context = false;
+        drop(shared);
+        crate::platform::wake();
+    }
+    /// Open the compact right-click menu with actions only.
+    pub fn show_context(&self) {
+        let mut shared = self.lock();
+        shared.show = Some(true);
+        shared.context = true;
+        drop(shared);
         crate::platform::wake();
     }
     /// Close the flyout.
     pub fn hide(&self) {
-        self.lock().show = Some(false);
+        let mut shared = self.lock();
+        shared.show = Some(false);
+        shared.context = false;
+        drop(shared);
         crate::platform::wake();
     }
 
@@ -195,8 +211,9 @@ impl TrayWidgetHandle {
         (g.rev != seen).then(|| (g.rev, g.cfg.clone()))
     }
 
-    fn take_show(&self) -> Option<bool> {
-        self.lock().show.take()
+    fn take_show(&self) -> Option<(bool, bool)> {
+        let mut shared = self.lock();
+        shared.show.take().map(|show| (show, shared.context))
     }
 }
 
@@ -458,8 +475,8 @@ impl TrayWidgets {
             }
         }
         match self.handle.take_show() {
-            Some(true) => self.show(el, hub, icon, false),
-            Some(false) => self.hide(),
+            Some((true, context)) => self.show(el, hub, icon, false, context),
+            Some((false, _)) => self.hide(),
             None => {}
         }
     }
@@ -468,7 +485,7 @@ impl TrayWidgets {
     pub(crate) fn on_tray(&mut self, ev: &super::tray::TrayEvent, icon: Option<IconRect>, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub) {
         use super::tray::TrayEvent;
         match ev {
-            TrayEvent::Enter if self.cfg.trigger == FlyoutTrigger::Hover => self.show(el, hub, icon, true),
+            TrayEvent::Enter if self.cfg.trigger == FlyoutTrigger::Hover => self.show(el, hub, icon, true, false),
             TrayEvent::Leave => {
                 if let Some(f) = self.flyout.as_mut().filter(|f| f.visible && !f.inside) {
                     f.hide_at = Some(Instant::now() + HIDE_DELAY);
@@ -478,17 +495,23 @@ impl TrayWidgets {
                 if self.flyout.as_ref().is_some_and(|f| f.visible) && self.cfg.trigger == FlyoutTrigger::Click {
                     self.hide();
                 } else {
-                    self.show(el, hub, icon, true);
+                    self.show(el, hub, icon, true, false);
                 }
             }
-            TrayEvent::RightClick if self.cfg.context_flyout => self.show(el, hub, icon, false),
-            TrayEvent::MenuClick(id) if *id == FLYOUT_MENU_ID => self.show(el, hub, icon, false),
+            TrayEvent::RightClick if self.cfg.context_flyout => self.show(el, hub, icon, false, true),
+            TrayEvent::MenuClick(id) if *id == FLYOUT_MENU_ID => self.show(el, hub, icon, false, false),
             _ => {}
         }
     }
 
-    fn show(&mut self, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, icon: Option<IconRect>, hovering: bool) {
+    fn show(&mut self, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, icon: Option<IconRect>, hovering: bool, context: bool) {
         let Some(w) = self.cfg.widget else { return };
+        let w = if context {
+            if self.cfg.model.actions.is_empty() { return; }
+            TrayWidget::Menu
+        } else {
+            w
+        };
         if self.flyout.as_ref().is_some_and(|f| f.widget != w) {
             // Another size: a new window.
             self.flyout = None;

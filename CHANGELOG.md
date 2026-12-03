@@ -2,6 +2,12 @@
 
 All crates in the workspace share one version.
 
+## 1.5.54
+
+- Add a compact actions-only `TrayWidget::Menu` and `TrayWidgetHandle::show_context()`, so
+  right-click actions no longer alter the hover/task widget.
+- Window icons still arrive before first show; Hatchery keeps its own window chrome.
+
 ## 1.5.53
 
 - Native tray flyouts can carry styled action buttons. A click returns the action id through the
