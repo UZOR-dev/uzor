@@ -603,13 +603,14 @@ pub(crate) fn monitor_for(el: &winit::event_loop::ActiveEventLoop, icon: Option<
 
 fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, w: TrayWidget, glass: bool) -> Result<Flyout, String> {
     use winit::dpi::LogicalSize;
-    use winit::window::{Window, WindowLevel};
+    use winit::window::{Window, WindowButtons, WindowLevel};
     let (wd, ht) = w.size();
     #[allow(unused_mut)]
     let mut attrs = Window::default_attributes()
         .with_title("")
         .with_inner_size(LogicalSize::new(wd, ht))
         .with_decorations(false)
+        .with_enabled_buttons(WindowButtons::empty())
         .with_resizable(false)
         .with_transparent(true)
         .with_blur(glass)
@@ -635,6 +636,7 @@ fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::R
     let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
     #[cfg(target_os = "windows")]
     {
+        super::win32::make_overlay_frameless(&window);
         super::win32::set_corner_style(&window, uzor::CornerStyle::Rounded);
         if glass {
             if let Some(h) = super::win32::extract_hwnd(&window) {

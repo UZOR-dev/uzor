@@ -507,12 +507,13 @@ impl TrayMenu {
 
 fn make_menu_window(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, size: (f64, f64)) -> Result<MenuFlyout, String> {
     use winit::dpi::LogicalSize;
-    use winit::window::{Window, WindowLevel};
+    use winit::window::{Window, WindowButtons, WindowLevel};
     #[allow(unused_mut)]
     let mut attrs = Window::default_attributes()
         .with_title("")
         .with_inner_size(LogicalSize::new(size.0, size.1))
         .with_decorations(false)
+        .with_enabled_buttons(WindowButtons::empty())
         .with_resizable(false)
         .with_transparent(true)
         .with_blur(true)
@@ -537,6 +538,7 @@ fn make_menu_window(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_h
     let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
     #[cfg(target_os = "windows")]
     {
+        super::win32::make_overlay_frameless(&window);
         super::win32::set_corner_style(&window, uzor::CornerStyle::Rounded);
         if let Some(h) = super::win32::extract_hwnd(&window) {
             super::tray_widget::flyout_acrylic(h);

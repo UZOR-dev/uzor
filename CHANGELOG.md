@@ -2,6 +2,11 @@
 
 All crates in the workspace share one version.
 
+## 1.5.56
+
+- Tray hover and context-menu overlays explicitly drop Windows caption/min/max/close styles and
+  taskbar entry; winit's Aero-Snap style bits no longer surface as non-functional window controls.
+
 ## 1.5.55
 
 - Replace the tray-action prototype with `NativeOptions::tray_menu`: applications declare
