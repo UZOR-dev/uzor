@@ -20,6 +20,7 @@ use super::paint::paint_frame;
 use super::screenshot::{capture_screenshot, encode_png};
 use super::single_instance::{self, SingleInstanceGuard};
 use super::tray::{TrayBuilder, TrayEvent, TrayHandle, TraySpec};
+use super::tray_menu::{TrayMenu, TrayMenuHandle};
 use super::tray_widget::{FlyoutAction, TrayWidgetHandle, TrayWidgets};
 use super::window::NativeWindow;
 use super::prewarm::{self, PrewarmConfig, Startup};
@@ -59,6 +60,9 @@ pub struct NativeHost<S: Spec, A: App<Spec = S>> {
     tray_spec: Option<TraySpec>,
     /// Tray widgets: the flyout, the taskbar thumbnail, the icon badge.
     tray_widgets: Option<TrayWidgets>,
+    /// The declarative tray context menu (opt-in): a styled flyout the host draws
+    /// and hit-tests with uzor's context-menu composite.
+    tray_menu: Option<TrayMenu>,
     /// Pending spawn specs that could not be created yet (before resumed).
     pending: Vec<(WindowId, WindowSpec)>,
     start: Instant,
@@ -222,12 +226,29 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                         self.push_insets(id);
                         // Install tray on first successful window.
                         if self.tray.is_none() {
-                            if let Some(spec) = self.tray_spec.take() {
+                            if let Some(mut spec) = self.tray_spec.take() {
                                 let icon = spec.icon.clone();
-                                let mut b = TrayBuilder::from_spec(spec);
-                                if let Some(item) = self.tray_widgets.as_ref().and_then(|t| t.menu_item()) {
-                                    b = b.item(item);
-                                }
+                                let b = if self.tray_menu.is_some() {
+                                    // The declarative menu replaces the OS menu: the icon
+                                    // carries none, so a right-click on it reaches the host
+                                    // (a Linux StatusNotifier item gets one entry instead).
+                                    let widget_entry = self.tray_widgets.as_ref().and_then(|t| t.menu_item());
+                                    if !spec.items.is_empty() || widget_entry.is_some() {
+                                        log::warn!("tray: tray_menu replaces the OS menu; TraySpec::items and tray_widget.menu_label are not used");
+                                    }
+                                    spec.items.clear();
+                                    let b = TrayBuilder::from_spec(spec);
+                                    match self.tray_menu.as_ref().and_then(|m| m.menu_item()) {
+                                        Some(item) => b.item(item),
+                                        None => b,
+                                    }
+                                } else {
+                                    let mut b = TrayBuilder::from_spec(spec);
+                                    if let Some(item) = self.tray_widgets.as_ref().and_then(|t| t.menu_item()) {
+                                        b = b.item(item);
+                                    }
+                                    b
+                                };
                                 match b.build() {
                                     Ok(t) => {
                                         self.tray = Some(t);
@@ -460,8 +481,12 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
             if let Some(tw) = self.tray_widgets.as_mut() {
                 tw.on_tray(&ev, rect, el, &self.hub);
             }
+            if let Some(tm) = self.tray_menu.as_mut() {
+                tm.on_tray(&ev, rect, el, &self.hub);
+            }
             match ev {
                 TrayEvent::MenuClick(id) if id == super::tray_widget::FLYOUT_MENU_ID => {}
+                TrayEvent::MenuClick(id) if id == super::tray_menu::TRAY_MENU_ID => {}
                 TrayEvent::MenuClick(id) => {
                     // Tray has no window; attach to the first open window.
                     if let Some((&win, _)) = self.by_id.iter().next() {
@@ -472,9 +497,13 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 _ => {}
             }
         }
-        if let Some(tw) = self.tray_widgets.as_mut() {
-            if self.startup.is_none() {
+        if self.startup.is_none() {
+            if let Some(tw) = self.tray_widgets.as_mut() {
                 tw.poll(el, &self.hub, self.tray.as_mut(), rect);
+            }
+            if let Some(tm) = self.tray_menu.as_mut() {
+                let visible = super::tray_menu::any_window_visible(self.windows.values());
+                tm.poll(el, &self.hub, rect, visible);
             }
         }
     }
@@ -600,12 +629,17 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         if let Some(tw) = self.tray_widgets.as_mut().filter(|t| t.owns(id)) {
             match tw.window_event(&ev) {
                 FlyoutAction::OpenMain => self.raise_main(),
-                FlyoutAction::Menu(item) => {
-                    if let Some((&win, _)) = self.by_id.iter().next() {
-                        self.push(win, InputEvent::Host(HostEvent::Tray { id: item }));
-                    }
-                }
                 FlyoutAction::None => {}
+            }
+            el.set_control_flow(ControlFlow::Poll);
+            return;
+        }
+        if let Some(tm) = self.tray_menu.as_mut().filter(|m| m.owns(id)) {
+            if let Some(item) = tm.window_event(&ev) {
+                // Tray has no window; attach to the first open window.
+                if let Some((&win, _)) = self.by_id.iter().next() {
+                    self.push(win, InputEvent::Host(HostEvent::Tray { id: item }));
+                }
             }
             el.set_control_flow(ControlFlow::Poll);
             return;
@@ -819,10 +853,18 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             };
             el.set_control_flow(ControlFlow::WaitUntil(at));
         }
-        // The tray flyout: hide when due, paint when moving.
+        // The tray flyout and menu: hide when due, paint when moving or dirty.
         let next = match self.tray_widgets.as_mut() {
             Some(tw) if self.startup.is_none() => tw.frame(&self.hub),
             _ => None,
+        };
+        let menu_next = match self.tray_menu.as_mut() {
+            Some(tm) if self.startup.is_none() => tm.frame(&self.hub),
+            _ => None,
+        };
+        let next = match (next, menu_next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
         if let Some(at) = next {
             match el.control_flow() {
@@ -945,6 +987,13 @@ pub struct NativeOptions {
     /// icon, as the taskbar thumbnail (Windows) and a status dot on the icon. Keep a
     /// clone of the handle to update it.
     pub tray_widget: Option<TrayWidgetHandle>,
+    /// The declarative tray context menu (needs [`Self::tray`]). The app names a title,
+    /// rows and their stable [`TrayItemId`](crate::types::ids::TrayItemId)s; the host
+    /// draws and hit-tests them with uzor's context-menu composite and delivers a pick
+    /// as [`HostEvent::Tray`]. It replaces the OS menu, so declare the rows here rather
+    /// than in [`TraySpec::items`]. Keep a clone of the handle to relabel rows at run
+    /// time. Without it the tray keeps the OS menu and the widgets are untouched.
+    pub tray_menu: Option<TrayMenuHandle>,
     /// Render backend preference.
     pub render: RenderPreference,
     /// Serve this automation port (feature `automation`); see
@@ -1071,6 +1120,7 @@ where
         tray: None,
         tray_spec: native.tray,
         tray_widgets: native.tray_widget.clone().map(TrayWidgets::new),
+        tray_menu: native.tray_menu.clone().map(TrayMenu::new),
         pending: Vec::new(),
         start: Instant::now(),
         exit: false,
