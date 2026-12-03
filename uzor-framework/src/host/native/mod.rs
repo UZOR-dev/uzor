@@ -22,6 +22,7 @@ mod prewarm;
 mod screenshot;
 mod single_instance;
 mod tray;
+mod tray_menu;
 mod tray_widget;
 mod win32;
 mod window;
@@ -38,6 +39,7 @@ pub use screenshot::{
 };
 pub use single_instance::{single_instance, SingleInstanceGuard};
 pub use tray::{IconRect, TrayBuilder, TrayError, TrayEvent, TrayHandle, TrayMenuItem, TraySpec};
+pub use tray_menu::{TrayMenuEntry, TrayMenuHandle, TrayMenuSpec, TRAY_MENU_ID};
 pub use tray_widget::{
     flyout_position, rasterize_icon, render_rgba, FlyoutTrigger, TrayWidgetConfig, TrayWidgetHandle, FLYOUT_MENU_ID,
 };

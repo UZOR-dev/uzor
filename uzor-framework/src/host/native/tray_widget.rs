@@ -63,9 +63,6 @@ pub struct TrayWidgetConfig {
     pub badge: bool,
     /// A tray menu entry that opens the flyout (needed on Linux).
     pub menu_label: Option<String>,
-    /// Right-click opens the styled flyout with its actions instead of relying on menu content.
-    /// The shell may suppress the OS menu on this path.
-    pub context_flyout: bool,
     /// Critters keep still.
     pub reduced_motion: bool,
 }
@@ -84,7 +81,6 @@ impl Default for TrayWidgetConfig {
             thumbnail: true,
             badge: true,
             menu_label: None,
-            context_flyout: false,
             reduced_motion: false,
         }
     }
@@ -107,8 +103,6 @@ struct Shared {
     rev: u64,
     /// `Some(true)`: show the flyout; `Some(false)`: hide it.
     show: Option<bool>,
-    /// The next show is the compact right-click menu, not the hover card.
-    context: bool,
 }
 
 /// The app's side of the tray widgets: cheap to clone, usable from any thread.
@@ -176,15 +170,6 @@ impl TrayWidgetHandle {
     pub fn show(&self) {
         let mut shared = self.lock();
         shared.show = Some(true);
-        shared.context = false;
-        drop(shared);
-        crate::platform::wake();
-    }
-    /// Open the compact right-click menu with actions only.
-    pub fn show_context(&self) {
-        let mut shared = self.lock();
-        shared.show = Some(true);
-        shared.context = true;
         drop(shared);
         crate::platform::wake();
     }
@@ -192,7 +177,6 @@ impl TrayWidgetHandle {
     pub fn hide(&self) {
         let mut shared = self.lock();
         shared.show = Some(false);
-        shared.context = false;
         drop(shared);
         crate::platform::wake();
     }
@@ -211,9 +195,8 @@ impl TrayWidgetHandle {
         (g.rev != seen).then(|| (g.rev, g.cfg.clone()))
     }
 
-    fn take_show(&self) -> Option<(bool, bool)> {
-        let mut shared = self.lock();
-        shared.show.take().map(|show| (show, shared.context))
+    fn take_show(&self) -> Option<bool> {
+        self.lock().show.take()
     }
 }
 
@@ -334,10 +317,10 @@ pub fn flyout_position(icon: Option<IconRect>, mon: (f64, f64, f64, f64), size: 
 }
 
 /// After the pointer leaves the icon or the flyout, it hides this much later.
-const HIDE_DELAY: Duration = Duration::from_millis(350);
+pub(crate) const HIDE_DELAY: Duration = Duration::from_millis(350);
 /// A flyout opened without the pointer on it (a menu entry) hides after this long
 /// unless the pointer comes over it.
-const IDLE_HIDE: Duration = Duration::from_secs(8);
+pub(crate) const IDLE_HIDE: Duration = Duration::from_secs(8);
 /// Frame interval while critters move.
 const FRAME: Duration = Duration::from_millis(33);
 
@@ -347,8 +330,6 @@ pub(crate) enum FlyoutAction {
     None,
     /// Bring the app's first window up (a click on the card).
     OpenMain,
-    /// A styled action was clicked; deliver it as a tray menu selection.
-    Menu(TrayItemId),
 }
 
 struct Flyout {
@@ -363,8 +344,6 @@ struct Flyout {
     hide_at: Option<Instant>,
     dirty: bool,
     last_paint: Option<Instant>,
-    cursor: Option<(f64, f64)>,
-    hits: Vec<(String, Rect)>,
 }
 
 /// The host's tray widget state.
@@ -475,8 +454,8 @@ impl TrayWidgets {
             }
         }
         match self.handle.take_show() {
-            Some((true, context)) => self.show(el, hub, icon, false, context),
-            Some((false, _)) => self.hide(),
+            Some(true) => self.show(el, hub, icon, false),
+            Some(false) => self.hide(),
             None => {}
         }
     }
@@ -485,7 +464,7 @@ impl TrayWidgets {
     pub(crate) fn on_tray(&mut self, ev: &super::tray::TrayEvent, icon: Option<IconRect>, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub) {
         use super::tray::TrayEvent;
         match ev {
-            TrayEvent::Enter if self.cfg.trigger == FlyoutTrigger::Hover => self.show(el, hub, icon, true, false),
+            TrayEvent::Enter if self.cfg.trigger == FlyoutTrigger::Hover => self.show(el, hub, icon, true),
             TrayEvent::Leave => {
                 if let Some(f) = self.flyout.as_mut().filter(|f| f.visible && !f.inside) {
                     f.hide_at = Some(Instant::now() + HIDE_DELAY);
@@ -495,23 +474,16 @@ impl TrayWidgets {
                 if self.flyout.as_ref().is_some_and(|f| f.visible) && self.cfg.trigger == FlyoutTrigger::Click {
                     self.hide();
                 } else {
-                    self.show(el, hub, icon, true, false);
+                    self.show(el, hub, icon, true);
                 }
             }
-            TrayEvent::RightClick if self.cfg.context_flyout => self.show(el, hub, icon, false, true),
-            TrayEvent::MenuClick(id) if *id == FLYOUT_MENU_ID => self.show(el, hub, icon, false, false),
+            TrayEvent::MenuClick(id) if *id == FLYOUT_MENU_ID => self.show(el, hub, icon, false),
             _ => {}
         }
     }
 
-    fn show(&mut self, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, icon: Option<IconRect>, hovering: bool, context: bool) {
+    fn show(&mut self, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, icon: Option<IconRect>, hovering: bool) {
         let Some(w) = self.cfg.widget else { return };
-        let w = if context {
-            if self.cfg.model.actions.is_empty() { return; }
-            TrayWidget::Menu
-        } else {
-            w
-        };
         if self.flyout.as_ref().is_some_and(|f| f.widget != w) {
             // Another size: a new window.
             self.flyout = None;
@@ -565,19 +537,9 @@ impl TrayWidgets {
                 f.inside = false;
                 f.hide_at = Some(Instant::now() + HIDE_DELAY);
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                let scale = f.window.scale_factor();
-                f.cursor = Some((position.x / scale, position.y / scale));
-            }
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
-                let action = f.cursor.and_then(|(x, y)| {
-                    f.hits.iter().rev().find(|(_, rect)| x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height)
-                        .and_then(|(id, _)| id.strip_prefix("tray-action:"))
-                        .and_then(|id| id.parse::<u32>().ok())
-                        .map(|id| FlyoutAction::Menu(TrayItemId(id)))
-                });
                 self.hide();
-                return action.unwrap_or(FlyoutAction::OpenMain);
+                return FlyoutAction::OpenMain;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) {
@@ -621,7 +583,7 @@ impl TrayWidgets {
     }
 }
 
-fn monitor_for(el: &winit::event_loop::ActiveEventLoop, icon: Option<IconRect>) -> (f64, f64, f64, f64) {
+pub(crate) fn monitor_for(el: &winit::event_loop::ActiveEventLoop, icon: Option<IconRect>) -> (f64, f64, f64, f64) {
     let rect = |m: &winit::monitor::MonitorHandle| {
         let p = m.position();
         let s = m.size();
@@ -683,13 +645,12 @@ fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::R
     let px = super::window_create::surface_px(&window);
     let size = uzor_render_hub::SurfaceSize { width: px.width.max(1), height: px.height.max(1) };
     let rs = super::window_create::create_surface(hub, &window, size).map_err(|e| e.to_string())?;
-    Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None, cursor: None, hits: Vec::new() })
+    Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None })
 }
 
 fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::RenderHub, t: f64) {
     let look = cfg.flyout_look();
     let w = f.widget;
-    let mut laid_out_hits = Vec::new();
     f.rs.begin_frame();
     let _ = f.rs.with_render_context(|ctx| {
         // A panic mid-paint leaves the frame as far as it got (the app's painter is dropped
@@ -698,12 +659,10 @@ fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::R
             SHEET.with(|sheet| {
                 let (wd, ht) = w.size();
                 let d = uzor::ui::dom::lay_out_in(ctx, sheet, &tray::tray_widget(w, &cfg.model, &cfg.labels, &look), 0.0, 0.0, wd, Some(Rect::new(0.0, 0.0, wd, ht)), &|_| uzor::ui::style::State::NONE);
-                laid_out_hits = d.hits().map(|(id, rect)| (id.to_owned(), rect)).collect();
                 tray::paint(ctx, &d, &cfg.model, t, cfg.reduced_motion);
             })
         });
     });
-    f.hits = laid_out_hits;
     let out = uzor_render_hub::submit_frame(
         &mut f.rs,
         uzor_render_hub::SubmitParams { base_color: color::AlphaColor::new([0.0, 0.0, 0.0, 0.0]), msaa_samples: hub.settings().msaa_samples },
@@ -713,6 +672,10 @@ fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::R
     }
     super::app_handler::flush_x11(&f.window);
 }
+
+/// The flyout's system backdrop, shared with the tray context menu's window.
+#[cfg(target_os = "windows")]
+pub(crate) use win::acrylic as flyout_acrylic;
 
 /// Windows: the taskbar thumbnail and peek preview drawn from the widget, and the
 /// flyout's acrylic backdrop.
@@ -798,7 +761,7 @@ mod win {
     const SUBCLASS_ID: usize = 0x755A_5457; // "uZTW"
 
     /// The flyout's system backdrop: acrylic (Windows 11; ignored before).
-    pub(super) fn acrylic(hwnd: Hwnd) {
+    pub(crate) fn acrylic(hwnd: Hwnd) {
         let v: u32 = DWMSBT_TRANSIENTWINDOW;
         let m = Margins { left: -1, right: -1, top: -1, bottom: -1 };
         unsafe {
