@@ -103,6 +103,11 @@ fn create_window_with(
             .with_titlebar_buttons_hidden(true);
     }
 
+    if let Some(icon) = spec.icon.as_ref() {
+        let icon = Icon::from_rgba(icon.pixels.clone(), icon.width, icon.height).map_err(|error| FrameworkError::Host(format!("window icon: {error}")))?;
+        attrs = attrs.with_window_icon(Some(icon));
+    }
+
     if let Some(min) = spec.min_inner_size {
         attrs = attrs.with_min_inner_size(LogicalSize::new(
             f64::from(min.width),

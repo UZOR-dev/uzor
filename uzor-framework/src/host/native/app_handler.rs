@@ -598,8 +598,14 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WinitWindowId, ev: WindowEvent) {
         if let Some(tw) = self.tray_widgets.as_mut().filter(|t| t.owns(id)) {
-            if tw.window_event(&ev) == FlyoutAction::OpenMain {
-                self.raise_main();
+            match tw.window_event(&ev) {
+                FlyoutAction::OpenMain => self.raise_main(),
+                FlyoutAction::Menu(item) => {
+                    if let Some((&win, _)) = self.by_id.iter().next() {
+                        self.push(win, InputEvent::Host(HostEvent::Tray { id: item }));
+                    }
+                }
+                FlyoutAction::None => {}
             }
             el.set_control_flow(ControlFlow::Poll);
             return;
