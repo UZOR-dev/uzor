@@ -2,6 +2,14 @@
 
 All crates in the workspace share one version.
 
+## 1.5.55
+
+- Replace the tray-action prototype with `NativeOptions::tray_menu`: applications declare
+  `TrayMenuSpec` / `TrayMenuEntry` rows and stable ids, while the native host draws and hit-tests
+  the existing styled context-menu composite and returns picks through `HostEvent::Tray`.
+- Open/Close labels can follow actual window visibility. Activation requires a left-button release;
+  hover and taskbar widgets stay independent and contain no menu actions.
+
 ## 1.5.54
 
 - Add a compact actions-only `TrayWidget::Menu` and `TrayWidgetHandle::show_context()`, so
