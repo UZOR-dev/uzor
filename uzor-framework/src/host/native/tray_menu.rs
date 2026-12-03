@@ -300,6 +300,12 @@ fn pick(spec: &TrayMenuSpec, i: usize) -> Option<TrayItemId> {
     spec.items.get(i).filter(|e| e.enabled).map(|e| e.id)
 }
 
+/// A row activates only on a left-button release — the composite's own click
+/// semantics; other buttons and presses never pick.
+fn activates(state: winit::event::ElementState, button: winit::event::MouseButton) -> bool {
+    state == winit::event::ElementState::Released && button == winit::event::MouseButton::Left
+}
+
 /// The menu's panel size in logical px, shadow included: the window is the panel plus
 /// the composite's own shadow offset so the shadow is never clipped.
 fn panel_size(spec: &TrayMenuSpec, window_visible: bool) -> (f64, f64) {
@@ -461,7 +467,7 @@ impl TrayMenu {
                     f.dirty = true;
                 }
             }
-            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+            WindowEvent::MouseInput { state, button, .. } if activates(*state, *button) => {
                 let picked = f.cursor.and_then(|(x, y)| row_of(f.coord.hit_test_now(x, y))).and_then(|i| pick(&self.spec, i));
                 self.hide();
                 return picked;
@@ -728,5 +734,17 @@ mod tests {
         let r = handle_context_menu_keyboard(&mut state, ContextMenuKey::Esc, 3);
         assert_eq!(r, context_menu::ContextMenuKeyResult::Close);
         assert!(!state.is_open());
+    }
+
+    #[test]
+    fn only_a_left_release_activates_a_row() {
+        use winit::event::{ElementState, MouseButton};
+        assert!(activates(ElementState::Released, MouseButton::Left));
+        for button in [MouseButton::Right, MouseButton::Middle, MouseButton::Back, MouseButton::Forward, MouseButton::Other(0)] {
+            assert!(!activates(ElementState::Released, button), "{button:?} release must not pick");
+        }
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            assert!(!activates(ElementState::Pressed, button), "{button:?} press must not pick");
+        }
     }
 }
