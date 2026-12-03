@@ -2,7 +2,7 @@
 
 All crates in the workspace share one version.
 
-## Unreleased
+## 1.5.57
 
 - Add separate standard close and `FloatingControls::tray` control bundles. The tray button emits
   `WindowIntent::HideToTrayRequested`; the standard button honours `ClosePolicy::AskApp` instead of
