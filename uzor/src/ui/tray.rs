@@ -45,6 +45,8 @@ pub enum TrayWidget {
     Agents,
     /// Rings, tasks and the crew in one card.
     Combined,
+    /// Compact context menu with actions only, never used as the hover widget.
+    Menu,
 }
 
 impl TrayWidget {
@@ -58,6 +60,7 @@ impl TrayWidget {
             TrayWidget::Limits => "limits",
             TrayWidget::Agents => "agents",
             TrayWidget::Combined => "combined",
+            TrayWidget::Menu => "menu",
         }
     }
 
@@ -73,6 +76,7 @@ impl TrayWidget {
             TrayWidget::Limits => (300.0, 132.0),
             TrayWidget::Agents => (300.0, 168.0),
             TrayWidget::Combined => (320.0, 200.0),
+            TrayWidget::Menu => (260.0, 104.0),
         }
     }
 }
@@ -457,6 +461,7 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
         TrayWidget::Tasks => &l.tasks,
         TrayWidget::Limits => &l.limits,
         TrayWidget::Agents | TrayWidget::Combined => &l.agents,
+        TrayWidget::Menu => &m.title,
     } } else { &m.title };
     match w {
         TrayWidget::Tasks => {
@@ -497,6 +502,10 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
                 })
                 .child_if(rest > 0, || El::new("div.tw-foot").text(n(&l.more, rest)))
         }
+        TrayWidget::Menu => root
+            .child(head(title, m.status, ""))
+            .child(El::new("div.tw-grow"))
+            .children(actions(m)),
         TrayWidget::Combined => {
             let rings = El::new("div.tw-rings").children(m.meters.iter().take(2).map(|me| {
                 El::new("div.tw-mini")
