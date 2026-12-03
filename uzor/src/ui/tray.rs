@@ -25,7 +25,7 @@
 //! | `div.tw-crew` > `div.tw-mate` | critters with a dot (combined) |
 //! | `div.tw-foot` | a muted last line |
 
-use super::dash::{self, Meter, TaskState};
+use super::dash::{self, Meter, ProviderUsage, TaskState};
 use super::dom::{self, Dom, El};
 use super::style::{Sheet, State};
 use super::widgets::atomic::critter::{critter_view, draw_critter_motion, CritterFamily, CritterMotion, CritterState};
@@ -179,8 +179,10 @@ pub struct TrayModel {
     pub tasks: Vec<TrayTask>,
     /// Task counts: running, open, done.
     pub counts: (usize, usize, usize),
-    /// Usage meters (5h, week…).
+    /// Usage meters (5h, week…), kept for callers that supply individual rings.
     pub meters: Vec<Meter>,
+    /// Providers with their short and weekly rings together; takes precedence over `meters`.
+    pub usage: Vec<ProviderUsage>,
     /// Agents in display order (working first).
     pub agents: Vec<TrayAgent>,
     /// A muted last line (updated at, connection).
@@ -353,6 +355,13 @@ div.tw-mini > span.d-ring { width: 30px; height: 30px; font-size: 0px; --ring-wi
 div.tw-mini > div.tw-mv { display: flex; flex-direction: column }
 div.tw-mini div.tw-mval { color: var(--d-fg); font-size: 12px; font-weight: 600 }
 div.tw-mini div.tw-ml { color: var(--d-sub); font-size: 10px }
+div.tw-providers { flex-direction: column; gap: 6px; justify-content: center; align-items: stretch }
+div.tw-provider { display: flex; align-items: center; gap: 7px; min-width: 0 }
+div.tw-provider > span.d-glyph { width: 18px; height: 18px; flex-shrink: 0 }
+div.tw-provider > div.tw-pname { color: var(--d-fg); font-size: 11px; flex-grow: 1; min-width: 0 }
+span.tw-uw { display: flex; align-items: center; gap: 3px; flex-shrink: 0 }
+span.tw-uw > span.d-ring { width: 24px; height: 24px; font-size: 8px; --ring-width: 3px }
+span.tw-uw > span.tw-ul { color: var(--d-sub); font-size: 9px }
 div.tw-split > div.tw-list { flex-grow: 1; min-width: 0 }
 div.tw-vr { width: 1px; background: var(--d-line); flex-shrink: 0 }
 div.tw-crew { display: flex; align-items: center; gap: 8px; height: 26px; flex-shrink: 0 }
@@ -421,6 +430,24 @@ fn working(m: &TrayModel) -> usize {
     m.agents.iter().filter(|a| a.status == TrayStatus::Live).count()
 }
 
+fn usage_window(meter: Option<&Meter>, fallback: &str) -> El {
+    let label = meter.map(|m| m.label.as_str()).unwrap_or(fallback);
+    El::new("span.tw-uw").name(label).child(dash::ring(meter.map_or(0.0, |m| m.frac), meter.map_or("—", |m| m.value.as_str()), true)).child(El::new("span.tw-ul").text(label))
+}
+
+fn provider_usage(usage: &ProviderUsage) -> El {
+    El::new("div.tw-provider")
+        .name(&usage.name)
+        .child(dash::glyph(&usage.provider))
+        .child(El::new("div.tw-pname").text(&usage.name))
+        .child(usage_window(usage.five_h.as_ref(), "5h"))
+        .child(usage_window(usage.week.as_ref(), "7d"))
+}
+
+fn usage_rows(m: &TrayModel, take: usize) -> El {
+    El::new("div.tw-rings.tw-providers").children(m.usage.iter().filter(|u| !u.is_empty()).take(take).map(provider_usage))
+}
+
 /// A tray widget card (`div.tw`) at its [`size`](TrayWidget::size). Critters are embed
 /// slots: paint the laid-out tree with [`paint`].
 pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook) -> El {
@@ -447,7 +474,9 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
                     if rest > 0 { format!("{c}{}{}", if c.is_empty() { "" } else { " · " }, n(&l.more, rest)) } else { c }
                 }))
         }
-        TrayWidget::Limits => root.child(head(title, m.status, &l.limits)).child(if m.meters.is_empty() {
+        TrayWidget::Limits => root.child(head(title, m.status, &l.limits)).child(if !m.usage.is_empty() {
+            usage_rows(m, 3)
+        } else if m.meters.is_empty() {
             El::new("div.tw-empty").text(&l.no_limits)
         } else {
             El::new("div.tw-rings").children(m.meters.iter().take(4).map(|me| {
@@ -471,12 +500,16 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
                 .child_if(rest > 0, || El::new("div.tw-foot").text(n(&l.more, rest)))
         }
         TrayWidget::Combined => {
-            let rings = El::new("div.tw-rings").children(m.meters.iter().take(2).map(|me| {
-                El::new("div.tw-mini")
-                    .name(&me.label)
-                    .child(dash::ring(me.frac, "", true))
-                    .child(El::new("div.tw-mv").child(El::new("div.tw-mval").text(&me.value)).child(El::new("div.tw-ml").text(&me.label)))
-            }));
+            let rings = if !m.usage.is_empty() {
+                usage_rows(m, 2)
+            } else {
+                El::new("div.tw-rings").children(m.meters.iter().take(2).map(|me| {
+                    El::new("div.tw-mini")
+                        .name(&me.label)
+                        .child(dash::ring(me.frac, "", true))
+                        .child(El::new("div.tw-mv").child(El::new("div.tw-mval").text(&me.value)).child(El::new("div.tw-ml").text(&me.label)))
+                }))
+            };
             let tasks = if m.tasks.is_empty() {
                 El::new("div.tw-list").child(El::new("div.tw-empty").text(&l.no_tasks))
             } else {
@@ -494,8 +527,8 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
             root.child(head(title, m.status, &counts(m, l)))
                 .child(
                     El::new("div.tw-split")
-                        .child_if(!m.meters.is_empty(), || rings)
-                        .child_if(!m.meters.is_empty(), || El::new("div.tw-vr"))
+                        .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || rings)
+                        .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || El::new("div.tw-vr"))
                         .child(tasks),
                 )
                 .child(crew)
@@ -697,6 +730,7 @@ mod tests {
             ],
             counts: (1, 2, 1),
             meters: vec![Meter::new("5h", 0.34).note("2 h"), Meter::new("7d", 0.61)],
+            usage: Vec::new(),
             agents: vec![TrayAgent::new("a", "scout").sub("tests").state(CritterState::Working).status(TrayStatus::Live), TrayAgent::new("b", "rev")],
             foot: String::new(),
         }
@@ -730,6 +764,19 @@ mod tests {
         let slots: Vec<_> = d.boxes.iter().filter_map(|b| b.slot.clone()).collect();
         assert_eq!(slots, vec!["@tw-critter:0".to_string(), "@tw-critter:1".to_string()]);
         assert!(m.animating(TrayWidget::Agents) && !m.animating(TrayWidget::Tasks));
+    }
+
+    #[test]
+    fn provider_usage_shows_both_windows_without_inventing_an_unknown_value() {
+        let mut m = model();
+        m.meters.clear();
+        m.usage = vec![ProviderUsage::new("kimi", "Kimi").five_h(Meter::new("5h", 0.34))];
+        let d = lay(TrayWidget::Limits, &m);
+        assert_eq!(d.rect("tw").unwrap().width, TrayWidget::Limits.size().0);
+        assert!(!m.usage[0].is_empty());
+        assert!(m.usage[0].week.is_none());
+        let unknown = usage_window(None, "7d");
+        assert_eq!(format!("{unknown:?}").contains('—'), true);
     }
 
     #[test]

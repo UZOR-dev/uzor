@@ -324,6 +324,11 @@ pub enum WindowIntent {
         /// The window.
         win: WindowId,
     },
+    /// The tray control set's button asked to hide this window, not close the app.
+    HideToTrayRequested {
+        /// The window.
+        win: WindowId,
+    },
     /// The chrome "new window" button was pressed.
     NewWindowRequested {
         /// The window it was pressed in.

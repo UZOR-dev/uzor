@@ -127,7 +127,7 @@ pub enum RenderCmd {
 /// What happens when the user asks the OS to close a window.
 ///
 /// Part of the runtime configuration; applied by the WindowEngine when the
-/// host reports `WindowInput::CloseRequested`.
+/// host or a standard floating close button reports `WindowInput::CloseRequested`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ClosePolicy {
     /// Close at once: the WindowEngine enqueues `WindowCommand::Close`.

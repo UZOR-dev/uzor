@@ -23,7 +23,7 @@ use crate::types::intent::{CloseCause, DockIntent, Intent, OverlayIntent, TextIn
 use crate::types::layout_blob::LayoutBlob;
 use crate::types::overlay_model::OverlayModel;
 use crate::types::spec::{PanelHome, Spec};
-use crate::types::window::{Point, SizePx, WindowCommand};
+use crate::types::window::{ClosePolicy, Point, SizePx, WindowCommand};
 use crate::Handle;
 
 use super::HeadlessHost as Host;
@@ -1576,6 +1576,34 @@ fn floating_controls_are_a_top_safe_area_inset() {
         assert_eq!(band, 0.0);
         assert_eq!(seen.map(|s| s.0.top), Some(0.0));
     }
+}
+
+#[test]
+fn floating_close_honours_ask_app_instead_of_closing_behind_its_back() {
+    use crate::types::command::ChromeModel;
+    use crate::types::controls::{FloatingControls, WindowControlsStyle};
+    use crate::types::intent::WindowIntent;
+    let (mut h, handle) = Host::new(TestApp::default(), RuntimeConfig { close: ClosePolicy::AskApp, ..RuntimeConfig::default() });
+    h.runtime_mut().app_mut().chrome = ChromeModel { floating: Some(FloatingControls::new(WindowControlsStyle::default())), ..Default::default() };
+    let win = open_with_panel(&mut h, &handle);
+    click(&mut h, win, 777.0, 16.0);
+    assert!(h.runtime().app().intents.iter().any(|i| matches!(i, Intent::Window(WindowIntent::CloseRequested { win: w }) if *w == win)));
+    assert!(h.snapshot().windows.iter().any(|w| w.id == win));
+    assert!(!h.window_commands().iter().any(|(_, c)| matches!(c, WindowCommand::Close)));
+}
+
+#[test]
+fn tray_controls_hide_the_window_even_when_ordinary_close_is_automatic() {
+    use crate::types::command::ChromeModel;
+    use crate::types::controls::{FloatingControls, WindowControlsStyle};
+    use crate::types::intent::WindowIntent;
+    let (mut h, handle) = host();
+    h.runtime_mut().app_mut().chrome = ChromeModel { floating: Some(FloatingControls::tray(WindowControlsStyle::default())), ..Default::default() };
+    let win = open_with_panel(&mut h, &handle);
+    click(&mut h, win, 777.0, 16.0);
+    assert!(h.runtime().app().intents.iter().any(|i| matches!(i, Intent::Window(WindowIntent::HideToTrayRequested { win: w }) if *w == win)));
+    assert!(h.snapshot().windows.iter().any(|w| w.id == win));
+    assert!(!h.window_commands().iter().any(|(_, c)| matches!(c, WindowCommand::Close)));
 }
 
 /// F12 belongs to the inspector: it never reaches the app as an unhandled key.
