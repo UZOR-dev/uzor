@@ -168,6 +168,20 @@ impl TrayAgent {
     }
 }
 
+/// One clickable action in the styled tray flyout. The native host returns its id as
+/// the ordinary tray-menu event; no business callback lives in the renderer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayAction {
+    pub id: u32,
+    pub label: String,
+}
+
+impl TrayAction {
+    pub fn new(id: u32, label: impl Into<String>) -> Self {
+        Self { id, label: label.into() }
+    }
+}
+
 /// What the tray widgets show. The app fills it from its own data.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrayModel {
@@ -185,6 +199,8 @@ pub struct TrayModel {
     pub agents: Vec<TrayAgent>,
     /// A muted last line (updated at, connection).
     pub foot: String,
+    /// Clickable actions at the foot of the styled flyout.
+    pub actions: Vec<TrayAction>,
 }
 
 impl TrayModel {
@@ -360,6 +376,9 @@ div.tw-mate { width: 22px; height: 22px; position: relative; flex-shrink: 0 }
 div.tw-mate > span.tw-av { width: 22px; height: 22px }
 div.tw-mate > span.d-dot { position: absolute; right: -2px; bottom: -1px; width: 7px; height: 7px; border: 1.5px solid var(--d-card) }
 div.tw-crew > div.tw-cap { margin-left: 2px }
+div.tw-actions { display: flex; gap: 6px; height: 28px; flex-shrink: 0 }
+button.tw-action { flex: 1; min-width: 0; border: 1px solid var(--d-line); border-radius: 6px; background: var(--d-card); color: var(--d-fg); font-size: 11px; padding: 4px 7px }
+button.tw-action:hover { background: var(--d-line) }
 "#;
 
 /// [`KIT_CSS`](super::domkit::KIT_CSS) + [`DASH_CSS`](super::dash::DASH_CSS) + [`TRAY_CSS`].
@@ -421,6 +440,14 @@ fn working(m: &TrayModel) -> usize {
     m.agents.iter().filter(|a| a.status == TrayStatus::Live).count()
 }
 
+fn actions(m: &TrayModel) -> Option<El> {
+    (!m.actions.is_empty()).then(|| {
+        El::new("div.tw-actions").children(m.actions.iter().map(|action| {
+            El::new("button.tw-action").id(format!("tray-action:{}", action.id)).name(&action.label).text(&action.label)
+        }))
+    })
+}
+
 /// A tray widget card (`div.tw`) at its [`size`](TrayWidget::size). Critters are embed
 /// slots: paint the laid-out tree with [`paint`].
 pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook) -> El {
@@ -480,7 +507,7 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
             let tasks = if m.tasks.is_empty() {
                 El::new("div.tw-list").child(El::new("div.tw-empty").text(&l.no_tasks))
             } else {
-                El::new("div.tw-list").children(m.tasks.iter().take(3).map(task_row))
+                El::new("div.tw-list").children(m.tasks.iter().take(if m.actions.is_empty() { 3 } else { 2 }).map(task_row))
             };
             let shown = 7;
             let rest = m.agents.len().saturating_sub(shown);
@@ -500,6 +527,7 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
                 )
                 .child(crew)
                 .child_if(!m.foot.is_empty() || wk > 0, || El::new("div.tw-foot").text(if m.foot.is_empty() { n(&l.working, wk) } else { m.foot.clone() }))
+                .children(actions(m))
         }
     }
 }
@@ -699,6 +727,7 @@ mod tests {
             meters: vec![Meter::new("5h", 0.34).note("2 h"), Meter::new("7d", 0.61)],
             agents: vec![TrayAgent::new("a", "scout").sub("tests").state(CritterState::Working).status(TrayStatus::Live), TrayAgent::new("b", "rev")],
             foot: String::new(),
+            actions: Vec::new(),
         }
     }
 

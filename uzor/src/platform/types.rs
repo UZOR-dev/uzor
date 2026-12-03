@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// RGBA image used to set the OS window or system-tray icon.
 ///
 /// `pixels` must be exactly `width * height * 4` bytes in row-major RGBA order.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgbaIcon {
     /// Width in pixels.
     pub width: u32,

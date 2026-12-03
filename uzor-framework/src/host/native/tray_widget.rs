@@ -63,6 +63,9 @@ pub struct TrayWidgetConfig {
     pub badge: bool,
     /// A tray menu entry that opens the flyout (needed on Linux).
     pub menu_label: Option<String>,
+    /// Right-click opens the styled flyout with its actions instead of relying on menu content.
+    /// The shell may suppress the OS menu on this path.
+    pub context_flyout: bool,
     /// Critters keep still.
     pub reduced_motion: bool,
 }
@@ -81,6 +84,7 @@ impl Default for TrayWidgetConfig {
             thumbnail: true,
             badge: true,
             menu_label: None,
+            context_flyout: false,
             reduced_motion: false,
         }
     }
@@ -326,6 +330,8 @@ pub(crate) enum FlyoutAction {
     None,
     /// Bring the app's first window up (a click on the card).
     OpenMain,
+    /// A styled action was clicked; deliver it as a tray menu selection.
+    Menu(TrayItemId),
 }
 
 struct Flyout {
@@ -340,6 +346,8 @@ struct Flyout {
     hide_at: Option<Instant>,
     dirty: bool,
     last_paint: Option<Instant>,
+    cursor: Option<(f64, f64)>,
+    hits: Vec<(String, Rect)>,
 }
 
 /// The host's tray widget state.
@@ -473,6 +481,7 @@ impl TrayWidgets {
                     self.show(el, hub, icon, true);
                 }
             }
+            TrayEvent::RightClick if self.cfg.context_flyout => self.show(el, hub, icon, false),
             TrayEvent::MenuClick(id) if *id == FLYOUT_MENU_ID => self.show(el, hub, icon, false),
             _ => {}
         }
@@ -533,9 +542,19 @@ impl TrayWidgets {
                 f.inside = false;
                 f.hide_at = Some(Instant::now() + HIDE_DELAY);
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = f.window.scale_factor();
+                f.cursor = Some((position.x / scale, position.y / scale));
+            }
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                let action = f.cursor.and_then(|(x, y)| {
+                    f.hits.iter().rev().find(|(_, rect)| x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height)
+                        .and_then(|(id, _)| id.strip_prefix("tray-action:"))
+                        .and_then(|id| id.parse::<u32>().ok())
+                        .map(|id| FlyoutAction::Menu(TrayItemId(id)))
+                });
                 self.hide();
-                return FlyoutAction::OpenMain;
+                return action.unwrap_or(FlyoutAction::OpenMain);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) {
@@ -641,12 +660,13 @@ fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::R
     let px = super::window_create::surface_px(&window);
     let size = uzor_render_hub::SurfaceSize { width: px.width.max(1), height: px.height.max(1) };
     let rs = super::window_create::create_surface(hub, &window, size).map_err(|e| e.to_string())?;
-    Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None })
+    Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None, cursor: None, hits: Vec::new() })
 }
 
 fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::RenderHub, t: f64) {
     let look = cfg.flyout_look();
     let w = f.widget;
+    let mut laid_out_hits = Vec::new();
     f.rs.begin_frame();
     let _ = f.rs.with_render_context(|ctx| {
         // A panic mid-paint leaves the frame as far as it got (the app's painter is dropped
@@ -655,10 +675,12 @@ fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::R
             SHEET.with(|sheet| {
                 let (wd, ht) = w.size();
                 let d = uzor::ui::dom::lay_out_in(ctx, sheet, &tray::tray_widget(w, &cfg.model, &cfg.labels, &look), 0.0, 0.0, wd, Some(Rect::new(0.0, 0.0, wd, ht)), &|_| uzor::ui::style::State::NONE);
+                laid_out_hits = d.hits().map(|(id, rect)| (id.to_owned(), rect)).collect();
                 tray::paint(ctx, &d, &cfg.model, t, cfg.reduced_motion);
             })
         });
     });
+    f.hits = laid_out_hits;
     let out = uzor_render_hub::submit_frame(
         &mut f.rs,
         uzor_render_hub::SubmitParams { base_color: color::AlphaColor::new([0.0, 0.0, 0.0, 0.0]), msaa_samples: hub.settings().msaa_samples },

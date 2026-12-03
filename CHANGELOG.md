@@ -2,6 +2,13 @@
 
 All crates in the workspace share one version.
 
+## 1.5.53
+
+- Native tray flyouts can carry styled action buttons. A click returns the action id through the
+  existing tray event path, and an opt-in right-click flyout lets shells replace the OS menu.
+- `WindowSpec.icon` applies the application icon before the first show, including the Windows
+  taskbar button.
+
 ## 1.5.52
 
 - Release the whole workspace as one wave and require internal `1.5.52` packages, so Cargo cannot

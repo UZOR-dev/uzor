@@ -159,6 +159,8 @@ pub struct WindowSpec {
     pub key: WindowKey,
     /// Initial title.
     pub title: String,
+    /// Window/taskbar icon, applied before the first show.
+    pub icon: Option<RgbaIcon>,
     /// Initial inner size.
     pub inner_size: SizePx,
     /// Minimum inner size, if any.
@@ -194,6 +196,7 @@ impl WindowSpec {
         Self {
             key: WindowKey(key.into()),
             title: title.into(),
+            icon: None,
             inner_size,
             min_inner_size: None,
             position: None,
