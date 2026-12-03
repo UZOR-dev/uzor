@@ -762,6 +762,18 @@ mod tests {
     }
 
     #[test]
+    fn styled_actions_have_real_hit_targets() {
+        let mut m = model();
+        m.actions = vec![TrayAction::new(1, "Open HQ"), TrayAction::new(2, "Quit Hatchery")];
+        let d = lay(TrayWidget::Combined, &m);
+        let open = d.rect("tray-action:1").unwrap();
+        let quit = d.rect("tray-action:2").unwrap();
+        assert!(open.width > 0.0 && quit.width > 0.0);
+        assert_eq!(d.hit(open.x + 1.0, open.y + 1.0), Some("tray-action:1"));
+        assert_eq!(d.hit(quit.x + 1.0, quit.y + 1.0), Some("tray-action:2"));
+    }
+
+    #[test]
     fn glass_only_on_the_flyout_look() {
         let m = model();
         let mut ctx = crate::testing::NullRenderContext::default();
