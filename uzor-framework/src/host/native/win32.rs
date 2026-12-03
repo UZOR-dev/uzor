@@ -28,6 +28,72 @@ pub fn set_border_color(window: &Window, color: Option<u32>) {
     }
 }
 
+/// Make an already-created tray overlay a genuinely chrome-less tool window. Winit keeps
+/// caption/button style bits on undecorated Windows windows for Aero Snap; a transient card
+/// does not want that non-client surface or a taskbar button.
+pub fn make_overlay_frameless(window: &Window) {
+    #[cfg(target_os = "windows")]
+    if let Some(hwnd) = extract_hwnd(window) {
+        overlay::apply(hwnd);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+#[cfg(target_os = "windows")]
+mod overlay {
+    const GWL_STYLE: i32 = -16;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_CAPTION: usize = 0x00c0_0000;
+    const WS_SYSMENU: usize = 0x0008_0000;
+    const WS_THICKFRAME: usize = 0x0004_0000;
+    const WS_MINIMIZEBOX: usize = 0x0002_0000;
+    const WS_MAXIMIZEBOX: usize = 0x0001_0000;
+    const WS_EX_APPWINDOW: usize = 0x0004_0000;
+    const WS_EX_WINDOWEDGE: usize = 0x0000_0100;
+    const WS_EX_TOOLWINDOW: usize = 0x0000_0080;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+
+    fn styles(style: usize, ex_style: usize) -> (usize, usize) {
+        (
+            style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
+            (ex_style | WS_EX_TOOLWINDOW) & !(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE),
+        )
+    }
+
+    pub(super) fn apply(hwnd: isize) {
+        unsafe {
+            let (style, ex_style) = styles(GetWindowLongPtrW(hwnd, GWL_STYLE) as usize, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style as isize);
+            SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn overlays_drop_caption_controls_and_the_taskbar_entry() {
+            let (style, ex) = super::styles(0x16cf_0000, 0x0004_0118);
+            assert_eq!(style & (super::WS_CAPTION | super::WS_SYSMENU | super::WS_THICKFRAME | super::WS_MINIMIZEBOX | super::WS_MAXIMIZEBOX), 0);
+            assert_eq!(ex & (super::WS_EX_APPWINDOW | super::WS_EX_WINDOWEDGE), 0);
+            assert_ne!(ex & super::WS_EX_TOOLWINDOW, 0);
+            assert_ne!(ex & 0x10, 0, "NOACTIVATE and the other overlay bits stay");
+        }
+    }
+}
+
 /// Cursor position in window-local physical pixels (Windows only).
 pub fn get_cursor_pos(window: &Window) -> Option<(f64, f64)> {
     #[cfg(target_os = "windows")]
