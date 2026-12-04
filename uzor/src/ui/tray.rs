@@ -560,10 +560,10 @@ fn crew_groups(model: &TrayModel) -> El {
     let workers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.parent.is_some()).collect();
     let mut root = El::new("div.tw-crew-groups");
     if !admins.is_empty() {
-        root = root.child(El::new("div.tw-admins").children(admins.into_iter().map(|agent| agent_row(0, agent)));
+        root = root.child(El::new("div.tw-admins").children(admins.into_iter().map(|agent| agent_row(0, agent))));
     }
     if !managers.is_empty() {
-        root = root.child(El::new("div.tw-managers").children(managers.into_iter().map(|agent| manager_row(0, agent)));
+        root = root.child(El::new("div.tw-managers").children(managers.into_iter().map(|agent| manager_row(0, agent))));
     }
     if model.show_workers && !workers.is_empty() {
         let last = workers.len().saturating_sub(1);
