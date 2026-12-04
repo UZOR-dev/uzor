@@ -72,7 +72,7 @@ impl TrayWidget {
             TrayWidget::Tasks => (300.0, 164.0),
             TrayWidget::Limits => (300.0, 132.0),
             TrayWidget::Agents => (300.0, 168.0),
-            TrayWidget::Combined => (320.0, 200.0),
+            TrayWidget::Combined => (340.0, 300.0),
         }
     }
 
@@ -381,6 +381,7 @@ div.tw-row > div.tw-t { flex-grow: 1; min-width: 0; color: var(--d-fg) }
 div.tw-row.done > div.tw-t { color: var(--d-faint) }
 div.tw-row > div.tw-side { color: var(--d-sub); font-size: 11px; flex-shrink: 0 }
 div.tw-row > span.tw-av { width: 20px; height: 20px; flex-shrink: 0 }
+div.tw-crew-groups { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0 }
 div.tw-admins { display: flex; align-items: center; gap: 14px; flex-wrap: wrap }
 div.tw-admins > div.tw-row { height: 34px }
 div.tw-admins > div.tw-row > span.tw-av { width: 30px; height: 30px }
@@ -648,13 +649,9 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
             };
             let crew = crew_groups(m).child_if(m.agents.is_empty(), || El::new("div.tw-cap").text(&l.no_agents));
             let wk = working(m);
-            root.child(head(title, m.status, &counts(m, l)))
-                .child(
-                    El::new("div.tw-split")
-                        .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || rings)
-                        .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || El::new("div.tw-vr"))
-                        .child(tasks),
-                )
+            root
+                .child(tasks)
+                .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || rings)
                 .child(crew)
                 .child_if(!m.foot.is_empty() || wk > 0, || El::new("div.tw-foot").text(if m.foot.is_empty() { n(&l.working, wk) } else { m.foot.clone() }))
         }
