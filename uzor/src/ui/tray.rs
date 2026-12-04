@@ -76,14 +76,27 @@ impl TrayWidget {
         }
     }
 
-    /// The card grows for real provider windows instead of clipping them.
+    /// The card grows for real provider windows and visible agent rows instead of clipping them.
     pub fn size_for(self, model: &TrayModel) -> (f64, f64) {
         let (width, height) = self.size();
-        let visible = match self {
-            TrayWidget::Limits => 3,
-            TrayWidget::Combined => 2,
-            _ => 0,
-        };
+        if self == TrayWidget::Combined {
+            let tasks = model.tasks.len().max(1).min(5) as f64 * 26.0;
+            let limits = if model.usage.is_empty() && model.meters.is_empty() {
+                0.0
+            } else {
+                model.usage.len().max(model.meters.len()).max(1).min(5) as f64 * 32.0
+            };
+            let admins = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("admin")).take(3).count() as f64 * 34.0;
+            let managers = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("manager")).take(5).count() as f64 * 24.0;
+            let workers = if model.show_workers {
+                model.agents.iter().filter(|agent| agent.parent.is_some()).take(5).count() as f64 * 20.0
+            } else {
+                0.0
+            };
+            let crew = if model.agents.is_empty() { 24.0 } else { admins + managers + workers };
+            return (width, (48.0 + tasks + limits + crew).max(220.0));
+        }
+        let visible = if self == TrayWidget::Limits { 3 } else { 0 };
         let extra = model.usage.len().saturating_sub(visible) as f64 * 72.0;
         (width, height + extra)
     }
@@ -557,8 +570,8 @@ fn manager_row(index: usize, agent: &TrayAgent) -> El {
 
 fn crew_groups(model: &TrayModel) -> El {
     let admins: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("admin")).take(3).collect();
-    let managers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("manager")).collect();
-    let workers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.parent.is_some()).collect();
+    let managers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("manager")).take(5).collect();
+    let workers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.parent.is_some()).take(5).collect();
     let mut root = El::new("div.tw-crew-groups");
     if !admins.is_empty() {
         root = root.child(El::new("div.tw-admins").children(admins.into_iter().map(|agent| agent_row(0, agent))));
@@ -633,9 +646,9 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
         }
         TrayWidget::Combined => {
             let rings = if !m.usage.is_empty() {
-                usage_rows(m, 2)
+                usage_rows(m, 5)
             } else {
-                El::new("div.tw-rings").children(m.meters.iter().take(2).map(|me| {
+                El::new("div.tw-rings").children(m.meters.iter().take(5).map(|me| {
                     El::new("div.tw-mini")
                         .name(&me.label)
                         .child(dash::ring(me.frac, "", true))
@@ -645,15 +658,13 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
             let tasks = if m.tasks.is_empty() {
                 El::new("div.tw-list").child(El::new("div.tw-empty").text(&l.no_tasks))
             } else {
-                El::new("div.tw-list").children(m.tasks.iter().take(3).map(task_row))
+                El::new("div.tw-list").children(m.tasks.iter().take(5).map(task_row))
             };
             let crew = crew_groups(m).child_if(m.agents.is_empty(), || El::new("div.tw-cap").text(&l.no_agents));
-            let wk = working(m);
             root
                 .child(tasks)
                 .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || rings)
                 .child(crew)
-                .child_if(!m.foot.is_empty() || wk > 0, || El::new("div.tw-foot").text(if m.foot.is_empty() { n(&l.working, wk) } else { m.foot.clone() }))
         }
     }
 }
