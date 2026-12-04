@@ -435,13 +435,47 @@ fn usage_window(meter: Option<&Meter>, fallback: &str) -> El {
     El::new("span.tw-uw").name(label).child(dash::ring(meter.map_or(0.0, |m| m.frac), meter.map_or("—", |m| m.value.as_str()), true)).child(El::new("span.tw-ul").text(label))
 }
 
+fn usage_window_data(window: &dash::UsageWindow) -> El {
+    El::new("span.tw-uw")
+        .name(&window.label)
+        .child(dash::ring(window.meter.as_ref().map_or(0.0, |meter| meter.frac), window.meter.as_ref().map_or("—", |meter| meter.value.as_str()), true))
+        .child(El::new("span.tw-ul").text(&window.label))
+        .child_if(!window.is_known() && !window.unknown.is_empty(), || El::new("span.tw-un").text(&window.unknown))
+}
+
+/// Paint one provider's mark: `(ctx, rect, provider account)`.
+pub type MarkPainter = std::rc::Rc<dyn Fn(&mut dyn RenderContext, Rect, &ProviderUsage)>;
+
+thread_local! {
+    static MARK_PAINTER: std::cell::RefCell<Option<MarkPainter>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Use the host's coloured provider assets instead of uzor's monochrome glyphs.
+pub fn set_mark_painter(p: Option<MarkPainter>) {
+    MARK_PAINTER.with(|c| *c.borrow_mut() = p);
+}
+
+fn provider_mark_slot(usage: &ProviderUsage) -> String {
+    format!("@tw-provider-mark:{}:{}", usage.provider, usage.account)
+}
+
 fn provider_usage(usage: &ProviderUsage) -> El {
-    El::new("div.tw-provider")
-        .name(&usage.name)
-        .child(dash::glyph(&usage.provider))
-        .child(El::new("div.tw-pname").text(&usage.name))
-        .child(usage_window(usage.five_h.as_ref(), "5h"))
-        .child(usage_window(usage.week.as_ref(), "7d"))
+    let mut row = El::new("div.tw-provider").name(&usage.name);
+    if MARK_PAINTER.with(|p| p.borrow().is_some()) {
+        row = row.child(El::new("span.tw-pmark").slot(provider_mark_slot(usage)));
+    } else {
+        row = row.child(dash::glyph(&usage.provider));
+    }
+    row = row.child(El::new("div.tw-pname").text(&usage.name));
+    if !usage.account.is_empty() {
+        row = row.child(El::new("div.tw-pacct").text(&usage.account));
+    }
+    if usage.windows.is_empty() {
+        row = row.child(usage_window(usage.five_h.as_ref(), "5h")).child(usage_window(usage.week.as_ref(), "7d"));
+    } else {
+        row = row.children(usage.windows.iter().map(usage_window_data));
+    }
+    row.child_if(!usage.observed.is_empty(), || El::new("div.tw-pobs").text(&usage.observed))
 }
 
 fn usage_rows(m: &TrayModel, take: usize) -> El {
@@ -562,6 +596,14 @@ pub fn paint(ctx: &mut dyn RenderContext, d: &Dom, m: &TrayModel, t: f64, reduce
 /// For a host that lays the widget out itself (a kit `dom` panel: call it for each of
 /// `resp.dom.slots()`).
 pub fn paint_slot(ctx: &mut dyn RenderContext, key: &str, r: Rect, m: &TrayModel, t: f64, reduced: bool) {
+    if let Some(key) = key.strip_prefix("@tw-provider-mark:") {
+        let Some((provider, account)) = key.split_once(':') else { return };
+        let Some(usage) = m.usage.iter().find(|usage| usage.provider == provider && usage.account == account) else { return };
+        if let Some(painter) = MARK_PAINTER.with(|p| p.borrow().clone()) {
+            painter(ctx, r, usage);
+        }
+        return;
+    }
     let Some(i) = key.strip_prefix("@tw-critter:").and_then(|s| s.parse::<usize>().ok()) else { return };
     let Some(a) = m.agents.get(i) else { return };
     if let Some(f) = CRITTER_PAINTER.with(|p| p.borrow().clone()) {
@@ -695,6 +737,29 @@ mod tests {
         set_critter_painter(None);
         paint_slot(&mut ctx, "@tw-critter:0", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
         assert_eq!(seen.get(), 1);
+    }
+
+    #[test]
+    fn provider_marks_and_unknown_windows_use_their_exact_account() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let seen = Rc::new(Cell::new(Vec::<String>::new()));
+        let s2 = seen.clone();
+        set_mark_painter(Some(Rc::new(move |_ctx: &mut dyn RenderContext, _r: Rect, usage: &ProviderUsage| {
+            s2.borrow_mut().push(format!("{}:{}", usage.provider, usage.account));
+        })));
+        let usage = ProviderUsage::new("kimi", "Kimi")
+            .account("one")
+            .window(dash::UsageWindow::unknown("month", "month", "no reading"));
+        let other = ProviderUsage::new("kimi", "Kimi").account("two");
+        let model = TrayModel { usage: vec![usage, other], ..Default::default() };
+        let mut ctx = crate::testing::RecordingRenderContext::new();
+        paint_slot(&mut ctx, "@tw-provider-mark:kimi:one", Rect::new(0.0, 0.0, 20.0, 20.0), &model, 0.0, false);
+        paint_slot(&mut ctx, "@tw-provider-mark:kimi:missing", Rect::new(0.0, 0.0, 20.0, 20.0), &model, 0.0, false);
+        set_mark_painter(None);
+        assert_eq!(seen.take(), ["kimi:one"]);
+        assert!(!model.usage[0].windows[0].is_known());
+        assert!(!model.usage[0].is_empty());
     }
 
     #[test]

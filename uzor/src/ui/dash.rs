@@ -816,22 +816,82 @@ impl Meter {
     }
 }
 
-/// One provider's short and long usage windows, drawn together by compact dashboard widgets.
+/// One real provider window. Unknown has a reason and is never rendered as zero.
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct UsageWindow {
+    pub id: String,
+    pub label: String,
+    pub meter: Option<Meter>,
+    pub unknown: String,
+}
+
+impl UsageWindow {
+    pub fn known(id: impl Into<String>, label: impl Into<String>, meter: Meter) -> Self {
+        Self { id: id.into(), label: label.into(), meter: Some(meter), unknown: String::new() }
+    }
+    pub fn unknown(id: impl Into<String>, label: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self { id: id.into(), label: label.into(), meter: None, unknown: reason.into() }
+    }
+    pub fn is_known(&self) -> bool {
+        self.meter.is_some()
+    }
+}
+
+/// One provider account and the windows it actually reports.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProviderUsage {
-    /// Stable provider id, used for its monochrome glyph.
+    /// Stable provider id, used for its mark.
     pub provider: String,
     /// Human-readable provider name.
     pub name: String,
-    /// The provider's short (normally 5h) window; `None` is unknown, never zero.
+    /// Account alias, shown only when the provider has several accounts.
+    pub account: String,
+    /// Freshness text supplied by the caller.
+    pub observed: String,
+    /// Installed and signed in; an installed signed-out provider is grey.
+    pub signed_in: bool,
+    /// Arbitrary provider windows, in provider order.
+    pub windows: Vec<UsageWindow>,
+    /// Legacy short window; `None` is unknown, never zero.
     pub five_h: Option<Meter>,
-    /// Its weekly window; `None` is unknown, never zero.
+    /// Legacy weekly window; `None` is unknown, never zero.
     pub week: Option<Meter>,
+}
+
+impl Default for ProviderUsage {
+    fn default() -> Self {
+        Self {
+            provider: String::new(),
+            name: String::new(),
+            account: String::new(),
+            observed: String::new(),
+            signed_in: true,
+            windows: Vec::new(),
+            five_h: None,
+            week: None,
+        }
+    }
 }
 
 impl ProviderUsage {
     pub fn new(provider: impl Into<String>, name: impl Into<String>) -> Self {
         Self { provider: provider.into(), name: name.into(), ..Default::default() }
+    }
+    pub fn account(mut self, account: impl Into<String>) -> Self {
+        self.account = account.into();
+        self
+    }
+    pub fn observed(mut self, observed: impl Into<String>) -> Self {
+        self.observed = observed.into();
+        self
+    }
+    pub fn signed_in(mut self, signed_in: bool) -> Self {
+        self.signed_in = signed_in;
+        self
+    }
+    pub fn window(mut self, window: UsageWindow) -> Self {
+        self.windows.push(window);
+        self
     }
     pub fn five_h(mut self, meter: Meter) -> Self {
         self.five_h = Some(meter);
@@ -842,7 +902,7 @@ impl ProviderUsage {
         self
     }
     pub fn is_empty(&self) -> bool {
-        self.five_h.is_none() && self.week.is_none()
+        self.windows.is_empty() && self.five_h.is_none() && self.week.is_none()
     }
 }
 
