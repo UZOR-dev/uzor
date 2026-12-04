@@ -2,6 +2,11 @@
 
 All crates in the workspace share one version.
 
+## Unreleased
+
+- Size native tray flyouts, CPU snapshots and Windows thumbnails from the current tray model, and keep
+  the combined card compact when a section is empty instead of reserving a fixed blank area.
+
 ## 1.5.57
 
 - Add separate standard close and `FloatingControls::tray` control bundles. The tray button emits
