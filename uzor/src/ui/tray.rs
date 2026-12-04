@@ -156,11 +156,15 @@ pub struct TrayAgent {
     pub state: CritterState,
     pub family: CritterFamily,
     pub status: TrayStatus,
+    /// Permission pool, supplied by the system projection (admin/manager/worker).
+    pub role: Option<String>,
+    /// Factual manager identity for a worker row.
+    pub parent: Option<String>,
 }
 
 impl TrayAgent {
     pub fn new(key: impl Into<String>, name: impl Into<String>) -> Self {
-        TrayAgent { key: key.into(), name: name.into(), sub: String::new(), state: CritterState::Idle, family: CritterFamily::Agent, status: TrayStatus::Idle }
+        TrayAgent { key: key.into(), name: name.into(), sub: String::new(), state: CritterState::Idle, family: CritterFamily::Agent, status: TrayStatus::Idle, role: None, parent: None }
     }
     pub fn sub(mut self, s: impl Into<String>) -> Self {
         self.sub = s.into();
@@ -178,10 +182,18 @@ impl TrayAgent {
         self.status = s;
         self
     }
+    pub fn role(mut self, role: impl Into<String>) -> Self {
+        self.role = Some(role.into());
+        self
+    }
+    pub fn parent(mut self, parent: impl Into<String>) -> Self {
+        self.parent = Some(parent.into());
+        self
+    }
 }
 
 /// What the tray widgets show. The app fills it from its own data.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TrayModel {
     /// The app or space name in the head.
     pub title: String,
@@ -199,6 +211,24 @@ pub struct TrayModel {
     pub agents: Vec<TrayAgent>,
     /// A muted last line (updated at, connection).
     pub foot: String,
+    /// Whether active worker rows are shown under their managers.
+    pub show_workers: bool,
+}
+
+impl Default for TrayModel {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            status: TrayStatus::Idle,
+            tasks: Vec::new(),
+            counts: (0, 0, 0),
+            meters: Vec::new(),
+            usage: Vec::new(),
+            agents: Vec::new(),
+            foot: String::new(),
+            show_workers: true,
+        }
+    }
 }
 
 impl TrayModel {
@@ -351,6 +381,18 @@ div.tw-row > div.tw-t { flex-grow: 1; min-width: 0; color: var(--d-fg) }
 div.tw-row.done > div.tw-t { color: var(--d-faint) }
 div.tw-row > div.tw-side { color: var(--d-sub); font-size: 11px; flex-shrink: 0 }
 div.tw-row > span.tw-av { width: 20px; height: 20px; flex-shrink: 0 }
+div.tw-admins { display: flex; align-items: center; gap: 14px; flex-wrap: wrap }
+div.tw-admins > div.tw-row { height: 34px }
+div.tw-admins > div.tw-row > span.tw-av { width: 30px; height: 30px }
+div.tw-managers { display: flex; flex-direction: column; gap: 2px }
+div.tw-workers { display: flex; flex-direction: column; gap: 1px }
+div.tw-workers > div.tw-row { height: 20px; font-size: 10px }
+span.tw-tree { color: var(--d-faint); font-size: 10px; flex-shrink: 0 }
+span.tw-mark-a, span.tw-mark-b, span.tw-mark-c, span.tw-mark-d { width: 8px; height: 8px; flex-shrink: 0; border: 1px solid var(--d-sub) }
+span.tw-mark-a { background: #64a8e8; border-radius: 3px }
+span.tw-mark-b { background: #b48ce8; border-radius: 50% }
+span.tw-mark-c { background: #70c89a; transform: rotate(45deg) }
+span.tw-mark-d { background: #e3b341; border-radius: 2px }
 div.tw-row > div.tw-name { color: var(--d-fg); flex-shrink: 0 }
 div.tw-row > div.tw-sub { color: var(--d-sub); font-size: 11px; flex-grow: 1; min-width: 0 }
 div.tw-empty { color: var(--d-faint); font-size: 12px; padding: 4px 0 }
@@ -388,9 +430,9 @@ pub fn sheet() -> Sheet {
     Sheet::parse(&[super::domkit::KIT_CSS, dash::DASH_CSS, TRAY_CSS].concat()).expect("TRAY_CSS parses")
 }
 
-/// The slot key of agent `i`'s critter.
-fn critter_slot(i: usize) -> String {
-    format!("@tw-critter:{i}")
+/// The stable slot key of one agent's critter.
+fn critter_slot(agent: &TrayAgent) -> String {
+    format!("@tw-critter:{}", agent.key)
 }
 
 fn head(title: &str, status: TrayStatus, cap: &str) -> El {
@@ -414,10 +456,10 @@ fn task_row(t: &TrayTask) -> El {
         .child_if(!t.side.is_empty(), || El::new("div.tw-side").text(&t.side))
 }
 
-fn agent_row(i: usize, a: &TrayAgent) -> El {
+fn agent_row(_i: usize, a: &TrayAgent) -> El {
     El::new("div.tw-row")
         .name(&a.name)
-        .child(El::new("span.tw-av").slot(critter_slot(i)))
+        .child(El::new("span.tw-av").slot(critter_slot(a)))
         .child(El::new("div.tw-name").text(&a.name))
         .child(El::new("div.tw-sub").text(&a.sub))
         .child(El::new(a.status.class()))
@@ -494,6 +536,49 @@ fn usage_rows(m: &TrayModel, take: usize) -> El {
     El::new("div.tw-rings.tw-providers").children(m.usage.iter().filter(|u| !u.is_empty()).take(take).map(provider_usage))
 }
 
+fn identity_marker(key: &str) -> El {
+    let hash = key.bytes().fold(0_u8, |hash, byte| hash.wrapping_mul(31).wrapping_add(byte));
+    El::new(match hash % 4 {
+        0 => "span.tw-mark-a",
+        1 => "span.tw-mark-b",
+        2 => "span.tw-mark-c",
+        _ => "span.tw-mark-d",
+    })
+}
+
+fn manager_row(index: usize, agent: &TrayAgent) -> El {
+    let mut row = agent_row(index, agent);
+    if agent.role.is_some() {
+        row = row.child(identity_marker(&agent.key));
+    }
+    row
+}
+
+fn crew_groups(model: &TrayModel) -> El {
+    let admins: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("admin")).take(3).collect();
+    let managers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("manager")).collect();
+    let workers: Vec<&TrayAgent> = model.agents.iter().filter(|agent| agent.parent.is_some()).collect();
+    let mut root = El::new("div.tw-crew-groups");
+    if !admins.is_empty() {
+        root = root.child(El::new("div.tw-admins").children(admins.into_iter().map(|agent| agent_row(0, agent)));
+    }
+    if !managers.is_empty() {
+        root = root.child(El::new("div.tw-managers").children(managers.into_iter().map(|agent| manager_row(0, agent)));
+    }
+    if model.show_workers && !workers.is_empty() {
+        let last = workers.len().saturating_sub(1);
+        root = root.child(El::new("div.tw-workers").children(workers.into_iter().enumerate().map(|(index, agent)| {
+            let mut row = agent_row(index, agent);
+            if let Some(parent) = &agent.parent {
+                row = row.child(El::new("span.tw-tree").text(if index == last { "|_" } else { "|- " }));
+                row = row.child(identity_marker(parent));
+            }
+            row
+        })));
+    }
+    root
+}
+
 /// A tray widget card (`div.tw`) at its [`size`](TrayWidget::size). Critters are embed
 /// slots: paint the laid-out tree with [`paint`].
 pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook) -> El {
@@ -561,14 +646,7 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
             } else {
                 El::new("div.tw-list").children(m.tasks.iter().take(3).map(task_row))
             };
-            let shown = 7;
-            let rest = m.agents.len().saturating_sub(shown);
-            let crew = El::new("div.tw-crew")
-                .children(m.agents.iter().take(shown).enumerate().map(|(i, a)| {
-                    El::new("div.tw-mate").name(&a.name).child(El::new("span.tw-av").slot(critter_slot(i))).child(El::new(a.status.class()))
-                }))
-                .child_if(rest > 0, || El::new("div.tw-cap").text(n(&l.more, rest)))
-                .child_if(m.agents.is_empty(), || El::new("div.tw-cap").text(&l.no_agents));
+            let crew = crew_groups(m).child_if(m.agents.is_empty(), || El::new("div.tw-cap").text(&l.no_agents));
             let wk = working(m);
             root.child(head(title, m.status, &counts(m, l)))
                 .child(
@@ -616,8 +694,8 @@ pub fn paint_slot(ctx: &mut dyn RenderContext, key: &str, r: Rect, m: &TrayModel
         }
         return;
     }
-    let Some(i) = key.strip_prefix("@tw-critter:").and_then(|s| s.parse::<usize>().ok()) else { return };
-    let Some(a) = m.agents.get(i) else { return };
+    let Some(key) = key.strip_prefix("@tw-critter:") else { return };
+    let Some(a) = m.agents.iter().find(|agent| agent.key == key) else { return };
     if let Some(f) = CRITTER_PAINTER.with(|p| p.borrow().clone()) {
         // The app's code, drawn from OS callbacks too (the taskbar thumbnail): a panic in it
         // never unwinds into them. Logged once; the painter is dropped and uzor's critter
@@ -849,7 +927,7 @@ mod tests {
         }
         let d = lay(TrayWidget::Agents, &m);
         let slots: Vec<_> = d.boxes.iter().filter_map(|b| b.slot.clone()).collect();
-        assert_eq!(slots, vec!["@tw-critter:0".to_string(), "@tw-critter:1".to_string()]);
+        assert_eq!(slots, vec!["@tw-critter:a".to_string(), "@tw-critter:b".to_string()]);
         assert!(m.animating(TrayWidget::Agents) && !m.animating(TrayWidget::Tasks));
     }
 
