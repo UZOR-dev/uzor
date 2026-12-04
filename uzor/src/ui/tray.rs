@@ -75,6 +75,18 @@ impl TrayWidget {
             TrayWidget::Combined => (320.0, 200.0),
         }
     }
+
+    /// The card grows for real provider windows instead of clipping them.
+    pub fn size_for(self, model: &TrayModel) -> (f64, f64) {
+        let (width, height) = self.size();
+        let visible = match self {
+            TrayWidget::Limits => 3,
+            TrayWidget::Combined => 2,
+            _ => 0,
+        };
+        let extra = model.usage.len().saturating_sub(visible) as f64 * 72.0;
+        (width, height + extra)
+    }
 }
 
 /// The one coloured thing on a tray widget: its status dot (and the icon badge).
@@ -485,7 +497,7 @@ fn usage_rows(m: &TrayModel, take: usize) -> El {
 /// A tray widget card (`div.tw`) at its [`size`](TrayWidget::size). Critters are embed
 /// slots: paint the laid-out tree with [`paint`].
 pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook) -> El {
-    let (wd, ht) = w.size();
+    let (wd, ht) = w.size_for(m);
     let root = El::new(if look.glass { "div.tw.glass" } else { "div.tw" }).id("tw").name(&m.title).css(format!("{}; width: {wd}px; height: {ht}px", look.vars()));
     let title = if m.title.is_empty() { match w {
         TrayWidget::Tasks => &l.tasks,
@@ -624,7 +636,7 @@ pub fn paint_slot(ctx: &mut dyn RenderContext, key: &str, r: Rect, m: &TrayModel
 /// Lay out and paint widget `w` with its top-left at `(x, y)`; the laid-out tree back.
 #[allow(clippy::too_many_arguments)]
 pub fn render(ctx: &mut dyn RenderContext, sheet: &Sheet, w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook, x: f64, y: f64, t: f64) -> Dom {
-    let (wd, ht) = w.size();
+    let (wd, ht) = w.size_for(m);
     let tree = tray_widget(w, m, l, look);
     let d = dom::lay_out_in(ctx, sheet, &tree, x, y, wd, Some(Rect::new(x, y, wd, ht)), &|_| State::NONE);
     paint(ctx, &d, m, t, false);
@@ -760,6 +772,16 @@ mod tests {
         assert_eq!(seen.take(), ["kimi:one"]);
         assert!(!model.usage[0].windows[0].is_known());
         assert!(!model.usage[0].is_empty());
+    }
+
+    #[test]
+    fn the_limits_card_grows_instead_of_clipping_provider_windows() {
+        let model = TrayModel {
+            usage: (0..5).map(|index| ProviderUsage::new(format!("p{index}"), format!("P{index}")).window(dash::UsageWindow::unknown("month", "month", "no reading"))).collect(),
+            ..Default::default()
+        };
+        assert!(TrayWidget::Limits.size_for(&model).1 > TrayWidget::Limits.size().1);
+        assert_eq!(TrayWidget::Tasks.size_for(&model), TrayWidget::Tasks.size());
     }
 
     #[test]
