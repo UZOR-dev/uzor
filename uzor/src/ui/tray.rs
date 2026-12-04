@@ -8,7 +8,7 @@
 //! | task statuses | `Tasks` | 300×164 | head, up to three tasks (state ring, title, note), counts |
 //! | limits | `Limits` | 300×132 | up to four usage rings with label and note |
 //! | live agents | `Agents` | 300×168 | up to four agents: critter, name, what it does, status dot |
-//! | combined | `Combined` | 320×200 | two rings, two tasks and a crew strip of critters |
+//! | combined | `Combined` | dynamic | up to five tasks, five provider rows and a crew strip |
 //!
 //! The look is the dashboard's: monochrome, grey captions, colour only in the small
 //! status dots (and the critters). [`TrayLook`] picks dark or light and glass (the
@@ -66,7 +66,7 @@ impl TrayWidget {
         TrayWidget::ALL.into_iter().find(|w| w.key() == k)
     }
 
-    /// The card size in logical px.
+    /// The base card size in logical px; [`size_for`](Self::size_for) fits it to the model.
     pub fn size(self) -> (f64, f64) {
         match self {
             TrayWidget::Tasks => (300.0, 164.0),
@@ -81,11 +81,7 @@ impl TrayWidget {
         let (width, height) = self.size();
         if self == TrayWidget::Combined {
             let tasks = model.tasks.len().max(1).min(5) as f64 * 26.0;
-            let limits = if model.usage.is_empty() && model.meters.is_empty() {
-                0.0
-            } else {
-                model.usage.len().max(model.meters.len()).max(1).min(5) as f64 * 32.0
-            };
+            let limits = model.usage.len().max(model.meters.len()).max(1).min(5) as f64 * 32.0;
             let admins = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("admin")).take(3).count() as f64 * 34.0;
             let managers = model.agents.iter().filter(|agent| agent.role.as_deref() == Some("manager")).take(5).count() as f64 * 24.0;
             let workers = if model.show_workers {
@@ -94,7 +90,7 @@ impl TrayWidget {
                 0.0
             };
             let crew = if model.agents.is_empty() { 24.0 } else { admins + managers + workers };
-            return (width, (48.0 + tasks + limits + crew).max(220.0));
+            return (width, 48.0 + tasks + limits + crew);
         }
         let visible = if self == TrayWidget::Limits { 3 } else { 0 };
         let extra = model.usage.len().saturating_sub(visible) as f64 * 72.0;
@@ -647,13 +643,15 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
         TrayWidget::Combined => {
             let rings = if !m.usage.is_empty() {
                 usage_rows(m, 5)
-            } else {
+            } else if !m.meters.is_empty() {
                 El::new("div.tw-rings").children(m.meters.iter().take(5).map(|me| {
                     El::new("div.tw-mini")
                         .name(&me.label)
                         .child(dash::ring(me.frac, "", true))
                         .child(El::new("div.tw-mv").child(El::new("div.tw-mval").text(&me.value)).child(El::new("div.tw-ml").text(&me.label)))
                 }))
+            } else {
+                El::new("div.tw-list").child(El::new("div.tw-empty").text(&l.no_limits))
             };
             let tasks = if m.tasks.is_empty() {
                 El::new("div.tw-list").child(El::new("div.tw-empty").text(&l.no_tasks))
@@ -663,7 +661,7 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
             let crew = crew_groups(m).child_if(m.agents.is_empty(), || El::new("div.tw-cap").text(&l.no_agents));
             root
                 .child(tasks)
-                .child_if(!m.usage.is_empty() || !m.meters.is_empty(), || rings)
+                .child(rings)
                 .child(crew)
         }
     }

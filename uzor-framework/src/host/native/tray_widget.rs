@@ -236,7 +236,7 @@ pub fn static_card(pw: u32, ph: u32, cfg: &TrayWidgetConfig) -> RgbaIcon {
 /// Widget `w` of `cfg` rendered on the CPU at `scale` into an RGBA image of its size
 /// (transparent outside the card's rounded corners).
 pub fn render_rgba(w: TrayWidget, cfg: &TrayWidgetConfig, look: &TrayLook, scale: f64, t: f64) -> RgbaIcon {
-    let (wd, ht) = w.size();
+    let (wd, ht) = w.size_for(&cfg.model);
     let scale = if scale.is_finite() && scale > 0.05 { scale } else { 1.0 };
     let (pw, ph) = ((wd * scale).round().max(1.0) as u32, (ht * scale).round().max(1.0) as u32);
     let mut ctx = TinySkiaCpuRenderContext::new(pw, ph, scale);
@@ -420,6 +420,11 @@ impl TrayWidgets {
             if let Some(f) = self.flyout.as_mut() {
                 f.dirty = true;
             }
+            let visible = self.flyout.as_ref().is_some_and(|f| f.visible);
+            let hovering = self.flyout.as_ref().is_some_and(|f| f.inside);
+            if visible {
+                self.show(el, hub, icon, hovering);
+            }
             if self.cfg.widget.is_none() {
                 self.hide();
             }
@@ -499,8 +504,9 @@ impl TrayWidgets {
         }
         let Some(f) = self.flyout.as_mut() else { return };
         let scale = f.window.scale_factor();
-        let (wd, ht) = w.size();
+        let (wd, ht) = w.size_for(&self.cfg.model);
         let size = (wd * scale, ht * scale);
+        let _ = f.window.request_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1));
         let mon = monitor_for(el, icon);
         let (x, y) = flyout_position(icon, mon, size, scale);
         f.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
@@ -659,7 +665,7 @@ fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::R
         // by then: uzor's critters next frame), never the event loop.
         let _ = guarded("tray flyout", || {
             SHEET.with(|sheet| {
-                let (wd, ht) = w.size();
+                let (wd, ht) = w.size_for(&cfg.model);
                 let d = uzor::ui::dom::lay_out_in(ctx, sheet, &tray::tray_widget(w, &cfg.model, &cfg.labels, &look), 0.0, 0.0, wd, Some(Rect::new(0.0, 0.0, wd, ht)), &|_| uzor::ui::style::State::NONE);
                 tray::paint(ctx, &d, &cfg.model, t, cfg.reduced_motion);
             })
@@ -863,7 +869,7 @@ mod win {
                 Err(_) => return None,
             };
             let Some(w) = cfg.widget.filter(|_| cfg.thumbnail) else { return None };
-            let (wd, ht) = w.size();
+            let (wd, ht) = w.size_for(&cfg.model);
             let look = uzor::ui::tray::TrayLook::solid(cfg.dark);
             if msg == WM_DWMSENDICONICTHUMBNAIL {
                 let (mw, mh) = (((lp >> 16) & 0xffff) as f64, (lp & 0xffff) as f64);
