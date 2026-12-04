@@ -420,7 +420,9 @@ div.tw-mini > div.tw-mv { display: flex; flex-direction: column }
 div.tw-mini div.tw-mval { color: var(--d-fg); font-size: 12px; font-weight: 600 }
 div.tw-mini div.tw-ml { color: var(--d-sub); font-size: 10px }
 div.tw-providers { flex-direction: column; gap: 6px; justify-content: center; align-items: stretch }
+div.tw-providers.compact { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center }
 div.tw-provider { display: flex; align-items: center; gap: 7px; min-width: 0 }
+div.tw-provider.compact { justify-content: center; gap: 4px }
 div.tw-provider > span.d-glyph { width: 18px; height: 18px; flex-shrink: 0 }
 div.tw-provider > div.tw-pname { color: var(--d-fg); font-size: 11px; flex-grow: 1; min-width: 0 }
 span.tw-uw { display: flex; align-items: center; gap: 3px; flex-shrink: 0 }
@@ -463,7 +465,7 @@ fn task_row(t: &TrayTask) -> El {
         .name(&t.title)
         .child(El::new(st))
         .child(El::new("div.tw-t").text(&t.title))
-        .child_if(!t.side.is_empty(), || El::new("div.tw-side").text(&t.side))
+
 }
 
 fn agent_row(_i: usize, a: &TrayAgent) -> El {
@@ -540,6 +542,20 @@ fn provider_usage(usage: &ProviderUsage) -> El {
         row = row.children(usage.windows.iter().map(usage_window_data));
     }
     row.child_if(!usage.observed.is_empty(), || El::new("div.tw-pobs").text(&usage.observed))
+}
+
+fn provider_compact(usage: &ProviderUsage) -> El {
+    let mut row = El::new("div.tw-provider.compact").name(&usage.name);
+    if MARK_PAINTER.with(|p| p.borrow().is_some()) {
+        row = row.child(El::new("span.tw-pmark").slot(provider_mark_slot(usage)));
+    } else {
+        row = row.child(dash::glyph(&usage.provider));
+    }
+    row.children(usage.windows.iter().map(usage_window_data))
+}
+
+fn usage_grid(m: &TrayModel, take: usize) -> El {
+    El::new("div.tw-providers.compact").children(m.usage.iter().filter(|usage| !usage.is_empty()).take(take).map(provider_compact))
 }
 
 fn usage_rows(m: &TrayModel, take: usize) -> El {
@@ -642,7 +658,7 @@ pub fn tray_widget(w: TrayWidget, m: &TrayModel, l: &TrayLabels, look: &TrayLook
         }
         TrayWidget::Combined => {
             let rings = if !m.usage.is_empty() {
-                usage_rows(m, 5)
+                usage_grid(m, 8)
             } else if !m.meters.is_empty() {
                 El::new("div.tw-rings").children(m.meters.iter().take(5).map(|me| {
                     El::new("div.tw-mini")
