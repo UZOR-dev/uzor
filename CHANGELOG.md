@@ -9,6 +9,8 @@ All crates in the workspace share one version.
   with `stop-opacity`, `gradientTransform` and a `href` to take from), `fill-rule`, opacity and style sheets are
   honoured, and the basic shapes keep their own paint. `draw_svg_multicolor_reported` returns what could not be drawn
   as authored instead of drawing it wrong in silence.
+- Clip a lone whole circle (`begin_path` + `arc` + `clip`) as the circle it is on the URX backend. It was clipped
+  to the square around it, and whatever was drawn under it — a round plate, an avatar, a coin — came out square.
 - Size native tray flyouts, CPU snapshots and Windows thumbnails from the current tray model, and keep
   the combined card compact when a section is empty instead of reserving a fixed blank area.
 

@@ -1038,10 +1038,22 @@ impl ShapeHelpers for UrxRenderContext {
 
 impl Masking for UrxRenderContext {
     fn clip(&mut self) {
-        // urx_core's clip vocabulary is rect-only today; convert the current
-        // path's AABB to a rect clip. Generic-path clipping is a future
-        // DrawCommand extension — when added, swap the AABB approximation
-        // for a true `PushClipPath` op.
+        // A lone full circle (`begin_path` + `arc` of a whole turn) is
+        // clipped as the circle it is: the scene's rounded-rect clip with
+        // the circle's radius. What is drawn under it — a round plate, an
+        // avatar, a coin — is round on every pixel, not the square around
+        // the circle, which is all the AABB clip below could make of it.
+        if let PathHint::FullCircle { cx, cy, radius } = self.path_hint {
+            if radius > 0.0 && cx.is_finite() && cy.is_finite() {
+                let rect = kurbo::RoundedRect::new(cx - radius, cy - radius, cx + radius, cy + radius, radius);
+                self.scene.push(DrawCommand::PushClipRoundedRect { rect, transform: self.transform });
+                self.clip_stack.push(ClipRec::Other);
+                self.clip_pushes = self.clip_pushes.saturating_add(1);
+                return;
+            }
+        }
+        // Everything else is clipped to the current path's AABB: urx_core's
+        // clip vocabulary is a rect, a rounded rect and a triangle.
         if self.path.elements().is_empty() { return; }
         use kurbo::Shape;
         let bbox = self.path.bounding_box();
@@ -1824,6 +1836,48 @@ mod tests {
         ctx.restore();
         let scene = ctx.take_scene();
         // Should be exactly 2 ops: PushClipRect + PopClip.
+        assert_eq!(scene.commands.len(), 2);
+        assert!(matches!(scene.commands[0], DrawCommand::PushClipRect { .. }));
+        assert!(matches!(scene.commands[1], DrawCommand::PopClip));
+    }
+
+    #[test]
+    fn a_full_circle_is_clipped_as_the_circle_it_is() {
+        // `begin_path` + `arc` of a whole turn + `clip` is the rounded-rect
+        // clip of the circle's own radius. It used to be the rect around
+        // the circle, and whatever was drawn under it came out square.
+        let mut ctx = UrxRenderContext::new(1.0);
+        ctx.begin_frame(100, 100);
+        let rc: &mut dyn uzor::render::RenderContext = &mut ctx;
+        rc.save();
+        rc.begin_path();
+        rc.arc(50.0, 50.0, 20.0, 0.0, std::f64::consts::TAU);
+        rc.clip();
+        rc.restore();
+        let scene = ctx.take_scene();
+        assert_eq!(scene.commands.len(), 2);
+        match &scene.commands[0] {
+            DrawCommand::PushClipRoundedRect { rect, .. } => {
+                assert_eq!(*rect, kurbo::RoundedRect::new(30.0, 30.0, 70.0, 70.0, 20.0));
+            }
+            other => panic!("expected PushClipRoundedRect, got {other:?}"),
+        }
+        assert!(matches!(scene.commands[1], DrawCommand::PopClip));
+    }
+
+    #[test]
+    fn a_part_of_a_circle_is_clipped_as_before() {
+        // Only a lone whole circle is known as a circle: an arc of half a
+        // turn is still clipped to the box around it.
+        let mut ctx = UrxRenderContext::new(1.0);
+        ctx.begin_frame(100, 100);
+        let rc: &mut dyn uzor::render::RenderContext = &mut ctx;
+        rc.save();
+        rc.begin_path();
+        rc.arc(50.0, 50.0, 20.0, 0.0, std::f64::consts::PI);
+        rc.clip();
+        rc.restore();
+        let scene = ctx.take_scene();
         assert_eq!(scene.commands.len(), 2);
         assert!(matches!(scene.commands[0], DrawCommand::PushClipRect { .. }));
         assert!(matches!(scene.commands[1], DrawCommand::PopClip));
