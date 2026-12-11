@@ -4,6 +4,11 @@ All crates in the workspace share one version.
 
 ## Unreleased
 
+- Read a multi-colour SVG as a tree in `draw_svg_multicolor`: paint is inherited down the tree, a transform on any
+  element moves that element, gradients are read in units of the shape's box or of the user space (linear and radial,
+  with `stop-opacity`, `gradientTransform` and a `href` to take from), `fill-rule`, opacity and style sheets are
+  honoured, and the basic shapes keep their own paint. `draw_svg_multicolor_reported` returns what could not be drawn
+  as authored instead of drawing it wrong in silence.
 - Size native tray flyouts, CPU snapshots and Windows thumbnails from the current tray model, and keep
   the combined card compact when a section is empty instead of reserving a fixed blank area.
 

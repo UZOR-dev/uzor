@@ -438,8 +438,6 @@ struct PathInfo {
     filled: bool,
     stroked: bool,
     dash_array: Option<Vec<f64>>,
-    fill_color: Option<String>,    // Actual fill color from attribute (for multicolor SVGs)
-    stroke_color: Option<String>,  // Actual stroke color from attribute (for multicolor SVGs)
     stroke_width: Option<f64>,     // Stroke width from attribute
     opacity: ElementOpacity,       // opacity / fill-opacity / stroke-opacity from attributes
 }
@@ -470,37 +468,37 @@ fn parse_svg_paths(svg: &str, default_filled: bool) -> Vec<PathInfo> {
                 let d = tag_content[d_content_start..d_content_start + d_end].to_string();
 
                 // Check fill attribute
-                let (filled, fill_color) = if let Some(fill_start) = tag_content.find("fill=\"") {
+                let filled = if let Some(fill_start) = tag_content.find("fill=\"") {
                     let fill_content_start = fill_start + 6;
                     if let Some(fill_end) = tag_content[fill_content_start..].find('"') {
                         let fill_value = &tag_content[fill_content_start..fill_content_start + fill_end];
                         if fill_value != "none" {
-                            (true, Some(fill_value.to_string()))
+                            true
                         } else {
-                            (false, None)
+                            false
                         }
                     } else {
-                        (false, None)
+                        false
                     }
                 } else {
-                    (default_filled, None) // Use inherited default from root SVG
+                    default_filled // Use inherited default from root SVG
                 };
 
                 // Check stroke attribute (default is stroked for icons)
-                let (stroked, stroke_color) = if let Some(stroke_start) = tag_content.find("stroke=\"") {
+                let stroked = if let Some(stroke_start) = tag_content.find("stroke=\"") {
                     let stroke_content_start = stroke_start + 8;
                     if let Some(stroke_end) = tag_content[stroke_content_start..].find('"') {
                         let stroke_value = &tag_content[stroke_content_start..stroke_content_start + stroke_end];
                         if stroke_value != "none" {
-                            (true, Some(stroke_value.to_string()))
+                            true
                         } else {
-                            (false, None)
+                            false
                         }
                     } else {
-                        (true, None)
+                        true
                     }
                 } else {
-                    (!filled, None) // If not filled, assume stroked
+                    !filled // If not filled, assume stroked
                 };
 
                 // Check stroke-width attribute
@@ -521,7 +519,7 @@ fn parse_svg_paths(svg: &str, default_filled: bool) -> Vec<PathInfo> {
                 // Check opacity / fill-opacity / stroke-opacity attributes
                 let opacity = ElementOpacity::parse(tag_content);
 
-                paths.push(PathInfo { d, filled, stroked, dash_array, fill_color, stroke_color, stroke_width, opacity });
+                paths.push(PathInfo { d, filled, stroked, dash_array, stroke_width, opacity });
             }
         }
 
@@ -537,7 +535,7 @@ const ARC_SEGMENTS: usize = 32;
 /// Convert SVG arc parameters to a series of points
 /// Based on the SVG arc to bezier algorithm
 #[allow(clippy::too_many_arguments)]
-fn arc_to_points(
+pub(super) fn arc_to_points(
     start_x: f64,
     start_y: f64,
     mut rx: f64,
@@ -1950,110 +1948,6 @@ pub fn draw_svg_icon_rotated(
 // Multicolor SVG Rendering
 // =============================================================================
 
-/// Parsed gradient info extracted from an SVG `<linearGradient>` element.
-struct GradientInfo {
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    /// (offset 0.0..=1.0, color hex/name)
-    stops: Vec<(f32, String)>,
-}
-
-/// Extract the value of a quoted attribute from a tag snippet.
-///
-/// `attr_prefix` should include the opening quote, e.g. `"x1=\""`.
-fn extract_attr(text: &str, attr_prefix: &str) -> Option<String> {
-    let start = text.find(attr_prefix)? + attr_prefix.len();
-    let end = text[start..].find('"')?;
-    Some(text[start..start + end].to_string())
-}
-
-/// Resolve a gradient URL reference to a fallback solid color by extracting
-/// the first stop-color from the gradient definition in the SVG.
-///
-/// `url_ref` is like `"url(#paint0_linear_1_13)"`.
-#[allow(dead_code)]
-fn resolve_gradient_color(svg: &str, url_ref: &str) -> Option<String> {
-    let id = url_ref.strip_prefix("url(#")?.strip_suffix(')')?;
-    let search = format!("id=\"{}\"", id);
-    let grad_pos = svg.find(&search)?;
-    let after_grad = &svg[grad_pos..];
-    let stop_pos = after_grad.find("stop-color=\"")?;
-    let color_start = stop_pos + 12; // len("stop-color=\"")
-    let color_end = after_grad[color_start..].find('"')?;
-    Some(after_grad[color_start..color_start + color_end].to_string())
-}
-
-/// Parse a `<linearGradient>` element from the SVG source by its `id` attribute.
-///
-/// Returns `None` if the gradient is not found or cannot be parsed.
-fn parse_gradient(svg: &str, gradient_id: &str) -> Option<GradientInfo> {
-    let search = format!("id=\"{}\"", gradient_id);
-    let grad_pos = svg.find(&search)?;
-    let after = &svg[grad_pos..];
-
-    let grad_end = after.find("</linearGradient>")?;
-    let grad_text = &after[..grad_end];
-
-    // Parse coordinate attributes; default to a top→bottom gradient when missing
-    let x1 = extract_attr(grad_text, "x1=\"")
-        .and_then(|s| s.trim_end_matches('%').parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let y1 = extract_attr(grad_text, "y1=\"")
-        .and_then(|s| s.trim_end_matches('%').parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let x2 = extract_attr(grad_text, "x2=\"")
-        .and_then(|s| s.trim_end_matches('%').parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let y2 = extract_attr(grad_text, "y2=\"")
-        .and_then(|s| s.trim_end_matches('%').parse::<f64>().ok())
-        .unwrap_or(1.0);
-
-    // Parse all <stop …/> elements within the gradient block
-    let mut stops: Vec<(f32, String)> = Vec::new();
-    let mut search_from = 0usize;
-    while let Some(stop_rel) = grad_text[search_from..].find("<stop") {
-        let abs = search_from + stop_rel;
-        let remaining = &grad_text[abs..];
-        let stop_end = match remaining.find("/>") {
-            Some(e) => e,
-            None => break,
-        };
-        let stop_tag = &remaining[..stop_end + 2];
-
-        let offset = extract_attr(stop_tag, "offset=\"")
-            .and_then(|s| {
-                // offset may be a bare number ("0.5") or a percentage ("50%")
-                let s = s.trim_end_matches('%');
-                s.parse::<f32>().ok().map(|v| if v > 1.0 { v / 100.0 } else { v })
-            })
-            .unwrap_or(0.0);
-
-        // stop-color can appear as an attribute or inside a style="..." attribute
-        let color = extract_attr(stop_tag, "stop-color=\"")
-            .or_else(|| {
-                // Try style="stop-color:#xxx"
-                extract_attr(stop_tag, "style=\"").and_then(|style| {
-                    let sc_pos = style.find("stop-color:")?;
-                    let after_sc = style[sc_pos + 11..].trim_start();
-                    let end = after_sc.find(|c: char| c == ';' || c == '"').unwrap_or(after_sc.len());
-                    Some(after_sc[..end].trim().to_string())
-                })
-            })
-            .unwrap_or_else(|| "black".to_string());
-
-        stops.push((offset, color));
-        search_from = abs + stop_end + 2;
-    }
-
-    if stops.is_empty() {
-        return None;
-    }
-
-    Some(GradientInfo { x1, y1, x2, y2, stops })
-}
-
 /// Parsed group transform from a `<g transform="...">` element.
 /// Supports `translate(tx,ty)` and `scale(sx,sy)` — the most common SVG group transforms.
 #[derive(Clone, Copy)]
@@ -2067,11 +1961,6 @@ struct GTransform {
 impl GTransform {
     fn identity() -> Self {
         Self { tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0 }
-    }
-
-    /// Apply the group transform to an SVG-space point, returning the transformed point.
-    fn apply(&self, x: f64, y: f64) -> (f64, f64) {
-        (self.tx + x * self.sx, self.ty + y * self.sy)
     }
 }
 
@@ -2133,9 +2022,15 @@ fn parse_g_transform(svg: &str) -> GTransform {
     result
 }
 
-/// Render a multi-color SVG, preserving each path element's original `fill` color
-/// attribute instead of overriding with a single color. Suitable for mascot/logo SVGs
-/// that use multiple fill colors across their paths.
+/// Render a multi-color SVG, preserving each path's own fill and stroke
+/// colours, into the box (`x`, `y`, `width`, `height`).
+///
+/// The file is read as a tree (`svg_tree`): paint is inherited, transforms,
+/// gradients (linear and radial, in units of the shape's box or of the user
+/// space), `fill-rule`, opacity and style sheets are honoured, and the basic
+/// shapes are drawn with their own paint. What could not be drawn as authored
+/// is not hidden here either: it is in the report that
+/// [`super::draw_svg_multicolor_reported`] returns.
 ///
 /// # Arguments
 /// * `ctx` - Render context
@@ -2143,128 +2038,7 @@ fn parse_g_transform(svg: &str) -> GTransform {
 /// * `x`, `y` - Top-left position
 /// * `width`, `height` - Target dimensions
 pub fn draw_svg_multicolor(ctx: &mut dyn RenderContext, svg: &str, x: f64, y: f64, width: f64, height: f64) {
-    let (vb_width, vb_height) = parse_viewbox(svg).unwrap_or((24.0, 24.0));
-    let scale_x = width / vb_width;
-    let scale_y = height / vb_height;
-    let scale = scale_x.min(scale_y);
-    let offset_x = (x + (width - vb_width * scale) / 2.0).floor();
-    let offset_y = (y + (height - vb_height * scale) / 2.0).floor();
-    let has_fill_none = svg_root_has_fill_none(svg);
-    let default_filled = !has_fill_none;
-
-    // Ancestor opacity from the root <svg>/<g>, multiplied onto every element's own
-    // opacity/fill-opacity/stroke-opacity below — same model as draw_svg_icon.
-    let root_opacity = parse_root_opacity(svg);
-
-    let dpr = ctx.dpr();
-    let gt = parse_g_transform(svg);
-    let eff_offset_x = offset_x + gt.tx * scale;
-    let eff_offset_y = offset_y + gt.ty * scale;
-    let eff_scale_x = gt.sx * scale;
-    let eff_scale_y = gt.sy * scale;
-
-    // Render path elements preserving each path's fill and stroke colors.
-    // NOTE: vello's fill()/stroke()/fill_linear_gradient() consume the path
-    // (path_builder.take()), so when a path needs BOTH fill AND stroke we must
-    // build the path geometry twice — which also gives us "fills are not
-    // snapped" for free: the fill pass renders with `None`, the stroke pass
-    // with `Some(AxisSnap { .. })`, per element loop shared with draw_svg_icon.
-    for path_info in parse_svg_paths(svg, default_filled) {
-        // ── Fill pass ───────────────────────────────────────────────────
-        if path_info.filled {
-            ctx.begin_path();
-            render_path_data(ctx, &path_info.d, eff_offset_x, eff_offset_y, eff_scale_x, eff_scale_y, None);
-
-            let fill_alpha = path_info.opacity.fill * root_opacity;
-            if let Some(ref color) = path_info.fill_color {
-                if color.starts_with("url(#") {
-                    let grad_id = color.strip_prefix("url(#").and_then(|s| s.strip_suffix(')'));
-                    if let Some(id) = grad_id {
-                        if let Some(grad) = parse_gradient(svg, id) {
-                            // Gradient coords are in root SVG space (defs are outside <g>),
-                            // so apply the group transform to map them into screen space.
-                            let gx1 = offset_x + gt.apply(grad.x1, grad.y1).0 * scale;
-                            let gy1 = offset_y + gt.apply(grad.x1, grad.y1).1 * scale;
-                            let gx2 = offset_x + gt.apply(grad.x2, grad.y2).0 * scale;
-                            let gy2 = offset_y + gt.apply(grad.x2, grad.y2).1 * scale;
-                            let stops_refs: Vec<(f32, &str)> = grad
-                                .stops
-                                .iter()
-                                .map(|(o, c)| (*o, c.as_str()))
-                                .collect();
-                            ctx.fill_linear_gradient(&stops_refs, gx1, gy1, gx2, gy2);
-                        } else {
-                            ctx.set_fill_color(&color_with_alpha("black", fill_alpha));
-                            ctx.fill();
-                        }
-                    } else {
-                        ctx.set_fill_color(&color_with_alpha("black", fill_alpha));
-                        ctx.fill();
-                    }
-                } else {
-                    ctx.set_fill_color(&color_with_alpha(color, fill_alpha));
-                    ctx.fill();
-                }
-            } else {
-                ctx.set_fill_color(&color_with_alpha("black", fill_alpha));
-                ctx.fill();
-            }
-        }
-
-        // ── Stroke pass (rebuild path since fill consumed it) ───────────
-        if path_info.stroked {
-            let sw = quantize_stroke_width(path_info.stroke_width.unwrap_or(1.0) * scale, dpr);
-
-            ctx.begin_path();
-            render_path_data(
-                ctx, &path_info.d, eff_offset_x, eff_offset_y, eff_scale_x, eff_scale_y,
-                Some(AxisSnap { width: sw, dpr }),
-            );
-
-            let sc = path_info.stroke_color.as_deref().unwrap_or("black");
-            let stroke_alpha = path_info.opacity.stroke * root_opacity;
-            ctx.set_stroke_color(&color_with_alpha(sc, stroke_alpha));
-            ctx.set_stroke_width(sw);
-            ctx.set_line_cap("round");
-            ctx.set_line_join("round");
-            stroke_with_dash(ctx, &path_info.dash_array, scale, |ctx| ctx.stroke());
-        }
-    }
-
-    // Render rect elements (skip full-size background rects)
-    for (rx, ry, rw, rh, rounding, filled, style) in parse_svg_rects(svg, default_filled) {
-        if filled {
-            // Skip full-size background rects that cover the entire viewbox
-            if rw >= vb_width * 0.95 && rh >= vb_height * 0.95 {
-                continue;
-            }
-            let tx = eff_offset_x + rx * eff_scale_x;
-            let ty = eff_offset_y + ry * eff_scale_y;
-            let tw = rw * eff_scale_x;
-            let th = rh * eff_scale_y;
-            let fill_alpha = style.opacity.fill * root_opacity;
-            ctx.set_fill_color(&color_with_alpha("black", fill_alpha));
-            if rounding > 0.0 {
-                ctx.fill_rounded_rect(tx, ty, tw, th, rounding * scale);
-            } else {
-                ctx.fill_rect(tx, ty, tw, th);
-            }
-        }
-    }
-
-    // Render circle elements
-    for (cx_val, cy_val, r, filled, style) in parse_svg_circles(svg, default_filled) {
-        if filled {
-            let tx = eff_offset_x + cx_val * eff_scale_x;
-            let ty = eff_offset_y + cy_val * eff_scale_y;
-            let tr = r * scale;
-            ctx.begin_path();
-            draw_circle_bezier(ctx, tx, ty, tr);
-            let fill_alpha = style.opacity.fill * root_opacity;
-            ctx.set_fill_color(&color_with_alpha("black", fill_alpha));
-            ctx.fill();
-        }
-    }
+    super::svg_tree::draw_multicolor(ctx, svg, x, y, width, height);
 }
 
 #[cfg(test)]

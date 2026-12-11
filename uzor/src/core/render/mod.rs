@@ -36,6 +36,7 @@ mod types;
 mod helpers;
 mod ops;
 mod svg;
+mod svg_tree;
 pub mod path;
 mod color;
 mod region;
@@ -80,6 +81,11 @@ pub use ops::{RenderOp, RenderOps, execute_ops};
 pub use anim_script::{AnimParams, AnimScript, AnimScriptError, AnimOpWriter, AnimRegistry, AnimSource, BakedAnim, FnAnim, replay_anim_ops};
 pub use anim_bitmap::{replay_anim_ops_bitmaps, AnimBitmap};
 pub use svg::{draw_svg_icon, draw_svg_icon_exact, draw_svg_icon_rotated, draw_svg_multicolor};
+pub use svg_tree::{
+    Impact, Skipped, SvgDrawReport, SvgPicture, draw_multicolor as draw_svg_multicolor_reported,
+    draw_picture as draw_svg_picture, inspect_multicolor as inspect_svg_multicolor,
+    prepare_multicolor as prepare_svg_multicolor,
+};
 pub use path::emit_svg_path;
 pub use color::parse_color;
 pub use region::{RenderRegion, RegionScheduleState, TickRate, UNCAPPED_FPS};
