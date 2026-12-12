@@ -47,6 +47,7 @@ mod overlay {
     const WS_POPUP: usize = 0x8000_0000;
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCACTIVATE: u32 = 0x0086;
+    const WM_STYLECHANGING: u32 = 0x007c;
     const WM_NCPAINT: u32 = 0x0085;
     const WM_NCDESTROY: u32 = 0x0082;
     const DWMWA_NCRENDERING_POLICY: u32 = 2;
@@ -88,10 +89,30 @@ mod overlay {
         fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
     }
 
+    #[repr(C)]
+    struct StyleChange {
+        old: u32,
+        new: u32,
+    }
+
     // Only the overlay's client surface takes part in the composition. Winit can
     // refresh its native styles when it shows the window or changes activation.
     unsafe extern "system" fn nonclient(hwnd: isize, message: u32, wparam: usize, lparam: isize, id: usize, _data: usize) -> isize {
         match message {
+            WM_STYLECHANGING => unsafe {
+                let result = DefSubclassProc(hwnd, message, wparam, lparam);
+                // Visibility changes make Winit rewrite both style words. Constrain
+                // the proposed styles before Windows can rebuild the caption.
+                if let Some(change) = (lparam as *mut StyleChange).as_mut() {
+                    let proposed = change.new as usize;
+                    change.new = match wparam as i32 {
+                        GWL_STYLE => styles(proposed, 0).0 as u32,
+                        GWL_EXSTYLE => styles(0, proposed).1 as u32,
+                        _ => change.new,
+                    };
+                }
+                result
+            },
             WM_NCCALCSIZE | WM_NCPAINT => 0,
             WM_NCACTIVATE => unsafe { DefSubclassProc(hwnd, message, wparam, -1) },
             WM_NCDESTROY => unsafe {
