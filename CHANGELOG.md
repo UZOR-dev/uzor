@@ -4,6 +4,13 @@ All crates in the workspace share one version.
 
 ## Unreleased
 
+- Add `uzor_typography::hybrid`: an editable document of freely placed objects — images, text frames,
+  vector shapes and groups — kept as JSON. Pages and spreads, transforms, opacity, masks on images and a
+  reference layer; assets with SHA-256 checksums, derived cut-outs and crops, and a policy on each
+  original saying what may be made of it (the original's file is never rewritten). One painter draws a
+  sheet onto any `RenderContext`, so `sheet_png` and `pdf` show the same thing. `preflight::check`
+  reports text that does not fit, missing assets, images below the target resolution and a full-page
+  image on a page without bleed. `uzor-typography hybrid <project-dir> --out <dir>` renders it.
 - Sort the engine era's widgets by what they belong to. The universal ones (bubble, shimmer_text, dialog,
   select, terminal, frame_view, image_viewer, mobile) live under `ui::widgets::universal/`; the hatchery skins
   (dash, tray, critter, ring_mark, session_pill, chat_thread, composer) under `ui::widgets::domains/hatchery/`,

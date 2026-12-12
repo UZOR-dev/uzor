@@ -4,6 +4,7 @@
 mod catalog;
 mod docx;
 mod figures;
+pub mod hybrid;
 mod parse;
 mod pptx;
 mod preset;
@@ -121,6 +122,11 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn run() -> Result<(), String> {
+    // `hybrid <project-dir>` renders a hybrid layout project; the rest is the press.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("hybrid") {
+        return hybrid::cli::run(&argv[1..]);
+    }
     let args = parse_args()?;
 
     // `--tokens` tunes the sheet AFTER the preset (or its default) resolves.
