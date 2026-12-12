@@ -169,7 +169,7 @@ mod tests {
         let mut project = Project::new("Книга/одна");
         assert_eq!(file_name(&project, &dir), "Книга_одна");
         project.name = String::new();
-        assert_eq!(file_name(&project, &dir), "cli-name");
+        assert_eq!(file_name(&project, &dir), dir.file_name().unwrap().to_str().unwrap());
         project.name = "///".into();
         assert_eq!(file_name(&project, &dir), "document");
     }

@@ -342,12 +342,16 @@ pub struct TextContent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Family {
+    #[serde(rename = "source_serif_4")]
     SourceSerif4,
+    #[serde(rename = "roboto")]
     Roboto,
+    #[serde(rename = "pt_root_ui")]
     PtRootUi,
+    #[serde(rename = "inter")]
     Inter,
+    #[serde(rename = "jetbrains_mono")]
     JetBrainsMono,
 }
 
@@ -837,7 +841,14 @@ mod tests {
         let version = SAMPLE.replace(r#""version": 1"#, r#""version": 2"#);
         assert!(Project::from_json(&version).unwrap_err().to_string().contains("version 2"));
 
-        let circle = SAMPLE.replace(r#""from": "portrait", "method""#, r#""from": "portrait-cut", "method""#);
+        let itself = SAMPLE.replace(r#""from": "portrait", "method""#, r#""from": "portrait-cut", "method""#);
+        assert!(Project::from_json(&itself).unwrap_err().to_string().contains("derived from itself"));
+
+        // Two assets, each made from the other.
+        let circle = SAMPLE.replace(
+            r#""id": "portrait", "sha256""#,
+            r#""id": "portrait", "derived": { "from": "portrait-cut", "method": "cutout" }, "sha256""#,
+        );
         assert!(Project::from_json(&circle).unwrap_err().to_string().contains("in a circle"));
     }
 

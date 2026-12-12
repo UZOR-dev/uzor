@@ -272,7 +272,11 @@ mod tests {
         project.save(&dir).unwrap();
         assert!(Project::open(&dir).is_ok());
 
-        std::fs::copy(source(&dir, "other.png"), asset_file(&dir, "photo")).unwrap();
+        let mut other = Bitmap::new(4, 2);
+        for px in other.rgba.chunks_exact_mut(4) {
+            px.copy_from_slice(&[9, 9, 9, 255]);
+        }
+        std::fs::write(asset_file(&dir, "photo"), other.encode_png().unwrap()).unwrap();
         let why = Project::open(&dir).unwrap_err().to_string();
         assert!(why.contains("the file hashes to"), "{why}");
 

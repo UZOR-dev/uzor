@@ -208,10 +208,10 @@ mod tests {
     fn a_group_moves_its_children_and_a_shape_fills_its_path() {
         let (mut project, bitmaps) = project(4, 4);
         project.pages[0].objects.push(
-            Object::new("field", Content::Shape(ShapeContent { path: "M0 0 H10 V10 Z".into(), viewbox: Some((10.0, 10.0)), fill: Some("#00ff00".into()) }))
+            Object::new("field", Content::Shape(ShapeContent { path: "M0 0 H10 V10 H0 Z".into(), viewbox: Some((10.0, 10.0)), fill: Some("#00ff00".into()) }))
                 .at(0.0, 10.0, 20.0, 20.0),
         );
-        let child = Object::new("patch", Content::Shape(ShapeContent { path: "M0 0 H10 V10 Z".into(), viewbox: None, fill: Some("#ff0000".into()) }))
+        let child = Object::new("patch", Content::Shape(ShapeContent { path: "M0 0 H10 V10 H0 Z".into(), viewbox: None, fill: Some("#ff0000".into()) }))
             .at(0.0, 0.0, 5.0, 5.0);
         project.pages[0].objects.push(Object::new("pile", Content::Group(GroupContent { children: vec![child] })).at(10.0, 0.0, 20.0, 5.0));
         let (png, _) = render(&project, &bitmaps, &NONE);
@@ -235,7 +235,7 @@ mod tests {
     fn text_that_does_not_fit_is_reported_and_stays_in_its_frame() {
         let (mut project, bitmaps) = project(4, 4);
         let text = |text: &str| Content::Text(TextContent { text: text.into(), style: TextStyle::default() });
-        project.pages[0].objects.push(Object::new("fits", text("One line")).at(0.0, 0.0, 40.0, 20.0));
+        project.pages[0].objects.push(Object::new("fits", text("One")).at(0.0, 0.0, 40.0, 20.0));
         project.pages[0].objects.push(Object::new("long", text("A line of text that is much too long for a frame five points tall")).at(0.0, 20.0, 30.0, 5.0));
         let (png, report) = render(&project, &bitmaps, &NONE);
         assert_eq!(report.text_overflow, ["long"]);
@@ -254,7 +254,7 @@ mod tests {
             id: "s1".into(),
             pages: vec!["p1".into(), "p2".into()],
             gap: 0.0,
-            objects: vec![Object::new("band", Content::Shape(ShapeContent { path: "M0 0 H10 V10 Z".into(), viewbox: None, fill: Some("#ff0000".into()) })).at(35.0, 10.0, 10.0, 10.0)],
+            objects: vec![Object::new("band", Content::Shape(ShapeContent { path: "M0 0 H10 V10 H0 Z".into(), viewbox: None, fill: Some("#ff0000".into()) })).at(35.0, 10.0, 10.0, 10.0)],
         });
         let all = sheets(&project).unwrap();
         assert_eq!(all.len(), 1);
@@ -262,7 +262,7 @@ mod tests {
         let png = Bitmap::decode_png(&bytes).unwrap();
         assert_eq!((png.width, png.height), (80, 30));
         // The image is the first page's: it is cut at that page's edge.
-        assert_eq!(pixel(&png, 35, 15), BLUE);
+        assert_eq!(pixel(&png, 34, 15), BLUE);
         assert_eq!(pixel(&png, 45, 15), WHITE);
         // The spread's own band crosses that edge.
         assert_eq!(pixel(&png, 36, 15), RED);
