@@ -119,6 +119,9 @@
 mod font_cache;
 mod outline;
 mod render_context;
+pub(crate) use render_context::encode_jpeg_rgb;
+
+
 mod subset;
 mod tagging;
 mod ttf;
@@ -296,6 +299,36 @@ pub struct PdfMeta {
     /// into `dc:title`/`dc:creator`/`dc:description`/`xmp:CreateDate`/
     /// `pdf:Producer`.
     pub write_xmp: bool,
+    /// The `/Trapped` key of the `/Info` dictionary. `None` writes nothing.
+    /// A PDF/X file ([`PdfX`]) writes `false` there unless this says `true`.
+    pub trapped: Option<bool>,
+}
+
+/// The print condition a PDF/X file's colours are in: an ICC profile, and
+/// the name a print shop knows it by.
+#[derive(Debug, Clone)]
+pub struct OutputIntent {
+    /// What the profile is called in the print trade, the PDF's
+    /// `/OutputConditionIdentifier`: `"sRGB IEC61966-2.1"` for the web's
+    /// sRGB, `"FOGRA39L"` for a coated CMYK one.
+    pub identifier: String,
+    /// A line for the person at the RIP.
+    pub info: String,
+    /// The profile's own bytes: an ICC file.
+    pub icc: Vec<u8>,
+}
+
+/// What makes a file PDF/X: one output intent for the whole document, the
+/// document's id and its version in the XMP, and nothing flattened. That is
+/// PDF/X-4, the one this writer writes. A caller that sets it vouches for
+/// what this writer cannot see: that the page boxes are set, and that every
+/// glyph is drawn with a font that was registered (those are all embedded).
+#[derive(Debug, Clone)]
+pub struct PdfX {
+    /// `uuid:` and 32 hex digits: the document's own id. `None` is an id
+    /// made from the document's pages, the same again for the same pages.
+    pub document_id: Option<String>,
+    pub intent: OutputIntent,
 }
 
 /// A caller-supplied point in time for [`PdfMeta::creation_date`] — plain
@@ -385,6 +418,7 @@ pub struct PdfBuilder {
     /// see `tagging`'s own module doc comment.
     tagged: bool,
     struct_elems: Vec<StructElemSpec>,
+    pdfx: Option<PdfX>,
 }
 
 impl Default for PdfBuilder {
@@ -395,7 +429,24 @@ impl Default for PdfBuilder {
 
 impl PdfBuilder {
     pub fn new() -> Self {
-        Self { fonts: Vec::new(), pages: Vec::new(), meta: None, outline: Vec::new(), tagged: true, struct_elems: Vec::new() }
+        Self {
+            fonts: Vec::new(),
+            pages: Vec::new(),
+            meta: None,
+            outline: Vec::new(),
+            tagged: true,
+            struct_elems: Vec::new(),
+            pdfx: None,
+        }
+    }
+
+    /// Write the file as PDF/X-4 ([`PdfX`]): PDF 1.6, the output intent in
+    /// the catalogue, the document's id and the version in an XMP packet
+    /// that is written whatever [`PdfMeta::write_xmp`] says, and `/Trapped
+    /// /False` in the `/Info`. A builder that never calls this writes what
+    /// it wrote before.
+    pub fn set_pdfx(&mut self, pdfx: PdfX) {
+        self.pdfx = Some(pdfx);
     }
 
     /// Register a font's raw TTF/OpenType bytes, returning a handle to
@@ -551,6 +602,11 @@ impl PdfBuilder {
         let mut pdf = Pdf::new();
         let mut refs = RefAllocator::new();
 
+        // PDF/X-4 is PDF 1.6.
+        if self.pdfx.is_some() {
+            pdf.set_version(1, 6);
+        }
+
         let catalog_id = refs.next();
         let page_tree_id = refs.next();
 
@@ -578,7 +634,19 @@ impl PdfBuilder {
             })
             .collect();
 
-        let info_ref = self.meta.as_ref().map(|_| refs.next());
+        // A PDF/X file has an `/Info` and an XMP packet even when no meta was
+        // set: the first says it is not trapped, the second says what it is.
+        let own_meta;
+        let meta: Option<&PdfMeta> = match &self.meta {
+            Some(meta) => Some(meta),
+            None if self.pdfx.is_some() => {
+                own_meta = PdfMeta::default();
+                Some(&own_meta)
+            }
+            None => None,
+        };
+        let info_ref = meta.map(|_| refs.next());
+        let intents_ref = self.pdfx.as_ref().map(|pdfx| write_output_intent(&mut pdf, &mut refs, &pdfx.intent));
 
         // Document-outline (bookmark) tree — allocates its OWN item/root
         // refs internally; needs every page's own `Ref` + physical height
@@ -654,9 +722,10 @@ impl PdfBuilder {
         let struct_tree_root_ref =
             if self.tagged { Some(write_struct_tree(&mut pdf, &mut refs, &self.struct_elems, &page_only_refs, &page_struct_occurrences)) } else { None };
 
-        let metadata_ref = if self.meta.as_ref().is_some_and(|m| m.write_xmp) { Some(refs.next()) } else { None };
-        if let (Some(meta), Some(id)) = (&self.meta, metadata_ref) {
-            let xmp = write_xmp_packet(meta);
+        let metadata_ref = if meta.is_some_and(|m| m.write_xmp) || self.pdfx.is_some() { Some(refs.next()) } else { None };
+        if let (Some(meta), Some(id)) = (meta, metadata_ref) {
+            let document_id = self.pdfx.as_ref().map_or_else(String::new, |pdfx| pdfx.document_id.clone().unwrap_or_else(|| document_id(&self.pages)));
+            let xmp = write_xmp_packet(meta, self.pdfx.as_ref(), &document_id);
             pdf.metadata(id, &xmp);
         }
 
@@ -682,14 +751,60 @@ impl PdfBuilder {
             if let Some(id) = metadata_ref {
                 catalog.metadata(id);
             }
+            if let Some(intents) = intents_ref {
+                catalog.pair(Name(b"OutputIntents"), intents);
+            }
         }
 
-        if let (Some(meta), Some(info_id)) = (&self.meta, info_ref) {
-            write_info(&mut pdf, info_id, meta);
+        if let (Some(meta), Some(info_id)) = (meta, info_ref) {
+            write_info(&mut pdf, info_id, meta, self.pdfx.is_some());
         }
 
         pdf.finish()
     }
+}
+
+/// The document's output intent, as the array the catalogue's
+/// `/OutputIntents` names.
+fn write_output_intent(pdf: &mut Pdf, refs: &mut RefAllocator, intent: &OutputIntent) -> Ref {
+    let profile = refs.next();
+    // An ICC profile is a stream of its own bytes, read as they are.
+    pdf.stream(profile, &intent.icc).pair(Name(b"N"), icc_components(&intent.icc));
+    let entry = refs.next();
+    {
+        let mut intent_dict = pdf.indirect(entry).dict();
+        intent_dict.pair(Name(b"Type"), Name(b"OutputIntent"));
+        intent_dict.pair(Name(b"S"), Name(b"GTS_PDFX4"));
+        intent_dict.pair(Name(b"OutputConditionIdentifier"), TextStr(intent.identifier.as_str()));
+        intent_dict.pair(Name(b"Info"), TextStr(intent.info.as_str()));
+        intent_dict.pair(Name(b"DestOutputProfile"), profile);
+    }
+    let array = refs.next();
+    pdf.indirect(array).array().item(entry);
+    array
+}
+
+/// How many components a colour of `icc` has, read from its header.
+fn icc_components(icc: &[u8]) -> i32 {
+    match icc.get(16..20) {
+        Some(b"CMYK") => 4,
+        Some(b"GRAY") => 1,
+        _ => 3,
+    }
+}
+
+/// A document id made from the pages: the same pages give the same id.
+fn document_id(pages: &[PageRecord]) -> String {
+    let fold = |seed: u64| {
+        let mut hash = seed;
+        for page in pages {
+            for bits in [page.width_pt.to_bits(), page.height_pt.to_bits()] {
+                hash = (hash ^ bits).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        hash
+    };
+    format!("uuid:{:016x}{:016x}", fold(0xcbf2_9ce4_8422_2325), fold(0x9e37_79b9_7f4a_7c15))
 }
 
 /// A tiny 4-way zip — `Iterator::zip` only nests two at a time and
@@ -1105,7 +1220,7 @@ fn show_run(content: &mut Content, run: &PageTextRun, orig_to_new: &HashMap<u16,
     }
 }
 
-fn write_info(pdf: &mut Pdf, info_id: Ref, meta: &PdfMeta) {
+fn write_info(pdf: &mut Pdf, info_id: Ref, meta: &PdfMeta, pdfx: bool) {
     let mut info = pdf.document_info(info_id);
     if let Some(title) = &meta.title {
         info.title(TextStr(title));
@@ -1124,6 +1239,11 @@ fn write_info(pdf: &mut Pdf, info_id: Ref, meta: &PdfMeta) {
     }
     if let Some(keywords) = &meta.keywords {
         info.keywords(TextStr(keywords));
+    }
+    // What was said, or what PDF/X asks for when nothing was.
+    if let Some(trapped) = meta.trapped.or(pdfx.then_some(false)) {
+        // A name, as the information dictionary asks for it: `/True` or `/False`, never a boolean.
+        info.pair(Name(b"Trapped"), Name(if trapped { b"True" } else { b"False" }));
     }
 }
 
@@ -1145,8 +1265,9 @@ fn xml_escape(s: &str) -> String {
 /// Every field left `None` on `meta` is simply omitted from the packet —
 /// same "whichever the caller supplies is the ONLY thing written"
 /// convention [`PdfMeta`] itself already documents.
-fn write_xmp_packet(meta: &PdfMeta) -> Vec<u8> {
+fn write_xmp_packet(meta: &PdfMeta, pdfx: Option<&PdfX>, document_id: &str) -> Vec<u8> {
     let mut body = String::new();
+    let mut namespaces = String::new();
     if let Some(title) = &meta.title {
         body.push_str(&format!("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>", xml_escape(title)));
     }
@@ -1171,13 +1292,26 @@ fn write_xmp_packet(meta: &PdfMeta) -> Vec<u8> {
             date.year, date.month, date.day, date.hour, date.minute, date.second
         ));
     }
+    // What a PDF/X reader looks for: the format, the PDF version, the
+    // document's own id, and the claim itself.
+    if pdfx.is_some() {
+        body.push_str("<dc:format>application/pdf</dc:format><pdf:PDFVersion>1.6</pdf:PDFVersion>");
+        body.push_str(&format!(
+            "<xmpMM:DocumentID>{}</xmpMM:DocumentID><xmpMM:RenditionClass>default</xmpMM:RenditionClass>",
+            xml_escape(document_id)
+        ));
+        body.push_str("<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>");
+        namespaces.push_str(
+            " xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id\" xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\"",
+        );
+    }
 
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\
 <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
 <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
 <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
-xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\
+xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"{namespaces}>\
 {body}\
 </rdf:Description>\
 </rdf:RDF>\

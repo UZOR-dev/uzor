@@ -24,8 +24,11 @@ uzor-typeset = { workspace = true }
 uzor-fonts = { workspace = true }
 # `hybrid`: the project file is JSON.
 serde = { workspace = true }
-serde_json = "1.0"
+# `hybrid`: a project saved and opened again is the same project, to the last bit of its lengths.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 png = "0.17"
+# `hybrid`: a JPEG is decoded to be worked on, and kept whole as it came in.
+zune-jpeg = "0.5"
 toml = "0.8"
 zip = { version = "2", default-features = false }
 

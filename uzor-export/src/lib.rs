@@ -47,8 +47,8 @@ use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 pub mod pdf;
 
 pub use pdf::{
-    FontId, PdfBuilder, PdfContentStream, PdfDate, PdfFont, PdfFontCache, PdfLink, PdfMeta, PdfOutlineEntry, PdfPageSpec, PdfRenderContext, PdfTagRole,
-    PdfTextRun, StructElemId,
+    FontId, OutputIntent, PdfBuilder, PdfContentStream, PdfDate, PdfFont, PdfFontCache, PdfLink, PdfMeta, PdfOutlineEntry, PdfPageSpec,
+    PdfRenderContext, PdfTagRole, PdfTextRun, PdfX, StructElemId,
 };
 
 /// Parameters for a single headless render pass.
@@ -143,6 +143,77 @@ pub fn render_to_png(
     spec: &ExportSpec,
     draw: impl FnOnce(&mut dyn RenderContext),
 ) -> Result<Vec<u8>, ExportError> {
+    render_to_pixmap(spec, draw)?
+        .pixmap()
+        .encode_png()
+        .map_err(|e| ExportError::Encode(e.to_string()))
+}
+
+/// A rendered sheet as pixels, not a file of them: straight-alpha RGBA, 4
+/// bytes per pixel, rows from the top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RgbaImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// [`render_to_png`] without the PNG: the same pixels, for a caller that
+/// reads them back and changes them — a mask multiplied into text, a shadow
+/// blurred — and draws the result again. [`RgbaImage::rgba`] is straight
+/// alpha, the same bytes the PNG would hold.
+pub fn render_to_rgba(
+    spec: &ExportSpec,
+    draw: impl FnOnce(&mut dyn RenderContext),
+) -> Result<RgbaImage, ExportError> {
+    let ctx = render_to_pixmap(spec, draw)?;
+    let (width, height) = (ctx.width(), ctx.height());
+    // The pixmap keeps its pixels premultiplied; an RGBA image is straight.
+    let rgba = ctx.pixels().chunks_exact(4).flat_map(straight).collect();
+    Ok(RgbaImage { width, height, rgba })
+}
+
+/// [`render_to_png`] as a JPEG: the same drawing, flattened onto `paper`, as
+/// a baseline JPEG of the whole sheet. Nothing transparent survives it,
+/// which is what a proof on a screen wants and never what goes to print.
+pub fn render_to_jpeg(
+    spec: &ExportSpec,
+    paper: [u8; 3],
+    draw: impl FnOnce(&mut dyn RenderContext),
+) -> Result<Vec<u8>, ExportError> {
+    let ctx = render_to_pixmap(spec, draw)?;
+    let (width, height) = (ctx.width(), ctx.height());
+    // The pixmap is premultiplied: over the paper, each channel is its own part and the paper's.
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for px in ctx.pixels().chunks_exact(4) {
+        let alpha = u32::from(px[3]);
+        for channel in 0..3 {
+            rgb.push((u32::from(px[channel]) + u32::from(paper[channel]) * (255 - alpha) / 255) as u8);
+        }
+    }
+    crate::pdf::encode_jpeg_rgb(&rgb, width, height)
+
+        .ok_or_else(|| ExportError::Encode("the image is too large for a JPEG, which stops at 65535 pixels a side".into()))
+}
+
+/// One premultiplied pixel as a straight one, the way tiny-skia does it when
+
+/// it encodes a PNG, so the two cannot differ.
+fn straight(px: &[u8]) -> [u8; 4] {
+    let a = u32::from(px[3]);
+    if a == 255 {
+        [px[0], px[1], px[2], px[3]]
+    } else if a == 0 {
+        [0, 0, 0, 0]
+    } else {
+        [((u32::from(px[0]) * 255) / a) as u8, ((u32::from(px[1]) * 255) / a) as u8, ((u32::from(px[2]) * 255) / a) as u8, px[3]]
+    }
+}
+
+fn render_to_pixmap(
+    spec: &ExportSpec,
+    draw: impl FnOnce(&mut dyn RenderContext),
+) -> Result<TinySkiaCpuRenderContext, ExportError> {
     if spec.width_px == 0 || spec.height_px == 0 {
         return Err(ExportError::ZeroSize);
     }
@@ -168,9 +239,7 @@ pub fn render_to_png(
 
     draw(&mut ctx);
 
-    ctx.pixmap()
-        .encode_png()
-        .map_err(|e| ExportError::Encode(e.to_string()))
+    Ok(ctx)
 }
 
 /// Same as [`render_to_png`], but writes the encoded PNG straight to `path`.
@@ -351,5 +420,44 @@ mod tests {
             svg.contains("fill=\"#0a141e\""),
             "expected the background color as a fill, got: {svg}"
         );
+    }
+
+    /// `render_to_rgba` gives straight alpha: what is half there keeps its
+    /// own colour instead of the darkened one of a premultiplied pixmap.
+    #[test]
+    fn rgba_is_straight_alpha() {
+        let spec = ExportSpec { width_px: 8, height_px: 8, dpr: 1.0, background: None };
+        let image = render_to_rgba(&spec, |ctx| {
+            ctx.set_fill_color("#ff0000");
+            ctx.fill_rect(2.0, 2.0, 4.0, 4.0);
+        })
+        .unwrap();
+        assert_eq!((image.width, image.height, image.rgba.len()), (8, 8, 8 * 8 * 4));
+        let pixel = |image: &RgbaImage, x: usize, y: usize| -> [u8; 4] { image.rgba[(y * 8 + x) * 4..][..4].try_into().unwrap() };
+        assert_eq!(pixel(&image, 3, 3), [255, 0, 0, 255]);
+        assert_eq!(pixel(&image, 0, 0), [0, 0, 0, 0]);
+        let half = render_to_rgba(&spec, |ctx| {
+            ctx.set_fill_color("#ff000080");
+            ctx.fill_rect(0.0, 0.0, 8.0, 8.0);
+        })
+        .unwrap();
+        assert_eq!(pixel(&half, 4, 4), [255, 0, 0, 128]);
+    }
+
+    /// A JPEG is the drawing flattened onto its paper: a baseline one, of
+    /// the size and the channels asked.
+    #[test]
+    fn jpeg_is_the_drawing_on_its_paper() {
+        let spec = ExportSpec { width_px: 40, height_px: 30, dpr: 1.0, background: None };
+        let bytes = render_to_jpeg(&spec, [255, 255, 255], |ctx| {
+            ctx.set_fill_color("#ff0000");
+            ctx.fill_rect(0.0, 0.0, 20.0, 30.0);
+        })
+        .unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8, 0xff]) && bytes.ends_with(&[0xff, 0xd9]));
+        let at = bytes.windows(2).position(|pair| pair == [0xff, 0xc0]).unwrap();
+        assert_eq!(u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]), 30);
+        assert_eq!(u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]), 40);
+        assert_eq!(bytes[at + 9], 3);
     }
 }

@@ -1510,6 +1510,7 @@ fn full_capability_showcase_produces_the_pdf_and_a_parity_png_per_page() {
             creation_date: Some(uzor_export::PdfDate { year: 2026, month: 7, day: 19, hour: 0, minute: 0, second: 0 }),
             lang: None,
             write_xmp: true,
+            trapped: None,
         }),
     });
     assert!(pdf_bytes.starts_with(b"%PDF-"));

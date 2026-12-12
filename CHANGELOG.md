@@ -2,6 +2,38 @@
 
 All crates in the workspace share one version.
 
+## Unreleased
+
+- Finish the hybrid layout in `uzor_typography::hybrid`, the engine for a document of freely placed objects:
+  - `text`: text flows around what is in its way — a cut-out by its own alpha, a shape by its path, anything else
+    by its frame (`TextContent::wrap`, `exclude` and `contour`), with a clearance all round — and goes on from one
+    frame into another (`next`) without losing a line. A paragraph leaves no orphan at the foot of a frame nor
+    widow at the top of the next where it can, and hyphenation follows the text's language. `{style}` at the start
+    of a line and `<style>` around a stretch lay a named style (`Project::styles`) over the frame's own.
+  - `masters`: what pages and spreads start from, under their own objects.
+  - `adjust`: temperature, tint, saturation, contrast, levels and a curve over an image's pixels, and the blend
+    modes a texture is laid in. `texture`: the grain of paper, a halftone screen or an image of the project over an
+    object or a page.
+  - `segment`: the subject cut out by a colour, a wand, a mask of the project or a model that runs outside the
+    crate (`External`: an image reaches it only as a PNG on its standard input), then shrunk, feathered, thresholded
+    and defringed.
+  - `patch`: changes in JSON (`Change`), each with the change that takes it back (`Edit`), an undo and redo
+    (`History`) and the difference between two states of a document (`diff`). `versions`: every state a document
+    is kept in. `presets`: `collage`, `book-spread`, `poster` and `photo-card`, and a project's own.
+  - `analyse`, `plan` and `review`: what a reference picture holds (its palette, where it is busy, where the eye is
+    drawn, where the light comes from), a plan made from it that can be written and changed by hand before anything
+    is built, and a review of a proof against the reference that says what is far off and, where it is a matter of
+    where things stand, gives the changes.
+  - `sheet_jpeg`, and `pdf_x`: a PDF/X-4 file with its output intent in the catalogue (sRGB, or the ICC file given).
+  - The command line: `preset`, `import`, `cut`, `crop`, `segment`, `patch`, `diff`, `analyse`, `plan`, `review`
+    and `version`.
+- `uzor-export`: `render_to_rgba`, `render_to_jpeg`, and `PdfX` with `OutputIntent` on the PDF builder.
+- `uzor-text`: `hyphenation_points` is public, for a caller that flows text itself.
+- Fix `hybrid::MM`: it was the inverse, so a length made with `mm` was eight times too small (an A4 page of the
+  presets came out 74 × 105 pt).
+- Fix the hybrid command line: `version <project-dir> --save --note "<text>"` was refused with `--save needs a
+  value`. `--save "<text>"` works there too, as in a render.
+
 ## 1.5.58
 
 - Add `uzor_typography::hybrid`: an editable document of freely placed objects — images, text frames,
