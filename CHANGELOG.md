@@ -2,7 +2,7 @@
 
 All crates in the workspace share one version.
 
-## Unreleased
+## 1.5.59
 
 - Finish the hybrid layout in `uzor_typography::hybrid`, the engine for a document of freely placed objects:
   - `text`: text flows around what is in its way — a cut-out by its own alpha, a shape by its path, anything else
