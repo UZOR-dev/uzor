@@ -49,7 +49,9 @@ fn script_errors_surface() {
 /// op stream as embedded QuickJS. Skipped when node is not installed.
 #[test]
 fn matches_v8_when_node_available() {
-    let dir = env!("CARGO_MANIFEST_DIR");
+    // A file URL: the manifest dir has backslashes on Windows, and the `\u` of
+    // `\uzor-anim-js` would be an escape inside the JS string.
+    let dir = format!("file:///{}", env!("CARGO_MANIFEST_DIR").replace('\\', "/"));
     let js = format!(
         "import('{dir}/js/prelude.js').then(async m=>{{await import('{dir}/js/orbit.js');\
          process.stdout.write(JSON.stringify(Array.from(m.uzor_anim_run('orbit',3.7,[128,128,7,40,50,1,0,0,0,0]))))}})"
