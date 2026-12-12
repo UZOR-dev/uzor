@@ -2,7 +2,7 @@
 
 All crates in the workspace share one version.
 
-## Unreleased
+## 1.5.58
 
 - Add `uzor_typography::hybrid`: an editable document of freely placed objects — images, text frames,
   vector shapes and groups — kept as JSON. Pages and spreads, transforms, opacity, masks on images and a
