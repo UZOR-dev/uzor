@@ -85,6 +85,7 @@ impl TrayGallery {
                 TrayAgent::new("a5", "box-7").sub(s("нода", "node")).family(CritterFamily::Node).state(CritterState::Off),
             ],
             foot: String::new(),
+            show_workers: true,
         }
     }
 
