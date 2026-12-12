@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Markdown-subset typography: pages and slides to PDF, PNG, DOCX, and PPTX."
+description = "Typography: markdown-subset pages and slides to PDF, PNG, DOCX, and PPTX; hybrid layout documents of freely placed objects."
 
 [lib]
 name = "uzor_typography"
@@ -22,6 +22,9 @@ uzor-figures = { workspace = true }
 uzor-export = { workspace = true }
 uzor-typeset = { workspace = true }
 uzor-fonts = { workspace = true }
+# `hybrid`: the project file is JSON.
+serde = { workspace = true }
+serde_json = "1.0"
 png = "0.17"
 toml = "0.8"
 zip = { version = "2", default-features = false }
