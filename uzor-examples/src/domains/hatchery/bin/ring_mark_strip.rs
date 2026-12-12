@@ -2,7 +2,7 @@
 //! [`uzor::ui::widgets::atomic::ring_mark::draw_ring_mark`] path.
 //!
 //! ```text
-//! cargo run --release -p uzor-render-tiny-skia --example ring_mark_strip -- <out-dir> [frames] [step-s]
+//! cargo run --release -p uzor-examples --features png --bin ring-mark-strip -- <out-dir> [frames] [step-s]
 //! ```
 //!
 //! Writes `ring_mark.png`: per mode (idle, loading, busy) a row at 96 px, then rows at

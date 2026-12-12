@@ -2,7 +2,7 @@
 //! surface of spaces, agents and tasks. Every builder takes plain data from the caller
 //! (labels already translated, numbers already formatted), so nothing here knows
 //! about a particular app; [`DASH_CSS`] styles them on top of
-//! [`KIT_CSS`](super::domkit::KIT_CSS).
+//! [`KIT_CSS`](crate::ui::domkit::KIT_CSS).
 //!
 //! | widget | builder | element / classes | hit ids |
 //! |---|---|---|---|
@@ -21,13 +21,13 @@
 //!
 //! Embedded widgets are opaque (`--d-card` on `--d-line`); only overlays are glass:
 //! `--k-glass-bg`, `--k-glass-line` and `--k-glass-blur` theme them (a
-//! `backdrop-filter: blur()` box, see [`Style::backdrop_blur`](super::style::Style::backdrop_blur)).
+//! `backdrop-filter: blur()` box, see [`Style::backdrop_blur`](crate::ui::style::Style::backdrop_blur)).
 
 use std::collections::HashSet;
 
-use super::dom::{Control, El};
-use super::domkit::{icon, icons, KIT_CSS};
-use super::style::{Sheet, StyleError};
+use crate::ui::dom::{Control, El};
+use crate::ui::domkit::{icon, icons, KIT_CSS};
+use crate::ui::style::{Sheet, StyleError};
 use crate::types::Rect;
 
 /// The dashboard look: neutral greys, one green live dot. Theme through the variables.
@@ -1033,8 +1033,8 @@ pub fn mini_panel(id: &str, p: &MiniPanel, mode: PanelMode, labels: [&str; 3]) -
 // Glass overlays
 // ---------------------------------------------------------------------------
 
-/// Put an overlay (a [`popover`], a kit [`dialog`](super::domkit::dialog),
-/// [`menu`](super::domkit::menu) or select popover) under the glass look: translucent
+/// Put an overlay (a [`popover`], a kit [`dialog`](crate::ui::domkit::dialog),
+/// [`menu`](crate::ui::domkit::menu) or select popover) under the glass look: translucent
 /// `--k-glass-bg`, a `--k-glass-line` hairline and a `--k-glass-blur` backdrop blur.
 /// Embedded widgets stay opaque; only overlays should be wrapped.
 pub fn glass(overlay: El) -> El {

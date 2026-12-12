@@ -9,7 +9,7 @@ fn phone() -> MediaEnv {
 }
 
 fn sheet_for(env: &MediaEnv) -> Sheet {
-    Sheet::parse_with(&[super::super::domkit::KIT_CSS, super::super::domkit::KIT_TOUCH_CSS, MOBILE_CSS].concat(), env).expect("MOBILE_CSS parses")
+    Sheet::parse_with(&[crate::ui::domkit::KIT_CSS, crate::ui::domkit::KIT_TOUCH_CSS, MOBILE_CSS].concat(), env).expect("MOBILE_CSS parses")
 }
 
 fn lay(root: &El, env: &MediaEnv) -> crate::ui::dom::Dom {

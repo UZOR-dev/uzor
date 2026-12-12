@@ -68,6 +68,8 @@ use crate::ui::widgets::composite::dialog::{fill_round_rect, path_round_rect, Sh
 
 mod image;
 mod slots;
+pub mod shapes;
+pub mod spans;
 pub use image::{object_fit_rect, ImageRef};
 pub use slots::{SlotAction, SlotEvent, SlotInput, SlotPaint, SlotPainter, SlotRegistry, SlotValue};
 

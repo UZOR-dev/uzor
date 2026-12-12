@@ -85,7 +85,7 @@ web-sys = { version = "0.3", optional = true, features = [
 ] }
 uzor-render-canvas2d = { workspace = true, optional = true }
 uzor-window-web = { workspace = true, optional = true }
-# Observe monitor example, and the dev-control RPC (feature `dev-control`).
+# The dev-control RPC (feature `dev-control`).
 serde_json = { version = "1", optional = true }
 # Dev control (feature `dev-control`): screenshots as base64 in the RPC.
 base64 = { version = "0.22", optional = true }
@@ -183,8 +183,6 @@ automation = ["dep:uzor-render-tiny-skia", "dep:png", "dep:uzor-render-urx", "de
 # `dev_control`); the RPC core, uzor-devtools and the automation port come with
 # it. Without it none of that is compiled. Native only (on wasm it is inert).
 dev-control = ["automation", "dep:uzor-devtools", "dep:serde_json", "dep:base64"]
-# HQ observe monitor (`examples/monitor`). Not part of the framework surface.
-monitor = ["web", "dep:serde_json"]
 
 [dev-dependencies]
 # CPU context for goldens. F8 compares against the committed
@@ -218,12 +216,6 @@ required-features = ["native"]
 name = "demo_web"
 path = "examples/demo/main_web.rs"
 required-features = ["web"]
-crate-type = ["cdylib"]
-
-[[example]]
-name = "monitor_web"
-path = "examples/monitor/main_web.rs"
-required-features = ["monitor"]
 crate-type = ["cdylib"]
 
 [[example]]

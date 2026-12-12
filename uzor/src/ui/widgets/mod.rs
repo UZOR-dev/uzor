@@ -1,14 +1,19 @@
-//! Widget catalog — atomic + composite split.
+//! Widget catalog, in four folders.
 //!
-//! Layout mirrors `WidgetKind`:
-//! - `atomic/`    — leaf widgets (Button, Slider, Tooltip, …).
-//! - `composite/` — parents that own children (Modal, Dropdown, Chrome, …).
+//! - `atomic/`, `composite/` — the widgets of the first, monolithic engine:
+//!   leaves and parents that own children. Layout mirrors `WidgetKind`; each
+//!   widget folder owns `types`, `state`, `theme`, `style`, `render`, `input`.
+//! - `universal/` — the engine era's widgets with no domain of their own.
+//! - `domains/<domain>/` — the skins of one consumer; a folder lifts into a
+//!   crate of its own as it is.
 //!
-//! Each widget folder owns `types`, `state`, `theme`, `style`, `render`, `input`.
-//! Some files are placeholders for now and will be filled in subsequent passes.
+//! The paths of the widgets that moved (`atomic::bubble`, `composite::dialog`,
+//! `ui::tray`, `ui::dash`, `ui::mobile`) stay valid: the parents re-export them.
 
 pub mod atomic;
 pub mod composite;
+pub mod domains;
+pub mod universal;
 
 // ─── Atomic re-exports ──────────────────────────────────────────────────────
 pub use atomic::button::ButtonType;

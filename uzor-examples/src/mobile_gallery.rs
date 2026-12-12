@@ -37,12 +37,12 @@ pub fn instruments() -> Vec<(String, &'static str)> {
 
 /// Made-up chats: (avatar, name, dot, time, last line, unread).
 pub const CHATS: [(&str, &str, Dot, &str, &str, u32); 8] = [
-    ("Г", "Grok · основной", Dot::Ok, "13:48", "Готово: ветка mobile-gaps собрана для Android и iOS", 3),
-    ("Х", "Hatchery", Dot::Ok, "13:31", "Схема ключей: Secure Enclave + Keystore", 0),
-    ("К", "knyaz-tishini", Dot::None, "12:05", "ок, релиз вечером", 0),
+    ("А", "Ассистент · основной", Dot::Ok, "13:48", "Готово: ветка mobile-gaps собрана для Android и iOS", 3),
+    ("Х", "Хостинг", Dot::Ok, "13:31", "Схема ключей: Secure Enclave + Keystore", 0),
+    ("К", "Кирилл", Dot::None, "12:05", "ок, релиз вечером", 0),
     ("R", "edge-relay", Dot::Err, "11:40", "Проверка TLS не прошла: сертификат истёк", 1),
     ("И", "Исследователь", Dot::Warn, "вчера", "Ждёт подтверждения: открыть сайт в браузере", 0),
-    ("Д", "Дизайн HQ", Dot::None, "вчера", "Концепты мобильных виджетов готовы", 0),
+    ("Д", "Дизайн", Dot::None, "вчера", "Концепты мобильных виджетов готовы", 0),
     ("Н", "Ночной дайджест", Dot::Ok, "пн", "Сводка за неделю: 14 задач закрыто", 0),
     ("A", "Агент сборки", Dot::None, "вс", "cargo check: 0 ошибок", 0),
 ];
@@ -139,7 +139,7 @@ impl MobileGallery {
         ]);
         let pad = self.keyboard.max(self.safe_bottom);
         vec![
-            m::top_bar("nav", "Чаты", "Grok · основной", Some((Dot::Ok, "работает · mobile-gaps")), &[("more", icons::MORE, "Ещё")]),
+            m::top_bar("nav", "Чаты", "Ассистент · основной", Some((Dot::Ok, "работает · mobile-gaps")), &[("more", icons::MORE, "Ещё")]),
             msgs,
             m::composer("comp", m::ComposerField::Input(uzor::ui::dom::Edit::new(if self.keyboard > 0.0 { "Покажи ещё нижний лист" } else { "" }).placeholder("Сообщение")), self.keyboard > 0.0, ("Вложение", "Сообщение", "Отправить")),
             El::new("div").css(format!("height: {pad}px; flex-shrink: 0; background: var(--m-bar)")),
@@ -203,7 +203,7 @@ impl MobileGallery {
     }
 
     fn card_body(&self) -> (El, El) {
-        let head = El::new("div.m-sh").child(El::new("div.m-av.sq").text("Г")).child(El::new("div.m-sh-t").text("Grok · основной"));
+        let head = El::new("div.m-sh").child(El::new("div.m-av.sq").text("А")).child(El::new("div.m-sh-t").text("Ассистент · основной"));
         let body = El::new("div").css("display: flex; flex-direction: column").children([
             m::quick_actions("qa", &[("chat", icons::CHAT, "Чат"), ("term", icons::TERM, "Терминал"), ("tasks", icons::TASKS, "Задачи"), ("stop", icons::STOP, "Стоп")]),
             m::kv_group(&[
@@ -238,7 +238,7 @@ impl MobileGallery {
                     DrawerItem::Fill,
                     DrawerItem::Item("sp:new".into(), icons::PLUS, "Новое пространство".into(), String::new(), false),
                 ];
-                overlays.extend(m::drawer("dr", self.drawer.progress(), Some(("HQ", "ЛАВР", Dot::Ok, "в сети · 3 машины")), &items));
+                overlays.extend(m::drawer("dr", self.drawer.progress(), Some(("К", "Кирилл", Dot::Ok, "в сети · 3 машины")), &items));
                 self.chats_screen(false)
             }
             "05-side-rail-right" => {
@@ -260,7 +260,7 @@ impl MobileGallery {
             }
             "08-swipe-actions" => self.chats_screen(true),
             "09-toast" => {
-                overlays.push(m::toast("toast", "Чат «Hatchery» в архиве", Some("Отменить"), tab_h + 12.0));
+                overlays.push(m::toast("toast", "Чат «Хостинг» в архиве", Some("Отменить"), tab_h + 12.0));
                 self.chats_screen(false)
             }
             "10-segmented-control" => self.machines_screen(),

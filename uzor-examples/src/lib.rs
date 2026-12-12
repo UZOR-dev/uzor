@@ -9,12 +9,12 @@ pub mod kit_gallery;
 pub mod look;
 pub mod page_app;
 pub mod catalog;
+pub mod domains;
 
 pub use dashboard::DashboardApp;
 pub use kit_gallery::Gallery;
+pub use domains::hatchery::{dom_widgets, tray_widgets};
 pub mod dom_gallery;
-pub mod dom_widgets;
 pub mod mobile_gallery;
-pub mod tray_widgets;
 pub mod dom_slots;
 pub mod dom_images;

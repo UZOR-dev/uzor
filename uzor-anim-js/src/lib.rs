@@ -17,8 +17,8 @@
 //!
 //! ```ignore
 //! let host = JsAnimHost::new()?;
-//! host.load(include_str!("../anims/hexstar.js"))?;   // native; web: <script>
-//! let mut anim = host.anim("hexstar");
+//! host.load(include_str!("../js/orbit.js"))?;          // native; web: <script>
+//! let mut anim = host.anim("orbit");
 //! anim.paint(ctx, t, &AnimParams { w: 64.0, h: 64.0, seed: 7, ..Default::default() }, &mut buf)?;
 //! ```
 
@@ -27,7 +27,9 @@ pub use uzor::render::{replay_anim_ops, AnimParams, AnimRegistry, AnimScript, An
 /// The recorder prelude (ES module source), for hosts that load it themselves.
 pub const PRELUDE_JS: &str = include_str!("../js/prelude.js");
 /// Example script used by tests and demos.
-pub const HEXSTAR_JS: &str = include_str!("../js/hexstar.js");
+pub const ORBIT_JS: &str = include_str!("../js/orbit.js");
+/// The `hexstar` script, a texture of the hatchery domain (`js/domains/`).
+pub const HEXSTAR_JS: &str = include_str!("../js/domains/hatchery/hexstar.js");
 
 #[cfg(target_arch = "wasm32")]
 mod web;

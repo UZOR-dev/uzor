@@ -4,7 +4,7 @@
 //! [`push`] with each observe frame. This crate does not open a socket.
 //!
 //! ```text
-//! cargo build -p uzor-framework --example monitor_web --release \
+//! cargo build -p uzor-examples --example monitor_web --release \
 //!     --target wasm32-unknown-unknown --features monitor
 //! ```
 

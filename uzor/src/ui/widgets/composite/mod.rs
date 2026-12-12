@@ -13,16 +13,9 @@
 //!   stays in `input`; those modules re-export the consume items.
 
 pub mod blackbox_panel;
-pub mod chat_thread;
 pub mod chrome;
-pub mod composer;
 pub mod context_menu;
-pub mod terminal;
-pub mod dialog;
 pub mod dropdown;
-pub mod select;
-pub mod frame_view;
-pub mod image_viewer;
 pub mod modal;
 pub mod overflow;
 pub mod panel;
@@ -32,3 +25,8 @@ pub mod sidebar;
 pub mod toolbar;
 
 pub use resize_drag::ResizeDrag;
+
+// Widgets of the engine era live under `universal/` and `domains/`; these
+// re-exports keep this module's old paths valid.
+pub use crate::ui::widgets::domains::hatchery::{chat_thread, composer};
+pub use crate::ui::widgets::universal::{dialog, frame_view, image_viewer, select, terminal};

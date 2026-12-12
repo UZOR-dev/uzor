@@ -30,8 +30,8 @@
 //! Geometry the host needs (where the composer sits over the keyboard, how far a focused
 //! field must scroll to clear it) is in [`composer_bottom`] and [`reveal_above`].
 
-use super::dom::{Control, Edit, El};
-use super::style::{Sheet, StyleError};
+use crate::ui::dom::{Control, Edit, El};
+use crate::ui::style::{Sheet, StyleError};
 
 mod list;
 pub use list::{search_bar, search_filter, search_rank, VirtualList};
@@ -39,7 +39,7 @@ pub use list::{search_bar, search_filter, search_rank, VirtualList};
 /// The mobile look. Variables on `:root` theme it (`--m-bg`, `--m-bar`, `--m-card`,
 /// `--m-txt`, `--m-sub`, `--m-dim`, `--m-line`, `--m-glass`, `--m-solid`, the dot colours).
 /// Safe-area padding comes from `env(safe-area-inset-*)`, so re-parse the sheet when
-/// [`super::media::generation`] moves.
+/// [`crate::ui::media::generation`] moves.
 pub const MOBILE_CSS: &str = r#"
 :root { --m-bg: #121212; --m-bar: #161616; --m-card: #1c1c1c; --m-press: #262626; --m-line: #262626; --m-line2: #2e2e2e;
         --m-txt: #f2f2f2; --m-sub: #9a9a9a; --m-dim: #6c6c6c; --m-mute: #4a4a4a; --m-ok: #5fd08a; --m-warn: #d8b45a; --m-err: #d07070;
@@ -196,10 +196,10 @@ div.m-screen div.k-msg div.k-time { color: var(--m-dim) }
 div.m-screen div.k-msg.me div.k-body a.link { color: var(--m-txt) }
 "#;
 
-/// [`MOBILE_CSS`] after the desktop kit ([`super::domkit::KIT_CSS`], touch sizes) and
+/// [`MOBILE_CSS`] after the desktop kit ([`crate::ui::domkit::KIT_CSS`], touch sizes) and
 /// before the app's own rules, against the current media environment.
 pub fn sheet_with(app_css: &str) -> Result<Sheet, StyleError> {
-    Sheet::parse(&[super::domkit::KIT_CSS, super::domkit::KIT_TOUCH_CSS, MOBILE_CSS, app_css].concat())
+    Sheet::parse(&[crate::ui::domkit::KIT_CSS, crate::ui::domkit::KIT_TOUCH_CSS, MOBILE_CSS, app_css].concat())
 }
 
 /// A 24×24 stroke icon at the mobile weight (1.7) from its path markup.

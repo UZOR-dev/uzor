@@ -2,7 +2,7 @@
 //! [`uzor::ui::widgets::atomic::critter::draw_critter_motion`] path.
 //!
 //! ```text
-//! cargo run --release -p uzor-render-tiny-skia --example critter_strip -- <out-dir> [frames] [seconds]
+//! cargo run --release -p uzor-examples --features png --bin critter-strip -- <out-dir> [frames] [seconds]
 //! ```
 //!
 //! Writes `working.png`, `attention.png` and `thinking.png` (one row per seed, `frames`

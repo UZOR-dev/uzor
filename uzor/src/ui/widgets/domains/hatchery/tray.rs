@@ -25,10 +25,10 @@
 //! | `div.tw-crew` > `div.tw-mate` | critters with a dot (combined) |
 //! | `div.tw-foot` | a muted last line |
 
+use super::critter::{critter_view, draw_critter_motion, CritterFamily, CritterMotion, CritterState};
 use super::dash::{self, Meter, ProviderUsage, TaskState};
-use super::dom::{self, Dom, El};
-use super::style::{Sheet, State};
-use super::widgets::atomic::critter::{critter_view, draw_critter_motion, CritterFamily, CritterMotion, CritterState};
+use crate::ui::dom::{self, Dom, El};
+use crate::ui::style::{Sheet, State};
 use crate::platform::types::RgbaIcon;
 use crate::render::RenderContext;
 use crate::types::Rect;
@@ -369,7 +369,7 @@ impl TrayLook {
     }
 }
 
-/// The tray widgets' rules (on top of [`KIT_CSS`](super::domkit::KIT_CSS) and
+/// The tray widgets' rules (on top of [`KIT_CSS`](crate::ui::domkit::KIT_CSS) and
 /// [`DASH_CSS`](super::dash::DASH_CSS)).
 pub const TRAY_CSS: &str = r#"
 div.tw { background: var(--tw-bg); border: 1px solid var(--tw-line); color: var(--d-fg); font-size: 12px; font-family: Inter, sans-serif;
@@ -437,9 +437,9 @@ div.tw-mate > span.d-dot { position: absolute; right: -2px; bottom: -1px; width:
 div.tw-crew > div.tw-cap { margin-left: 2px }
 "#;
 
-/// [`KIT_CSS`](super::domkit::KIT_CSS) + [`DASH_CSS`](super::dash::DASH_CSS) + [`TRAY_CSS`].
+/// [`KIT_CSS`](crate::ui::domkit::KIT_CSS) + [`DASH_CSS`](super::dash::DASH_CSS) + [`TRAY_CSS`].
 pub fn sheet() -> Sheet {
-    Sheet::parse(&[super::domkit::KIT_CSS, dash::DASH_CSS, TRAY_CSS].concat()).expect("TRAY_CSS parses")
+    Sheet::parse(&[crate::ui::domkit::KIT_CSS, dash::DASH_CSS, TRAY_CSS].concat()).expect("TRAY_CSS parses")
 }
 
 /// The stable slot key of one agent's critter.
