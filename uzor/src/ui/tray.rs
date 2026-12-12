@@ -92,8 +92,8 @@ impl TrayWidget {
             let crew = if model.agents.is_empty() { 24.0 } else { admins + managers + workers };
             return (width, 48.0 + tasks + limits + crew);
         }
-        let visible = if self == TrayWidget::Limits { 3 } else { 0 };
-        let extra = model.usage.len().saturating_sub(visible) as f64 * 72.0;
+        // Only the limits card shows provider windows, so only it grows past three.
+        let extra = if self == TrayWidget::Limits { model.usage.len().saturating_sub(3) as f64 * 72.0 } else { 0.0 };
         (width, height + extra)
     }
 }
@@ -844,10 +844,10 @@ mod tests {
         })));
         let m = TrayModel { agents: vec![TrayAgent::new("k1", "one")], ..Default::default() };
         let mut ctx = crate::testing::RecordingRenderContext::new();
-        paint_slot(&mut ctx, "@tw-critter:0", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
-        paint_slot(&mut ctx, "@tw-critter:5", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
+        paint_slot(&mut ctx, "@tw-critter:k1", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
+        paint_slot(&mut ctx, "@tw-critter:k9", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
         set_critter_painter(None);
-        paint_slot(&mut ctx, "@tw-critter:0", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
+        paint_slot(&mut ctx, "@tw-critter:k1", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
         assert_eq!(seen.get(), 1);
     }
 
@@ -858,7 +858,9 @@ mod tests {
         let seen = Rc::new(Cell::new(Vec::<String>::new()));
         let s2 = seen.clone();
         set_mark_painter(Some(Rc::new(move |_ctx: &mut dyn RenderContext, _r: Rect, usage: &ProviderUsage| {
-            s2.borrow_mut().push(format!("{}:{}", usage.provider, usage.account));
+            let mut marks = s2.take();
+            marks.push(format!("{}:{}", usage.provider, usage.account));
+            s2.set(marks);
         })));
         let usage = ProviderUsage::new("kimi", "Kimi")
             .account("one")
@@ -896,10 +898,10 @@ mod tests {
         })));
         let m = TrayModel { agents: vec![TrayAgent::new("k1", "one")], ..Default::default() };
         let mut ctx = crate::testing::RecordingRenderContext::new();
-        paint_slot(&mut ctx, "@tw-critter:0", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
+        paint_slot(&mut ctx, "@tw-critter:k1", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
         let drawn = ctx.ops.len();
         assert!(drawn > 0, "uzor's critter drew the slot instead");
-        paint_slot(&mut ctx, "@tw-critter:0", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
+        paint_slot(&mut ctx, "@tw-critter:k1", Rect::new(0.0, 0.0, 20.0, 20.0), &m, 0.0, false);
         assert_eq!(calls.get(), 1, "the painter is dropped after its panic");
         assert!(CRITTER_PAINTER.with(|p| p.borrow().is_none()));
     }
@@ -920,32 +922,33 @@ mod tests {
             usage: Vec::new(),
             agents: vec![TrayAgent::new("a", "scout").sub("tests").state(CritterState::Working).status(TrayStatus::Live), TrayAgent::new("b", "rev")],
             foot: String::new(),
+            show_workers: true,
         }
     }
 
     fn lay(w: TrayWidget, m: &TrayModel) -> Dom {
         let mut ctx = crate::testing::NullRenderContext::default();
-        let (wd, ht) = w.size();
+        let (wd, ht) = w.size_for(m);
         lay_out_in(&mut ctx, &sheet(), &tray_widget(w, m, &TrayLabels::ru(), &TrayLook::default()), 0.0, 0.0, wd, Some(Rect::new(0.0, 0.0, wd, ht)), &|_| State::NONE)
     }
 
     #[test]
-    fn keys_round_trip_and_sizes_are_compact() {
+    fn keys_round_trip_and_sizes_are_the_vertical_cards() {
         for w in TrayWidget::ALL {
             assert_eq!(TrayWidget::from_key(w.key()), Some(w));
             let (wd, ht) = w.size();
-            assert!((280.0..=320.0).contains(&wd) && (120.0..=200.0).contains(&ht));
+            assert!((300.0..=340.0).contains(&wd) && (130.0..=300.0).contains(&ht), "{w:?}: {wd} x {ht}");
         }
         assert_eq!(TrayWidget::from_key("nope"), None);
     }
 
     #[test]
-    fn every_widget_lays_out_at_its_size_with_critter_slots() {
+    fn every_widget_lays_out_at_its_fitted_size_with_critter_slots() {
         let m = model();
         for w in TrayWidget::ALL {
             let d = lay(w, &m);
             let r = d.rect("tw").unwrap();
-            assert_eq!((r.width, r.height), w.size());
+            assert_eq!((r.width, r.height), w.size_for(&m));
         }
         let d = lay(TrayWidget::Agents, &m);
         let slots: Vec<_> = d.boxes.iter().filter_map(|b| b.slot.clone()).collect();
