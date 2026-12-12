@@ -19,6 +19,12 @@ pub enum TrayDomEvent<'a> {
     Hover(Option<&'a str>),
     /// A pointer click or keyboard activation of a focusable element.
     Activate(&'a str),
+    /// Printable text from the current keyboard layout or a committed IME composition.
+    Text(&'a str),
+    /// Backspace passed to the view's active editor.
+    Backspace,
+    /// Enter pressed when a DOM button does not own keyboard focus.
+    Submit,
 }
 
 /// What the native flyout should do after an application action.
@@ -41,6 +47,11 @@ pub trait TrayDomView {
     /// Apply an input and return the requested flyout action.
     fn input(&mut self, _event: TrayDomEvent<'_>) -> TrayDomAction {
         TrayDomAction::KeepOpen
+    }
+
+    /// Pointer position in logical surface coordinates. Return true to request a repaint.
+    fn pointer(&mut self, _position: Option<(f64, f64)>) -> bool {
+        false
     }
 
     /// Paint application slots or additional decorations after the DOM.
@@ -132,15 +143,17 @@ impl DomInput {
         let (dirty, action) = match event {
             CursorMoved { position, .. } => {
                 self.pointer = Some((position.x / scale, position.y / scale));
+                let painted = view.pointer(self.pointer);
                 let next = self.at_pointer();
                 if next == self.hovered {
-                    return (false, TrayDomAction::KeepOpen);
+                    return (painted, TrayDomAction::KeepOpen);
                 }
                 self.hovered = next;
                 (true, view.input(TrayDomEvent::Hover(self.hovered.as_deref())))
             }
             CursorLeft { .. } => {
                 self.pointer = None;
+                view.pointer(None);
                 self.pressed = None;
                 self.hovered = None;
                 (true, view.input(TrayDomEvent::Hover(None)))
@@ -192,12 +205,21 @@ impl DomInput {
                     (true, TrayDomAction::KeepOpen)
                 }
                 Key::Named(NamedKey::Enter | NamedKey::Space) if !event.repeat => {
-                    let action = self.focused.as_deref().filter(|id| self.tree.tabbable().any(|target| target == *id))
-                        .map_or(TrayDomAction::KeepOpen, |id| view.input(TrayDomEvent::Activate(id)));
+                    let focused = self.focused.as_deref().filter(|id| self.tree.tabbable().any(|target| target == *id));
+                    let action = match focused {
+                        Some(id) => view.input(TrayDomEvent::Activate(id)),
+                        None if event.logical_key == Key::Named(NamedKey::Enter) => view.input(TrayDomEvent::Submit),
+                        None => view.input(TrayDomEvent::Text(" ")),
+                    };
                     (true, action)
                 }
-                _ => (false, TrayDomAction::KeepOpen),
+                Key::Named(NamedKey::Backspace) => (true, view.input(TrayDomEvent::Backspace)),
+                _ => {
+                    let text = event.text.as_deref().filter(|text| text.chars().any(|c| !c.is_control()));
+                    text.map_or((false, TrayDomAction::KeepOpen), |text| (true, view.input(TrayDomEvent::Text(text))))
+                }
             },
+            Ime(winit::event::Ime::Commit(text)) => (true, view.input(TrayDomEvent::Text(text))),
             _ => (false, TrayDomAction::KeepOpen),
         };
         (dirty, action)
@@ -210,7 +232,9 @@ impl DomInput {
 
     pub(crate) fn clear(&mut self, content: &TrayDom) {
         *self = Self::default();
-        content.view.borrow_mut().input(TrayDomEvent::Hover(None));
+        let mut view = content.view.borrow_mut();
+        view.pointer(None);
+        view.input(TrayDomEvent::Hover(None));
     }
 
     pub(crate) fn clear_press(&mut self) {
