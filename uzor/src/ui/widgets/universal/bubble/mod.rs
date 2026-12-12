@@ -5,7 +5,7 @@ mod tokens;
 
 use crate::render::{RenderContext, TextAlign, TextBaseline};
 use crate::types::Rect;
-use crate::ui::widgets::atomic::session_pill::path_round_rect;
+use crate::ui::dom::shapes::path_round_rect;
 
 /// Plain view data.
 #[derive(Clone, Debug)]

@@ -5,8 +5,8 @@
 
 use std::ops::Range;
 
-use super::super::dom::{Control, Edit, El};
 use super::{ic, icons};
+use crate::ui::dom::{Control, Edit, El};
 
 /// A list of `n` rows of one fixed height, scrolled by `scroll` px, of which only the
 /// visible ones (and [`VirtualList::overscan`] more either side) are built and laid out.
@@ -140,7 +140,7 @@ pub fn search_bar(id: &str, edit: Edit, name: &str, cancel: Option<&str>) -> El 
 }
 
 fn norm(s: &str) -> String {
-    super::super::i18n::case::lower(s).replace(['_', '/', '-', '.', ','], " ")
+    crate::ui::i18n::case::lower(s).replace(['_', '/', '-', '.', ','], " ")
 }
 
 /// How well `label` matches `query`: `None` when it does not, else a rank (lower is

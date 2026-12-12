@@ -9,7 +9,7 @@ use crate::input::{InputCoordinator, Sense, WidgetKind};
 use crate::render::{RenderContext, TextAlign};
 use crate::ui::css_text::{fill_text_css, INTER};
 use crate::types::{Rect, WidgetId};
-use crate::ui::widgets::atomic::session_pill::path_round_rect;
+use crate::ui::dom::shapes::path_round_rect;
 
 /// Plain view data.
 #[derive(Clone, Debug)]

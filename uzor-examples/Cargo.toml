@@ -18,6 +18,12 @@ uzor = { workspace = true, features = ["flow-flex", "flow-grid", "dom-image"] }
 uzor-framework = { workspace = true }
 env_logger = { version = "0.11", optional = true }
 uzor-render-tiny-skia = { workspace = true, optional = true }
+# The hatchery monitor (`monitor_web` example) reads observe frames as JSON.
+serde_json = { version = "1", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The hatchery monitor's web entry (`monitor_web` example).
+wasm-bindgen = { version = "0.2", optional = true }
 
 [features]
 # Native host for the dashboard bin. Not a default feature: `cargo test`
@@ -25,6 +31,8 @@ uzor-render-tiny-skia = { workspace = true, optional = true }
 native = ["uzor-framework/native", "dep:env_logger"]
 # The `dom-gallery-frames` bin: renders the DOM gallery to PNG frames on the CPU.
 png = ["dep:uzor-render-tiny-skia"]
+# The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
+monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
 
 [[bin]]
 name = "l4-dashboard"
@@ -43,7 +51,7 @@ required-features = ["png"]
 
 [[bin]]
 name = "dom-widgets-frames"
-path = "src/bin/dom_widgets_frames.rs"
+path = "src/domains/hatchery/bin/dom_widgets_frames.rs"
 required-features = ["png"]
 
 [[bin]]
@@ -58,17 +66,27 @@ required-features = ["png"]
 
 [[bin]]
 name = "tray-widgets-frames"
-path = "src/bin/tray_widgets_frames.rs"
+path = "src/domains/hatchery/bin/tray_widgets_frames.rs"
+required-features = ["png"]
+
+[[bin]]
+name = "critter-strip"
+path = "src/domains/hatchery/bin/critter_strip.rs"
+required-features = ["png"]
+
+[[bin]]
+name = "ring-mark-strip"
+path = "src/domains/hatchery/bin/ring_mark_strip.rs"
 required-features = ["png"]
 
 [[bin]]
 name = "tray-widgets"
-path = "src/bin/tray_widgets.rs"
+path = "src/domains/hatchery/bin/tray_widgets.rs"
 required-features = ["native"]
 
 [[bin]]
 name = "dom-widgets"
-path = "src/bin/dom_widgets.rs"
+path = "src/domains/hatchery/bin/dom_widgets.rs"
 required-features = ["native"]
 
 [[bin]]
@@ -85,3 +103,9 @@ required-features = ["native"]
 name = "uzor-launcher"
 path = "src/bin/launcher.rs"
 required-features = ["native"]
+
+[[example]]
+name = "monitor_web"
+path = "src/domains/hatchery/monitor/main_web.rs"
+required-features = ["monitor"]
+crate-type = ["cdylib"]

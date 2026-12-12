@@ -15,8 +15,7 @@ use uzor::ui::style::Sheet;
 use uzor::Rect;
 use uzor_framework::widgets::{kit, scroll_begin, scroll_end};
 
-#[path = "../common/look.rs"]
-mod look;
+use uzor_examples::look;
 use uzor_framework::{
     App, AppCommand, DockIntent, DockTarget, DragOutChrome, DragOutPolicy, Intent, LayoutCmd,
     LayoutPolicy, PanelCx, PanelHome, RuntimeConfig, ScrollStyle, ScrollView, SizePx, Spec,

@@ -67,6 +67,7 @@ When a script fails, for example because it is not loaded yet, the fallback pain
 script is tried again a second later. `FnAnim(|ctx, t, p| ..)` turns any Rust painter into
 a fallback.
 
-The scripts belong to the app. uzor ships only the runtime and `hexstar.js`, an example.
+The scripts belong to the app. uzor ships only the runtime and `orbit.js`, an example;
+`js/domains/<domain>/` holds the scripts of one domain, which lift with that domain.
 On web the app serves its scripts same-origin as `<script src>`, so no eval is needed. On
 native it embeds the same files with `include_str!` and loads them into QuickJS.

@@ -1340,10 +1340,10 @@ pub fn inline_md(text: &str) -> Vec<Run> {
             (false, true) => "i",
             _ => "span",
         };
-        for sp in crate::ui::widgets::composite::chat_thread::linkify(cur, "link", 400) {
-            let r = match crate::ui::widgets::composite::chat_thread::span_link(&sp) {
-                Some(crate::ui::widgets::composite::chat_thread::Link::Mention(n)) => Run::new("a.mention", sp.text.as_str()).id(format!("nick:{n}")),
-                Some(crate::ui::widgets::composite::chat_thread::Link::Url(u)) => Run::new("a.link", sp.text.as_str()).id(format!("url:{u}")),
+        for sp in crate::ui::dom::spans::linkify(cur, "link", 400) {
+            let r = match crate::ui::dom::spans::span_link(&sp) {
+                Some(crate::ui::dom::spans::Link::Mention(n)) => Run::new("a.mention", sp.text.as_str()).id(format!("nick:{n}")),
+                Some(crate::ui::dom::spans::Link::Url(u)) => Run::new("a.link", sp.text.as_str()).id(format!("url:{u}")),
                 None => Run::new(spec, sp.text.as_str()),
             };
             let r = if (bold || ital) && r.spec.starts_with('a') {

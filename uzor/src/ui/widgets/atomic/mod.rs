@@ -8,11 +8,6 @@ pub mod button;
 pub mod checkbox;
 pub mod chevron;
 pub mod clock;
-pub mod bubble;
-pub mod critter;
-pub mod ring_mark;
-pub mod session_pill;
-pub mod shimmer_text;
 pub mod close_button;
 pub mod drag_handle;
 pub mod color_swatch;
@@ -31,3 +26,8 @@ pub mod text_input;
 pub mod toast;
 pub mod toggle;
 pub mod tooltip;
+
+// Widgets of the engine era live under `universal/` and `domains/`; these
+// re-exports keep this module's old paths valid.
+pub use crate::ui::widgets::domains::hatchery::{critter, ring_mark, session_pill};
+pub use crate::ui::widgets::universal::{bubble, shimmer_text};

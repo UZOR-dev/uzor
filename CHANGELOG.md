@@ -4,6 +4,15 @@ All crates in the workspace share one version.
 
 ## Unreleased
 
+- Sort the engine era's widgets by what they belong to. The universal ones (bubble, shimmer_text, dialog,
+  select, terminal, frame_view, image_viewer, mobile) live under `ui::widgets::universal/`; the hatchery skins
+  (dash, tray, critter, ring_mark, session_pill, chat_thread, composer) under `ui::widgets::domains/hatchery/`,
+  with `mlch` and `mirage` empty until a skin of theirs is found. Every old path still resolves.
+- Move rich inline text (`Span`, `inline_spans`, `linkify`, `span_link`, `Link`) and the rounded-rect path into
+  the DOM core as `ui::dom::spans` and `ui::dom::shapes`; the old names are re-exported.
+- Give `uzor-anim-js` a neutral example (`orbit.js`, `ORBIT_JS`); `hexstar.js` stays published as `HEXSTAR_JS`
+  from `js/domains/hatchery/`. The hatchery demos, the observe monitor and the texture strips moved into
+  `uzor-examples/src/domains/hatchery/`; `uzor-framework` lost the `monitor` feature that gated that example.
 - Read a multi-colour SVG as a tree in `draw_svg_multicolor`: paint is inherited down the tree, a transform on any
   element moves that element, gradients are read in units of the shape's box or of the user space (linear and radial,
   with `stop-opacity`, `gradientTransform` and a `href` to take from), `fill-rule`, opacity and style sheets are
