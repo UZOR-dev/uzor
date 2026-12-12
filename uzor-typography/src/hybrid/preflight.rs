@@ -208,8 +208,8 @@ mod tests {
         it.transform.scale_x = 2.0;
         it.transform.scale_y = 2.0;
         project.pages[0].objects.push(it);
-        // Drawn at twice its frame: 300 px over 200 pt, 108 ppi.
-        let report = check(&project, &bitmaps(), 100.0).unwrap();
+        // Drawn at twice its frame: 300 px over 200 pt is 108 ppi, under a target of 150.
+        let report = check(&project, &bitmaps(), 150.0).unwrap();
         assert!(matches!(report.issues[0].kind, IssueKind::LowResolution { effective_ppi, .. } if (effective_ppi - 108.0).abs() < 1.0));
     }
 

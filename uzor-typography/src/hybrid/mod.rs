@@ -31,7 +31,7 @@
 //!         { "id": "title", "kind": "text", "text": "Заголовок\n\nПодзаголовок",
 //!           "style": { "family": "source_serif_4", "size": 18, "hyphen": "russian" },
 //!           "x": 40, "y": 40, "width": 500, "height": 60 },
-//!         { "id": "rule", "kind": "shape", "path": "M0 0 H10 V10 Z", "viewbox": [10, 10],
+//!         { "id": "rule", "kind": "shape", "path": "M0 0 H10 V10 H0 Z", "viewbox": [10, 10],
 //!           "fill": "#1a1a1a", "x": 40, "y": 84, "width": 60, "height": 1.2 }
 //!       ] }
 //!   ],
