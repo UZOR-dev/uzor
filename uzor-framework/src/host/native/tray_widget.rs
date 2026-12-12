@@ -25,6 +25,7 @@ use uzor::{Rect, RgbaIcon};
 use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 
 use super::tray::IconRect;
+use super::tray_dom::{DomInput, TrayDom, TrayDomAction};
 use crate::types::ids::TrayItemId;
 
 /// What opens the flyout over the tray icon.
@@ -148,6 +149,12 @@ impl TrayWidgetHandle {
     pub fn set_widget(&self, w: Option<TrayWidget>) {
         self.update(|c| c.widget = w);
     }
+    /// Request a repaint after the application changes its DOM view.
+    pub fn invalidate(&self) {
+        self.lock().rev += 1;
+        crate::platform::wake();
+    }
+
     /// New data.
     pub fn set_model(&self, m: TrayModel) {
         self.update(|c| c.model = m);
@@ -344,11 +351,17 @@ struct Flyout {
     hide_at: Option<Instant>,
     dirty: bool,
     last_paint: Option<Instant>,
+    icon: Option<IconRect>,
+    monitor: (f64, f64, f64, f64),
+    requested_size: (f64, f64),
+    dom_input: DomInput,
+    held_focus: bool,
 }
 
 /// The host's tray widget state.
 pub(crate) struct TrayWidgets {
     handle: TrayWidgetHandle,
+    dom: Option<TrayDom>,
     rev: u64,
     cfg: TrayWidgetConfig,
     flyout: Option<Flyout>,
@@ -368,6 +381,7 @@ impl TrayWidgets {
         let cfg = handle.config();
         TrayWidgets {
             handle,
+            dom: None,
             rev: 0,
             cfg,
             flyout: None,
@@ -379,6 +393,15 @@ impl TrayWidgets {
             #[cfg(target_os = "macos")]
             dock: None,
         }
+    }
+
+    pub(crate) fn with_dom(mut self, dom: Option<TrayDom>) -> Self {
+        self.dom = dom;
+        self
+    }
+
+    pub(crate) fn has_dom(&self) -> bool {
+        self.dom.is_some()
     }
 
     /// The menu entry to add to the tray, if any.
@@ -470,7 +493,7 @@ impl TrayWidgets {
         use super::tray::TrayEvent;
         match ev {
             TrayEvent::Enter if self.cfg.trigger == FlyoutTrigger::Hover => self.show(el, hub, icon, true),
-            TrayEvent::Leave => {
+            TrayEvent::Leave if self.dom.is_none() || self.cfg.trigger == FlyoutTrigger::Hover => {
                 if let Some(f) = self.flyout.as_mut().filter(|f| f.visible && !f.inside) {
                     f.hide_at = Some(Instant::now() + HIDE_DELAY);
                 }
@@ -494,7 +517,7 @@ impl TrayWidgets {
             self.flyout = None;
         }
         if self.flyout.is_none() {
-            match make_flyout(el, hub, w, self.cfg.glass) {
+            match make_flyout(el, hub, w, self.cfg.glass, self.dom.is_none()) {
                 Ok(f) => self.flyout = Some(f),
                 Err(e) => {
                     log::warn!("tray flyout: {e}");
@@ -504,18 +527,27 @@ impl TrayWidgets {
         }
         let Some(f) = self.flyout.as_mut() else { return };
         let scale = f.window.scale_factor();
-        let (wd, ht) = w.size_for(&self.cfg.model);
-        let size = (wd * scale, ht * scale);
-        let _ = f.window.request_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1));
-        let mon = monitor_for(el, icon);
-        let (x, y) = flyout_position(icon, mon, size, scale);
-        f.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
-        f.hide_at = if hovering { None } else { Some(Instant::now() + IDLE_HIDE) };
-        f.entered = false;
+        f.icon = icon;
+        f.monitor = monitor_for(el, icon);
+        if let Some(content) = &self.dom {
+            let (width, height) = dom_size(content, f, scale);
+            let current_height = f.requested_size.1;
+            let height = if current_height > 0.0 { current_height.min(height * scale) } else { height * scale };
+            resize_flyout(f, (width * scale, height), scale);
+            f.hide_at = None;
+        } else {
+            let (wd, ht) = w.size_for(&self.cfg.model);
+            resize_flyout(f, (wd * scale, ht * scale), scale);
+            f.hide_at = if hovering { None } else { Some(Instant::now() + IDLE_HIDE) };
+            f.entered = false;
+        }
         f.dirty = true;
         if !f.visible {
             f.visible = true;
             f.window.set_visible(true);
+            if self.dom.is_some() && (self.cfg.trigger == FlyoutTrigger::Click || !hovering) {
+                f.window.focus_window();
+            }
         }
         f.window.request_redraw();
     }
@@ -525,6 +557,10 @@ impl TrayWidgets {
             f.visible = false;
             f.inside = false;
             f.hide_at = None;
+            f.held_focus = false;
+            if let Some(content) = &self.dom {
+                let _ = guarded("tray DOM reset", || f.dom_input.clear(content));
+            }
             f.window.set_visible(false);
         }
     }
@@ -533,6 +569,7 @@ impl TrayWidgets {
     pub(crate) fn window_event(&mut self, ev: &winit::event::WindowEvent) -> FlyoutAction {
         use winit::event::{ElementState, WindowEvent};
         let Some(f) = self.flyout.as_mut() else { return FlyoutAction::None };
+        let content = self.dom.as_ref();
         match ev {
             WindowEvent::CursorEntered { .. } => {
                 f.inside = true;
@@ -541,9 +578,11 @@ impl TrayWidgets {
             }
             WindowEvent::CursorLeft { .. } => {
                 f.inside = false;
-                f.hide_at = Some(Instant::now() + HIDE_DELAY);
+                if content.is_none() || self.cfg.trigger == FlyoutTrigger::Hover {
+                    f.hide_at = Some(Instant::now() + HIDE_DELAY);
+                }
             }
-            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+            WindowEvent::MouseInput { state: ElementState::Released, .. } if content.is_none() => {
                 self.hide();
                 return FlyoutAction::OpenMain;
             }
@@ -552,7 +591,8 @@ impl TrayWidgets {
                     self.hide();
                 }
             }
-            WindowEvent::Focused(false) if f.visible && !f.inside && f.entered => self.hide(),
+            WindowEvent::Focused(true) if content.is_some() => f.held_focus = true,
+            WindowEvent::Focused(false) if f.visible && ((content.is_some() && f.held_focus) || (content.is_none() && !f.inside && f.entered)) => self.hide(),
             WindowEvent::Resized(sz) => {
                 f.rs.resize_surface(sz.width.max(1), sz.height.max(1));
                 f.dirty = true;
@@ -560,6 +600,23 @@ impl TrayWidgets {
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::RedrawRequested => f.dirty = true,
             WindowEvent::CloseRequested => self.hide(),
             _ => {}
+        }
+        if let (Some(content), Some(f)) = (self.dom.as_ref(), self.flyout.as_mut().filter(|f| f.visible)) {
+            let scale = f.window.scale_factor();
+            if let Some((dirty, action)) = guarded("tray DOM input", || f.dom_input.event(content, ev, scale)) {
+                if dirty {
+                    f.dirty = true;
+                    f.window.request_redraw();
+                }
+                match action {
+                    TrayDomAction::KeepOpen => {}
+                    TrayDomAction::Close => self.hide(),
+                    TrayDomAction::OpenMain => {
+                        self.hide();
+                        return FlyoutAction::OpenMain;
+                    }
+                }
+            }
         }
         FlyoutAction::None
     }
@@ -574,10 +631,14 @@ impl TrayWidgets {
         let t = self.now();
         let cfg = &self.cfg;
         let f = self.flyout.as_mut().filter(|f| f.visible)?;
-        let moving = cfg.widget.is_some_and(|w| cfg.model.animating(w)) && !cfg.reduced_motion;
+        let content = self.dom.as_ref();
+        let moving = !cfg.reduced_motion && match content {
+            Some(dom) => guarded("tray DOM animation", || dom.animated()).unwrap_or_default(),
+            None => cfg.widget.is_some_and(|w| cfg.model.animating(w)),
+        };
         let due = f.dirty || (moving && f.last_paint.map_or(true, |p| now.duration_since(p) >= FRAME));
         if due {
-            paint_flyout(f, cfg, hub, t);
+            paint_flyout(f, cfg, content, hub, t);
             f.dirty = false;
             f.last_paint = Some(now);
         }
@@ -607,7 +668,24 @@ pub(crate) fn monitor_for(el: &winit::event_loop::ActiveEventLoop, icon: Option<
     el.primary_monitor().or_else(|| el.available_monitors().next()).map(|m| rect(&m)).unwrap_or((0.0, 0.0, 1920.0, 1080.0))
 }
 
-fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, w: TrayWidget, glass: bool) -> Result<Flyout, String> {
+fn dom_size(content: &TrayDom, f: &Flyout, scale: f64) -> (f64, f64) {
+    (
+        f64::from(content.width).min((f.monitor.2 / scale - 8.0).max(1.0)),
+        f64::from(content.max_height).min((f.monitor.3 / scale - 8.0).max(1.0)),
+    )
+}
+
+fn resize_flyout(f: &mut Flyout, size: (f64, f64), scale: f64) {
+    let size = (size.0.ceil(), size.1.ceil());
+    if f.requested_size != size {
+        f.requested_size = size;
+        let _ = f.window.request_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1));
+    }
+    let (x, y) = flyout_position(f.icon, f.monitor, size, scale);
+    f.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+}
+
+fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub, w: TrayWidget, glass: bool, system_backdrop: bool) -> Result<Flyout, String> {
     use winit::dpi::LogicalSize;
     use winit::window::{Window, WindowButtons, WindowLevel};
     let (wd, ht) = w.size();
@@ -640,11 +718,13 @@ fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::R
         attrs = attrs.with_has_shadow(true);
     }
     let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+    #[cfg(not(target_os = "windows"))]
+    let _ = system_backdrop;
     #[cfg(target_os = "windows")]
     {
         super::win32::make_overlay_frameless(&window);
         super::win32::set_corner_style(&window, uzor::CornerStyle::Rounded);
-        if glass {
+        if glass && system_backdrop {
             if let Some(h) = super::win32::extract_hwnd(&window) {
                 win::acrylic(h);
             }
@@ -653,20 +733,31 @@ fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::R
     let px = super::window_create::surface_px(&window);
     let size = uzor_render_hub::SurfaceSize { width: px.width.max(1), height: px.height.max(1) };
     let rs = super::window_create::create_surface(hub, &window, size).map_err(|e| e.to_string())?;
-    Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None })
+    Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None,
+        icon: None, monitor: (0.0, 0.0, 1.0, 1.0), requested_size: (0.0, 0.0),
+        dom_input: DomInput::default(), held_focus: false })
 }
 
-fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::RenderHub, t: f64) {
+fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, content: Option<&TrayDom>, hub: &uzor_render_hub::RenderHub, t: f64) {
     let look = cfg.flyout_look();
     let w = f.widget;
+    let scale = f.window.scale_factor();
+    let dimensions = content.map(|dom| dom_size(dom, f, scale));
+    let mut measured = None;
     f.rs.begin_frame();
     let _ = f.rs.with_render_context(|ctx| {
         // A panic mid-paint leaves the frame as far as it got (the app's painter is dropped
         // by then: uzor's critters next frame), never the event loop.
         let _ = guarded("tray flyout", || {
+            if let (Some(content), Some((width, max_height))) = (content, dimensions) {
+                let height = f.dom_input.paint(ctx, content, width, max_height, t, cfg.reduced_motion);
+                measured = Some(((width * scale).ceil(), (height * scale).ceil()));
+                return;
+            }
             SHEET.with(|sheet| {
                 let (wd, ht) = w.size_for(&cfg.model);
                 let d = uzor::ui::dom::lay_out_in(ctx, sheet, &tray::tray_widget(w, &cfg.model, &cfg.labels, &look), 0.0, 0.0, wd, Some(Rect::new(0.0, 0.0, wd, ht)), &|_| uzor::ui::style::State::NONE);
+                uzor::ui::dom::paint(ctx, &d);
                 tray::paint(ctx, &d, &cfg.model, t, cfg.reduced_motion);
             })
         });
@@ -677,6 +768,10 @@ fn paint_flyout(f: &mut Flyout, cfg: &TrayWidgetConfig, hub: &uzor_render_hub::R
     );
     if out.surface_lost {
         log::warn!("tray flyout: surface lost");
+    }
+    if let Some(size) = measured.filter(|size| *size != f.requested_size) {
+        f.dom_input.clear_press();
+        resize_flyout(f, size, scale);
     }
     super::app_handler::flush_x11(&f.window);
 }

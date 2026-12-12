@@ -1,0 +1,219 @@
+//! App-owned DOM content for the native tray flyout.
+
+use std::{cell::RefCell, fmt, rc::Rc};
+
+use uzor::{
+    render::RenderContext,
+    ui::{
+        dom::{self, Dom, El},
+        style::{Sheet, State},
+    },
+    Rect,
+};
+use winit::{event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent}, keyboard::{Key, ModifiersState, NamedKey}};
+
+/// An input delivered to the application that owns the tray content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayDomEvent<'a> {
+    /// The element under the pointer changed.
+    Hover(Option<&'a str>),
+    /// A pointer click or keyboard activation of a focusable element.
+    Activate(&'a str),
+}
+
+/// What the native flyout should do after an application action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrayDomAction {
+    /// Repaint the flyout and leave it open.
+    #[default]
+    KeepOpen,
+    /// Dismiss the flyout.
+    Close,
+    /// Dismiss the flyout and focus the main application window.
+    OpenMain,
+}
+
+/// Content for a native tray flyout. All methods run on the native UI thread.
+pub trait TrayDomView {
+    /// Build the body. Add IDs and use [El::tab] on interactive controls.
+    fn body(&self) -> El;
+
+    /// Apply an input and return the requested flyout action.
+    fn input(&mut self, _event: TrayDomEvent<'_>) -> TrayDomAction {
+        TrayDomAction::KeepOpen
+    }
+
+    /// Paint application slots or additional decorations after the DOM.
+    fn paint(&self, _ctx: &mut dyn RenderContext, _tree: &Dom, _seconds: f64, _reduced_motion: bool) {}
+
+    /// Request periodic frames while the flyout is visible.
+    fn animated(&self) -> bool {
+        false
+    }
+}
+
+/// A DOM flyout with a logical width, a maximum logical height and its own stylesheet.
+/// The host measures the body and keeps the lower edge anchored when the tray is below it.
+#[derive(Clone)]
+pub struct TrayDom {
+    pub(crate) width: u32,
+    pub(crate) max_height: u32,
+    sheet: Rc<Sheet>,
+    view: Rc<RefCell<dyn TrayDomView>>,
+}
+
+impl TrayDom {
+    /// Create a popup definition in logical pixels.
+    pub fn new(width: u32, max_height: u32, sheet: Sheet, view: impl TrayDomView + 'static) -> Self {
+        Self {
+            width: width.max(1),
+            max_height: max_height.max(1),
+            sheet: Rc::new(sheet),
+            view: Rc::new(RefCell::new(view)),
+        }
+    }
+
+    pub(crate) fn animated(&self) -> bool {
+        self.view.borrow().animated()
+    }
+}
+
+impl fmt::Debug for TrayDom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TrayDom").field("width", &self.width).field("max_height", &self.max_height).finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DomInput {
+    tree: Dom,
+    pointer: Option<(f64, f64)>,
+    hovered: Option<String>,
+    pressed: Option<String>,
+    focused: Option<String>,
+    modifiers: ModifiersState,
+    scroll: f64,
+    overflow: f64,
+}
+
+impl DomInput {
+    fn state(&self, id: &str) -> State {
+        let mut state = State::NONE;
+        if self.hovered.as_deref() == Some(id) {
+            state = state | State::HOVER;
+        }
+        if self.pressed.as_deref() == Some(id) {
+            state = state | State::ACTIVE;
+        }
+        if self.focused.as_deref() == Some(id) {
+            state = state | State::FOCUS | State::FOCUS_VISIBLE;
+        }
+        state
+    }
+
+    pub(crate) fn paint(&mut self, ctx: &mut dyn RenderContext, content: &TrayDom, width: f64, max_height: f64, t: f64, reduced: bool) -> f64 {
+        let view = content.view.borrow();
+        let body = view.body();
+        let viewport = Rect::new(0.0, 0.0, width, max_height);
+        let full = dom::lay_out_in(ctx, &content.sheet, &body, 0.0, 0.0, width, Some(viewport), &|id| self.state(id));
+        let height = full.root.height.ceil().clamp(1.0, max_height);
+        self.overflow = (full.root.height - max_height).max(0.0);
+        self.scroll = self.scroll.min(self.overflow);
+        self.tree = if self.scroll > 0.0 { full.moved(0.0, -self.scroll) } else { full };
+        dom::paint(ctx, &self.tree);
+        view.paint(ctx, &self.tree, t, reduced);
+        height
+    }
+
+    /// Return whether the input changed the presentation and what the app asked the host to do.
+    pub(crate) fn event(&mut self, content: &TrayDom, event: &WindowEvent, scale: f64) -> (bool, TrayDomAction) {
+        use WindowEvent::*;
+        let mut view = content.view.borrow_mut();
+        let (dirty, action) = match event {
+            CursorMoved { position, .. } => {
+                self.pointer = Some((position.x / scale, position.y / scale));
+                let next = self.at_pointer();
+                if next == self.hovered {
+                    return (false, TrayDomAction::KeepOpen);
+                }
+                self.hovered = next;
+                (true, view.input(TrayDomEvent::Hover(self.hovered.as_deref())))
+            }
+            CursorLeft { .. } => {
+                self.pointer = None;
+                self.pressed = None;
+                self.hovered = None;
+                (true, view.input(TrayDomEvent::Hover(None)))
+            }
+            MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                self.pressed = self.at_pointer().filter(|id| self.tree.tabbable().any(|target| target == id));
+                self.focused = None;
+                (true, TrayDomAction::KeepOpen)
+            }
+            MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                let pressed = self.pressed.take();
+                let action = pressed.filter(|id| Some(id) == self.at_pointer().as_ref())
+                    .map_or(TrayDomAction::KeepOpen, |id| view.input(TrayDomEvent::Activate(&id)));
+                (true, action)
+            }
+            ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                (false, TrayDomAction::KeepOpen)
+            }
+            MouseWheel { delta, .. } => {
+                let pixels = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(*y) * 32.0,
+                    MouseScrollDelta::PixelDelta(position) => position.y / scale,
+                };
+                let scroll = (self.scroll - pixels).clamp(0.0, self.overflow);
+                let changed = scroll != self.scroll;
+                if changed {
+                    self.scroll = scroll;
+                    self.pressed = None;
+                    self.hovered = None;
+                    return (true, view.input(TrayDomEvent::Hover(None)));
+                }
+                (false, TrayDomAction::KeepOpen)
+            }
+            KeyboardInput { event, .. } if event.state == ElementState::Pressed => match &event.logical_key {
+                Key::Named(NamedKey::Tab) => {
+                    let targets: Vec<_> = self.tree.tabbable().collect();
+                    if targets.is_empty() {
+                        return (false, TrayDomAction::KeepOpen);
+                    }
+                    let backwards = self.modifiers.shift_key();
+                    let next = match targets.iter().position(|id| Some(*id) == self.focused.as_deref()) {
+                        Some(index) if backwards => (index + targets.len() - 1) % targets.len(),
+                        Some(index) => (index + 1) % targets.len(),
+                        None if backwards => targets.len() - 1,
+                        None => 0,
+                    };
+                    self.focused = Some(targets[next].to_owned());
+                    (true, TrayDomAction::KeepOpen)
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Space) if !event.repeat => {
+                    let action = self.focused.as_deref().filter(|id| self.tree.tabbable().any(|target| target == *id))
+                        .map_or(TrayDomAction::KeepOpen, |id| view.input(TrayDomEvent::Activate(id)));
+                    (true, action)
+                }
+                _ => (false, TrayDomAction::KeepOpen),
+            },
+            _ => (false, TrayDomAction::KeepOpen),
+        };
+        (dirty, action)
+    }
+
+    fn at_pointer(&self) -> Option<String> {
+        let (x, y) = self.pointer?;
+        self.tree.hit(x, y).map(str::to_owned)
+    }
+
+    pub(crate) fn clear(&mut self, content: &TrayDom) {
+        *self = Self::default();
+        content.view.borrow_mut().input(TrayDomEvent::Hover(None));
+    }
+
+    pub(crate) fn clear_press(&mut self) {
+        self.pressed = None;
+    }
+}
