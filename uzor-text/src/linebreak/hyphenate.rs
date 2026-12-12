@@ -39,8 +39,10 @@ fn lang_for(hyphenation: Hyphenation) -> Option<Lang> {
 /// module's own pre-T5 hardcoded minimums exactly. Empty for anything
 /// shorter than `left_min + right_min` characters, any word containing a
 /// non-alphabetic character, or a word `lang`'s own pattern set doesn't
-/// break at all.
-pub(crate) fn hyphenation_points(word: &str, lang: Lang, left_min: usize, right_min: usize) -> Vec<usize> {
+/// break at all. Public for a caller that flows text itself — around a
+/// silhouette, from frame to frame — and wants the same breaks
+/// [`crate::layout::layout_paragraph`] would make.
+pub fn hyphenation_points(word: &str, lang: Lang, left_min: usize, right_min: usize) -> Vec<usize> {
     let char_count = word.chars().count();
     if char_count < left_min + right_min || !word.chars().all(char::is_alphabetic) {
         return Vec::new();

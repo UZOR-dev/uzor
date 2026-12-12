@@ -18,6 +18,8 @@ pub(crate) mod knuth_plass;
 
 pub use hypher::Lang;
 
+pub use hyphenate::hyphenation_points;
+
 /// Which line-breaking algorithm [`crate::layout::layout_paragraph`] uses to
 /// decide where a [`crate::model::Paragraph`]'s lines end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

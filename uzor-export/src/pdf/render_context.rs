@@ -1408,7 +1408,8 @@ const JPEG_QUALITY: u8 = 90;
 /// path when this returns `None`, so a hypothetical future caller with an
 /// unusually large source image degrades gracefully instead of failing
 /// the whole PDF build.
-fn encode_jpeg_rgb(rgb: &[u8], px_w: u32, px_h: u32) -> Option<Vec<u8>> {
+pub(crate) fn encode_jpeg_rgb(rgb: &[u8], px_w: u32, px_h: u32) -> Option<Vec<u8>> {
+
     let width = u16::try_from(px_w).ok()?;
     let height = u16::try_from(px_h).ok()?;
     let mut bytes = Vec::new();

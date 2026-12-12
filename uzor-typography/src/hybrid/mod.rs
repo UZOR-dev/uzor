@@ -39,6 +39,27 @@
 //! }
 //! ```
 //!
+//! What an object may carry beyond where it sits:
+//!
+//! * [`Mask`]: an asset's alpha, a vector path, or a gradient, on an image
+//!   and on anything else alike.
+//! * [`Outline`]s along the edge — outside it or inside, clean or rough —
+//!   and [`Shadow`]s: sharp or soft, behind or inside, each its own or the
+//!   document's one light ([`Project::light`], [`Object::lit`]).
+//! * A [`Texture`] laid over it, and a [`ClipPath`].
+//! * A `cell` on the [`Grid`] of its page, spread or group, instead of a
+//!   frame of its own.
+//! * [`Content::Adjustment`]: an object that draws nothing and changes the
+//!   colour of the images under it.
+//!
+//! Text ([`TextContent`]) flows around the contours of the objects it names
+//! in `wrap`, stays out of the rectangles of its `exclude`, and goes on into
+//! the frames of a chain through `next`. [`text`] holds those three parts
+//! on their own: [`text::markup`], [`text::silhouette`] and [`text::flow`].
+//!
+//! A page starts from a [`Master`]; a page object with the id of one of the
+//! master's objects is that one, changed on that page.
+//!
 //! ```no_run
 //! use std::path::Path;
 //!
@@ -58,26 +79,54 @@
 //! # }
 //! ```
 
-mod colour;
-pub(crate) mod cli;
+mod adjust;
+pub mod analyse;
 pub mod asset;
+pub(crate) mod cli;
+mod colour;
 pub mod error;
 pub mod model;
 pub mod paint;
+pub mod patch;
 pub mod path;
+pub mod plan;
 pub mod preflight;
+pub mod presets;
+pub mod profile;
 pub mod project;
+mod raster;
 pub mod render;
+pub mod review;
+pub mod segment;
 mod sha256;
+pub mod text;
+mod texture;
+pub mod versions;
+
+/// The acceptance tests of the hybrid layout: the collage, the book spread,
+/// and the document changed by what a review of its proof says.
+#[cfg(test)]
+mod acceptance;
 
 pub use asset::{Bitmap, Bitmaps};
 pub use error::Error;
 pub use model::{
-    Align, Asset, Content, Derived, Family, Fit, FORMAT_VERSION, Frame, GroupContent, Hyphen, Method, MM, Object, Page, Picture,
-    Policy, Project, ShapeContent, Sheet, SheetPage, Spread, Stroke, Shadow, TextContent, TextStyle, Transform, find, find_mut, mm,
-    sheets,
+    Align, Adjustment, Asset, AssetKind, Blend, ClipPath, Content, Derived, Family, Fit, FORMAT_VERSION, Frame, GradientMask, Grid,
+    GroupContent, Hyphen, Levels, Mask, MM, Master, Method, Object, Original, Outline, Page, Picture, Policy, Project, ShapeContent,
+    Sheet, SheetPage, SheetSpine, Spread, Shadow, Stroke, Style, TextContent, TextStyle, Texture, TextureSource, Transform, WrapShape,
+    find, find_mut, mm, sheets, spine_of,
 };
 pub use paint::{PaintOptions, PaintReport, paint_page, paint_sheet};
 pub use preflight::{Issue, IssueKind, Preflight, TARGET_PPI};
-pub use project::{crop, cut_out, import_original, register_generated, ASSET_DIR, PROJECT_FILE};
-pub use render::{pdf, sheet_png, WHITE};
+pub use project::{crop, cut_out, import_original, register_generated, ASSET_DIR, ORIGINAL_DIR, PROJECT_FILE};
+pub use segment::{External, Key, Refine, Segmenter, Supplied, Wand, defringe, refine, segment};
+pub use render::{PdfXOptions, pdf, pdf_x, sheet_jpeg, sheet_png, WHITE};
+pub use patch::{Change, Diff, Edit, History};
+pub use versions::{VERSIONS_DIR, Version};
+pub use analyse::{Analysis, Zone, analyse, light_words};
+pub use plan::{Holds, Plan, Slot, collage, shadow_of};
+pub use presets::{BUILT_IN, PRESETS_DIR, Kept};
+pub use review::{Review, advise, compare, review};
+pub use project::decode;
+
+pub use text::{flow, markup, silhouette};
