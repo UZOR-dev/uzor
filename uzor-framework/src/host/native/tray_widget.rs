@@ -673,8 +673,15 @@ pub(crate) fn monitor_for(el: &winit::event_loop::ActiveEventLoop, icon: Option<
     el.primary_monitor().or_else(|| el.available_monitors().next()).map(|m| rect(&m)).unwrap_or((0.0, 0.0, 1920.0, 1080.0))
 }
 
+fn dom_bounds(f: &Flyout, scale: f64) -> Option<(f64, f64, f64, f64)> {
+    f.dom_work_area.map(|(x, y, w, h)| {
+        let gap = (8.0 * scale).min((w.min(h) - 1.0).max(0.0) / 2.0);
+        (x + gap, y + gap, w - 2.0 * gap, h - 2.0 * gap)
+    })
+}
+
 fn dom_size(content: &TrayDom, f: &Flyout, scale: f64) -> (f64, f64) {
-    let (width, height) = if let Some((_, _, width, height)) = f.dom_work_area {
+    let (width, height) = if let Some((_, _, width, height)) = dom_bounds(f, scale) {
         (width, height)
     } else {
         (f.monitor.2 - 8.0 * scale, f.monitor.3 - 8.0 * scale)
@@ -684,7 +691,7 @@ fn dom_size(content: &TrayDom, f: &Flyout, scale: f64) -> (f64, f64) {
 }
 
 fn dom_position(f: &Flyout, size: (f64, f64), scale: f64) -> (i32, i32) {
-    let Some((x, y, w, h)) = f.dom_work_area else {
+    let Some((x, y, w, h)) = dom_bounds(f, scale) else {
         return flyout_position(f.icon, f.monitor, size, scale);
     };
     let (mx, my, mw, mh) = f.monitor;
@@ -715,11 +722,16 @@ fn dom_position(f: &Flyout, size: (f64, f64), scale: f64) -> (i32, i32) {
 
 fn resize_flyout(f: &mut Flyout, size: (f64, f64), scale: f64) {
     let size = (size.0.ceil(), size.1.ceil());
+    let (x, y) = dom_position(f, size, scale);
+    #[cfg(target_os = "windows")]
+    if f.dom_work_area.is_some() && win::place_flyout(&f.window, (x, y), size) {
+        f.requested_size = size;
+        return;
+    }
     if f.requested_size != size {
         f.requested_size = size;
         let _ = f.window.request_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1));
     }
-    let (x, y) = dom_position(f, size, scale);
     f.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
 }
 
@@ -889,6 +901,10 @@ mod win {
     #[link(name = "user32")]
     extern "system" {
         fn GetClientRect(hwnd: Hwnd, r: *mut Rect) -> i32;
+        fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
+        fn GetWindowRect(hwnd: Hwnd, r: *mut Rect) -> i32;
+        fn MonitorFromWindow(hwnd: Hwnd, flags: u32) -> isize;
+        fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
         fn MonitorFromPoint(point: Point, flags: u32) -> isize;
         fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
     }
@@ -919,14 +935,55 @@ mod win {
         }
     }
 
+    /// Reserve the Explorer taskbar on this monitor even if the work area hasn't caught up.
     pub(super) fn work_area((x, y, w, h): (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
         let point = Point { x: (x + w / 2.0).round() as i32, y: (y + h / 2.0).round() as i32 };
         let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32,
             monitor: Rect::default(), work: Rect::default(), flags: 0 };
-        let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(point, 2), &mut info) };
-        let r = info.work;
-        (ok != 0 && r.right > r.left && r.bottom > r.top).then(|| {
-            (r.left as f64, r.top as f64, (r.right - r.left) as f64, (r.bottom - r.top) as f64)
+        let monitor = unsafe { MonitorFromPoint(point, 2) };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 { return None; }
+        let (screen, mut work) = (info.monitor, info.work);
+        for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+            let class: Vec<_> = class.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut hwnd = 0;
+            loop {
+                hwnd = unsafe { FindWindowExW(0, hwnd, class.as_ptr(), std::ptr::null()) };
+                if hwnd == 0 { break; }
+                let mut bar = Rect::default();
+                if unsafe { MonitorFromWindow(hwnd, 0) != monitor || GetWindowRect(hwnd, &mut bar) == 0 } {
+                    continue;
+                }
+                bar.left = bar.left.max(screen.left);
+                bar.top = bar.top.max(screen.top);
+                bar.right = bar.right.min(screen.right);
+                bar.bottom = bar.bottom.min(screen.bottom);
+                let (width, height) = (bar.right - bar.left, bar.bottom - bar.top);
+                if width <= 0 || height <= 0 { continue; }
+                if width >= height {
+                    if bar.top + bar.bottom >= screen.top + screen.bottom {
+                        work.bottom = work.bottom.min(bar.top);
+                    } else {
+                        work.top = work.top.max(bar.bottom);
+                    }
+                } else if bar.left + bar.right >= screen.left + screen.right {
+                    work.right = work.right.min(bar.left);
+                } else {
+                    work.left = work.left.max(bar.right);
+                }
+            }
+        }
+        (work.right > work.left && work.bottom > work.top).then(|| {
+            (work.left as f64, work.top as f64, (work.right - work.left) as f64, (work.bottom - work.top) as f64)
+        })
+    }
+
+    /// The borderless flyout's client and outer sizes agree. Commit both its position
+    /// and size in one native operation so either anchor stays fixed when content grows.
+    pub(super) fn place_flyout(window: &winit::window::Window, (x, y): (i32, i32), (w, h): (f64, f64)) -> bool {
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        super::super::win32::extract_hwnd(window).is_some_and(|hwnd| unsafe {
+            SetWindowPos(hwnd, 0, x, y, w as i32, h as i32, SWP_NOZORDER | SWP_NOACTIVATE) != 0
         })
     }
 
