@@ -54,6 +54,16 @@ pub trait TrayDomView {
         false
     }
 
+    /// Handle wheel movement inside a logical subregion. Return true to keep it local.
+    fn scroll(&mut self, _tree: &Dom, _position: (f64, f64), _dx: f64, _dy: f64) -> bool {
+        false
+    }
+
+    /// Handle a middle-button drag inside a logical subregion.
+    fn pan(&mut self, _tree: &Dom, _position: Option<(f64, f64)>, _pressed: bool) -> bool {
+        false
+    }
+
     /// Paint application slots or additional decorations after the DOM.
     fn paint(&self, _ctx: &mut dyn RenderContext, _tree: &Dom, _seconds: f64, _reduced_motion: bool) {}
 
@@ -105,6 +115,7 @@ pub(crate) struct DomInput {
     modifiers: ModifiersState,
     scroll: f64,
     overflow: f64,
+    panning: bool,
 }
 
 impl DomInput {
@@ -144,6 +155,9 @@ impl DomInput {
             CursorMoved { position, .. } => {
                 self.pointer = Some((position.x / scale, position.y / scale));
                 let painted = view.pointer(self.pointer);
+                if self.panning {
+                    return (view.pan(&self.tree, self.pointer, true) || painted, TrayDomAction::KeepOpen);
+                }
                 let next = self.at_pointer();
                 if next == self.hovered {
                     return (painted, TrayDomAction::KeepOpen);
@@ -153,6 +167,7 @@ impl DomInput {
             }
             CursorLeft { .. } => {
                 self.pointer = None;
+                if std::mem::take(&mut self.panning) { view.pan(&self.tree, None, false); }
                 view.pointer(None);
                 self.pressed = None;
                 self.hovered = None;
@@ -169,16 +184,28 @@ impl DomInput {
                     .map_or(TrayDomAction::KeepOpen, |id| view.input(TrayDomEvent::Activate(&id)));
                 (true, action)
             }
+            MouseInput { state, button: MouseButton::Middle, .. } => {
+                if *state == ElementState::Pressed {
+                    self.panning = view.pan(&self.tree, self.pointer, true);
+                    return (self.panning, TrayDomAction::KeepOpen);
+                }
+                let handled = std::mem::take(&mut self.panning)
+                    && view.pan(&self.tree, self.pointer, false);
+                (handled, TrayDomAction::KeepOpen)
+            }
             ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
                 (false, TrayDomAction::KeepOpen)
             }
             MouseWheel { delta, .. } => {
-                let pixels = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => f64::from(*y) * 32.0,
-                    MouseScrollDelta::PixelDelta(position) => position.y / scale,
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (f64::from(*x) * 32.0, f64::from(*y) * 32.0),
+                    MouseScrollDelta::PixelDelta(position) => (position.x / scale, position.y / scale),
                 };
-                let scroll = (self.scroll - pixels).clamp(0.0, self.overflow);
+                if self.pointer.is_some_and(|position| view.scroll(&self.tree, position, dx, dy)) {
+                    return (true, TrayDomAction::KeepOpen);
+                }
+                let scroll = (self.scroll - dy).clamp(0.0, self.overflow);
                 let changed = scroll != self.scroll;
                 if changed {
                     self.scroll = scroll;
@@ -231,8 +258,9 @@ impl DomInput {
     }
 
     pub(crate) fn clear(&mut self, content: &TrayDom) {
-        *self = Self::default();
         let mut view = content.view.borrow_mut();
+        if self.panning { view.pan(&self.tree, self.pointer, false); }
+        *self = Self::default();
         view.pointer(None);
         view.input(TrayDomEvent::Hover(None));
     }
