@@ -353,6 +353,7 @@ struct Flyout {
     last_paint: Option<Instant>,
     icon: Option<IconRect>,
     monitor: (f64, f64, f64, f64),
+    dom_work_area: Option<(f64, f64, f64, f64)>,
     requested_size: (f64, f64),
     dom_input: DomInput,
     held_focus: bool,
@@ -420,7 +421,7 @@ impl TrayWidgets {
         #[cfg(target_os = "windows")]
         if self.thumb.is_none() {
             if let Some(hwnd) = super::win32::extract_hwnd(window) {
-                self.thumb = Some(win::Thumb::install(hwnd, self.handle.clone()));
+                self.thumb = win::Thumb::install(hwnd, self.handle.clone(), self.dom.clone());
                 self.thumb.as_ref().map(|t| t.set_enabled(self.cfg.thumbnail && self.cfg.widget.is_some()));
             }
         }
@@ -529,6 +530,10 @@ impl TrayWidgets {
         let scale = f.window.scale_factor();
         f.icon = icon;
         f.monitor = monitor_for(el, icon);
+        #[cfg(target_os = "windows")]
+        if self.dom.is_some() {
+            f.dom_work_area = win::work_area(f.monitor);
+        }
         if let Some(content) = &self.dom {
             let (width, height) = dom_size(content, f, scale);
             let current_height = f.requested_size.1;
@@ -605,6 +610,10 @@ impl TrayWidgets {
             let scale = f.window.scale_factor();
             if let Some((dirty, action)) = guarded("tray DOM input", || f.dom_input.event(content, ev, scale)) {
                 if dirty {
+                    #[cfg(target_os = "windows")]
+                    if matches!(ev, WindowEvent::MouseInput { state: ElementState::Released, .. } | WindowEvent::KeyboardInput { .. }) {
+                        if let Some(thumb) = &self.thumb { thumb.invalidate(); }
+                    }
                     f.dirty = true;
                     f.window.request_redraw();
                 }
@@ -669,10 +678,43 @@ pub(crate) fn monitor_for(el: &winit::event_loop::ActiveEventLoop, icon: Option<
 }
 
 fn dom_size(content: &TrayDom, f: &Flyout, scale: f64) -> (f64, f64) {
-    (
-        f64::from(content.width).min((f.monitor.2 / scale - 8.0).max(1.0)),
-        f64::from(content.max_height).min((f.monitor.3 / scale - 8.0).max(1.0)),
-    )
+    let (width, height) = if let Some((_, _, width, height)) = f.dom_work_area {
+        (width, height)
+    } else {
+        (f.monitor.2 - 8.0 * scale, f.monitor.3 - 8.0 * scale)
+    };
+    (f64::from(content.width).min((width / scale).max(1.0)),
+        f64::from(content.max_height).min((height / scale).max(1.0)))
+}
+
+fn dom_position(f: &Flyout, size: (f64, f64), scale: f64) -> (i32, i32) {
+    let Some((x, y, w, h)) = f.dom_work_area else {
+        return flyout_position(f.icon, f.monitor, size, scale);
+    };
+    let (mx, my, mw, mh) = f.monitor;
+    let (width, height) = size;
+    let left = x - mx;
+    let top = y - my;
+    let right = mx + mw - (x + w);
+    let bottom = my + mh - (y + h);
+    let (cx, cy) = f.icon.map_or((x + w - 24.0 * scale, y + h), |icon| {
+        (icon.x + icon.width / 2.0, icon.y + icon.height / 2.0)
+    });
+    let edge = |coord: f64, low: f64, span: f64, extent: f64| {
+        (coord - extent / 2.0).clamp(low, (low + span - extent).max(low))
+    };
+    let by_icon_x = edge(cx, x, w, width);
+    let by_icon_y = edge(cy, y, h, height);
+    let (px, py) = if left > bottom.max(top).max(right) {
+        (x, by_icon_y)
+    } else if right > bottom.max(top) {
+        (x + w - width, by_icon_y)
+    } else if top > bottom {
+        (by_icon_x, y)
+    } else {
+        (by_icon_x, y + h - height)
+    };
+    (px.round() as i32, py.round() as i32)
 }
 
 fn resize_flyout(f: &mut Flyout, size: (f64, f64), scale: f64) {
@@ -681,7 +723,7 @@ fn resize_flyout(f: &mut Flyout, size: (f64, f64), scale: f64) {
         f.requested_size = size;
         let _ = f.window.request_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1));
     }
-    let (x, y) = flyout_position(f.icon, f.monitor, size, scale);
+    let (x, y) = dom_position(f, size, scale);
     f.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
 }
 
@@ -734,7 +776,7 @@ fn make_flyout(el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::R
     let size = uzor_render_hub::SurfaceSize { width: px.width.max(1), height: px.height.max(1) };
     let rs = super::window_create::create_surface(hub, &window, size).map_err(|e| e.to_string())?;
     Ok(Flyout { window, rs, widget: w, visible: false, inside: false, entered: false, hide_at: None, dirty: true, last_paint: None,
-        icon: None, monitor: (0.0, 0.0, 1.0, 1.0), requested_size: (0.0, 0.0),
+        icon: None, monitor: (0.0, 0.0, 1.0, 1.0), dom_work_area: None, requested_size: (0.0, 0.0),
         dom_input: DomInput::default(), held_focus: false })
 }
 
@@ -784,7 +826,7 @@ pub(crate) use win::acrylic as flyout_acrylic;
 /// flyout's acrylic backdrop.
 #[cfg(target_os = "windows")]
 mod win {
-    use super::TrayWidgetHandle;
+    use super::{TrayDom, TrayWidgetHandle};
 
     type Hwnd = isize;
     type Hbitmap = isize;
@@ -820,6 +862,12 @@ mod win {
     }
 
     #[repr(C)]
+    struct Point { x: i32, y: i32 }
+
+    #[repr(C)]
+    struct MonitorInfo { size: u32, monitor: Rect, work: Rect, flags: u32 }
+
+    #[repr(C)]
     struct Margins {
         left: i32,
         right: i32,
@@ -845,11 +893,14 @@ mod win {
     #[link(name = "user32")]
     extern "system" {
         fn GetClientRect(hwnd: Hwnd, r: *mut Rect) -> i32;
+        fn MonitorFromPoint(point: Point, flags: u32) -> isize;
+        fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
     }
 
     #[link(name = "comctl32")]
     extern "system" {
         fn SetWindowSubclass(hwnd: Hwnd, cb: SubclassProc, id: usize, data: usize) -> i32;
+        fn RemoveWindowSubclass(hwnd: Hwnd, cb: SubclassProc, id: usize) -> i32;
         fn DefSubclassProc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> isize;
     }
 
@@ -861,6 +912,7 @@ mod win {
     const DWMSBT_TRANSIENTWINDOW: u32 = 3;
     const WM_DWMSENDICONICTHUMBNAIL: u32 = 0x0323;
     const WM_DWMSENDICONICLIVEPREVIEWBITMAP: u32 = 0x0326;
+    const WM_NCDESTROY: u32 = 0x0082;
     const SUBCLASS_ID: usize = 0x755A_5457; // "uZTW"
 
     /// The flyout's system backdrop: acrylic (Windows 11; ignored before).
@@ -873,19 +925,33 @@ mod win {
         }
     }
 
+    pub(super) fn work_area((x, y, w, h): (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+        let point = Point { x: (x + w / 2.0).round() as i32, y: (y + h / 2.0).round() as i32 };
+        let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: Rect::default(), work: Rect::default(), flags: 0 };
+        let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(point, 2), &mut info) };
+        let r = info.work;
+        (ok != 0 && r.right > r.left && r.bottom > r.top).then(|| {
+            (r.left as f64, r.top as f64, (r.right - r.left) as f64, (r.bottom - r.top) as f64)
+        })
+    }
+
+    struct ThumbContent { handle: TrayWidgetHandle, dom: Option<TrayDom> }
+
     pub(super) struct Thumb {
         hwnd: Hwnd,
     }
 
     impl Thumb {
-        /// Subclass the main window: DWM asks it for the thumbnail and peek bitmaps.
-        /// The handle lives as long as the window (it is leaked into the subclass).
-        pub(super) fn install(hwnd: Hwnd, handle: TrayWidgetHandle) -> Thumb {
-            let data = Box::into_raw(Box::new(handle)) as usize;
-            unsafe {
-                SetWindowSubclass(hwnd, proc, SUBCLASS_ID, data);
+        /// Subclass the main window so DWM can request its thumbnail and Peek bitmap.
+        pub(super) fn install(hwnd: Hwnd, handle: TrayWidgetHandle, dom: Option<TrayDom>) -> Option<Thumb> {
+            let data = Box::into_raw(Box::new(ThumbContent { handle, dom }));
+            if unsafe { SetWindowSubclass(hwnd, proc, SUBCLASS_ID, data as usize) } != 0 {
+                Some(Thumb { hwnd })
+            } else {
+                unsafe { drop(Box::from_raw(data)); }
+                None
             }
-            Thumb { hwnd }
         }
 
         pub(super) fn set_enabled(&self, on: bool) {
@@ -947,6 +1013,13 @@ mod win {
     /// A window procedure: a panic must not unwind out of it (that aborts the process).
     /// Drawing that panicked answers with the system's own thumbnail (`DefSubclassProc`).
     unsafe extern "system" fn proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize, _id: usize, data: usize) -> isize {
+        if msg == WM_NCDESTROY {
+            unsafe {
+                RemoveWindowSubclass(hwnd, proc, SUBCLASS_ID);
+                drop(Box::from_raw(data as *mut ThumbContent));
+                return DefSubclassProc(hwnd, msg, wp, lp);
+            }
+        }
         if msg == WM_DWMSENDICONICTHUMBNAIL || msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
             if let Some(Some(r)) = super::guarded("taskbar thumbnail", || unsafe { iconic(hwnd, msg, lp, data) }) {
                 return r;
@@ -958,36 +1031,46 @@ mod win {
     /// The thumbnail or peek bitmap for DWM; `None`: let the system draw it.
     unsafe fn iconic(hwnd: Hwnd, msg: u32, lp: isize, data: usize) -> Option<isize> {
         {
-            let handle = &*(data as *const TrayWidgetHandle);
-            let cfg = match handle.inner.try_lock() {
+            let content = &*(data as *const ThumbContent);
+            let cfg = match content.handle.inner.try_lock() {
                 Ok(g) => g.cfg.clone(),
                 Err(_) => return None,
             };
             let Some(w) = cfg.widget.filter(|_| cfg.thumbnail) else { return None };
             let (wd, ht) = w.size_for(&cfg.model);
             let look = uzor::ui::tray::TrayLook::solid(cfg.dark);
-            if msg == WM_DWMSENDICONICTHUMBNAIL {
-                let (mw, mh) = (((lp >> 16) & 0xffff) as f64, (lp & 0xffff) as f64);
-                let scale = (mw / wd).min(mh / ht).max(0.1);
-                let img = super::render_rgba(w, &cfg, &look, scale, 0.0);
-                let h = dib(&img, img.width, img.height, 0, 0);
-                if h != 0 {
-                    DwmSetIconicThumbnail(hwnd, h, 0);
-                    DeleteObject(h);
+            let bitmap = |width: u32, height: u32| -> Option<uzor::RgbaIcon> {
+                if width == 0 || height == 0 { return None; }
+                if let Some(dom) = &content.dom {
+                    return dom.thumbnail(width, height);
                 }
+                let scale = (width as f64 / wd).min(height as f64 / ht);
+                if scale <= 0.05 { return None; }
+                Some(super::render_rgba(w, &cfg, &look, scale, 0.0))
+            };
+            let (width, height, live) = if msg == WM_DWMSENDICONICTHUMBNAIL {
+                (((lp >> 16) & 0xffff) as u32, (lp & 0xffff) as u32, false)
             } else {
                 let mut r = Rect::default();
-                GetClientRect(hwnd, &mut r);
-                let (cw, ch) = ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
-                let scale = (cw as f64 * 0.5 / wd).min(ch as f64 * 0.5 / ht).max(1.0);
-                let img = super::render_rgba(w, &cfg, &look, scale, 0.0);
-                let (ox, oy) = (cw.saturating_sub(img.width) / 2, ch.saturating_sub(img.height) / 2);
-                let h = dib(&img, cw, ch, ox, oy);
-                if h != 0 {
-                    DwmSetIconicLivePreviewBitmap(hwnd, h, std::ptr::null(), 0);
-                    DeleteObject(h);
-                }
-            }
+                if GetClientRect(hwnd, &mut r) == 0 { return None; }
+                ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32, true)
+            };
+            let image = bitmap(width.min(4096), height.min(4096))?;
+            let (canvas_width, canvas_height) = if live {
+                (width.min(4096), height.min(4096))
+            } else {
+                (image.width, image.height)
+            };
+            let h = dib(&image, canvas_width, canvas_height,
+                canvas_width.saturating_sub(image.width) / 2, canvas_height.saturating_sub(image.height) / 2);
+            if h == 0 { return None; }
+            let result = if live {
+                DwmSetIconicLivePreviewBitmap(hwnd, h, std::ptr::null(), 0)
+            } else {
+                DwmSetIconicThumbnail(hwnd, h, 0)
+            };
+            DeleteObject(h);
+            if result < 0 { return None; }
             Some(0)
         }
     }
