@@ -421,7 +421,7 @@ impl TrayWidgets {
         #[cfg(target_os = "windows")]
         if self.thumb.is_none() {
             if let Some(hwnd) = super::win32::extract_hwnd(window) {
-                self.thumb = win::Thumb::install(hwnd, self.handle.clone(), self.dom.clone());
+                self.thumb = Some(win::Thumb::install(hwnd, self.handle.clone()));
                 self.thumb.as_ref().map(|t| t.set_enabled(self.cfg.thumbnail && self.cfg.widget.is_some()));
             }
         }
@@ -610,10 +610,6 @@ impl TrayWidgets {
             let scale = f.window.scale_factor();
             if let Some((dirty, action)) = guarded("tray DOM input", || f.dom_input.event(content, ev, scale)) {
                 if dirty {
-                    #[cfg(target_os = "windows")]
-                    if matches!(ev, WindowEvent::MouseInput { state: ElementState::Released, .. } | WindowEvent::KeyboardInput { .. }) {
-                        if let Some(thumb) = &self.thumb { thumb.invalidate(); }
-                    }
                     f.dirty = true;
                     f.window.request_redraw();
                 }
@@ -826,7 +822,7 @@ pub(crate) use win::acrylic as flyout_acrylic;
 /// flyout's acrylic backdrop.
 #[cfg(target_os = "windows")]
 mod win {
-    use super::{TrayDom, TrayWidgetHandle};
+    use super::TrayWidgetHandle;
 
     type Hwnd = isize;
     type Hbitmap = isize;
@@ -900,7 +896,6 @@ mod win {
     #[link(name = "comctl32")]
     extern "system" {
         fn SetWindowSubclass(hwnd: Hwnd, cb: SubclassProc, id: usize, data: usize) -> i32;
-        fn RemoveWindowSubclass(hwnd: Hwnd, cb: SubclassProc, id: usize) -> i32;
         fn DefSubclassProc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> isize;
     }
 
@@ -912,7 +907,6 @@ mod win {
     const DWMSBT_TRANSIENTWINDOW: u32 = 3;
     const WM_DWMSENDICONICTHUMBNAIL: u32 = 0x0323;
     const WM_DWMSENDICONICLIVEPREVIEWBITMAP: u32 = 0x0326;
-    const WM_NCDESTROY: u32 = 0x0082;
     const SUBCLASS_ID: usize = 0x755A_5457; // "uZTW"
 
     /// The flyout's system backdrop: acrylic (Windows 11; ignored before).
@@ -936,22 +930,19 @@ mod win {
         })
     }
 
-    struct ThumbContent { handle: TrayWidgetHandle, dom: Option<TrayDom> }
-
     pub(super) struct Thumb {
         hwnd: Hwnd,
     }
 
     impl Thumb {
-        /// Subclass the main window so DWM can request its thumbnail and Peek bitmap.
-        pub(super) fn install(hwnd: Hwnd, handle: TrayWidgetHandle, dom: Option<TrayDom>) -> Option<Thumb> {
-            let data = Box::into_raw(Box::new(ThumbContent { handle, dom }));
-            if unsafe { SetWindowSubclass(hwnd, proc, SUBCLASS_ID, data as usize) } != 0 {
-                Some(Thumb { hwnd })
-            } else {
-                unsafe { drop(Box::from_raw(data)); }
-                None
+        /// Subclass the main window: DWM asks it for the thumbnail and peek bitmaps.
+        /// The handle lives as long as the window (it is leaked into the subclass).
+        pub(super) fn install(hwnd: Hwnd, handle: TrayWidgetHandle) -> Thumb {
+            let data = Box::into_raw(Box::new(handle)) as usize;
+            unsafe {
+                SetWindowSubclass(hwnd, proc, SUBCLASS_ID, data);
             }
+            Thumb { hwnd }
         }
 
         pub(super) fn set_enabled(&self, on: bool) {
@@ -1013,13 +1004,6 @@ mod win {
     /// A window procedure: a panic must not unwind out of it (that aborts the process).
     /// Drawing that panicked answers with the system's own thumbnail (`DefSubclassProc`).
     unsafe extern "system" fn proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize, _id: usize, data: usize) -> isize {
-        if msg == WM_NCDESTROY {
-            unsafe {
-                RemoveWindowSubclass(hwnd, proc, SUBCLASS_ID);
-                drop(Box::from_raw(data as *mut ThumbContent));
-                return DefSubclassProc(hwnd, msg, wp, lp);
-            }
-        }
         if msg == WM_DWMSENDICONICTHUMBNAIL || msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
             if let Some(Some(r)) = super::guarded("taskbar thumbnail", || unsafe { iconic(hwnd, msg, lp, data) }) {
                 return r;
@@ -1031,46 +1015,36 @@ mod win {
     /// The thumbnail or peek bitmap for DWM; `None`: let the system draw it.
     unsafe fn iconic(hwnd: Hwnd, msg: u32, lp: isize, data: usize) -> Option<isize> {
         {
-            let content = &*(data as *const ThumbContent);
-            let cfg = match content.handle.inner.try_lock() {
+            let handle = &*(data as *const TrayWidgetHandle);
+            let cfg = match handle.inner.try_lock() {
                 Ok(g) => g.cfg.clone(),
                 Err(_) => return None,
             };
             let Some(w) = cfg.widget.filter(|_| cfg.thumbnail) else { return None };
             let (wd, ht) = w.size_for(&cfg.model);
             let look = uzor::ui::tray::TrayLook::solid(cfg.dark);
-            let bitmap = |width: u32, height: u32| -> Option<uzor::RgbaIcon> {
-                if width == 0 || height == 0 { return None; }
-                if let Some(dom) = &content.dom {
-                    return dom.thumbnail(width, height);
+            if msg == WM_DWMSENDICONICTHUMBNAIL {
+                let (mw, mh) = (((lp >> 16) & 0xffff) as f64, (lp & 0xffff) as f64);
+                let scale = (mw / wd).min(mh / ht).max(0.1);
+                let img = super::render_rgba(w, &cfg, &look, scale, 0.0);
+                let h = dib(&img, img.width, img.height, 0, 0);
+                if h != 0 {
+                    DwmSetIconicThumbnail(hwnd, h, 0);
+                    DeleteObject(h);
                 }
-                let scale = (width as f64 / wd).min(height as f64 / ht);
-                if scale <= 0.05 { return None; }
-                Some(super::render_rgba(w, &cfg, &look, scale, 0.0))
-            };
-            let (width, height, live) = if msg == WM_DWMSENDICONICTHUMBNAIL {
-                (((lp >> 16) & 0xffff) as u32, (lp & 0xffff) as u32, false)
             } else {
                 let mut r = Rect::default();
-                if GetClientRect(hwnd, &mut r) == 0 { return None; }
-                ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32, true)
-            };
-            let image = bitmap(width.min(4096), height.min(4096))?;
-            let (canvas_width, canvas_height) = if live {
-                (width.min(4096), height.min(4096))
-            } else {
-                (image.width, image.height)
-            };
-            let h = dib(&image, canvas_width, canvas_height,
-                canvas_width.saturating_sub(image.width) / 2, canvas_height.saturating_sub(image.height) / 2);
-            if h == 0 { return None; }
-            let result = if live {
-                DwmSetIconicLivePreviewBitmap(hwnd, h, std::ptr::null(), 0)
-            } else {
-                DwmSetIconicThumbnail(hwnd, h, 0)
-            };
-            DeleteObject(h);
-            if result < 0 { return None; }
+                GetClientRect(hwnd, &mut r);
+                let (cw, ch) = ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
+                let scale = (cw as f64 * 0.5 / wd).min(ch as f64 * 0.5 / ht).max(1.0);
+                let img = super::render_rgba(w, &cfg, &look, scale, 0.0);
+                let (ox, oy) = (cw.saturating_sub(img.width) / 2, ch.saturating_sub(img.height) / 2);
+                let h = dib(&img, cw, ch, ox, oy);
+                if h != 0 {
+                    DwmSetIconicLivePreviewBitmap(hwnd, h, std::ptr::null(), 0);
+                    DeleteObject(h);
+                }
+            }
             Some(0)
         }
     }

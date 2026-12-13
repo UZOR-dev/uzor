@@ -94,29 +94,6 @@ impl TrayDom {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    pub(crate) fn thumbnail(&self, max_width: u32, max_height: u32) -> Option<uzor::RgbaIcon> {
-        use uzor::render::{Painter, ShapeHelpers};
-        use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
-        let view = self.view.try_borrow().ok()?;
-        let body = view.body();
-        // Measure the full content before scaling it into the shell's requested bitmap.
-        let mut measure = TinySkiaCpuRenderContext::new(1, 1, 1.0);
-        let width = f64::from(self.width);
-        let tree = dom::lay_out_in(&mut measure, &self.sheet, &body, 0.0, 0.0, width, None, &|_| State::NONE);
-        let height = tree.root.height.ceil().max(1.0);
-        let scale = (f64::from(max_width) / width).min(f64::from(max_height) / height).min(1.0);
-        let pixel_width = (width * scale).floor().max(1.0) as u32;
-        let pixel_height = (height * scale).floor().max(1.0) as u32;
-        let mut ctx = TinySkiaCpuRenderContext::new(pixel_width, pixel_height, scale);
-        uzor::render::Painter::scale(&mut ctx, scale, scale);
-        ctx.set_fill_color("#141b28");
-        ctx.fill_rect(0.0, 0.0, width, height);
-        dom::paint(&mut ctx, &tree);
-        view.paint(&mut ctx, &tree, 0.0, true);
-        Some(uzor::RgbaIcon::from_rgba(pixel_width, pixel_height, ctx.pixmap().data().to_vec()))
-    }
-
     pub(crate) fn animated(&self) -> bool {
         self.view.borrow().animated()
     }
