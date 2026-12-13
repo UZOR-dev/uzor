@@ -147,17 +147,14 @@ impl DomInput {
         dom::paint(ctx, &self.tree);
         view.paint(ctx, &self.tree, t, reduced);
         self.scrollbar = if self.overflow > 0.0 && height >= 24.0 {
-            let track = Rect::new(width - 9.0, 5.0, 5.0, height - 10.0);
-            let thumb = scroll_thumb(track, self.overflow, self.scroll);
-            ctx.set_fill_color("rgba(120,133,156,0.30)");
-            ctx.fill_rect(track.x, track.y, track.width, track.height);
-            ctx.set_fill_color(if self.scroll_drag.is_some() { "#e0d9fc" } else { "#a7b3cd" });
-            ctx.fill_rect(thumb.x, thumb.y, thumb.width, thumb.height);
-            Some(track)
+            Some(Rect::new(width - 8.0, 5.0, 3.0, height - 10.0))
         } else {
             self.scroll_drag = None;
             None
         };
+        if let Some(track) = self.scrollbar.filter(|_| self.scrollbar_visible()) {
+            paint_tray_scrollbar(ctx, track, scroll_thumb(track, self.overflow, self.scroll));
+        }
         height
     }
 
@@ -167,8 +164,9 @@ impl DomInput {
         let mut view = content.view.borrow_mut();
         let (dirty, action) = match event {
             CursorMoved { position, .. } => {
+                let previous_scrollbar = self.scrollbar_visible();
                 self.pointer = Some((position.x / scale, position.y / scale));
-                let painted = view.pointer(self.pointer);
+                let painted = view.pointer(self.pointer) || previous_scrollbar != self.scrollbar_visible();
                 if let (Some(track), Some(offset)) = (self.scrollbar, self.scroll_drag) {
                     self.drag_scroll(track, position.y / scale, offset);
                     return (true, TrayDomAction::KeepOpen);
@@ -194,7 +192,7 @@ impl DomInput {
             }
             MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 if let (Some(track), Some((x, y))) = (self.scrollbar, self.pointer) {
-                    if x >= track.x - 3.0 && y >= track.y && y <= track.y + track.height {
+                    if scrollbar_hover(track, (x, y)) {
                         let thumb = scroll_thumb(track, self.overflow, self.scroll);
                         let offset = if (thumb.y..=thumb.y + thumb.height).contains(&y) {
                             y - thumb.y
@@ -289,6 +287,11 @@ impl DomInput {
         (dirty, action)
     }
 
+    fn scrollbar_visible(&self) -> bool {
+        self.scroll_drag.is_some() || self.scrollbar.zip(self.pointer)
+            .is_some_and(|(track, point)| scrollbar_hover(track, point))
+    }
+
     fn drag_scroll(&mut self, track: Rect, y: f64, offset: f64) {
         let travel = track.height - scroll_thumb(track, self.overflow, self.scroll).height;
         if travel > 0.0 {
@@ -320,4 +323,17 @@ fn scroll_thumb(track: Rect, overflow: f64, scroll: f64) -> Rect {
     let height = (track.height * fraction_visible).min(track.height).max(12.0);
     let y = track.y + (track.height - height) * (scroll / overflow).clamp(0.0, 1.0);
     Rect::new(track.x, y, track.width, height)
+}
+
+fn scrollbar_hover(track: Rect, (x, y): (f64, f64)) -> bool {
+    x >= track.x - 7.0 && x <= track.x + track.width + 5.0
+        && y >= track.y && y <= track.y + track.height
+}
+
+/// Paint the shared tray scrollbar track and thumb inside their logical rectangles.
+pub fn paint_tray_scrollbar(ctx: &mut dyn RenderContext, track: Rect, thumb: Rect) {
+    ctx.set_fill_color("#3d4259");
+    ctx.fill_rounded_rect(track.x, track.y, track.width, track.height, track.width / 2.0);
+    ctx.set_fill_color("#a99aca");
+    ctx.fill_rounded_rect(thumb.x, thumb.y, thumb.width, thumb.height, thumb.width / 2.0);
 }
