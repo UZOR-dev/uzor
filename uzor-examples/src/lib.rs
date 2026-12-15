@@ -20,3 +20,5 @@ pub mod dom_slots;
 pub mod dom_images;
 #[cfg(feature = "office")]
 pub mod live_spread;
+#[cfg(feature = "office")]
+pub mod atelier;
