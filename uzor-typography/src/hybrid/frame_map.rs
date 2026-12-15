@@ -2,6 +2,7 @@
 //! input delivery targets: painted pixels, text, crop, clips, masks, effects,
 //! occlusion and reference visibility require separate checks.
 use super::model::{Content, Grid, Object, Project, Sheet};
+use super::paint::{FrameId, FrameOwner};
 
 mod zone;
 pub use zone::Zone;
@@ -70,8 +71,34 @@ impl FrameSlot {
 }
 
 /// Enumerate geometric candidates bottom first, foreground last. Groups precede
-/// their descendants. Invalid or singular transforms omit their whole subtree.
+/// their descendants. This is the static tree, including fallback children.
+/// Use [frames_with] to account for live group replacements.
+///
+/// The hit map omits a subtree when its transform or inverse is singular,
+/// non-finite or exceeds the 1e12 geometry limit. A renderer may still paint it.
 pub fn frames(project: &Project, sheet: &Sheet) -> Vec<FrameSlot> {
+    collect(project, sheet, &mut |_| false)
+}
+
+/// Retain live groups but skip their replaced children. Supply the same pure
+/// identity predicate as in the frame resolver. Only group IDs are queried.
+/// This never invokes the painter or tries to infer a mask from pixel data.
+pub fn frames_with(
+    project: &Project,
+    sheet: &Sheet,
+    mut replaces: impl FnMut(FrameId<'_>) -> bool,
+) -> Vec<FrameSlot> {
+    collect(project, sheet, &mut |slot| {
+        let owner = match &slot.owner {
+            Owner::Page { id, .. } => FrameOwner::Page(id),
+            Owner::Spread { id } => FrameOwner::Spread(id),
+        };
+        let path: Vec<_> = slot.ancestry.iter().map(String::as_str).collect();
+        replaces(FrameId { sheet: &sheet.id, owner, path: &path })
+    })
+}
+
+fn collect(project: &Project, sheet: &Sheet, replaces: &mut dyn FnMut(&FrameSlot) -> bool) -> Vec<FrameSlot> {
     let mut out = Vec::new();
     for (index, at) in sheet.pages.iter().enumerate() {
         let Some(page) = project.page(&at.page) else { continue };
@@ -79,24 +106,28 @@ pub fn frames(project: &Project, sheet: &Sheet) -> Vec<FrameSlot> {
         let clip = (at.x-bleed, at.y-bleed, at.x+page.width+bleed, at.y+page.height+bleed);
         let (grid, size) = project.grid_of(&page.id);
         walk(&project.shown(&page.id), grid, size, Matrix::translate(at.x,at.y), clip,
-             &Owner::Page { id: page.id.clone(), index }, &[], false, &mut out);
+             &Owner::Page { id: page.id.clone(), index }, &[], false, replaces, &mut out);
     }
     if let Some(spread) = project.spread(&sheet.id) {
         let (grid,size) = project.grid_of(&spread.id);
         walk(&project.shown(&spread.id), grid, size, Matrix::translate(sheet.bleed,sheet.bleed),
-             (0.0,0.0,sheet.width,sheet.height), &Owner::Spread { id: spread.id.clone() }, &[], false, &mut out);
+             (0.0,0.0,sheet.width,sheet.height), &Owner::Spread { id: spread.id.clone() }, &[], false, replaces, &mut out);
     }
     out
 }
 
 #[allow(clippy::too_many_arguments)]
 fn walk(objects: &[Object], grid: Option<&Grid>, size: (f64,f64), parent: Matrix,
-        clip: (f64,f64,f64,f64), owner: &Owner, ancestry: &[String], locked: bool, out: &mut Vec<FrameSlot>) {
+        clip: (f64,f64,f64,f64), owner: &Owner, ancestry: &[String], locked: bool,
+        replaces: &mut dyn FnMut(&FrameSlot) -> bool, out: &mut Vec<FrameSlot>) {
     if ![clip.0,clip.1,clip.2,clip.3].iter().all(|v| valid(*v)) || clip.2 < clip.0 || clip.3 < clip.1 { return; }
+    let continuations: std::collections::HashSet<_> = objects.iter().filter_map(|o| {
+        if let Content::Text(t) = &o.content { t.next.as_deref() } else { None }
+    }).collect();
     for object in objects {
         if !object.visible || !valid(object.opacity) || object.opacity <= 0.0 || matches!(object.content, Content::Adjustment(_)) { continue; }
         // The painter starts a text chain at its first frame.
-        if objects.iter().any(|o| matches!(&o.content, Content::Text(t) if t.next.as_deref() == Some(object.id.as_str()))) { continue; }
+        if continuations.contains(object.id.as_str()) { continue; }
         let f = object.frame_on(grid,size); let t = object.transform;
         if ![f.x,f.y,f.width,f.height,t.rotation,t.scale_x,t.scale_y,t.origin_x,t.origin_y].iter().all(|v| valid(*v)) || f.width <= 0.0 || f.height <= 0.0 { continue; }
         let (ox,oy)=(t.origin_x*f.width,t.origin_y*f.height);
@@ -105,9 +136,12 @@ fn walk(objects: &[Object], grid: Option<&Grid>, size: (f64,f64), parent: Matrix
             x: f.x+ox-cos*t.scale_x*ox+sin*t.scale_y*oy, y: f.y+oy-sin*t.scale_x*ox-cos*t.scale_y*oy };
         let Some(matrix)=parent.then(local) else { continue }; let Some(inverse)=matrix.inverse() else { continue };
         let mut path=ancestry.to_vec(); path.push(object.id.clone()); let locked=locked || object.locked;
-        out.push(FrameSlot { owner: owner.clone(), ancestry: path.clone(), locked, width:f.width, height:f.height, matrix, inverse, clip });
+        let slot = FrameSlot { owner: owner.clone(), ancestry: path.clone(), locked, width:f.width, height:f.height, matrix, inverse, clip };
+        let replaced = matches!(object.content, Content::Group(_)) && replaces(&slot);
+        out.push(slot);
+        if replaced { continue; }
         if let Content::Group(group)=&object.content {
-            walk(&group.children, group.grid.as_ref(), (f.width,f.height), matrix, clip, owner, &path, locked, out);
+            walk(&group.children, group.grid.as_ref(), (f.width,f.height), matrix, clip, owner, &path, locked, replaces, out);
         }
     }
 }

@@ -202,3 +202,48 @@ fn a_resolver_error_restores_the_caller_even_inside_a_shadow() {
     assert_eq!(pixel(&image, 1, 1), GREEN);
     assert_eq!(pixel(&image, 0, 0), WHITE);
 }
+
+#[test]
+fn live_map_prunes_only_the_replaced_occurrence() {
+    use crate::hybrid::frame_map::{self, Owner};
+    let nested = || {
+        let fallback = group("fallback", vec![]).at(1.0, 1.0, 2.0, 2.0);
+        group("outer", vec![fallback]).at(2.0, 2.0, 10.0, 10.0)
+    };
+    let mut book = project(vec![nested()]);
+    book.pages.push(Page::new("q", 48.0, 32.0));
+    book.spreads.push(Spread {
+        id:"pair".into(), pages: vec!["p".into(), "q".into()],
+        objects: vec![nested()], ..Default::default()
+    });
+    let sheet = sheets(&book).unwrap().remove(0);
+    let bind = Blue(FrameId { sheet:"pair", owner:FrameOwner::Spread("pair"), path:&["outer"] });
+    assert_eq!(frame_map::frames(&book, &sheet).len(), 4);
+    let live = frame_map::frames_with(&book, &sheet, |id| id == bind.0);
+    assert_eq!(live.len(), 3);
+    assert_eq!(live[1].ancestry, ["outer","fallback"]);
+    assert!(matches!(live[1].owner, Owner::Page { .. }));
+    assert_eq!(live[2].ancestry, ["outer"]);
+    assert!(matches!(live[2].owner, Owner::Spread { .. }));
+    assert_eq!(pixel(&render(&book, Some(&bind)).0, 3, 3), BLUE);
+}
+
+#[test]
+fn extreme_inverse_declines_input_even_if_paint_visits_the_group() {
+    use std::cell::Cell;
+    struct Visits(Cell<usize>);
+    impl FrameResolver for Visits {
+        fn paint_frame(&self, _: &mut dyn RenderContext, _: FrameId<'_>, _: (f64,f64), _: Option<&str>) -> Result<bool, Error> {
+            self.0.set(self.0.get()+1);
+            Ok(false)
+        }
+    }
+    let mut g = group("g", vec![group("child", vec![]).at(0.0,0.0,1.0,1.0)]).at(0.0,0.0,10.0,10.0);
+    g.transform.scale_x = 1e-13;
+    let book = project(vec![g]);
+    let sheet = sheets(&book).unwrap().remove(0);
+    let visits = Visits(Cell::new(0));
+    render(&book, Some(&visits));
+    assert_eq!(visits.0.get(), 2);
+    assert!(crate::hybrid::frame_map::frames(&book, &sheet).is_empty());
+}
