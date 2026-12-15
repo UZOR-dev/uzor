@@ -8,6 +8,25 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// Logical bounds shared by sheet and plot views. Origin is the top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn right(self) -> f64 {
+        self.x + self.width
+    }
+
+    pub fn bottom(self) -> f64 {
+        self.y + self.height
+    }
+}
+
 type Chart = Result<Arc<Snapshot>, Fault>;
 
 #[derive(Default)]

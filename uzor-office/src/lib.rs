@@ -5,6 +5,9 @@ pub mod workbook;
 pub mod linked;
 pub mod objects;
 pub mod surface;
+pub mod range_view;
+pub mod chart_view;
+pub mod spark;
 pub mod templates;
 pub mod editor;
 pub mod canvas;
@@ -18,3 +21,5 @@ pub mod pptx;
 
 #[cfg(feature = "figures")]
 pub mod figure;
+#[cfg(feature = "figures")]
+pub mod presenter;
