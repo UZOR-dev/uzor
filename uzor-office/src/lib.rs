@@ -1,4 +1,6 @@
 //! Portable models. The host owns source records, labels, persistence and drawing.
+pub mod allocation;
+pub mod flow;
 pub mod formula;
 pub mod finance;
 pub mod workbook;
