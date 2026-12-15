@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "components": [
+    {
+      "id": "train",
+      "crate": "uzor",
+      "symbol": "uzor::ui::widgets::universal::train::Train",
+      "source": "uzor/src/ui/widgets/universal/train.rs",
+      "features": [],
+      "summary": "Vector passenger train with replaceable colors and occupancy."
+    },
+    {
+      "id": "playhead",
+      "crate": "uzor",
+      "symbol": "uzor::ui::animation::Waypoints",
+      "source": "uzor/src/ui/animation/waypoints.rs",
+      "features": [],
+      "summary": "Advance a record index with a dwell time. Pause, resume or seek."
+    },
+    {
+      "id": "worksheet",
+      "crate": "uzor",
+      "symbol": "uzor::ui::widgets::universal::worksheet::Selection",
+      "source": "uzor/src/ui/widgets/universal/worksheet.rs",
+      "features": [],
+      "summary": "Virtual worksheet selection."
+    },
+    {
+      "id": "sheet",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::workbook::Sheet",
+      "source": "uzor-office/src/workbook.rs",
+      "features": [],
+      "summary": "Editable cells, formulas, undo and dependency navigation."
+    },
+    {
+      "id": "workbook",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::workbook::Workbook",
+      "source": "uzor-office/src/book.rs",
+      "features": [],
+      "summary": "Recalculate formulas across worksheets."
+    },
+    {
+      "id": "table-view",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::range_view::RangeView",
+      "source": "uzor-office/src/range_view.rs",
+      "features": [],
+      "summary": "Display and pick source cells in clipped or fitted ranges."
+    },
+    {
+      "id": "chart-view",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::chart_view::ChartView",
+      "source": "uzor-office/src/chart_view.rs",
+      "features": [],
+      "summary": "Build marks with a reversible mapping to source rows."
+    },
+    {
+      "id": "slides",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::presentation::Presentation",
+      "source": "uzor-office/src/presentation.rs",
+      "features": [],
+      "summary": "Organize live canvas documents by slide."
+    },
+    {
+      "id": "links",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::presentation::Link",
+      "source": "uzor-office/src/presentation/link.rs",
+      "features": [],
+      "summary": "Resolve paired table and chart IDs across a deck."
+    },
+    {
+      "id": "calculator",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::calculator::Calculator",
+      "source": "uzor-office/src/calculator.rs",
+      "features": [],
+      "summary": "Preview decimal arithmetic with typed input and no rendering dependency."
+    },
+    {
+      "id": "keypad",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::calculator::keypad::paint",
+      "source": "uzor-office/src/calculator/keypad.rs",
+      "features": [
+        "figures"
+      ],
+      "summary": "Render a calculator and expose interactive regions."
+    },
+    {
+      "id": "allocate",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::allocation::allocate",
+      "source": "uzor-office/src/allocation.rs",
+      "features": [],
+      "summary": "Split integer budgets without a rounding remainder."
+    },
+    {
+      "id": "ribbon",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::flow::project",
+      "source": "uzor-office/src/flow.rs",
+      "features": [],
+      "summary": "Project and pick allocation ribbons."
+    },
+    {
+      "id": "ink",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::canvas::Canvas",
+      "source": "uzor-office/src/canvas.rs",
+      "features": [],
+      "summary": "Draw on editable layers."
+    },
+    {
+      "id": "composition",
+      "crate": "uzor-typography",
+      "symbol": "uzor_typography::hybrid::Project",
+      "source": "uzor-typography/src/hybrid/model.rs",
+      "features": [],
+      "summary": "Compose text frames, images, vector shapes and linked frames."
+    },
+    {
+      "id": "host",
+      "crate": "uzor-framework",
+      "symbol": "uzor_framework::App",
+      "source": "uzor-framework/src/handle/app.rs",
+      "features": [],
+      "summary": "Drive a native window, web canvas or headless test. Enable native or web on the host."
+    },
+    {
+      "id": "page",
+      "crate": "uzor-examples",
+      "symbol": "uzor_examples::page_app::PageApp",
+      "source": "uzor-examples/src/page_app.rs",
+      "features": [],
+      "summary": "Host a single interactive page as an example."
+    }
+  ],
+  "apps": [
+    {
+      "id": "line",
+      "source": "uzor-examples/src/line_show/mod.rs",
+      "uses": [
+        "host",
+        "page",
+        "sheet",
+        "slides",
+        "links",
+        "table-view",
+        "chart-view",
+        "calculator",
+        "keypad",
+        "train",
+        "playhead"
+      ],
+      "bin": "atelier",
+      "args": [
+        "line"
+      ],
+      "wasm": "atelier_web"
+    },
+    {
+      "id": "calc",
+      "source": "uzor-examples/src/pocket.rs",
+      "uses": [
+        "host",
+        "page",
+        "calculator",
+        "keypad"
+      ],
+      "bin": "atelier",
+      "args": [
+        "calc"
+      ],
+      "wasm": "atelier_web"
+    },
+    {
+      "id": "budget",
+      "source": "uzor-examples/src/atelier/budget.rs",
+      "uses": [
+        "host",
+        "page",
+        "allocate",
+        "ribbon"
+      ],
+      "bin": "atelier",
+      "args": [
+        "budget"
+      ],
+      "wasm": "atelier_web"
+    },
+    {
+      "id": "poster",
+      "source": "uzor-examples/src/atelier/poster.rs",
+      "uses": [
+        "host",
+        "page"
+      ],
+      "bin": "atelier",
+      "args": [
+        "poster"
+      ],
+      "wasm": "atelier_web"
+    },
+    {
+      "id": "garden",
+      "source": "uzor-examples/src/live_spread.rs",
+      "uses": [
+        "host",
+        "page",
+        "sheet",
+        "composition",
+        "table-view",
+        "chart-view"
+      ],
+      "bin": "live-spread",
+      "args": [],
+      "wasm": "live_spread_web"
+    }
+  ]
+}

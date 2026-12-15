@@ -1,6 +1,6 @@
 //! An illustrated print and a cost planner. One action path per document.
 use crate::page_app::{Page, PageSpec};
-use uzor::{Rect, WidgetId, input::{Sense, WidgetKind}, render::{RenderContext, TextAlign, TextBaseline}};
+use uzor::{Rect, WidgetId, input::{Sense, WidgetKind}};
 use uzor_framework::PanelCx;
 use uzor_office::{allocation::allocate, flow};
 
@@ -113,59 +113,8 @@ impl FlowMap {
     }
 }
 
-struct Desk<'a> {
-    c: &'a mut dyn RenderContext,
-    scale: f64, x: f64, y: f64,
-    hits: Vec<(Action, Rect)>,
-    hot: Option<Action>,
-    flow: Option<FlowMap>,
-}
+type Desk<'a> = crate::surface::Surface<'a, Action, FlowMap>;
 impl Desk<'_> {
-    fn hit(&mut self, a: Action, x:f64, y:f64, w:f64, h:f64) -> bool {
-        self.hits.push((a,Rect::new(self.x+x*self.scale,self.y+y*self.scale,w*self.scale,h*self.scale)));
-        self.hot == Some(a)
-    }
-    fn rect(&mut self, color:&str, x:f64,y:f64,w:f64,h:f64, r:f64) {
-        self.c.set_fill_color(color);
-        if r > 0.0 { self.c.fill_rounded_rect(x,y,w,h,r); } else { self.c.fill_rect(x,y,w,h); }
-    }
-    fn dot(&mut self,color:&str,x:f64,y:f64,r:f64) {
-        self.c.set_fill_color(color);
-        self.c.begin_path();
-        self.c.arc(x,y,r,0.,std::f64::consts::TAU);
-        self.c.fill();
-    }
-    fn path(&mut self,color:&str,pts:&[(f64,f64)],width:f64) {
-        self.c.begin_path();
-        self.c.move_to(pts[0].0,pts[0].1);
-        for &(x,y) in &pts[1..] {self.c.line_to(x,y);}
-        if width == 0. {
-            self.c.close_path();
-            self.c.set_fill_color(color);
-            self.c.fill();
-        } else {
-            self.c.set_stroke_color(color);
-            self.c.set_stroke_width(width);
-            self.c.stroke();
-        }
-    }
-    fn text(&mut self,t:&str,x:f64,y:f64,size:i32,color:&str,align:TextAlign) {
-        let family = if size < 0 { "\"Source Serif 4\"" } else { "Inter" };
-        self.c.set_font(&format!("{}px {family}",size.abs()));
-        self.c.set_text_align(align);
-        self.c.set_text_baseline(TextBaseline::Middle);
-        self.c.set_fill_color(color);
-        self.c.fill_text(t,x,y);
-    }
-    fn label(&mut self,t:&str,x:f64,y:f64,size:i32,color:&str) {
-        self.text(t,x,y,size,color,TextAlign::Left);
-    }
-    fn mid(&mut self,t:&str,x:f64,y:f64,size:i32,color:&str) {
-        self.text(t,x,y,size,color,TextAlign::Center);
-    }
-    fn end(&mut self,t:&str,x:f64,y:f64,size:i32,color:&str) {
-        self.text(t,x,y,size,color,TextAlign::Right);
-    }
     fn history(&mut self, app:&Atelier, x:f64, y:f64, dark:bool) {
         let (ink,off,over,bg) = if dark {
             ("#f0f3f5","#727580","#40414b","#2b2c33")
@@ -210,12 +159,12 @@ impl Page for Atelier {
         cx.render.save();
         cx.render.translate(x,y);
         cx.render.scale(scale,scale);
-        let mut d=Desk {c:cx.render,scale,x,y,hits:vec![],hot:self.hover,flow:None};
+        let mut d=Desk {c:cx.render,scale,x,y,hits:vec![],hot:self.hover,geometry:None};
         match self.scene {
             Scene::Poster=>self.poster(&mut d,phone),
             Scene::Budget=>self.budget(&mut d,phone),
         }
-        let chart=d.flow;
+        let chart=d.geometry;
         self.hits=d.hits;
         cx.render.restore();
         let mut action=None;

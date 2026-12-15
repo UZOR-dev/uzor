@@ -10,11 +10,21 @@ const NAMES:[&str;5]=["Надпись","Маяк","Скалы","Солнце","�
 const FG:&str="#f3f2f1";
 const MUTED:&str="#a6a8b5";
 
-fn mark(d:&mut Desk,x:f64,y:f64,s:f64,c:&str) {
-    for k in 0..3 {
-        let v=y+k as f64*s*0.26;
-        d.path(c,&[(x,v),(x+s*0.38,v-s*0.22),(x+s*0.68,v),(x+s,v-s*0.18)],s*0.1);
-    }
+// A small linocut. The light and sea use the print's current inks.
+fn mark(d:&mut Desk,x:f64,y:f64,p:[&str;8]) {
+    d.c.save();
+    d.c.translate(x,y);
+    d.dot(p[2],16.,16.,16.);
+    // The lower two cuts turn the sun into a shore, without a bitmap mask.
+    let bg="#17181d";
+    d.path(bg,&[(-1.,17.),(11.,17.),(18.,20.),(27.,17.),(34.,17.),
+        (34.,20.),(27.,20.),(18.,23.),(11.,20.),(-1.,20.)],0.);
+    d.path(bg,&[(-1.,23.),(11.,23.),(18.,26.),(27.,23.),(34.,23.),
+        (34.,26.),(27.,26.),(18.,29.),(11.,26.),(-1.,26.)],0.);
+    d.path(p[0],&[(10.,9.),(14.,9.),(16.,19.),(8.,18.)],0.);
+    d.path(p[0],&[(8.,8.),(12.,4.),(16.,8.)],0.);
+    d.rect(bg,11.,11.,2.,3.,0.);
+    d.c.restore();
 }
 fn eye(d:&mut Desk,x:f64,y:f64,shown:bool) {
     let c=if shown {FG} else {MUTED};
@@ -149,8 +159,8 @@ impl Atelier {
             d.rect("#202126",868.,66.,332.,694.,12.);
         }
         let left=if phone {15.} else {22.};
-        mark(d,left,24.,23.,"#ff9569");
-        d.label("Эстамп",left+36.,29.,20,FG);
+        mark(d,left,12.,p);
+        d.label("Эстамп",left+43.,29.,20,FG);
         if !phone {
             d.label(" / ",175.,29.,16,"#64656f");
             d.label("Белое море",210.,29.,15,FG);

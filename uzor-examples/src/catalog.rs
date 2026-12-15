@@ -213,6 +213,61 @@ pub const EXAMPLES: &[Example] = &[
         cmd: "cargo build -p uzor-framework --release --target wasm32-unknown-unknown --features monitor --example monitor_web && wasm-bindgen --target web",
         args: &[],
     },
+    Example {
+        name: "Northern line",
+        bin: "atelier",
+        path: "uzor-examples/src/line_show/mod.rs",
+        kind: Kind::Native,
+        icon: icons::PLAY,
+        blurb: "A working sheet drives a rail poster, a linked chart and a live slide deck.",
+        shows: &["Interactive slides", "Train and playhead", "Follow formula inputs"],
+        cmd: "cargo run -p uzor-examples --features native,office --bin atelier -- line",
+        args: &["line"],
+    },
+    Example {
+        name: "Pocket calculator",
+        bin: "atelier",
+        path: "uzor-examples/src/pocket.rs",
+        kind: Kind::Native,
+        icon: icons::GRID,
+        blurb: "Decimal keypad with a reusable result tape. The same keypad edits slide inputs.",
+        shows: &["Calculator", "Embeddable keypad"],
+        cmd: "cargo run -p uzor-examples --features native,office --bin atelier -- calc",
+        args: &["calc"],
+    },
+    Example {
+        name: "Print studio",
+        bin: "atelier",
+        path: "uzor-examples/src/atelier/poster.rs",
+        kind: Kind::Native,
+        icon: icons::IMAGE,
+        blurb: "Edit the layers of an illustrated print.",
+        shows: &["Layers", "Palette", "Undo and redo"],
+        cmd: "cargo run -p uzor-examples --features native,office --bin atelier -- poster",
+        args: &["poster"],
+    },
+    Example {
+        name: "Edition planner",
+        bin: "atelier",
+        path: "uzor-examples/src/atelier/budget.rs",
+        kind: Kind::Native,
+        icon: icons::BOX,
+        blurb: "Distribute a fixed budget with an interactive flow diagram.",
+        shows: &["Allocations", "Flow diagram"],
+        cmd: "cargo run -p uzor-examples --features native,office --bin atelier -- budget",
+        args: &["budget"],
+    },
+    Example {
+        name: "Field journal",
+        bin: "live-spread",
+        path: "uzor-examples/src/live_spread.rs",
+        kind: Kind::Native,
+        icon: icons::LIST,
+        blurb: "An illustrated spread with editable tables and a linked curve.",
+        shows: &["Typography", "Live range", "Editable spread"],
+        cmd: "cargo run -p uzor-examples --features native,office --bin live-spread",
+        args: &[],
+    },
 ];
 
 /// Demos that come next (shown as planned on the index).
@@ -270,6 +325,8 @@ pub struct Catalog {
     children: Vec<std::process::Child>,
     sheet: Sheet,
     hits: Vec<(String, Rect)>,
+    /// Number of cards reachable without clipping in the current layout.
+    capacity: usize,
     /// Actually spawn binaries (tests turn it off).
     pub spawn: bool,
 }
@@ -278,6 +335,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Catalog {
             filter: 0,
+            capacity: 9,
             query: String::new(),
             selected: 0,
             dark: true,
@@ -336,8 +394,13 @@ impl Catalog {
             .child(k::input("cat:search", Edit::new(&self.query).placeholder("Search examples")).css("width: 220px"))
             .child(k::segmented("cat:filter", &label_refs, self.filter))
             .child(k::button("cat:theme", if self.dark { "Light" } else { "Dark" }));
+        // Keep the selected item visible after resize, filtering or keyboard navigation.
+        let capacity = Self::capacity(area);
+        let cursor = vis.iter().position(|(id,_)| *id == self.selected).unwrap_or(0);
+        let page = cursor / capacity;
+        let pages = vis.len().div_ceil(capacity).max(1);
         let mut grid = El::new("div.c-grid");
-        for (i, e) in &vis {
+        for (i, e) in vis.iter().skip(page*capacity).take(capacity) {
             let kind = match e.kind {
                 Kind::Native => "ok",
                 Kind::Web => "info",
@@ -352,7 +415,14 @@ impl Catalog {
                 .child(El::new("div.c-tags").children(e.shows.iter().take(2).map(|s| El::new("div.c-tag").text(s.split([':', ',']).next().unwrap_or(s)))));
             grid = grid.child(card);
         }
-        let mut main = El::new("div.c-main").css(format!("width: {}px", (area.width - 28.0 - 14.0 - 330.0).max(200.0))).child(El::new("div.p-sec").text("EXAMPLES"));
+        let mut bar = El::new("div.p-row").child(El::new("div.p-sec").text("EXAMPLES"));
+        if pages > 1 {
+            bar = bar.child(El::new("div.p-grow"))
+                .child(k::button("cat:prev", "Previous"))
+                .child(El::new("div.p-muted").text(format!("{} / {pages}",page+1)))
+                .child(k::button("cat:next", "Next"));
+        }
+        let mut main = El::new("div.c-main").css(format!("width: {}px", (area.width - 28.0 - 14.0 - 330.0).max(200.0))).child(bar);
         main = if vis.is_empty() { main.child(El::new("div.c-empty").text("Nothing matches the search.")) } else { main.child(grid) };
         main = main
             .child(El::new("div.p-sec").text("NEXT UP"))
@@ -416,6 +486,11 @@ impl Catalog {
         }
     }
 
+    fn capacity(area: Rect) -> usize {
+        let rows = ((area.height - 230.) / 162.).floor() as usize;
+        rows.clamp(1,EXAMPLES.len()) * 3
+    }
+
     /// React to a click on `c`.
     pub fn click(&mut self, c: &str) {
         if let Some(i) = k::picked("cat:card", "", c) {
@@ -432,6 +507,15 @@ impl Catalog {
                     self.status.clear();
                 }
             }
+        } else if c == "cat:next" || c == "cat:prev" {
+            let entries=self.visible();
+            if entries.is_empty() {return;}
+            let cursor=entries.iter().position(|(id,_)|*id==self.selected).unwrap_or(0);
+            let page=cursor/self.capacity;
+            let pages=entries.len().div_ceil(self.capacity);
+            let next=if c=="cat:next" {(page+1)%pages} else {(page+pages-1)%pages};
+            self.selected=entries[next*self.capacity].0;
+            self.status.clear();
         } else if c == "cat:launch" {
             self.launch();
         } else if c == "cat:theme" {
@@ -441,6 +525,7 @@ impl Catalog {
 
     /// Paint into `area`.
     pub fn paint_in<S: Spec>(&mut self, cx: &mut PanelCx<'_, S>, area: Rect) {
+        self.capacity=Self::capacity(area);
         // Reap finished children.
         self.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         let resp = kit::dom(area, &self.sheet, self.tree(area)).build(cx);
@@ -506,11 +591,20 @@ mod tests {
 
     #[test]
     fn every_example_has_a_card() {
-        let h = host();
+        let mut h = host();
+        let size = page(&h).capacity;
         for i in 0..EXAMPLES.len() {
-            assert!(page(&h).hit(&format!("cat:card:{i}")).is_some(), "card {i}");
+            if i>0 && i%size==0 {click(&mut h,"cat:next");}
+            let hit=page(&h).hit(&format!("cat:card:{i}")).unwrap_or_else(||panic!("card {i}"));
+            assert!(hit.y>=0. && hit.y+hit.height<=800., "clipped card {i}");
         }
         assert!(page(&h).hit("cat:launch").is_some());
+        if size<EXAMPLES.len(){
+            click(&mut h,"cat:next");
+            assert_eq!(page(&h).selected,0);
+            click(&mut h,"cat:prev");
+            assert!(page(&h).hit(&format!("cat:card:{}",EXAMPLES.len()-1)).is_some());
+        }
     }
 
     #[test]
@@ -526,6 +620,11 @@ mod tests {
         click(&mut h, "cat:launch");
         assert!(page(&h).status.contains("Web example"), "{}", page(&h).status);
         click(&mut h, "cat:filter:0");
+        // Clearing the filter retains the selected web application and its page.
+        assert!(page(&h).hit(&format!("cat:card:{}",web[1])).is_some());
+        if page(&h).hit("cat:card:1").is_none() {
+            click(&mut h, "cat:prev");
+        }
         click(&mut h, "cat:card:1");
         click(&mut h, "cat:launch");
         assert!(page(&h).status.contains("kit-gallery"), "{}", page(&h).status);
