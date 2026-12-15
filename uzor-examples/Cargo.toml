@@ -14,6 +14,9 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+uzor-office = { path = "../uzor-office", features = ["figures"], optional = true }
+uzor-typography = { workspace = true, optional = true }
+uzor-export = { workspace = true, optional = true }
 uzor = { workspace = true, features = ["flow-flex", "flow-grid", "dom-image"] }
 uzor-framework = { workspace = true }
 env_logger = { version = "0.11", optional = true }
@@ -26,6 +29,8 @@ serde_json = { version = "1", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 
 [features]
+office = ["dep:uzor-office", "dep:uzor-typography", "dep:uzor-export", "dep:serde_json"]
+office-web = ["office", "uzor-framework/web", "dep:wasm-bindgen"]
 # Native host for the dashboard bin. Not a default feature: `cargo test`
 # stays on the headless host and does not pull winit or a render backend.
 native = ["uzor-framework/native", "dep:env_logger"]
@@ -108,4 +113,15 @@ required-features = ["native"]
 name = "monitor_web"
 path = "src/domains/hatchery/monitor/main_web.rs"
 required-features = ["monitor"]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "live-spread"
+path = "src/bin/live_spread.rs"
+required-features = ["native", "office"]
+
+[[example]]
+name = "live_spread_web"
+path = "src/live_spread/web.rs"
+required-features = ["office-web"]
 crate-type = ["cdylib"]
