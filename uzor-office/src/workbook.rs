@@ -138,6 +138,15 @@ impl Sheet {
     }
     pub fn document(&self)->&Document { &self.doc }
     pub fn input(&self, at:At)->Option<&str> { self.inputs.get(&at).map(String::as_str) }
+    /// Direct inputs actually read by the current calculation. Unordered,
+    /// without expanding a range again or visiting skipped branches.
+    pub fn precedents(&self, at:At) -> impl Iterator<Item=At> + '_ {
+        self.forward.get(&at).into_iter().flatten().copied()
+    }
+    /// Inverse projection, suitable for highlighting the impact of an edit.
+    pub fn dependents(&self, at:At) -> impl Iterator<Item=At> + '_ {
+        self.reverse.get(&at).into_iter().flatten().copied()
+    }
     pub fn result(&self, at:At)->Option<&Value> { self.values.get(&at) }
     pub fn value(&self, at:At, read:&Read)->Value {
         if !self.valid(at) { return Err(Error::Reference); }
@@ -443,6 +452,19 @@ mod tests {
     fn val(s:&Sheet,p:At)->String{
         let Cell::Numeric(n)=s.value(p,&blank).unwrap() else {panic!()};
         n.value.normalize().to_string()
+    }
+    #[test]
+    fn navigation_tracks_replacement_and_undo() {
+        let mut s=Sheet::blank(3,3);
+        s.paste((1,1),"2\t3\t=A1+B1",&blank).unwrap();
+        assert_eq!(s.precedents((1,3)).collect::<BTreeSet<_>>(),BTreeSet::from([(1,1),(1,2)]));
+        s.paste((1,3),"=A1",&blank).unwrap();
+        assert_eq!(s.dependents((1,2)).next(),None);
+        assert!(s.undo(&blank));
+        assert_eq!(s.dependents((1,2)).next(),Some((1,3)));
+        assert!(s.redo(&blank));
+        assert_eq!(s.precedents((1,3)).next(),Some((1,1)));
+        assert_eq!(s.dependents((1,2)).next(),None);
     }
     #[test]
     fn guarded_formulas_and_presentation_are_independent() {

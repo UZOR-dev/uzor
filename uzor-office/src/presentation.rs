@@ -1,6 +1,8 @@
 //! Portable slide editing. Sources and image handles are opaque to the model.
 //! A duplicate shares the immutable image but owns its text and framing.
 use crate::studio::{Deck, Slide};
+mod link;
+pub use link::{Link, LinkError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +83,10 @@ pub struct Presentation {
     #[serde(flatten)]
     deck: Deck,
     styles: Vec<Style>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    objects: Vec<crate::objects::Document>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<Vec<Link>>,
 }
 
 impl std::ops::Deref for Presentation {
@@ -89,12 +95,28 @@ impl std::ops::Deref for Presentation {
 }
 
 impl From<Deck> for Presentation {
-    fn from(deck: Deck) -> Self { Self { deck, styles: vec![] } }
+    fn from(deck: Deck) -> Self { Self { deck, styles: vec![], objects: vec![], links: vec![] } }
 }
 
 impl Presentation {
     fn align(&mut self) {
         self.styles.resize(self.deck.slides.len(), Style::default());
+        self.objects.resize_with(self.deck.slides.len(), Default::default);
+        self.links.resize_with(self.deck.slides.len(), Vec::new);
+    }
+
+    /// Live worksheet placements for a slide. Legacy picture-only slides read as empty.
+    pub fn objects(&self, slide: usize) -> Option<&crate::objects::Document> {
+        if slide >= self.slides.len() { return None; }
+        static EMPTY: std::sync::OnceLock<crate::objects::Document> = std::sync::OnceLock::new();
+        Some(self.objects.get(slide).unwrap_or_else(|| EMPTY.get_or_init(Default::default)))
+    }
+
+    /// Materialize a canvas only for an existing slide.
+    pub fn objects_mut(&mut self, slide: usize) -> Option<&mut crate::objects::Document> {
+        if slide >= self.slides.len() { return None; }
+        self.align();
+        self.objects.get_mut(slide)
     }
 
     pub fn style(&self, index: usize) -> Style {
@@ -124,6 +146,8 @@ impl Presentation {
         let i = self.slides.len();
         self.deck.slides.push(slide);
         self.styles.push(Style { crop: style.crop.normalized(), ..style });
+        self.objects.push(Default::default());
+        self.links.push(Vec::new());
         i
     }
 
@@ -131,6 +155,10 @@ impl Presentation {
         let slide = self.slides.get(index)?.clone();
         let style = self.style(index);
         self.align();
+        let mut objects = self.objects[index].clone();
+        objects.select(None);
+        self.objects.insert(index + 1, objects);
+        self.links.insert(index + 1, self.links[index].clone());
         self.deck.slides.insert(index + 1, slide);
         self.styles.insert(index + 1, style);
         Some(index + 1)
@@ -139,6 +167,10 @@ impl Presentation {
     pub fn move_slide(&mut self, from: usize, to: usize) -> bool {
         self.align();
         if !self.deck.move_slide(from, to) { return false; }
+        let objects = self.objects.remove(from);
+        self.objects.insert(to, objects);
+        let links = self.links.remove(from);
+        self.links.insert(to, links);
         let style = self.styles.remove(from);
         self.styles.insert(to, style);
         true
@@ -148,6 +180,8 @@ impl Presentation {
         if index >= self.slides.len() { return None; }
         self.align();
         self.styles.remove(index);
+        self.objects.remove(index);
+        self.links.remove(index);
         Some(self.deck.slides.remove(index))
     }
 }
@@ -328,6 +362,30 @@ pub use render::{Picture, page_rect};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slide_objects_follow_edits_and_duplicates_are_independent() {
+        use crate::objects::{Bounds, Place, Source};
+        use crate::workbook::Range;
+        let mut p = Presentation::from(Deck { slides: vec![Slide::default()] });
+        assert!(p.objects(0).unwrap().objects().is_empty());
+        assert!(p.objects(1).is_none());
+        let doc = p.objects_mut(0).unwrap();
+        let id = doc.insert(Source::Cells { sheet: "s".into(), range: Range::new((1, 1), (2, 2)) }, Place::Canvas, Bounds::default()).unwrap();
+        assert!(doc.begin_drag(id, 0.2, 0.2, false));
+        doc.drag(0.4, 0.4);
+        p.duplicate(0).unwrap();
+        assert_eq!(p.objects(1).unwrap().selected(), None);
+        assert_eq!(p.objects(1).unwrap().bounds(id), Some(Bounds::default()));
+        assert!(p.objects_mut(1).unwrap().remove(id));
+        assert!(p.objects(0).unwrap().get(id).is_some());
+        assert!(p.move_slide(0, 1));
+        assert!(p.objects(1).unwrap().get(id).is_some());
+        p.remove(0);
+        assert!(p.objects(0).unwrap().get(id).is_some());
+        p.append(Slide::default(), Style::default());
+        assert!(p.objects(1).unwrap().objects().is_empty());
+    }
 
     #[test]
     fn crop_is_bounded_and_resolution_independent() {
