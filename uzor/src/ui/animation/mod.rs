@@ -1,4 +1,6 @@
 pub mod coordinator;
+pub mod waypoints;
+pub use waypoints::Waypoints;
 pub mod types;
 pub mod recipes;
 pub mod animated_value;
