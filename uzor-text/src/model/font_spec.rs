@@ -60,7 +60,9 @@ impl FontSpec {
             FontFamily::PtRootUi => "PT Root UI",
             FontFamily::JetBrainsMono => "JetBrains Mono",
             FontFamily::Inter => "Inter",
-            FontFamily::SourceSerif4 => "Source Serif 4",
+            // An isolated digit is not a CSS identifier. Canvas silently
+            // retains the preceding font if the family list is invalid.
+            FontFamily::SourceSerif4 => r#""Source Serif 4""#,
         }
     }
 }
@@ -86,6 +88,12 @@ mod tests {
     fn to_css_font_regular_has_no_weight_style_tokens() {
         let spec = FontSpec::new(FontFamily::Roboto, 16.0);
         assert_eq!(spec.to_css_font(), "16px Roboto");
+    }
+
+    #[test]
+    fn numeric_family_component_is_quoted_for_canvas() {
+        let font = FontSpec::new(FontFamily::SourceSerif4, 54.0);
+        assert_eq!(font.to_css_font(), r#"54px "Source Serif 4""#);
     }
 
     #[test]
