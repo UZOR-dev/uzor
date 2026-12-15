@@ -18,6 +18,14 @@
       "summary": "Advance a record index with a dwell time. Pause, resume or seek."
     },
     {
+      "id": "turnover",
+      "crate": "uzor-office",
+      "symbol": "uzor_office::turnover::Block",
+      "source": "uzor-office/src/turnover.rs",
+      "features": [],
+      "summary": "Build an editable single-unit statement with reconciliation, net and cumulative chart ranges."
+    },
+    {
       "id": "worksheet",
       "crate": "uzor",
       "symbol": "uzor::ui::widgets::universal::worksheet::Selection",
