@@ -251,6 +251,8 @@ impl Sheet {
         if after!=before {self.apply(Edit::Format(before,after),&|_,_|None);}
         Ok(())
     }
+    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
+    pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
     pub fn undo(&mut self,read:&Read)->bool {
         let Some(edit)=self.undo.pop_back() else {return false};
         self.run(&edit,false,read);
