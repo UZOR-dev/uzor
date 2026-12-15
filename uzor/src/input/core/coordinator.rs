@@ -189,6 +189,9 @@ pub struct InputCoordinator {
     cook: CookState,
     /// `pointer.button_down` of the previous `end_frame`, for press edges.
     cook_prev_down: Option<MouseButton>,
+    /// None means the host supplies a single pointer snapshot. Some(None)
+    /// means the release was outside a scoped child, even if hover is inside.
+    release_position: Option<Option<(f64, f64)>>,
     /// Press origin of a release that ended a drag THIS frame (set by
     /// `feed_cook`, `None` otherwise). A drag-release is not a click for
     /// the text store: it keeps the selection the drag made.
@@ -232,6 +235,7 @@ impl InputCoordinator {
             default_layer: None,
             cook: CookState::default(),
             cook_prev_down: None,
+            release_position: None,
             cook_drag_release: None,
             tab_indices: Vec::new(),
             a11y: Vec::new(),
@@ -669,12 +673,12 @@ impl InputCoordinator {
     /// Multi-click needs `InputState::time` (monotonic seconds) stamped by
     /// the host; while it is `0.0` every press counts as a single click, so
     /// an unstamped host never reports a spurious double click.
-    fn feed_cook(&mut self) {
+    fn feed_cook(&mut self, pos: Option<(f64, f64)>) {
         self.cook_drag_release = None;
         let now = self.input.time;
         let down = self.input.pointer.button_down;
         let clicked = self.input.pointer.clicked;
-        if let Some((x, y)) = self.input.pointer.pos {
+        if let Some((x, y)) = pos {
             let pressed_now = match (down, clicked) {
                 (Some(button), _) | (None, Some(button)) if self.cook_prev_down.is_none() => Some(button),
                 _ => None,
@@ -698,6 +702,18 @@ impl InputCoordinator {
             }
         }
         self.cook_prev_down = down;
+    }
+
+    /// Record the release location after begin_frame when a later move or
+    /// leave was coalesced into the same frame. Keep the latest live hover.
+    pub fn set_release_position(&mut self, pos: Option<(f64, f64)>) {
+        if self.input.pointer.clicked.is_none() { return; }
+        self.release_position = Some(pos);
+        for region in &mut self.scoped_regions {
+            let local = pos.filter(|&(x,y)| region.rect.contains(x,y))
+                .map(|(x,y)| region.to_local(x,y));
+            region.coordinator.set_release_position(local);
+        }
     }
 
     /// The widget pointer input goes to at `pos`: the grabbing widget while
@@ -1384,6 +1400,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
         });
         self.occluders.clear();
         self.input = input.clone();
+        self.release_position = None;
         self.frame += 1;
         self.text_fields.begin_frame();
         self.tab_indices.clear();
@@ -1460,11 +1477,19 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
 
         // 0. Cook this frame's pointer edges (press / motion / release):
         // click count, drag arm.
-        self.feed_cook();
+        let release_pos = self.release_position.unwrap_or(mouse_pos);
+        self.feed_cook(release_pos);
 
         // 1. Determine hovered widget (Z-order aware hit test; a pointer
         // grab wins over the hit test)
         let hovered_id = self.pointer_target(mouse_pos);
+        let clicked_id = if clicked.is_none() {
+            None
+        } else if release_pos == mouse_pos {
+            hovered_id.clone()
+        } else {
+            self.pointer_target(release_pos)
+        };
 
         // Track if we already generated a response for drag start
         let mut drag_started_this_frame = false;
@@ -1478,16 +1503,17 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
 
             let is_hovered = hovered_id.as_ref() == Some(&widget.id);
             let was_hovered = self.hover_prev.as_ref() == Some(&widget.id);
+            let is_clicked = clicked_id.as_ref() == Some(&widget.id) && widget.sense.click;
 
             if (widget.sense.hover || widget.sense.click || widget.sense.drag)
-                && (is_hovered || was_hovered) {
+                && (is_hovered || was_hovered || is_clicked) {
                     let mut response = WidgetResponse::new(widget.id.clone(), widget.rect, widget.sense);
                     response.hovered = is_hovered;
                     response.hover_started = is_hovered && !was_hovered;
                     response.hover_ended = !is_hovered && was_hovered;
 
                     // Check click
-                    if is_hovered && clicked.is_some() && widget.sense.click {
+                    if is_clicked {
                         response.clicked = true;
                         response.double_clicked = self.cook.click_count == 2;
                         response.triple_clicked = self.cook.click_count >= 3;
@@ -1506,7 +1532,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
                             // A release that ENDS a drag is skipped here: it
                             // must not collapse the selection the drag made
                             // (handled below, after the loop).
-                            if let Some((mx, my)) = mouse_pos {
+                            if let Some((mx, my)) = release_pos {
                                 self.text_fields.select_at_click_count_xy(widget.id.clone(), mx, my, self.cook.click_count);
                             } else {
                                 self.text_fields.focus(widget.id.clone());
@@ -1537,7 +1563,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
         // release landed — the boundaries clamp), keeping any selection a
         // host built live via `on_drag_move` instead of collapsing it to a
         // caret at the release point.
-        if let (Some((ox, oy)), Some((mx, my))) = (self.cook_drag_release, mouse_pos) {
+        if let (Some((ox, oy)), Some((mx, my))) = (self.cook_drag_release, release_pos) {
             let origin = self
                 .hit_test_at(ox, oy)
                 .filter(|w| w.sense.text)
@@ -1819,6 +1845,28 @@ mod tests {
     use crate::input::pointer::state::MouseButton;
     use crate::types::{Rect, WidgetState};
 
+
+    #[test]
+    fn scoped_release_is_local_and_does_not_follow_hover() {
+        let mut root = InputCoordinator::new();
+        let area = Rect::new(200.0, 100.0, 80.0, 40.0);
+        root.push_scoped_region("grid", area);
+        for (release, hover, clicked) in [
+            ((220.0, 115.0), (12.0, 6.0), true),
+            ((12.0, 6.0), (220.0, 115.0), false),
+        ] {
+            let mut input = InputState::default();
+            input.pointer.pos = Some(hover);
+            input.pointer.clicked = Some(MouseButton::Left);
+            root.begin_frame(input);
+            root.set_release_position(Some(release));
+            let child = root.scoped_region_coordinator_mut("grid").unwrap();
+            child.register("cell", Rect::new(0.0, 0.0, 30.0, 20.0), Sense::CLICK);
+            let responses = child.end_frame();
+            assert_eq!(responses.iter().any(|(_, r)| r.clicked), clicked);
+            assert_eq!(responses.iter().any(|(_, r)| r.hovered), !clicked);
+        }
+    }
 
     #[test]
     fn a11y_tree_reports_value_masking_kind_and_disabled() {

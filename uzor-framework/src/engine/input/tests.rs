@@ -325,6 +325,34 @@ fn clicks_through_the_coordinator_carry_the_click_count() {
     assert!(e.view().clicked(W).is_empty());
 }
 
+#[test]
+fn release_survives_motion_and_leave_before_the_frame() {
+    let mut e = engine();
+    let buttons = |c: &mut InputCoordinator| {
+        c.register("a", Rect::new(0.0, 0.0, 40.0, 20.0), Sense::CLICK);
+        c.register("b", Rect::new(50.0, 0.0, 40.0, 20.0), Sense::CLICK);
+    };
+    frame(&mut e, 0.5, buttons);
+    click(&mut e, 1.0, 10.0, 10.0);
+    to_content(&mut e, 1.03, moved(60.0, 10.0));
+    frame(&mut e, 1.04, buttons);
+    assert_eq!(e.view().clicked(W), &[(id("a"), 1)]);
+    assert_eq!(e.view().window(W).and_then(|v| v.hovered), Some(id("b")));
+    frame(&mut e, 1.05, buttons);
+    assert!(e.view().clicked(W).is_empty());
+
+    click(&mut e, 1.1, 10.0, 10.0);
+    to_content(&mut e, 1.13, PointerInput::Left);
+    frame(&mut e, 1.14, buttons);
+    assert_eq!(e.view().clicked(W), &[(id("a"), 2)]);
+    assert_eq!(e.view().window(W).and_then(|v| v.hovered), None);
+
+    click(&mut e, 2.0, 49.0, 10.0);
+    to_content(&mut e, 2.03, moved(60.0, 10.0));
+    frame(&mut e, 2.04, buttons);
+    assert!(e.view().clicked(W).is_empty());
+}
+
 /// Clicks and hover carry the DOM propagation path of the parent chain
 /// the frame registered (what `VisualView::dispatch_clicks` walks).
 #[test]
