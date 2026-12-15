@@ -17,6 +17,8 @@ use uzor_framework::{
 pub trait Page: 'static {
     /// Window title and dock header.
     fn title(&self) -> &str;
+    /// Browser-only pages can leave window controls to the browser.
+    fn show_chrome(&self) -> bool { true }
     /// Initial window size.
     fn size(&self) -> (u32, u32) {
         (1280, 800)
@@ -113,7 +115,7 @@ impl<P: Page> App for PageApp<P> {
 
     fn intent(&mut self, intent: Intent<PageSpec>, cx: &mut IntentCx<'_, PageSpec>) {
         if let Intent::Window(WindowIntent::Opened { win, .. }) = intent {
-            cx.command(AppCommand::Layout(LayoutCmd::SetChrome { win, visible: true, height: 32.0 }));
+            cx.command(AppCommand::Layout(LayoutCmd::SetChrome { win, visible: self.page.show_chrome(), height: 32.0 }));
             cx.command(AppCommand::Layout(LayoutCmd::OpenPanel { win, panel: PagePanel, at: DockTarget::Root }));
         }
     }

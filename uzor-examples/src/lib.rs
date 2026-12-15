@@ -18,3 +18,5 @@ pub mod dom_gallery;
 pub mod mobile_gallery;
 pub mod dom_slots;
 pub mod dom_images;
+#[cfg(feature = "office")]
+pub mod live_spread;
