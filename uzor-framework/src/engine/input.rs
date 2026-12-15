@@ -213,7 +213,8 @@ struct PointerAccum {
     pos: Option<(f64, f64)>,
     prev_pos: Option<(f64, f64)>,
     button_down: Option<MouseButton>,
-    clicked: Option<MouseButton>,
+    /// A later pointer move can arrive before the first paint after release.
+    clicked: Option<(MouseButton, (f64, f64))>,
     /// Secondary-button release not yet read by a frame (context menus).
     context: Option<(f64, f64)>,
     mods: ModifierKeys,
@@ -774,7 +775,7 @@ impl PerWindowInput {
             PointerInput::Up { pos, button, .. } => {
                 self.pointer.pos = Some((pos.x, pos.y));
                 self.pointer.button_down = None;
-                self.pointer.clicked = Some(button);
+                self.pointer.clicked = Some((button, (pos.x, pos.y)));
                 if button == MouseButton::Right {
                     self.pointer.context = Some((pos.x, pos.y));
                 }
@@ -1174,7 +1175,8 @@ impl PerWindowInput {
         state.pointer.pos = self.pointer.pos;
         state.pointer.prev_pos = self.pointer.prev_pos;
         state.pointer.button_down = self.pointer.button_down;
-        state.pointer.clicked = self.pointer.clicked.take();
+        let release = self.pointer.clicked.take();
+        state.pointer.clicked = release.map(|(button, _)| button);
         state.modifiers = self.pointer.mods;
         state.scroll_delta = std::mem::take(&mut self.pointer.scroll);
         self.pointer.scroll_precise = false;
@@ -1183,6 +1185,9 @@ impl PerWindowInput {
         state.time = now.get();
         self.pointer.prev_pos = self.pointer.pos;
         self.coord.begin_frame(state);
+        if let Some((_, pos)) = release {
+            self.coord.set_release_position(Some(pos));
+        }
         let had_clicks = !self.clicked.is_empty();
         self.clicked.clear();
         had_clicks
