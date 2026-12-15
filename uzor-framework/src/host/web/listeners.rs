@@ -29,6 +29,7 @@ use crate::types::bus::{
     DropInput, DroppedFile, InputEnvelope, InputEvent, WindowInput,
 };
 use crate::types::ids::{Seconds, Ticket, WindowId};
+use uzor::input::{KeyCode, KeyboardShortcut, ModifierKeys};
 use uzor_window_web::normalize_wheel_delta_to_css_px;
 
 /// Idempotent "please run a frame" handle. Shared by every DOM closure.
@@ -145,6 +146,7 @@ pub fn install(
     canvas: &HtmlCanvasElement,
     q: Queue,
     wake: RafWake,
+    reserved_shortcuts: Vec<KeyboardShortcut>,
 ) -> Result<Listeners, WebHostError> {
     let mut closures = Vec::new();
     let window = web_sys::window().ok_or_else(|| WebHostError::new("no window object"))?;
@@ -164,7 +166,7 @@ pub fn install(
         return Err(err);
     }
     let composing = Rc::new(Cell::new(false));
-    if let Err(err) = install_keys(window_target, &q, &wake, &composing, &mut closures) {
+    if let Err(err) = install_keys(window_target, &q, &wake, &composing, reserved_shortcuts, &mut closures) {
         forget_all(closures);
         return Err(err);
     }
@@ -347,17 +349,28 @@ fn install_wheel(
     Ok(())
 }
 
+fn reserved(shortcuts: &[KeyboardShortcut], key: KeyCode, mods: ModifierKeys) -> bool {
+    // On wasm KeyboardShortcut::command produces Ctrl regardless of the browser OS.
+    shortcuts.iter().any(|shortcut| {
+        shortcut.matches(&mods, &key) || (mods.meta && !mods.ctrl
+            && shortcut.matches(&ModifierKeys { ctrl: true, meta: false, ..mods }, &key))
+    })
+}
+
 fn install_keys(
     target: &EventTarget,
     q: &Queue,
     wake: &RafWake,
     composing: &Rc<Cell<bool>>,
+    reserved_shortcuts: Vec<KeyboardShortcut>,
     out: &mut Vec<Closure<dyn FnMut(Event)>>,
 ) -> Result<(), WebHostError> {
+    let reserved_shortcuts: Rc<[KeyboardShortcut]> = reserved_shortcuts.into();
     for kind in ["keydown", "keyup"] {
         let q = q.clone();
         let wake = wake.clone();
         let composing = Rc::clone(composing);
+        let shortcuts = Rc::clone(&reserved_shortcuts);
         let kind_owned = kind.to_string();
         let closure = Closure::wrap(Box::new(move |raw: Event| {
             let Ok(ev) = raw.dyn_into::<KeyboardEvent>() else {
@@ -386,6 +399,9 @@ fn install_keys(
                 mods(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key()),
                 allow_text,
             ) {
+                if kind_owned == "keydown" && matches!(&input, InputEvent::Key(k) if reserved(&shortcuts, k.code, k.mods)) {
+                    ev.prevent_default();
+                }
                 q.push_raw(input);
                 wake.request();
             }
@@ -934,4 +950,23 @@ fn dropped(name: String, bytes: Option<Arc<[u8]>>) -> InputEvent {
         path: None,
         bytes,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_shortcuts_match_commands_without_taking_plain_typing_or_extra_modifiers() {
+        let ctrl = ModifierKeys { ctrl: true, ..Default::default() };
+        let cmd = ModifierKeys { meta: true, ..Default::default() };
+        let shortcuts = [KeyboardShortcut::new(ctrl, KeyCode::R), KeyboardShortcut::key(KeyCode::F5)];
+        assert!(reserved(&shortcuts, KeyCode::R, ctrl));
+        assert!(reserved(&shortcuts, KeyCode::R, cmd));
+        assert!(reserved(&shortcuts, KeyCode::F5, ModifierKeys::default()));
+        assert!(!reserved(&shortcuts, KeyCode::R, ModifierKeys::default()));
+        assert!(!reserved(&shortcuts, KeyCode::R, ModifierKeys { shift: true, ..ctrl }));
+        assert!(!reserved(&shortcuts, KeyCode::F5, ctrl));
+        assert!(!reserved(&[], KeyCode::F5, ModifierKeys::default()));
+    }
 }

@@ -60,6 +60,7 @@ struct LiveUrxContext {
 
 #[cfg(feature = "automation")]
 impl LiveUrxContext {
+    #[cfg(not(target_arch = "wasm32"))]
     fn new(dpr: f64) -> Self {
         Self {
             ctx: uzor_render_urx::UrxRenderContext::new(dpr),
@@ -215,6 +216,20 @@ impl<S: Spec, A: App<Spec = S>> HeadlessHost<S, A> {
             }
         }
         out.frames = frames;
+        // A screenshot requested by the app carries a ticket, unlike an RPC
+        // screenshot. Answer it on the next tick, just like the native host.
+        #[cfg(feature = "automation")]
+        for (win, command) in &out.window_commands {
+            if let WindowCommand::Screenshot(ticket) = command {
+                let bg = self.auto.background.get(win).copied().unwrap_or(0x000000ff);
+                let png = crate::automation::offscreen_shot(&mut self.rt, *win, self.dpr, bg)
+                    .map(|s| s.png).unwrap_or_default();
+                self.input(*win, InputEvent::Host(crate::types::bus::HostEvent::Screenshot {
+                    ticket: *ticket, png: Arc::from(png),
+                }));
+                out.wake = crate::types::frame::Wake::Immediate;
+            }
+        }
         self.command_log.extend(out.window_commands.iter().cloned());
         self.last = out;
         &self.last

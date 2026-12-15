@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use uzor::a11y::{query::role_name, A11yNode, QueryError, Selector};
 use uzor::input::{ModifierKeys, MouseButton};
 use uzor::types::Rect;
-use crate::automation::{now_ms, AutoCmd, AutoError, AutoReply, AutoTree, AutomationClient, Delay, ShotSource};
+use crate::automation::{now_ms, AutoCmd, AutoError, AutoReply, AutoTree, AutomationClient, Delay, ShotSource, APP_COMMAND};
 use crate::types::ids::WindowId;
 use crate::types::bus::WindowInput;
 use crate::types::window::SizePx;
@@ -202,10 +202,20 @@ impl Dispatcher {
         })
     }
 
-    /// An app-defined method ([`App::dev_rpc`]); unknown to the app = unknown_method.
+    /// App-defined queries and the optional mutable app command.
     async fn dev_rpc(&self, method: &str, p: &Value) -> R<Value> {
+        if method == APP_COMMAND && !p.get("cmd").is_some_and(Value::is_object) {
+            return Err(RpcError::bad("cmd must be a JSON object"));
+        }
         match self.host(AutoCmd::DevRpc { method: method.to_string(), params: p.clone() }).await? {
-            AutoReply::DevRpc(Some(Ok(v))) => Ok(v),
+            AutoReply::DevRpc(Some(Ok(v))) => {
+                if method == APP_COMMAND {
+                    // The mutating call queued an invalidation after paint. A
+                    // zero-event turn lets every host paint before the next RPC.
+                    self.input(None, Vec::new()).await?;
+                }
+                Ok(v)
+            }
             AutoReply::DevRpc(Some(Err(m))) => Err(RpcError::new("app_error", m)),
             _ => Err(RpcError::new("unknown_method", format!("unknown method '{method}'; try one of: {}", METHODS.join(", ")))),
         }
@@ -377,12 +387,32 @@ impl Dispatcher {
         Ok(json!({ "sent": n }))
     }
 
+    /// A browser has no writable out_dir. Return a bounded frame sequence to
+    /// the caller, which can run the standard comparator on its own host.
+    #[cfg(target_arch = "wasm32")]
+    async fn capture(&self, p: &Value) -> R<Value> {
+        let frames = p.get("frames").and_then(Value::as_u64).unwrap_or(4).clamp(2, 24);
+        let interval = p.get("interval_ms").and_then(Value::as_f64).unwrap_or(100.0).clamp(16.0, 2000.0);
+        let mut images = Vec::new();
+        let mut remaining = 32 * 1024 * 1024usize;
+        for i in 0..frames {
+            let mut shot = self.screenshot(p).await?;
+            let png = shot["png_base64"].take();
+            let size = png.as_str().ok_or_else(|| RpcError::new("failed", "no screenshot data"))?.len();
+            remaining = remaining.checked_sub(size).ok_or_else(|| RpcError::bad("capture exceeds 32 MiB"))?;
+            images.push(png);
+            if i + 1 < frames { Delay::ms(interval).await; }
+        }
+        Ok(json!({ "frames": frames, "png_base64": images }))
+    }
+
     /// Time-resolved diff capture ("video"): `frames` screenshots at
     /// `interval_ms`, each thermal-compared against the first frame; writes
     /// `frame-NNNN.png` + `diff-NNNN.png` into `out_dir` and returns per-frame
     /// differing-pixel shares, so behaviour over time can be watched rather than
     /// a single still. The PNG sequence + thermal diffs are the source of truth;
     /// assemble to mp4 externally (ffmpeg) when a playable video is wanted.
+    #[cfg(not(target_arch = "wasm32"))]
     async fn capture(&self, p: &Value) -> R<Value> {
         let out_dir = p.get("out_dir").and_then(Value::as_str).ok_or_else(|| RpcError::bad("give \"out_dir\""))?;
         let frames = p.get("frames").and_then(Value::as_u64).unwrap_or(12).clamp(2, 240) as usize;
@@ -953,6 +983,7 @@ fn replay_lines(events: &Value, extra: &[String]) -> R<Vec<(f64, String, Value)>
             .find(|r| **r == m)
             .map(|r| r.to_string())
             .or_else(|| extra.iter().find(|r| r.as_str() == m).cloned())
+            .filter(|method| method != APP_COMMAND)
             .ok_or_else(|| RpcError::bad(format!("event {i}: '{m}' cannot be replayed (only {})", REPLAYABLE.join(", "))))?;
         let params = ev.get("params").cloned().unwrap_or(Value::Object(Map::new()));
         if !params.is_object() {

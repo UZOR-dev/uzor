@@ -14,6 +14,9 @@
 pub mod web_provider;
 
 #[cfg(target_arch = "wasm32")]
+pub mod browser;
+
+#[cfg(target_arch = "wasm32")]
 pub use web_provider::{SendSyncCanvas, WebWindowProvider};
 
 mod map;

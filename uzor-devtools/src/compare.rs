@@ -9,9 +9,8 @@
 //! an agent (or a human) sees exactly where the port diverges. Overall and
 //! per-region differing-pixel shares are reported for the loop's gate.
 //!
-//! This is a local operation: it needs no running app, unlike the RPC
-//! methods. `uzor-dev compare ref.png port.png out.png [--tol N]
-//! [--region name:x,y,w,h ...] [--json]`.
+//! [`compare_screenshots`] can skip the composite, save a screen-sized
+//! thermal map, and report exact counts and bounds. It works offline.
 
 use std::io::BufWriter;
 use std::path::Path;
@@ -100,6 +99,43 @@ pub struct CompareReport {
     pub region_stats: Vec<(String, u8, f64)>,
 }
 
+/// Measurements in one image or region. Magnitudes use the largest absolute
+/// RGB channel difference. Alpha is ignored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PixelStats {
+    /// Number of sampled pixels.
+    pub pixels: u64,
+    /// Pixels strictly above the configured tolerance.
+    pub changed: u64,
+    /// Maximum magnitude across all sampled pixels, including tolerated ones.
+    pub max: u8,
+    /// Mean magnitude across all sampled pixels.
+    pub mean: f64,
+    /// Smallest rectangle containing all changes, as (x, y, width, height)
+    /// in image coordinates. None when no pixels exceed tolerance.
+    pub bbox: Option<(u32, u32, u32, u32)>,
+}
+
+impl PixelStats {
+    /// Share of sampled pixels above tolerance.
+    pub fn fraction(&self) -> f64 {
+        self.changed as f64 / self.pixels.max(1) as f64
+    }
+}
+
+/// Detailed screenshot comparison returned by [`compare_screenshots`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Comparison {
+    /// Input image width in pixels.
+    pub width: u32,
+    /// Input image height in pixels.
+    pub height: u32,
+    /// Whole-image statistics.
+    pub overall: PixelStats,
+    /// Per-region measurements in request order.
+    pub regions: Vec<(String, PixelStats)>,
+}
+
 /// Failure modes of [`compare_pngs`].
 #[derive(Debug)]
 pub enum CompareError {
@@ -144,27 +180,24 @@ impl From<std::io::Error> for CompareError {
 fn load_rgb(path: &Path) -> Result<(u32, u32, Vec<u8>), CompareError> {
     let file = std::fs::File::open(path)?;
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
-    decoder.set_transformations(png::Transformations::EXPAND);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| CompareError::Png(e.to_string()))?;
-    let (w, h, color_type) = {
-        let info = reader.info();
-        (info.width, info.height, info.color_type)
-    };
+    if reader.info().animation_control.is_some() {
+        return Err(CompareError::Png("expected a single screenshot, got an animated PNG".into()));
+    }
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let frame = reader.next_frame(&mut buf).map_err(|e| CompareError::Png(e.to_string()))?;
-    let bytes = &buf[..frame.buffer_size()];
-    let rgb = match color_type {
-        png::ColorType::Rgb => bytes.to_vec(),
-        png::ColorType::Rgba => {
-            let mut out = Vec::with_capacity((w * h * 3) as usize);
-            for px in bytes.chunks_exact(4) {
-                out.extend_from_slice(&px[..3]);
-            }
-            out
+    buf.truncate(frame.buffer_size());
+    // The header can still say Indexed, even after palette expansion.
+    let rgb = match frame.color_type {
+        png::ColorType::Rgb => buf,
+        png::ColorType::Rgba => buf.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect(),
+        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => {
+            buf.chunks_exact(frame.color_type.samples()).flat_map(|p| [p[0]; 3]).collect()
         }
         other => return Err(CompareError::Png(format!("unsupported color type after EXPAND: {other:?}"))),
     };
-    Ok((w, h, rgb))
+    Ok((frame.width, frame.height, rgb))
 }
 
 /// Encode 8-bit RGB as a PNG.
@@ -175,7 +208,7 @@ fn write_rgb(path: &Path, w: u32, h: u32, rgb: &[u8]) -> Result<(), CompareError
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| CompareError::Png(e.to_string()))?;
     writer.write_image_data(rgb).map_err(|e| CompareError::Png(e.to_string()))?;
-    Ok(())
+    writer.finish().map_err(|e| CompareError::Png(e.to_string()))
 }
 
 /// Max per-channel absolute difference of two RGB pixels.
@@ -194,93 +227,127 @@ pub fn diff_fraction(a: &[u8], b: &[u8], tol: u8) -> f64 {
     differing as f64 / total as f64
 }
 
-/// Compare two equal-size PNGs, write the `reference | port | diff`
-/// composite to `out_path`, and return the differing-pixel shares.
-///
-/// The diff panel paints differing pixels red `(255, 40, 40)` over the
-/// reference dimmed to 40% — the port's `compare_shots.py` visualization.
+/// Write the three-panel composite and return the original share-based report.
+/// For optional output files, counts and bounding boxes use [`compare_screenshots`].
 pub fn compare_pngs(ref_path: &Path, port_path: &Path, out_path: &Path, opts: &CompareOptions) -> Result<CompareReport, CompareError> {
+    let report = compare_screenshots(ref_path, port_path, Some(out_path), None, opts)?;
+    Ok(CompareReport {
+        width: report.width,
+        height: report.height,
+        tol: opts.tol,
+        all: report.overall.fraction(),
+        regions: report.regions.iter().map(|(name, stats)| (name.clone(), stats.fraction())).collect(),
+        region_stats: report.regions.into_iter().map(|(name, stats)| (name, stats.max, stats.mean)).collect(),
+    })
+}
+
+fn measure(magnitudes: &[u8], stride: usize, region: &Region, tol: u8) -> PixelStats {
+    let pixels = u64::from(region.w) * u64::from(region.h);
+    let mut changed = 0u64;
+    let mut max = 0u8;
+    let mut sum = 0u64;
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    for y in region.y..region.y + region.h {
+        let start = y as usize * stride + region.x as usize;
+        for (i, &delta) in magnitudes[start..start + region.w as usize].iter().enumerate() {
+            sum += u64::from(delta);
+            max = max.max(delta);
+            if delta > tol {
+                changed += 1;
+                let x = region.x + i as u32;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    let bbox = (changed > 0).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1));
+    PixelStats { pixels, changed, max, mean: sum as f64 / pixels as f64, bbox }
+}
+
+fn thermal(delta: u8) -> [u8; 3] {
+    let (r, g, b) = heat(f64::from(delta) / 255.0);
+    [r, g, b]
+}
+
+// Never truncate a screenshot when the same path was given as an output.
+fn validate_paths(reference: &Path, port: &Path, composite: Option<&Path>, heatmap: Option<&Path>) -> Result<(), CompareError> {
+    let mut paths = Vec::new();
+    for (i, path) in [Some(reference), Some(port), composite, heatmap].into_iter().enumerate() {
+        let Some(path) = path else { continue };
+        let path = path.canonicalize().or_else(|_| std::path::absolute(path))?;
+        if i >= 2 && paths.contains(&path) {
+            let msg = format!("output path also used for another file: {}", path.display());
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg).into());
+        }
+        paths.push(path);
+    }
+    Ok(())
+}
+
+fn write_composite(
+    path: &Path, w: u32, h: u32, reference: &[u8], port: &[u8], magnitudes: &[u8], opts: &CompareOptions,
+) -> Result<(), CompareError> {
+    // Eight-pixel gutters separate reference, port and diff.
+    let too_large = || CompareError::Png("composite dimensions overflow".into());
+    let width = w.checked_mul(3).and_then(|n| n.checked_add(16)).ok_or_else(too_large)?;
+    let stride = (width as usize).checked_mul(3).ok_or_else(too_large)?;
+    let row_len = w as usize * 3;
+    let mut composite = vec![40u8; stride.checked_mul(h as usize).ok_or_else(too_large)?];
+    for (y, row) in composite.chunks_exact_mut(stride).enumerate() {
+        let input = y * row_len..(y + 1) * row_len;
+        let left = &reference[input.clone()];
+        row[..row_len].copy_from_slice(left);
+        row[row_len + 24..row_len * 2 + 24].copy_from_slice(&port[input]);
+        let diff = &mut row[stride - row_len..];
+        for (x, pixel) in diff.chunks_exact_mut(3).enumerate() {
+            let delta = magnitudes[y * w as usize + x];
+            let color = match opts.map {
+                MapMode::Abs => [delta; 3],
+                _ if delta <= opts.tol => std::array::from_fn(|i| (f64::from(left[x * 3 + i]) * 0.4) as u8),
+                MapMode::Red => [255, 40, 40],
+                MapMode::Thermal => thermal(delta),
+            };
+            pixel.copy_from_slice(&color);
+        }
+    }
+    write_rgb(path, width, h, &composite)
+}
+
+/// Compare two same-size PNG screenshots without connecting to an application.
+/// Leave both output paths empty for statistics only. `composite` selects the
+/// three-panel PNG with the requested [`MapMode`]. `heatmap` selects a separate
+/// input-sized thermal PNG with unchanged pixels in black. All region bounds
+/// are checked before either output is opened.
+pub fn compare_screenshots(
+    ref_path: &Path, port_path: &Path, composite: Option<&Path>, heatmap: Option<&Path>, opts: &CompareOptions,
+) -> Result<Comparison, CompareError> {
     let (w, h, reference) = load_rgb(ref_path)?;
     let (pw, ph, port) = load_rgb(port_path)?;
     if (w, h) != (pw, ph) {
         return Err(CompareError::SizeMismatch { reference: (w, h), port: (pw, ph) });
     }
-    let total = (w * h) as usize;
-    let mut mask = vec![false; total];
-    let mut mag = vec![0u8; total];
-    let mut differing = 0usize;
-    for i in 0..total {
-        let dv = pixel_diff(&reference[i * 3..i * 3 + 3], &port[i * 3..i * 3 + 3]);
-        mag[i] = dv;
-        let d = dv > opts.tol;
-        mask[i] = d;
-        differing += d as usize;
+    if composite.is_some() || heatmap.is_some() {
+        validate_paths(ref_path, port_path, composite, heatmap)?;
     }
-    let all = differing as f64 / total.max(1) as f64;
-
-    let mut regions = Vec::new();
-    let mut region_stats = Vec::new();
     for r in &opts.regions {
-        if r.x.saturating_add(r.w) > w || r.y.saturating_add(r.h) > h || r.w == 0 || r.h == 0 {
+        if r.w == 0 || r.h == 0 || r.w > w || r.h > h || r.x > w - r.w || r.y > h - r.h {
             return Err(CompareError::BadRegion(format!("{}:{},{},{},{}", r.name, r.x, r.y, r.w, r.h)));
         }
-        let mut count = 0usize;
-        let mut max = 0u8;
-        let mut sum = 0u64;
-        for y in r.y..r.y + r.h {
-            for x in r.x..r.x + r.w {
-                let i = (y * w + x) as usize;
-                count += mask[i] as usize;
-                max = max.max(mag[i]);
-                sum += mag[i] as u64;
-            }
-        }
-        let n = (r.w * r.h) as f64;
-        regions.push((r.name.clone(), count as f64 / n));
-        region_stats.push((r.name.clone(), max, sum as f64 / n));
     }
-
-    // Composite: reference | port | diff, 8 px gutters, dark background.
-    let gap = 8u32;
-    let out_w = w * 3 + gap * 2;
-    let mut composite = vec![40u8; (out_w * h * 3) as usize];
-    let put = |composite: &mut [u8], x0: u32, src: &[u8]| {
-        for y in 0..h {
-            let dst = ((y * out_w + x0) * 3) as usize;
-            let src_row = (y * w * 3) as usize;
-            composite[dst..dst + (w * 3) as usize].copy_from_slice(&src[src_row..src_row + (w * 3) as usize]);
-        }
-    };
-    put(&mut composite, 0, &reference);
-    put(&mut composite, w + gap, &port);
-    let mut diff_panel = vec![0u8; (w * h * 3) as usize];
-    let dim = |c: u8| (c as f64 * 0.4) as u8;
-    for i in 0..total {
-        let (r, g, b) = match opts.map {
-            MapMode::Red => {
-                if mask[i] {
-                    (255u8, 40u8, 40u8)
-                } else {
-                    (dim(reference[i * 3]), dim(reference[i * 3 + 1]), dim(reference[i * 3 + 2]))
-                }
-            }
-            MapMode::Thermal => {
-                if mask[i] {
-                    heat(mag[i] as f64 / 255.0)
-                } else {
-                    (dim(reference[i * 3]), dim(reference[i * 3 + 1]), dim(reference[i * 3 + 2]))
-                }
-            }
-            MapMode::Abs => (mag[i], mag[i], mag[i]),
-        };
-        diff_panel[i * 3] = r;
-        diff_panel[i * 3 + 1] = g;
-        diff_panel[i * 3 + 2] = b;
+    let magnitudes: Vec<u8> = reference.chunks_exact(3).zip(port.chunks_exact(3)).map(|(a, b)| pixel_diff(a, b)).collect();
+    let stats = |region: &Region| measure(&magnitudes, w as usize, region, opts.tol);
+    let overall = stats(&Region { name: String::new(), x: 0, y: 0, w, h });
+    let regions = opts.regions.iter().map(|r| (r.name.clone(), stats(r))).collect();
+    if let Some(path) = composite {
+        write_composite(path, w, h, &reference, &port, &magnitudes, opts)?;
     }
-    put(&mut composite, w * 2 + gap * 2, &diff_panel);
-    write_rgb(out_path, out_w, h, &composite)?;
-
-    Ok(CompareReport { width: w, height: h, tol: opts.tol, all, regions, region_stats })
+    if let Some(path) = heatmap {
+        let rgb: Vec<u8> = magnitudes.iter().flat_map(|&d| if d > opts.tol { thermal(d) } else { [0; 3] }).collect();
+        write_rgb(path, w, h, &rgb)?;
+    }
+    Ok(Comparison { width: w, height: h, overall, regions })
 }
 
 #[cfg(test)]
@@ -353,6 +420,76 @@ mod tests {
         write_solid(&a, 4, 4, [0, 0, 0]);
         write_solid(&b, 8, 4, [0, 0, 0]);
         assert!(matches!(compare_pngs(&a, &b, &out, &CompareOptions::default()), Err(CompareError::SizeMismatch { .. })));
+        assert!(!out.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn heatmap_and_stats_use_screen_coordinates_and_strict_tolerance() {
+        let d = scratch("thermal");
+        let (a, b, map) = (d.join("a.png"), d.join("b.png"), d.join("map.png"));
+        write_solid(&a, 4, 3, [0; 3]);
+        let mut pixels = [0; 4 * 3 * 3];
+        pixels[0] = 8;
+        pixels[5 * 3 + 1] = 9;
+        pixels[11 * 3 + 2] = 255;
+        write_rgb(&b, 4, 3, &pixels).unwrap();
+        let opts = CompareOptions {
+            regions: vec![Region::parse("right:2,1,2,2").unwrap(), Region::parse("top:0,0,4,1").unwrap()],
+            ..Default::default()
+        };
+        let r = compare_screenshots(&a, &b, None, Some(&map), &opts).unwrap();
+        assert_eq!(r.overall, PixelStats { pixels: 12, changed: 2, max: 255, mean: 272.0 / 12.0, bbox: Some((1, 1, 3, 2)) });
+        assert_eq!(r.regions[0].1.bbox, Some((3, 2, 1, 1)));
+        assert_eq!(r.regions[0].1.fraction(), 0.25);
+        assert_eq!(r.regions[1].1, PixelStats { pixels: 4, changed: 0, max: 8, mean: 2.0, bbox: None });
+        let (w, h, heat) = load_rgb(&map).unwrap();
+        assert_eq!((w, h), (4, 3));
+        assert_eq!(&heat[..3], &[0; 3]);
+        assert_eq!(&heat[15..18], &thermal(9));
+        assert_eq!(&heat[33..], &thermal(255));
+        assert_eq!(r, compare_screenshots(&a, &b, None, None, &opts).unwrap());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn rejects_bad_regions_and_overwriting_inputs_before_rendering() {
+        let d = scratch("invalid");
+        let (a, out) = (d.join("a.png"), d.join("out.png"));
+        write_solid(&a, 2, 2, [1; 3]);
+        let opts = CompareOptions::default();
+        assert!(compare_screenshots(&a, &a, Some(&out), Some(&a), &opts).is_err());
+        assert!(compare_screenshots(&a, &a, Some(&out), Some(&out), &opts).is_err());
+        for region in ["empty:0,0,0,1", "outside:1,1,2,2", "overflow:4294967295,0,1,1"] {
+            let opts = CompareOptions { regions: vec![Region::parse(region).unwrap()], ..Default::default() };
+            assert!(matches!(compare_screenshots(&a, &a, None, Some(&out), &opts), Err(CompareError::BadRegion(_))));
+        }
+        assert!(!out.exists());
+        assert_eq!(load_rgb(&a).unwrap().2, vec![1; 12]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn expands_palette_and_normalizes_grayscale_and_rgba() {
+        let d = scratch("colors");
+        let path = d.join("color.png");
+        for (color, depth, bytes) in [
+            (png::ColorType::Indexed, png::BitDepth::Eight, vec![0]),
+            (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight, vec![33, 99]),
+            (png::ColorType::Grayscale, png::BitDepth::Sixteen, vec![33, 8]),
+            (png::ColorType::Rgba, png::BitDepth::Eight, vec![33, 33, 33, 0]),
+        ] {
+            let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 1, 1);
+            encoder.set_color(color);
+            encoder.set_depth(depth);
+            if color == png::ColorType::Indexed {
+                encoder.set_palette(vec![33; 3]);
+            }
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&bytes).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(load_rgb(&path).unwrap().2, vec![33; 3]);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

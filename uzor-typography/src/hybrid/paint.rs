@@ -205,7 +205,7 @@ fn paint_list(ctx: &mut dyn RenderContext, env: &Env<'_>, objects: &[Object], pa
             continue;
         }
         let mut adjustments = pass.adjustments.clone();
-        adjustments.extend(objects[under + 1..].iter().filter_map(|other| match &other.content {
+        adjustments.extend(objects[under + 1..].iter().filter(|other| other.visible && other.opacity > 0.0).filter_map(|other| match &other.content {
             Content::Adjustment(adjustment) => Some(adjustment),
             _ => None,
         }));
@@ -214,7 +214,8 @@ fn paint_list(ctx: &mut dyn RenderContext, env: &Env<'_>, objects: &[Object], pa
             Content::Text(text) if text.next.is_some() => text_chain(objects, &object.id)?,
             _ => Vec::new(),
         };
-        let below = Pass { around: objects, adjustments, above: pass.above * object.opacity, chain, ink: pass.ink, ..pass.clone() };
+        // The object applies its own opacity once, then passes that alpha to children.
+        let below = Pass { around: objects, adjustments, chain, ..pass.clone() };
         paint_object(ctx, env, object, frame, &below, report)?;
     }
     Ok(())

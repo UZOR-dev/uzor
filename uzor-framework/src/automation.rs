@@ -38,6 +38,9 @@ use crate::types::ids::WindowId;
 use crate::types::spec::Spec;
 use crate::types::window::SizePx;
 
+/// Reserved mutable app method. All other app RPCs use the read-only hook.
+pub(crate) const APP_COMMAND: &str = "app-command";
+
 /// Where a screenshot's pixels come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ShotSource {
@@ -80,7 +83,8 @@ pub enum AutoCmd {
     AppState,
     /// The app-defined dev-control method names ([`App::dev_methods`]).
     DevMethods,
-    /// An app-defined dev-control RPC call ([`App::dev_rpc`]).
+    /// An app-defined dev-control RPC call ([`App::dev_rpc`], or
+    /// [`App::automation_command`] for the reserved `app-command` method).
     DevRpc {
         /// The method name.
         method: String,
@@ -633,9 +637,11 @@ pub(crate) fn tree<S: Spec, A: App<Spec = S>>(rt: &Runtime<S, A>, win: WindowId)
         .window(win)
         .map(|w| (w.input.hovered.clone(), w.input.focused.clone()))
         .unwrap_or_default();
+    let mut a11y = rt.a11y_tree(win);
+    rt.app().automation_nodes(win, &mut a11y);
     AutoTree {
         window: win,
-        a11y: rt.a11y_tree(win),
+        a11y,
         widgets: rt.widget_snapshot(win),
         hovered,
         focused,
@@ -705,6 +711,19 @@ pub(crate) fn answer_plain<S: Spec, A: App<Spec = S>>(
         },
         AutoCmd::AppState => AutoReply::State(rt.app().automation_state()),
         AutoCmd::DevMethods => AutoReply::DevMethods(rt.app().dev_methods()),
+        AutoCmd::DevRpc { method, params } if method == APP_COMMAND => {
+            let Some(cmd) = params.get("cmd").filter(|v| v.is_object()) else {
+                return Some(AutoReply::Error(AutoError::Failed("cmd must be a JSON object".into())));
+            };
+            let result = rt.app_mut().automation_command(cmd);
+            if matches!(result, Some(Ok(_))) {
+                rt.invalidate_after_automation();
+            }
+            match result {
+                None => AutoReply::Error(AutoError::Unsupported(APP_COMMAND)),
+                some => AutoReply::DevRpc(some),
+            }
+        }
         AutoCmd::DevRpc { method, params } => AutoReply::DevRpc(rt.app().dev_rpc(method, params)),
         AutoCmd::Screenshot { win, source: ShotSource::Offscreen } => match resolve_window(rt, *win) {
             Some(w) => match offscreen_shot(rt, w, dpr_of(w), background_of(w)) {
@@ -759,6 +778,8 @@ mod tests {
     #[derive(Default)]
     struct Form {
         clicks: u32,
+        commands: bool,
+        paints: u64,
     }
 
     impl App for Form {
@@ -768,6 +789,7 @@ mod tests {
         }
         fn panel(&mut self, cx: &mut PanelCx<'_, TS>) {
             use crate::widgets::{kit, lm};
+            self.paints += 1;
             lm::button("go", Rect::new(20.0, 20.0, 120.0, 32.0)).text("Go").bind_count(&mut self.clicks).build(cx);
             kit::field("nick", Rect::new(20.0, 70.0, 200.0, 28.0)).name("Nick").build(cx);
             kit::field("token", Rect::new(20.0, 110.0, 200.0, 28.0)).name("Token").masked(true).build(cx);
@@ -776,6 +798,19 @@ mod tests {
         fn intent(&mut self, _i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {}
         fn automation_state(&self) -> Option<String> {
             Some(format!("{{\"clicks\":{}}}", self.clicks))
+        }
+        fn dev_methods(&self) -> Vec<(String, bool)> {
+            if self.commands { vec![(APP_COMMAND.into(), false)] } else { Vec::new() }
+        }
+        fn automation_command(&mut self, cmd: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+            if !self.commands {
+                return None;
+            }
+            if cmd["op"] != "increment" {
+                return Some(Err("unknown operation".into()));
+            }
+            self.clicks += 1;
+            Some(Ok(serde_json::json!({"clicks": self.clicks})))
         }
     }
 
@@ -855,6 +890,37 @@ mod tests {
             Ok(AutoReply::State(Some(s))) => assert_eq!(s, "{\"clicks\":1}"),
             other => panic!("state: {other:?}"),
         }
+    }
+
+    #[cfg(all(feature = "dev-control", not(target_arch = "wasm32")))]
+    #[test]
+    fn app_command_is_opt_in_validated_and_painted_before_reply() {
+        use serde_json::{json, Value};
+        let (mut host, client, port) = setup();
+        let dispatcher = Arc::new(crate::dev_control::Dispatcher::new("form", client));
+        let request = |host: &mut HeadlessHost<TS, Form>, request: Value| -> Value {
+            let d = Arc::clone(&dispatcher);
+            let worker = std::thread::spawn(move || d.handle_json(&request.to_string()));
+            while !worker.is_finished() {
+                host.serve_automation(&port, 0.017);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            serde_json::from_str(&worker.join().expect("dispatcher")).expect("RPC response")
+        };
+        let call = |cmd: Value| json!({"method": APP_COMMAND, "params": {"cmd": cmd}});
+        let increment = call(json!({"op":"increment"}));
+        assert_eq!(request(&mut host, increment.clone())["error"]["code"], "unsupported");
+        host.runtime_mut().app_mut().commands = true;
+        let ping = request(&mut host, json!({"method":"ping"}));
+        assert!(ping["result"]["methods"].as_array().unwrap().contains(&json!(APP_COMMAND)));
+        assert_eq!(request(&mut host, call(json!(["increment"])))["error"]["code"], "bad_request");
+        assert_eq!(request(&mut host, call(json!({"op":"unknown"})))["error"]["code"], "app_error");
+        let replay = json!({"method":"replay","params":{"events":[increment.clone()]}});
+        assert_eq!(request(&mut host, replay)["error"]["code"], "bad_request");
+        let before = host.runtime().app().paints;
+        assert_eq!(request(&mut host, increment)["result"], json!({"clicks":1}));
+        assert!(host.runtime().app().paints > before);
+        assert_eq!(host.runtime().app().clicks, 1);
     }
 
     #[test]

@@ -3,6 +3,10 @@
 //! Modules: mapper, app_handler, executor, paint via hub, window create,
 //! clipboard, tray and tray widgets, single-instance, screenshot, Win32 NCHITTEST subclass.
 //!
+//! For a single custom-painted workspace start with [`DesktopShell`] and
+//! [`NativeOptions::default`]. This preserves adapter selection, prewarming,
+//! idle redraw suppression and framework-owned window controls.
+//!
 //! ## `uzor-render-hub` wasm32 verdict (F9 done-condition)
 //!
 //! Recorded 2026-10-04 (`rustup target add wasm32-unknown-unknown`, then
@@ -15,6 +19,8 @@
 
 mod app_handler;
 mod clipboard;
+mod desktop;
+pub use desktop::DesktopShell;
 mod executor;
 mod mapper;
 mod paint;

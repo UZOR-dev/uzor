@@ -64,6 +64,8 @@ members = [
     "uzor-anim-js",
     # Plot math (ticks, value/time scales, viewport, crosshair); no render or DOM deps
     "uzor-plot",
+    # Workbook calculations, ink annotations and portable slide state.
+    "uzor-office",
     # Data-figure engine core (scales/coord/marks/guides/figures)
     "uzor-figures",
     # Serde-able spec/IR registry for uzor-figures (authored .figure.json

@@ -273,6 +273,11 @@ pub fn build_surface_from_device(
     };
     let surface: RenderSurface<'static> = unsafe { std::mem::transmute(surface_with_lifetime) };
 
+    if std::env::var_os("UZOR_TRACE_STARTUP").is_some_and(|v| !v.is_empty() && v != "0") {
+        let adapter = gpu_pool.devices[dev_id].adapter().get_info();
+        eprintln!("[render-hub] surface adapter: {} ({:?}, {:?}), driver {} {}",
+            adapter.name, adapter.device_type, adapter.backend, adapter.driver, adapter.driver_info);
+    }
     eprintln!("[render-hub] build_surface_from_device: {:?}", t_total.elapsed());
     Ok((gpu_pool, surface, dev_id))
 }
