@@ -1,20 +1,8 @@
-# uzor-graph — run + verify
+# uzor-graph historical demo
 
-`uzor-graph` is the reusable engine (this crate). `force-graph-demo`
-(in `uzor-examples`) is the runnable proof: a synthetic ~534-node
-clustered graph settling live via Barnes-Hut force simulation,
-draggable, zoom/pan, click-to-select-into-sidebar.
+The [graph library](src/lib.rs) remains active. The [original force-graph demo](../uzor/_legacy/uzor-examples/src/l4/force_graph_demo.rs) is archived. New hosts use [uzor-framework](../uzor-framework/src/lib.rs).
 
-No release build has been run from this harness (Windows linker
-LNK1104 issues per project rule) — `cargo check` is the build gate;
-the owner runs/visually verifies the desktop app.
-
-## Launch
-
-```
-cd <uzor repo root>
-cargo run -p the archived force-graph demo under `_deprecated/uzor-examples`
-```
+## Original interactions
 
 Window title: "uzor-graph — force graph demo". Canvas on the left,
 node-facts sidebar docked on the right (populates on click).
