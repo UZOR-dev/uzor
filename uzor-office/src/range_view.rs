@@ -48,6 +48,20 @@ impl RangeView {
         })
     }
 
+    /// Fit a small, deliberately chosen range on a presentation surface.
+    /// Preserve source addresses even when the host changes aspect ratio.
+    /// Bound both axes so a malformed file cannot request a huge paint pass.
+    pub fn fitted(source: Range, area: Rect) -> Option<Self> {
+        let mut view = Self::new(source, (0, 0), area)?;
+        let rows = source.last.0 - source.first.0 + 1;
+        let cols = source.last.1 - source.first.1 + 1;
+        if rows > 256 || cols > 64 { return None; }
+        view.window = Window::new(source, (0, 0), (rows, cols));
+        view.rows = Axis::new(area.y, area.height, rows, area.height)?;
+        view.columns = Axis::new(area.x, area.width, cols, area.width)?;
+        Some(view)
+    }
+
     /// Iterate in row-major order, retaining the original sheet addresses.
     pub fn cells(&self) -> impl Iterator<Item = (At, Rect)> + '_ {
         let visible = self.window.visible;
