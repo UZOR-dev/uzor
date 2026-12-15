@@ -27,7 +27,7 @@ pub enum LinkError {
 
 impl Link {
     /// Resolve again after every document edit, including removal and rebinding.
-    /// A table may contain more columns than the selected series.
+    /// A table may include labels, totals and extra columns around the numeric series.
     pub fn resolve<'a>(&self, doc: &'a Document) -> Result<(Range, &'a Binding), LinkError> {
         let get = |id| doc.get(id).ok_or(LinkError::MissingObject(id));
         let Source::Cells { sheet, range } = &get(self.table)?.source else {
@@ -36,8 +36,8 @@ impl Link {
         let Source::Chart(binding) = &get(self.chart)?.source else {
             return Err(LinkError::ExpectedChart);
         };
-        if *sheet != binding.sheet || range.first.0 != binding.range.first.0
-            || range.last.0 != binding.range.last.0 || !range.contains(binding.range.first)
+        if *sheet != binding.sheet || !range.contains(binding.range.first)
+            || !range.contains(binding.range.last)
         {
             return Err(LinkError::DifferentSource);
         }
@@ -48,9 +48,11 @@ impl Link {
     /// series needs replacing. Changing rows alone does not reread any data.
     pub fn choose(&self, doc: &mut Document, at: At) -> Result<bool, LinkError> {
         let (range, binding) = self.resolve(doc)?;
-        if !range.contains(at) { return Err(LinkError::OutsideRange); }
+        if !range.contains(at) || !(binding.range.first.0..=binding.range.last.0).contains(&at.0) {
+            return Err(LinkError::OutsideRange);
+        }
         if binding.range.first.1 == at.1 { return Ok(false); }
-        let column = Range::new((range.first.0, at.1), (range.last.0, at.1));
+        let column = Range::new((binding.range.first.0, at.1), (binding.range.last.0, at.1));
         let next = Binding::new(&binding.sheet, column, binding.kind)
             .map_err(|_| LinkError::InvalidSeries)?;
         doc.apply(Command::Bind { id: self.chart, source: Source::Chart(next) })
@@ -91,7 +93,9 @@ impl Presentation {
             let doc = self.objects(slide);
             self.connections(slide).filter_map(move |link| {
                 let (range, binding) = link.resolve(doc?).ok()?;
-                (binding.sheet == sheet && range.contains(at)).then_some((slide, link))
+                (binding.sheet == sheet && range.contains(at)
+                    && (binding.range.first.0..=binding.range.last.0).contains(&at.0))
+                    .then_some((slide, link))
             })
         })
     }
@@ -145,6 +149,20 @@ mod tests {
         assert_eq!(p.connections(1).next(), Some(link));
         p.remove(0);
         assert_eq!(p.connections(0).next(), Some(link));
+    }
+
+    #[test]
+    fn headers_and_totals_survive_a_series_change_without_becoming_chart_points() {
+        let (mut p,link)=sample();
+        p.objects_mut(0).unwrap().apply(Command::Bind { id:link.table,source:Source::Cells {
+            sheet:"log".into(), range:Range::new((3,1),(13,9))
+        }}).unwrap();
+        assert_eq!(p.targets("log",(4,3)).next(),None);
+        assert_eq!(p.targets("log",(12,9)).next(),Some((0,link)));
+        let doc=p.objects_mut(0).unwrap();
+        assert_eq!(link.choose(doc,(13,3)),Err(LinkError::OutsideRange));
+        assert_eq!(link.choose(doc,(7,9)),Ok(true));
+        assert_eq!(link.resolve(doc).unwrap().1.range,Range::new((6,9),(12,9)));
     }
 
     #[test]

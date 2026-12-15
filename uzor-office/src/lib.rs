@@ -12,6 +12,7 @@ pub mod range_view;
 pub mod chart_view;
 pub mod spark;
 pub mod templates;
+pub mod turnover;
 pub mod editor;
 pub mod canvas;
 pub mod presentation;
