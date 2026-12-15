@@ -303,10 +303,13 @@ mod tests {
     #[test]
     fn every_card_is_on_the_page() {
         let h = open(TrayPage::default());
-        let hits = &h.runtime().app().page.hits;
+        let page = &h.runtime().app().page;
+        let model = page.g.model();
+        let hits = &page.hits;
         for w in TrayWidget::ALL {
             let r = hits.iter().find(|(i, _)| *i == format!("card:{}", w.key())).map(|(_, r)| *r).expect("card");
-            assert_eq!((r.width, r.height), w.size());
+            assert_eq!((r.width, r.height), w.size_for(&model));
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= 1400.0 && r.y + r.height <= 760.0);
         }
     }
 }
