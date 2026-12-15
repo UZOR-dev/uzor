@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мастерская Uzor</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#ff976d;--band:#0e1923}
+body{margin:0;color:#f6f7fa;background:var(--band);font:14px/1.45 "Segoe UI",sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header,nav,.brand,.tools,button,a{display:flex;align-items:center}
+header{height:56px;flex-shrink:0;justify-content:space-between;padding:0 clamp(12px,2.4vw,36px);gap:10px;border-bottom:1px solid #ffffff17}
+.brand{font-size:20px;letter-spacing:-.7px;font-weight:650;gap:9px}
+.brand svg{height:32px;width:32px}
+#weft{stroke:var(--accent);transition:stroke .35s ease}
+@keyframes thread{from{stroke-dasharray:0 110}to{stroke-dasharray:110 0}}
+@media(prefers-reduced-motion:no-preference){#weft.draw{animation:thread .55s ease-out}}
+button,a{border:0;font:inherit;color:#c2cdd7;background:none;text-decoration:none;cursor:pointer;justify-content:center;gap:8px;white-space:nowrap;min-height:36px;border-radius:8px;padding:0 12px}
+a:hover,button:hover{background:#ffffff0d;color:white}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+nav,.tools{gap:4px}
+nav button{position:relative;font-weight:500;min-height:38px}
+nav button[aria-current]{background:#ffffff12;color:white}
+nav button[aria-current] svg{color:var(--accent)}
+nav svg,.tools svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+.tools button,.tools a{padding:0;width:36px}
+main{position:relative;min-height:0;flex:1}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+iframe:fullscreen{background:#0e1923}
+[hidden],.short{display:none}
+dialog{background:#172531;border:1px solid #3c4a59;border-radius:18px;padding:24px;width:min(428px,94vw);color:inherit;box-shadow:0 22px 110px #0005}
+dialog::backdrop{background:#08131c91}
+dialog h2{margin:0 0 16px;font-size:21px}
+dialog p{color:#d8e1e9;font-size:16px;line-height:1.55}
+dialog small{display:block;color:#a6bbc9;font-size:14px;margin:18px 0}
+dialog form{display:flex;gap:6px;align-items:center;justify-content:space-between}
+dialog form{justify-content:flex-end}
+dialog form button{background:var(--accent);color:#091725;font-weight:600;min-width:84px}
+dialog form button:hover{background:#fff;color:#091725}
+@media(max-width:955px){header{padding:0 10px;gap:4px}.brand span{display:none}nav,.tools{gap:1px}nav button{padding:0 9px}}
+@media(max-width:796px){header{height:49px}.brand svg{width:26px;height:26px}nav svg{display:none}nav button{font-size:13px;padding:0 7px}.tools a{display:none}}
+@media(max-width:617px){.long{display:none}.short{display:inline}#expand{display:none}header{padding:0 6px}.tools button{width:30px}nav button{padding:0 5px}}
+@media(max-width:392px){.brand{display:none}nav button{font-size:12px}}
+@media(prefers-reduced-motion:reduce){#weft{transition:none}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand" aria-label="Uzor">
+<svg viewBox="0 0 36 36" aria-hidden="true">
+<g fill="none" stroke-width="4.3" stroke-linecap="round">
+ <path stroke="#ecf1f3" d="M4 5v13c0 11 13 14 17 4l5-13M32 6v12c0 14-17 19-25 9"/>
+ <path stroke="#0e1923" stroke-width="8.5" d="m11 10 5 12q2 5 6 6"/>
+ <path id="weft" d="M10 5l6 17c4 11 16 7 16-4M4 18c0 11 13 14 17 4L27 5"/>
+</g></svg><span>Uzor</span>
+</div>
+<nav aria-label="Мастерская">
+<button id="line" title="Северный ход" aria-label="Северный ход">
+<svg viewBox="0 0 24 24"><path d="M3 19 10 4h3l-7 15zm8 0 4-9 4 9m-6-3h4m2-13v5m-2.5-2.5h5"/></svg>
+<span>Север<span class="long">ный ход</span></span></button>
+<button id="poster" title="Эстамп"><svg viewBox="0 0 24 24"><path d="M3 16c5-3 10 3 18 0M3 20c6-3 10 3 18 0M5 12a7 7 0 0 1 14 0M10 14l1-5h2l1 5m-4-5 2-2 2 2"/></svg>Эстамп</button>
+<button id="budget" title="Тираж"><svg viewBox="0 0 24 24"><path d="m3 7 10-4 8 4-10 4zm0 0v10l8 4 10-4V7m-10 4v10m5-12v9"/></svg>Тираж</button>
+<button id="garden" title="Полевой лист"><svg viewBox="0 0 24 24"><path d="M12 21c-1-8 2-12 5-15m-4 9C10 8 13 5 21 3c0 9-4 12-8 12zm-1 4c-6 0-9-3-9-10 6 0 8 3 9 10"/></svg><span><span class="long">Полевой лист</span><span class="short">Сад</span></span></button>
+<button id="calc" title="Счёт" aria-label="Счёт"><svg viewBox="0 0 24 24"><path d="M2 5h20M2 12h20M2 19h20"/><circle fill="currentColor" cx="7" cy="5" r="2"/><circle fill="currentColor" cx="16" cy="12" r="2"/><circle fill="currentColor" cx="10" cy="19" r="2"/></svg>Счёт</button>
+</nav>
+<div class="tools">
+<button id="help" title="Как пользоваться" aria-label="Как пользоваться"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9c.4-3 6-3 6 0 0 2.5-3 2-3 5m0 3v.1"/></svg></button>
+<button id="expand" title="На весь экран" aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+<a id="open" target="_blank" rel="noopener" title="Открыть новый экземпляр" aria-label="Открыть новый экземпляр"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-10 10M9 5H4v15h15v-5"/></svg></a>
+</div>
+</header>
+<main></main>
+<dialog id="guide" aria-labelledby="example">
+<h2 id="example"></h2>
+<p id="tip"></p>
+<small>Изменения сохраняются при переключении вкладок мастерской. Перезагрузка страницы вернёт исходный пример.</small>
+<form method="dialog"><button autofocus>Ясно</button></form>
+</dialog>
+<script>
+const apps={
+ line:['#ff976d','Нажмите «В путь» или выберите станцию вручную. Можно остановить поезд пробелом. На слайде «Пассажиры» нажмите число в столбце «Вошли» и введите новое значение. Откройте «Выручку», выберите столбец диаграммы и нажмите на адрес рядом с формулой, чтобы увидеть исходные данные.'],
+ calc:['#9cdbc4','Наберите выражение на клавиатуре или кнопками. Знак равенства отправляет расчёт в ленту. Выберите строку, чтобы продолжить с этого результата.'],
+ poster:['#ffc26c','Нажмите на маяк или солнце. Сдвиньте слой, скройте его значком глаза или смените палитру.'],
+ budget:['#9cdabe','Выберите ленту или строку и измените вес статьи. Сумма всех статей останется равной бюджету.'],
+ garden:['#bfd48d','Выберите месяц в таблице или на графике и нажмите плюс. Значения и точки на кривой изменятся вместе.']
+};
+const byId=id=>document.getElementById(id);
+const buttons=[...document.querySelectorAll('nav button')];
+const stage=document.querySelector('main');
+const frames=new Map();
+let active;
+function select(id){
+ const button=buttons.find(b=>b.id===id)||buttons[0];
+ id=button.id;
+ if(active)active.hidden=true;
+ if(!frames.has(id)){
+   const frame=document.createElement('iframe');
+   frame.title=button.title;
+   frame.src=id+'.html';
+   frames.set(id,frame);
+   stage.append(frame);
+ }
+ active=frames.get(id);
+ active.hidden=false;
+ for(const b of buttons){
+   if(b===button)b.setAttribute('aria-current','page');
+   else b.removeAttribute('aria-current');
+ }
+ byId('open').href=active.src;
+ byId('example').textContent=button.title;
+ byId('tip').textContent=apps[id][1];
+ document.documentElement.style.setProperty('--accent',apps[id][0]);
+ const weft=byId('weft');
+ weft.classList.remove('draw');
+ weft.getBoundingClientRect();
+ weft.classList.add('draw');
+ document.title=button.title+' · Мастерская Uzor';
+}
+buttons.forEach(b=>b.onclick=()=>{
+ if(location.hash!=='#'+b.id)location.hash=b.id;
+});
+window.addEventListener('hashchange',()=>select(location.hash.slice(1)));
+byId('help').onclick=()=>byId('guide').showModal();
+byId('expand').hidden=!document.fullscreenEnabled;
+byId('expand').onclick=async()=>{
+ try{await active.requestFullscreen();active.focus();}
+ catch{byId('expand').hidden=true;}
+};
+select(location.hash.slice(1));
+</script>
+</body></html>

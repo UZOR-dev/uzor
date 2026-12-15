@@ -6,7 +6,7 @@
 [![docs.rs](https://docs.rs/uzor/badge.svg)](https://docs.rs/uzor)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/UZOR-dev/uzor#license)
 
-Start an application with [uzor-framework](uzor-framework/src/lib.rs). Its App, runtime and hosts own window state, input, layout, overlays and scheduling across native, web and headless applications. The [examples](uzor-examples/src/lib.rs) show the host in use.
+Start an application with [uzor-framework](uzor-framework/src/lib.rs). Its App, runtime and hosts own window state, input, layout, overlays and scheduling across native, web and headless applications. The [examples](uzor-examples/src/lib.rs) show the host in use. Use the [workshop catalog](catalog/README.md) to find a component, run a small application or package an interactive page.
 
 Choose parts from [uzor](uzor/src/lib.rs) for visual primitives, widgets, DOM, textures, animation, geometry, registration and drawing. Add [office](uzor-office/src/lib.rs) for editable sheets and linked series or [typography](uzor-typography/src/hybrid/mod.rs) for layered pages. Business data, branding and finished product panels belong to the consumer.
 

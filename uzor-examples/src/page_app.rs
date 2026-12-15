@@ -23,6 +23,8 @@ pub trait Page: 'static {
     fn size(&self) -> (u32, u32) {
         (1280, 800)
     }
+    /// Unconsumed keys on the page. Return true to invalidate its next frame.
+    fn on_key(&mut self, _key: &uzor_framework::KeyInput) -> bool { false }
     /// Paint into `cx.rect` (the whole leaf: the panel has no dock header). `now_ms` is the frame clock.
     fn paint(&mut self, cx: &mut PanelCx<'_, PageSpec>, now_ms: u64);
 }
@@ -114,6 +116,14 @@ impl<P: Page> App for PageApp<P> {
     }
 
     fn intent(&mut self, intent: Intent<PageSpec>, cx: &mut IntentCx<'_, PageSpec>) {
+        if let Intent::Unhandled(uzor_framework::UnhandledInput::Key { win, ref key }) = intent {
+            if self.page.on_key(key) {
+                cx.command(AppCommand::Cadence(uzor_framework::CadenceCmd::Invalidate {
+                    win, region: None, bits: uzor::render::InvalidateBits::ALL,
+                }));
+            }
+            return;
+        }
         if let Intent::Window(WindowIntent::Opened { win, .. }) = intent {
             cx.command(AppCommand::Layout(LayoutCmd::SetChrome { win, visible: self.page.show_chrome(), height: 32.0 }));
             cx.command(AppCommand::Layout(LayoutCmd::OpenPanel { win, panel: PagePanel, at: DockTarget::Root }));

@@ -22,3 +22,9 @@ pub mod dom_images;
 pub mod live_spread;
 #[cfg(feature = "office")]
 pub mod atelier;
+#[cfg(feature = "office")]
+pub mod line_show;
+#[cfg(feature = "office")]
+pub mod pocket;
+#[cfg(feature = "office")]
+mod surface;

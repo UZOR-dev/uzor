@@ -12,6 +12,8 @@ def data(blob):
 
 
 PAGES = {
+    "calc": ("Счёт · Калькулятор", "Введите выражение и нажмите знак равенства. Нажмите на результат в ленте для продолжения.", "#132f31"),
+    "line": ("Северный ход · Живая презентация", "Переключайте слайды стрелками влево и вправо. Выберите ячейку, измените данные и проверьте выручку.", "#102536"),
     "garden": ("Один сад, две грядки", "Выберите месяц в таблице или на графике и измените число побегов кнопками плюс и минус", "#e3e7df"),
     "poster": ("Эстамп · Белое море", "Выберите слой оттиска, сдвиньте его, скройте или измените палитру", "#17181d"),
     "budget": ("Тираж · Смета издания", "Выберите статью затрат, измените её вес или общий бюджет", "#f7f7f2"),
@@ -74,7 +76,7 @@ try {
     launch = "" if page == "garden" else f'open_atelier("{page}");'
     body = (body.replace("__TITLE__", title).replace("__DESC__", description)
             .replace("__BG__", background).replace("__START__", launch)
-            .replace("__INK__", "#ededed" if page == "poster" else "#284636"))
+            .replace("__INK__", "#ededed" if page in ("poster", "line", "calc") else "#284636"))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(body.replace("__FONTS__", css).replace("__LICENSE__", html.escape(license_text))
                    .replace("__GLUE__", glue).replace("__PAYLOAD__", data(gzip.compress(wasm, compresslevel=6, mtime=0))),

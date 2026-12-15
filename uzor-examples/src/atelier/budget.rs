@@ -26,11 +26,16 @@ impl Atelier {
     pub(super) fn budget(&self,d:&mut Desk,phone:bool) {
         let w=if phone {400.} else {1200.};
         let m=if phone {18.} else {48.};
-        for j in 0..3 {
-            let v=j as f64*5.;
-            d.path(INK,&[(m+v,30.-v),(m+v+15.,30.-v),(m+v+15.,48.-v)],1.8);
-        }
-        d.label("Тираж",m+39.,35.,21,INK);
+        // A folded T, built from print separations. The second fold follows
+        // the chosen ink, so it remains a visual key when navigating rows.
+        d.c.save();
+        d.c.translate(m,17.);
+        d.path(INK,&[(0.,5.),(22.,0.),(33.,5.),(11.,11.)],0.);
+        d.path("#469378",&[(0.,8.),(10.,14.),(10.,29.),(0.,23.)],0.);
+        d.path(COLORS[self.selected],&[(13.,13.),(23.,10.),(23.,30.),(13.,33.)],0.);
+        d.path("#e1904f",&[(25.,9.),(34.,7.),(34.,16.),(25.,18.)],0.);
+        d.c.restore();
+        d.label("Тираж",m+47.,35.,21,INK);
         if !phone {d.label("Мастерская печати     /     Смета издания",230.,35.,15,GRAY);}
         d.history(self,w-m-166.,16.,false);
         d.rect("#cbd5ca",m,68.,w-2.*m,1.,0.);
@@ -69,7 +74,7 @@ impl Atelier {
         let shares=costs.iter().map(|&v|v as u32).collect::<Vec<_>>();
         let Some(bands)=flow::project(&shares,height,first-src,stride) else {return;};
         let top=first-stride/2.;
-        d.flow=Some(FlowMap {
+        d.geometry=Some(FlowMap {
             rect:Rect::new(d.x+l*d.scale,d.y+top*d.scale,(r-l)*d.scale,5.*stride*d.scale),
             scale:d.scale,baseline:d.y+src*d.scale,bands:bands.clone(),
         });
@@ -125,7 +130,7 @@ impl Atelier {
         } else {
             d.label("Выберите статью и измените её вес.",m,y+77.,15,GRAY);
             d.label("Вес статьи",477.,y+38.,15,GRAY);
-            d.label(&format!("Из {sum} долей"),477.,y+71.,15,GRAY);
+            d.label(&format!("Всего    {sum}"),477.,y+71.,15,GRAY);
             step(d,Weight(-1),620.,y+34.,false,false);
             d.mid(&weight.to_string(),702.,y+54.,24,INK);
             step(d,Weight(1),744.,y+34.,true,true);
