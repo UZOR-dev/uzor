@@ -6,7 +6,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Core UI engine — geometry, interaction, input state"
+description = "Reusable UI parts, DOM, assets, geometry, drawing and input primitives"
+exclude = ["/_legacy/**"]
 readme = "../README.md"
 
 [dependencies]

@@ -1,4 +1,5 @@
-//! uzor - Platform-agnostic headless UI engine
+//! Portable widget library, DOM, assets, animation, input and rendering primitives.
+//! Create applications and drive the event loop with `uzor-framework`.
 
 pub mod core;
 pub mod diagnostics;
@@ -46,7 +47,8 @@ pub use themes::macos as macos;
 pub use assets::fonts as fonts;
 pub use assets::icons as icons;
 
-// Compat shim — old `engine` path
+/// Historical path to the same primitives. Use `uzor-framework` to host an application.
+#[doc(hidden)]
 pub use self::core as engine;
 
 

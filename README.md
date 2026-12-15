@@ -6,9 +6,11 @@
 [![docs.rs](https://docs.rs/uzor/badge.svg)](https://docs.rs/uzor)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/UZOR-dev/uzor#license)
 
-UZOR is a low-level UI stack: it owns widget geometry, hit-testing, and a Canvas2D-style `RenderContext`. The app owns visuals and business logic.
+Start an application with [uzor-framework](uzor-framework/src/lib.rs). Its App, runtime and hosts own window state, input, layout, overlays and scheduling across native, web and headless applications. The [examples](uzor-examples/src/lib.rs) show the host in use.
 
-The workspace is one version (**1.5.12**). Every crate below publishes at that number.
+Choose parts from [uzor](uzor/src/lib.rs) for visual primitives, widgets, DOM, textures, animation, geometry, registration and drawing. Add [office](uzor-office/src/lib.rs) for editable sheets and linked series or [typography](uzor-typography/src/hybrid/mod.rs) for layered pages. Business data, branding and finished product panels belong to the consumer.
+
+The [workspace manifest](Cargo.toml) sets the shared version. Private prototypes and examples stay local. The [historical implementations](uzor/_legacy/README.md) are excluded from the active workspace and the core package.
 
 ## Crate map
 
@@ -16,14 +18,16 @@ The workspace is one version (**1.5.12**). Every crate below publishes at that n
 
 | Crate | Role |
 |-------|------|
-| `uzor` | Engine: input, layout, panels, widgets, animation, `RenderContext` |
+| `uzor-framework` | Application runtime, hosts and widget bindings |
+| `uzor` | Reusable controls, assets, geometry, input primitives, animation and `RenderContext` |
+| `uzor-office` | Editable sheets, formulas, linked views, ink and presentation models, private |
 | `uzor-fonts` | Bundled fonts |
 | `uzor-icon` | SVG → PNG/ICO helpers |
 | `uzor-vision` | GPU-first CV (denoise + SLIC); CPU fallback |
 | `uzor-vectorize` | PNG/JPEG → SVG tracer (flat-color) |
 | `uzor-framework-macros` | `view!` DSL |
 | `uzor-anim-js` | Canvas-style JS animations as `AnimScript`s: page engine on web, QuickJS (feature `quickjs`) on native |
-| `uzor-agent-api` | _(archived in `_deprecated/` as of C1)_ |
+| `uzor-agent-api` | _(archived in [`uzor/_legacy/`](uzor/_legacy/README.md) as of C1)_ |
 
 **Windows**
 
@@ -32,7 +36,7 @@ The workspace is one version (**1.5.12**). Every crate below publishes at that n
 | `uzor-window-desktop` | winit desktop |
 | `uzor-window-web` | WASM / browser |
 | `uzor-window-mobile` | iOS / Android |
-| `uzor-desktop` | _(archived in `_deprecated/` as of C1; use `uzor-framework`) |
+| `uzor-desktop` | _(archived in [`uzor/_legacy/`](uzor/_legacy/README.md) as of C1; use `uzor-framework`) |
 | `uzor-tui` | Cell-buffer TUI (crossterm). Feature `ascii` pulls `uzor-text` |
 
 **Render backends** (`RenderContext` implementations)
