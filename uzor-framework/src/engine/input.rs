@@ -324,6 +324,8 @@ struct PerWindowInput {
     hover: Option<WidgetId>,
     pressed: Option<WidgetId>,
     clicked: SmallVec<[(WidgetId, u8); 2]>,
+    // Pointer targets form the prefix, before any keyboard activations.
+    release: Option<(usize, (f64, f64))>,
     os_focused: bool,
     caret: Option<CaretKey>,
     blink_anchor_ms: u64,
@@ -383,6 +385,7 @@ impl PerWindowInput {
             hover: None,
             pressed: None,
             clicked: SmallVec::new(),
+            release: None,
             // A window the host just created is assumed focused until the
             // host says otherwise (not every host sends the initial echo).
             os_focused: true,
@@ -1176,6 +1179,7 @@ impl PerWindowInput {
         state.pointer.prev_pos = self.pointer.prev_pos;
         state.pointer.button_down = self.pointer.button_down;
         let release = self.pointer.clicked.take();
+        self.release = release.map(|(_, pos)| (0, pos));
         state.pointer.clicked = release.map(|(button, _)| button);
         state.modifiers = self.pointer.mods;
         state.scroll_delta = std::mem::take(&mut self.pointer.scroll);
@@ -1211,6 +1215,7 @@ impl PerWindowInput {
                 clicked.push((id, count));
             }
         }
+        if let Some((count, _)) = &mut self.release { *count = clicked.len(); }
         for w in self.key_clicks.drain(..) {
             if !clicked.iter().any(|(c, _)| *c == w) {
                 clicked.push((w, 1));
@@ -1948,6 +1953,11 @@ impl<'a> InputEngineView<'a> {
     /// (1 single, 2 double, 3 triple).
     pub fn clicked(&self, win: WindowId) -> &'a [(WidgetId, u8)] {
         self.w(win).map_or(&[], |w| w.clicked.as_slice())
+    }
+
+    /// Number of leading pointer clicks and their window-space release.
+    pub(crate) fn release(&self, win: WindowId) -> Option<(usize, (f64, f64))> {
+        self.w(win)?.release.filter(|(count, _)| *count != 0)
     }
 
     /// The caret of the focused field is in its visible phase (and blinking

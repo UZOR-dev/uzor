@@ -414,6 +414,7 @@ impl<S: Spec> Kernel<S> {
         view.focus_visible = input.focus_visible;
         view.captured = input.captured;
         view.clicked = iview.clicked(win).to_vec();
+        view.release = iview.release(win);
         // DOM propagation paths from last frame's parent chain (the
         // registrations the clicks and the hover were evaluated against).
         if let Some(coord) = iview.coordinator(win) {

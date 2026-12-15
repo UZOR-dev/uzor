@@ -337,14 +337,17 @@ fn release_survives_motion_and_leave_before_the_frame() {
     to_content(&mut e, 1.03, moved(60.0, 10.0));
     frame(&mut e, 1.04, buttons);
     assert_eq!(e.view().clicked(W), &[(id("a"), 1)]);
+    assert_eq!(e.view().release(W), Some((1, (10., 10.))));
     assert_eq!(e.view().window(W).and_then(|v| v.hovered), Some(id("b")));
     frame(&mut e, 1.05, buttons);
     assert!(e.view().clicked(W).is_empty());
+    assert_eq!(e.view().release(W), None);
 
     click(&mut e, 1.1, 10.0, 10.0);
     to_content(&mut e, 1.13, PointerInput::Left);
     frame(&mut e, 1.14, buttons);
     assert_eq!(e.view().clicked(W), &[(id("a"), 2)]);
+    assert_eq!(e.view().release(W), Some((1, (10., 10.))));
     assert_eq!(e.view().window(W).and_then(|v| v.hovered), None);
 
     click(&mut e, 2.0, 49.0, 10.0);
@@ -1822,6 +1825,7 @@ fn enter_and_space_activate_the_focused_control() {
     assert!(!passed(&fx));
     frame(&mut e, 1.2, scene);
     assert_eq!(clicks(&e), ["ok"], "Enter clicks a button on press");
+    assert_eq!(e.view().release(W), None);
     frame(&mut e, 1.3, scene);
     assert!(clicks(&e).is_empty(), "one click per press");
     let fx = key(&mut e, 1.4, KeyCode::Space, no_mods());

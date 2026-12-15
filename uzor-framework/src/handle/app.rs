@@ -219,6 +219,7 @@ pub struct VisualView<S: Spec> {
     pub(crate) focused: Option<WidgetId>,
     pub(crate) focus_visible: bool,
     pub(crate) clicked: Vec<(WidgetId, u8)>,
+    pub(crate) release: Option<(usize, (f64, f64))>,
     pub(crate) scroll: (f64, f64),
     pub(crate) scroll_precise: bool,
     pub(crate) scroll_touch: bool,
@@ -250,6 +251,7 @@ impl<S: Spec> Default for VisualView<S> {
             focused: None,
             focus_visible: false,
             clicked: Vec::new(),
+            release: None,
             scroll: (0.0, 0.0),
             scroll_precise: false,
             scroll_touch: false,
@@ -382,6 +384,14 @@ impl<S: Spec> VisualView<S> {
             .iter()
             .find_map(|(w, n)| (w == id).then_some(*n))
             .unwrap_or(0)
+    }
+
+    /// Window coordinates of a pointer click on this widget. These survive
+    /// subsequent motion or leave before paint. Keyboard activations have no
+    /// release position. Use this for subtargets inside a registered canvas.
+    pub fn click_position(&self, id: &WidgetId) -> Option<(f64, f64)> {
+        let (count, position) = self.release?;
+        self.clicked.iter().take(count).any(|(w, _)| w == id).then_some(position)
     }
 
     /// Every widget clicked in the last evaluated frame, with counts.
