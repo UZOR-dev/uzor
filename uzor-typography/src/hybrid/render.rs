@@ -259,6 +259,45 @@ mod tests {
     }
 
     #[test]
+    fn disabled_adjustments_leave_source_pixels_unchanged() {
+        let (mut project, bitmaps) = project(4, 4);
+        project.pages[0].objects.push(image("blue").at(0.0, 0.0, 10.0, 10.0));
+        project.pages[0].objects.push(Object::new("grey", Content::Adjustment(crate::hybrid::model::Adjustment {
+            saturation: 0.0, ..Default::default()
+        })).at(0.0, 0.0, 1.0, 1.0));
+        let sample = |p: &Project| pixel(&render(p, &bitmaps, &NONE).0, 5, 5);
+        assert_ne!(sample(&project), BLUE);
+        project.pages[0].objects[1].visible = false;
+        assert_eq!(sample(&project), BLUE);
+        project.pages[0].objects[1].visible = true;
+        project.pages[0].objects[1].opacity = 0.0;
+        assert_eq!(sample(&project), BLUE);
+    }
+
+    #[test]
+    fn opacity_is_applied_once_per_ancestor_and_object() {
+        let (mut project, bitmaps) = project(4, 4);
+        let mut single = image("blue").at(0.0, 0.0, 10.0, 10.0);
+        single.opacity = 0.5;
+        let mut child = Object::new("child", Content::Shape(ShapeContent {
+            path: "M0 0 H10 V10 H0 Z".into(), viewbox: None, fill: Some("#0000ff".into()),
+        })).at(0.0, 0.0, 10.0, 10.0);
+        child.opacity = 0.5;
+        let mut group = Object::new("parent", Content::Group(GroupContent {
+            children: vec![child], ..Default::default()
+        })).at(20.0, 0.0, 10.0, 10.0);
+        group.opacity = 0.5;
+        project.pages[0].objects.extend([single, group]);
+        let (png, _) = render(&project, &bitmaps, &NONE);
+        for (x, expected) in [(5, 128u8), (25, 191u8)] {
+            let rgba = pixel(&png, x, 5);
+            // Blue on opaque white at 1/2 or 1/4 alpha, allowing quantization.
+            assert!(rgba[0].abs_diff(expected) <= 1 && rgba[1].abs_diff(expected) <= 1, "{x}: {rgba:?}");
+            assert_eq!(rgba[2..], [255, 255]);
+        }
+    }
+
+    #[test]
     fn an_invisible_or_transparent_object_paints_nothing() {
         let (mut project, bitmaps) = project(4, 4);
         let mut hidden = image("blue").at(0.0, 0.0, 40.0, 30.0);

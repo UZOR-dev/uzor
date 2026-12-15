@@ -42,6 +42,8 @@ mod color;
 mod region;
 pub mod offscreen;
 pub mod retained;
+pub mod display_list;
+pub use display_list::{CommandStream, DisplayList};
 pub mod anim_script;
 mod anim_bitmap;
 

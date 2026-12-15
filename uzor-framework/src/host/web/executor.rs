@@ -1,7 +1,7 @@
 //! Web `WindowCommand` executor (design §2.4, §5.4).
 //!
 //! The browser can do title, cursor, pointer lock, fullscreen, focus and
-//! clipboard. Everything else is a no-op toward the kernel (single canvas,
+//! clipboard, and capture the painted canvas. Everything else is a no-op toward the kernel (single canvas,
 //! no OS window chrome). The [`WebSurface`] trait is what unit tests record;
 //! the live host applies it to the DOM.
 
@@ -20,6 +20,8 @@ pub enum WebFollowUp {
     ClipboardOffer(Option<String>),
     /// Read the clipboard; answer with this ticket.
     ClipboardRead(Ticket),
+    /// Capture the canvas after painting this tick and reply on a later tick.
+    Screenshot(Ticket),
     /// Bind the single canvas to this window, or ignore if one is bound.
     Spawn(WindowSpec),
     /// Destroy the canvas window and stop the loop.
@@ -88,8 +90,8 @@ pub fn execute(window: &mut dyn WebSurface, cmd: WindowCommand) -> Option<WebFol
         | WindowCommand::SetCursorPosition(_)
         | WindowCommand::SetImePurpose(_)
         | WindowCommand::RequestAttention(_)
-        | WindowCommand::Render(_)
-        | WindowCommand::Screenshot(_) => None,
+        | WindowCommand::Render(_) => None,
+        WindowCommand::Screenshot(ticket) => Some(WebFollowUp::Screenshot(ticket)),
         WindowCommand::SetImeAllowed(on) => {
             window.set_ime_allowed(on);
             None
@@ -239,9 +241,13 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_spawn_close_are_follow_ups() {
+    fn clipboard_screenshot_spawn_close_are_follow_ups() {
         let mut w = RecordingSurface::default();
         let ticket = Ticket(3);
+        assert_eq!(
+            execute(&mut w, WindowCommand::Screenshot(ticket)),
+            Some(WebFollowUp::Screenshot(ticket))
+        );
         assert_eq!(
             execute(&mut w, WindowCommand::ClipboardRead(ticket)),
             Some(WebFollowUp::ClipboardRead(ticket))

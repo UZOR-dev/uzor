@@ -31,3 +31,13 @@ pub use web::{dev_requested, WebDevControl};
 
 #[cfg(test)]
 mod tests;
+
+/// Open an application-painted root panel without an extra dock header.
+/// Use from WindowIntent::Opened on native and web. Custom surfaces need
+/// moves, releases and cancellations as well as pointer presses.
+pub fn mount_canvas<S: crate::Spec>(cx: &mut crate::IntentCx<'_, S>, win: crate::WindowId, panel: S::Panel) {
+    use crate::{AppCommand, DockTarget, LayoutCmd, WindowCmd};
+    cx.command(AppCommand::Window(WindowCmd::UnhandledPointer { win, all: true }));
+    cx.command(AppCommand::Layout(LayoutCmd::SetChrome { win, visible: false, height: 0. }));
+    cx.command(AppCommand::Layout(LayoutCmd::OpenPanel { win, panel, at: DockTarget::Root }));
+}

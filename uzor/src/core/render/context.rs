@@ -46,6 +46,11 @@ pub trait RenderContext:
     /// Device pixel ratio for crisp rendering.
     fn dpr(&self) -> f64;
 
+    /// Retained vector commands. The default keeps immediate-mode backends intact.
+    fn command_stream(&mut self) -> Option<&mut dyn super::display_list::CommandStream> {
+        None
+    }
+
     /// Capability query — opt-in image compositing
     /// ([`ImagePainter`]). Backends that can composite raster images
     /// override this to return `Some(self)`; callers check the result

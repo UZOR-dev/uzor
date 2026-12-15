@@ -1,0 +1,28 @@
+[package]
+name = "uzor-office"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Host-independent worksheet calculations, annotations and slide state"
+
+[dependencies]
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
+serde.workspace = true
+zip = { version = "2", default-features = false }
+
+[features]
+default = []
+figures = ["dep:uzor", "dep:uzor-figures", "dep:uzor-figures-registry"]
+
+[dependencies.uzor]
+workspace = true
+optional = true
+
+[dependencies.uzor-figures]
+workspace = true
+optional = true
+
+[dependencies.uzor-figures-registry]
+workspace = true
+optional = true

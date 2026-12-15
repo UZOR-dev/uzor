@@ -1627,7 +1627,17 @@ impl ShapeHelpers for TinySkiaCpuRenderContext {
         let paint     = self.fill_paint();
         let transform = self.transform;
         let clip      = self.current_clip.clone();
-        self.pixmap.fill_rect(rect, &paint, transform, clip.as_ref());
+        // tiny-skia 0.11 assumes a non-empty inner span when a rectangle
+        // covers two partial pixel columns. Fractional worksheet dividers and
+        // resize handles can have two edges and zero whole columns.
+        if transform.is_identity() && rect.left().ceil() == rect.right().floor()
+            && rect.left().fract() != 0.0 && rect.right().fract() != 0.0
+        {
+            let path = PathBuilder::from_rect(rect);
+            self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+        } else {
+            self.pixmap.fill_rect(rect, &paint, transform, clip.as_ref());
+        }
     }
 
     fn stroke_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
@@ -1930,6 +1940,18 @@ impl UiEffectHelpers for TinySkiaCpuRenderContext {
     }
 
     fn draw_blur_background(&mut self, x: f64, y: f64, width: f64, height: f64) {
+        // Backdrop sampling and the destination blit both use device pixels.
+        // Match the axis-aligned transform of the panel that requested the blur.
+        let tr = self.transform;
+        if has_rotation_or_shear(tr) { return; }
+        let x0 = x * tr.sx as f64 + tr.tx as f64;
+        let y0 = y * tr.sy as f64 + tr.ty as f64;
+        let x1 = x0 + width * tr.sx as f64;
+        let y1 = y0 + height * tr.sy as f64;
+        let x = x0.min(x1).max(0.0);
+        let y = y0.min(y1).max(0.0);
+        let width = x0.max(x1).min(self.pixmap.width() as f64) - x;
+        let height = y0.max(y1).min(self.pixmap.height() as f64) - y;
         let radius = self.blur_radius;
         if radius < 1.0 || width < 1.0 || height < 1.0 {
             return;
@@ -2212,6 +2234,16 @@ impl RenderContextExt for TinySkiaCpuRenderContext {
 #[cfg(test)]
 mod fallback_tests {
     use uzor::fonts::FontFamily;
+
+    #[test]
+    fn fractional_dividers_cover_both_pixel_columns() {
+        use super::{ShapeHelpers, TinySkiaCpuRenderContext};
+        let mut ctx = TinySkiaCpuRenderContext::new(8, 8, 1.0);
+        ctx.fill_rect(3.5, 1.0, 1.0, 6.0);
+        let alpha = |x: usize| ctx.pixmap.data()[(3 * 8 + x) * 4 + 3];
+        assert_eq!((alpha(2), alpha(5)), (0, 0));
+        for x in [3, 4] { assert!(alpha(x).abs_diff(128) <= 2); }
+    }
 
     #[test]
     fn emoji_falls_back_past_notdef() {

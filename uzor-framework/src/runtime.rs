@@ -251,6 +251,19 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         &mut self.app
     }
 
+    /// A successful application command can change data shared by several
+    /// windows. Route the repaint through the same cadence as a handle request.
+    #[cfg(feature = "automation")]
+    pub(crate) fn invalidate_after_automation(&mut self) {
+        for window in &self.snapshot().windows {
+            self.cmds.push(AppCommand::Cadence(crate::CadenceCmd::Invalidate {
+                win: window.id,
+                region: None,
+                bits: uzor::render::InvalidateBits::ALL,
+            }));
+        }
+    }
+
     /// The kernel (crate-internal: the §9.2 tests read the `RouteTrace`).
     // Test doors (hop-count assertions in host::tests).
     #[allow(dead_code)]

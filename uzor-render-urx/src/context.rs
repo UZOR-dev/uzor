@@ -281,6 +281,7 @@ fn stored_matches_straight(stored: &[u8], straight: &[u8]) -> bool {
 /// ```
 pub struct UrxRenderContext {
     scene: Scene,
+    stream_id: u64,
     /// Monotonic identity of the currently buffered scene.
     ///
     /// A new revision starts only when the producer begins rebuilding the
@@ -337,6 +338,11 @@ impl UrxRenderContext {
     pub fn new(dpr: f64) -> Self {
         Self {
             scene:         Scene::new(),
+            stream_id: {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static NEXT: AtomicU64 = AtomicU64::new(1);
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            },
             revision:      0,
             width:         0,
             height:        0,
@@ -1569,7 +1575,47 @@ impl ImagePainter for UrxRenderContext {
     }
 }
 
+struct RecordedCommands {
+    stream: u64,
+    size: (u32, u32),
+    dpr: f64,
+    transform: KAffine,
+    alpha: f64,
+    commands: Vec<DrawCommand>,
+}
+
+impl uzor::render::CommandStream for UrxRenderContext {
+    fn offset(&self) -> usize { self.scene.commands.len() }
+
+    fn capture(&self, start: usize) -> Option<Box<dyn std::any::Any + Send + Sync>> {
+        let commands = self.scene.commands.get(start..)?;
+        // Image ids may be recycled between frames. Never retain their references.
+        if commands.iter().any(|c| matches!(c, DrawCommand::Image { .. } | DrawCommand::ImageTri { .. })) {
+            return None;
+        }
+        Some(Box::new(RecordedCommands {
+            stream: self.stream_id, size: self.size(), dpr: self.dpr,
+            transform: self.transform, alpha: self.global_alpha,
+            commands: commands.to_vec(),
+        }))
+    }
+
+    fn replay(&mut self, data: &(dyn std::any::Any + Send + Sync)) -> bool {
+        let Some(c) = data.downcast_ref::<RecordedCommands>() else { return false };
+        if c.stream != self.stream_id || c.size != self.size() || c.dpr != self.dpr
+            || c.transform != self.transform || c.alpha != self.global_alpha {
+            return false;
+        }
+        self.scene.commands.extend_from_slice(&c.commands);
+        true
+    }
+}
+
 impl UzorRenderContext for UrxRenderContext {
+    fn command_stream(&mut self) -> Option<&mut dyn uzor::render::CommandStream> {
+        Some(self)
+    }
+
     fn dpr(&self) -> f64 { self.dpr }
 
     fn image_painter(&mut self) -> Option<&mut dyn ImagePainter> {

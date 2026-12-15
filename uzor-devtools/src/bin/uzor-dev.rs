@@ -9,7 +9,10 @@
 //!   uzor-dev type 'hello' [selector='#field']
 //!   uzor-dev key Enter
 //!   uzor-dev scroll '#list' dy=-120
+//!   uzor-dev drag x=78 y=90 dx=0 dy=100 steps=12
+//!   uzor-dev input events=@input.json
 //!   uzor-dev screenshot --out shot.png
+//!   uzor-dev capture out_dir=frames frames=5 interval_ms=100
 //!   uzor-dev state
 //!   uzor-dev wait-for '#lh-bind' [state=gone] [timeout_ms=5000]
 //!   uzor-dev wait-for cond='{"screen":"main"}'
@@ -18,12 +21,10 @@
 //!   uzor-dev replay session.jsonl [speed=2] [secrets=@secrets.json]
 //!   uzor-dev events [since=0] [wait_ms=5000]
 //!   uzor-dev raw '{"method":"ping"}'
-//!   uzor-dev compare ref.png port.png out.png [--tol 8] [--region name:x,y,w,h ...] [--json]
+//!   uzor-dev compare ref.png port.png [out.png] [--heatmap heat.png] [--tol 8] [--max-changed 0] [--json]
 //! ```
 //!
-//! `compare` is local (no running app): it writes a `reference | port | diff`
-//! composite (differing pixels red over a dimmed reference) and prints the
-//! differing-pixel share overall and per region.
+//! `compare` is local and can report statistics without writing images.
 //!
 //! ARGS are `key=value` pairs (a value that parses as JSON is taken as
 //! JSON), or one JSON object, or for click/hover/focus/scroll a bare
@@ -35,18 +36,19 @@
 //! found under `$XDG_RUNTIME_DIR/<app>/` (else `~/.config/<app>/`); `--app`
 //! defaults to `hatchery-hq`, or `UZOR_DEV_APP`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
+use uzor_devtools::compare::{compare_screenshots, CompareError, CompareOptions, MapMode, PixelStats, Region};
 use uzor_devtools::discovery::{self, DiscoveryInfo};
 use uzor_devtools::server::http_call;
 
 fn usage() -> ExitCode {
     eprintln!("usage: uzor-dev [--app DIR] [--pid N] [--file PATH] <method> [ARGS...] [--out FILE]");
     eprintln!("methods: {} events raw compare", uzor_devtools::METHODS.join(" "));
-    eprintln!("compare: uzor-dev compare <ref.png> <port.png> [out.png] [--tol N] [--region name:x,y,w,h ...] [--json]");
+    eprintln!("{COMPARE_USAGE}");
     ExitCode::from(2)
 }
 
@@ -60,6 +62,9 @@ fn main() -> ExitCode {
     let mut i = 0;
     while i < args.len() {
         let a = std::mem::take(&mut args[i]);
+        if a == "compare" && rest.is_empty() {
+            return compare_cmd(&args[i + 1..], out);
+        }
         let mut val = || {
             i += 1;
             args.get_mut(i).map(std::mem::take)
@@ -75,10 +80,6 @@ fn main() -> ExitCode {
         i += 1;
     }
     let Some((method, params)) = rest.split_first() else { return usage() };
-
-    if method == "compare" {
-        return compare_cmd(params, out);
-    }
 
     let info = match locate(&app, pid, file) {
         Ok(i) => i,
@@ -150,88 +151,146 @@ fn main() -> ExitCode {
     }
 }
 
-fn compare_cmd(args: &[String], out_override: Option<PathBuf>) -> ExitCode {
-    let mut positional: Vec<String> = Vec::new();
-    let mut opts = uzor_devtools::compare::CompareOptions::default();
-    let mut json_out = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--tol" => {
-                i += 1;
-                match args.get(i).and_then(|v| v.parse::<u8>().ok()) {
-                    Some(t) => opts.tol = t,
-                    None => {
-                        eprintln!("uzor-dev compare: --tol needs a number 0-255");
-                        return ExitCode::from(2);
-                    }
-                }
-            }
+const COMPARE_USAGE: &str = "\
+uzor-dev compare <ref.png> <port.png> [out.png] [options]     (offline)
+  --tol N              allow RGB channel differences up to N (0..255, default 8)
+  --region name:x,y,w,h  measure an image rectangle (repeatable)
+  --out FILE           save reference | port | diff composite instead of positional out.png
+  --map red|thermal|abs  composite diff style (default red)
+  --heatmap FILE       save an input-sized thermal PNG with black background
+  --max-changed N      exit 4 when more than N pixels exceed tolerance
+  --json               emit one JSON result, including errors";
+
+struct CompareArgs {
+    reference: PathBuf,
+    port: PathBuf,
+    out: Option<PathBuf>,
+    heatmap: Option<PathBuf>,
+    max_changed: Option<u64>,
+    opts: CompareOptions,
+}
+
+fn parse_compare(args: &[String], mut out: Option<PathBuf>) -> Result<CompareArgs, String> {
+    let mut paths = Vec::new();
+    let mut heatmap = None;
+    let mut max_changed = None;
+    let mut opts = CompareOptions::default();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = || iter.next().filter(|v| !v.starts_with('-') && !v.is_empty()).ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--out" | "-o" if out.is_none() => out = Some(PathBuf::from(value()?)),
+            "--heatmap" if heatmap.is_none() => heatmap = Some(PathBuf::from(value()?)),
+            "--out" | "-o" | "--heatmap" => return Err(format!("duplicate output flag {arg}")),
+            "--tol" => opts.tol = value()?.parse().map_err(|_| "--tol needs a number 0-255")?,
+            "--max-changed" => max_changed = Some(value()?.parse().map_err(|_| "--max-changed needs a nonnegative integer")?),
             "--region" => {
-                i += 1;
-                match args.get(i).map(|s| uzor_devtools::compare::Region::parse(s)) {
-                    Some(Ok(r)) => opts.regions.push(r),
-                    _ => {
-                        eprintln!("uzor-dev compare: --region needs name:x,y,w,h");
-                        return ExitCode::from(2);
-                    }
+                let r = Region::parse(value()?).map_err(|e| e.to_string())?;
+                if opts.regions.iter().any(|other| other.name == r.name) {
+                    return Err(format!("duplicate region name '{}'", r.name));
                 }
+                opts.regions.push(r);
             }
-            "--map" => {
-                i += 1;
-                match args.get(i).map(|s| s.as_str()) {
-                    Some("red") => opts.map = uzor_devtools::compare::MapMode::Red,
-                    Some("thermal") => opts.map = uzor_devtools::compare::MapMode::Thermal,
-                    Some("abs") => opts.map = uzor_devtools::compare::MapMode::Abs,
-                    _ => {
-                        eprintln!("uzor-dev compare: --map needs red|thermal|abs");
-                        return ExitCode::from(2);
-                    }
-                }
-            }
-            "--json" => json_out = true,
-            other => positional.push(other.to_string()),
+            "--map" => opts.map = match value()?.as_str() {
+                "red" => MapMode::Red,
+                "thermal" => MapMode::Thermal,
+                "abs" => MapMode::Abs,
+                _ => return Err("--map needs red|thermal|abs".into()),
+            },
+            "--json" => {}
+            _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
+            _ => paths.push(PathBuf::from(arg)),
         }
-        i += 1;
     }
-    if positional.len() < 2 {
-        eprintln!("usage: uzor-dev compare <ref.png> <port.png> [out.png] [--tol N] [--region name:x,y,w,h ...] [--map red|thermal|abs] [--json]");
-        return ExitCode::from(2);
+    if paths.len() == 3 && out.is_none() {
+        out = paths.pop();
     }
-    let Some(out_path) = out_override.or_else(|| positional.get(2).map(PathBuf::from)) else {
-        eprintln!("uzor-dev compare: need an output path (positional or --out)");
-        return ExitCode::from(2);
-    };
-    match uzor_devtools::compare::compare_pngs(Path::new(&positional[0]), Path::new(&positional[1]), &out_path, &opts) {
-        Ok(r) => {
+    let [reference, port]: [PathBuf; 2] = paths.try_into().map_err(|_| "expected two input PNGs and at most one composite output")?;
+    Ok(CompareArgs { reference, port, out, heatmap, max_changed, opts })
+}
+
+fn stats_json(s: PixelStats) -> Value {
+    let bbox = s.bbox.map(|(x, y, w, h)| json!({"x": x, "y": y, "w": w, "h": h}));
+    json!({"pixels": s.pixels, "changed": s.changed, "max": s.max, "mean": s.mean, "bbox": bbox})
+}
+
+fn print_stats(label: &str, s: PixelStats) {
+    let bbox = s.bbox.map(|(x, y, w, h)| format!("{x},{y},{w},{h}")).unwrap_or_else(|| "none".into());
+    println!("{label}: {}/{} pixels differ ({:.2}%), max {}, mean {:.2}, bbox {bbox}",
+        s.changed, s.pixels, s.fraction() * 100.0, s.max, s.mean);
+}
+
+fn compare_cmd(args: &[String], out: Option<PathBuf>) -> ExitCode {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{COMPARE_USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let json_out = args.iter().any(|a| a == "--json");
+    let cmd = match parse_compare(args, out) {
+        Ok(cmd) => cmd,
+        Err(message) => {
             if json_out {
-                let regions: Map<String, Value> = r.regions.iter().map(|(n, f)| (n.clone(), json!(f))).collect();
-                let stats: Map<String, Value> = r
-                    .region_stats
-                    .iter()
-                    .map(|(n, max, mean)| (n.clone(), json!({"max": max, "mean": mean})))
-                    .collect();
-                println!(
-                    "{}",
-                    json!({"width": r.width, "height": r.height, "tol": r.tol, "all": r.all, "regions": regions, "region_stats": stats, "out": out_path.display().to_string()})
-                );
+                println!("{}", json!({"ok":false, "error":{"code":"bad_request", "message":message}}));
             } else {
-                println!("all: {:.2}% of pixels differ", r.all * 100.0);
-                for (n, f) in &r.regions {
-                    println!("{n}: {:.2}%", f * 100.0);
-                }
-                for (n, max, mean) in &r.region_stats {
-                    println!("{n}: max magnitude {max}, mean {mean:.2}");
-                }
-                println!("composite: {}", out_path.display());
+                eprintln!("uzor-dev compare: {message}\n{COMPARE_USAGE}");
             }
-            ExitCode::SUCCESS
+            return ExitCode::from(2);
         }
+    };
+    let report = match compare_screenshots(&cmd.reference, &cmd.port, cmd.out.as_deref(), cmd.heatmap.as_deref(), &cmd.opts) {
+        Ok(r) => r,
         Err(e) => {
-            eprintln!("uzor-dev compare: {e}");
-            ExitCode::from(1)
+            if json_out {
+                let code = match e {
+                    CompareError::SizeMismatch { .. } => "size_mismatch",
+                    CompareError::BadRegion(_) => "bad_region",
+                    CompareError::Io(_) => "io",
+                    CompareError::Png(_) => "png",
+                };
+                let mut error = json!({"code":code, "message":e.to_string()});
+                if let CompareError::SizeMismatch { reference, port } = e {
+                    error["reference"] = json!(reference);
+                    error["port"] = json!(port);
+                }
+                println!("{}", json!({"ok":false, "error":error}));
+            } else {
+                eprintln!("uzor-dev compare: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let failed = cmd.max_changed.is_some_and(|limit| report.overall.changed > limit);
+    if json_out {
+        let regions: Map<_, _> = report.regions.iter().map(|(n, s)| (n.clone(), json!(s.fraction()))).collect();
+        let stats: Map<_, _> = report.regions.iter().map(|(n, s)| (n.clone(), stats_json(*s))).collect();
+        let mut result = stats_json(report.overall);
+        result["ok"] = json!(!failed);
+        result["width"] = json!(report.width);
+        result["height"] = json!(report.height);
+        result["tol"] = json!(cmd.opts.tol);
+        result["all"] = json!(report.overall.fraction());
+        result["regions"] = json!(regions);
+        result["region_stats"] = json!(stats);
+        result["max_changed"] = json!(cmd.max_changed);
+        result["out"] = json!(cmd.out);
+        result["heatmap"] = json!(cmd.heatmap);
+        println!("{result}");
+    } else {
+        print_stats("all", report.overall);
+        for (name, stats) in report.regions {
+            print_stats(&name, stats);
+        }
+        if let Some(path) = cmd.out {
+            println!("composite: {}", path.display());
+        }
+        if let Some(path) = cmd.heatmap {
+            println!("heatmap: {}", path.display());
+        }
+        if let Some(limit) = cmd.max_changed.filter(|_| failed) {
+            eprintln!("uzor-dev compare: more than {limit} pixels changed");
         }
     }
+    if failed { ExitCode::from(4) } else { ExitCode::SUCCESS }
 }
 
 fn locate(app: &str, pid: Option<u32>, file: Option<PathBuf>) -> Result<DiscoveryInfo, String> {
@@ -266,8 +325,9 @@ fn build_params(method: &str, args: &[String]) -> Result<Value, String> {
                     Some(path) => std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?,
                     None => v.to_string(),
                 };
-                // JSONL (several lines) stays text; anything else that parses is JSON.
-                let val = if v.trim().lines().count() > 1 { None } else { serde_json::from_str(&v).ok() };
+                // Pretty-printed input arrays are valid JSON. Multiple JSONL records
+                // fail whole-document parsing and are preserved verbatim for replay.
+                let val = if method == "type" && k == "text" { None } else { serde_json::from_str(&v).ok() };
                 m.insert(k.to_string(), val.unwrap_or(Value::String(v)));
             }
             None if n == 0 => {
@@ -310,6 +370,29 @@ mod tests {
         assert_eq!(p("record", &["on"]).unwrap(), json!({"on": true}));
         assert_eq!(p("record", &["off"]).unwrap(), json!({"on": false}));
         assert!(p("record", &["maybe"]).is_err());
+    }
+
+    #[test]
+    fn input_takes_pretty_json_and_type_keeps_numeric_text() {
+        let v = p("input", &["events=[\n  {\"kind\":\"paste\", \"text\":\"=A1+$B$2\"}\n]"]).unwrap();
+        assert_eq!(v["events"][0]["text"], "=A1+$B$2");
+        assert_eq!(p("type", &["text=123"]).unwrap()["text"], "123");
+    }
+
+    #[test]
+    fn compare_handles_optional_outputs_and_rejects_ambiguous_commands() {
+        let parse = |s: &str| parse_compare(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>(), None);
+        let cmd = parse("a b --heatmap map.png --tol 0 --max-changed 0 --region sheet:1,3,5,7 --json").unwrap();
+        assert_eq!(cmd.heatmap, Some(PathBuf::from("map.png")));
+        assert_eq!(cmd.max_changed, Some(0));
+        assert_eq!(cmd.opts.tol, 0);
+        assert!(cmd.out.is_none());
+        assert_eq!(parse("a b out.png").unwrap().out, parse("a b --out out.png").unwrap().out);
+        assert!(parse("a b --json").is_ok());
+        for bad in ["a b --heatmap", "a b --out --json", "a b --tol 256", "a b --max-changed -1",
+                    "a b out --out other", "a b --region x:0,0,1,1 --region x:1,1,1,1", "a b --typo"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

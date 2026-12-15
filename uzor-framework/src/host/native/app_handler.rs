@@ -575,12 +575,12 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 eprintln!("[paint] {:?} t={:.3}", req.window, self.now().get());
             }
             // Report render facts.
-            let m = *self.hub.metrics();
             let info = RenderInfo {
-                backend: Some(self.hub.active()),
+                // A surface can fall back to software after the adapter probe.
+                backend: Some(rs.backend()),
                 available: self.hub.available_backends(),
                 fps_ema: 0.0,
-                frame_ms: m.submit_us as f64 / 1000.0,
+                frame_ms: t_paint.elapsed().as_secs_f64() * 1e3,
                 frame_count: 0,
             };
             self.windows.insert(wid, nw);

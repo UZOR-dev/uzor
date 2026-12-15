@@ -641,6 +641,16 @@ thread_local! {
 }
 const BITMAP_CACHE: usize = 32;
 
+impl Canvas2dRenderContext {
+    /// Retire an RGBA buffer when an application decodes a new asset or edits
+    /// pixels in place. Pointer reuse and unchanged edges are not enough to
+    /// identify a slide. Unrelated texture uploads remain valid.
+    pub fn invalidate_bitmap(data: &[u8]) {
+        let address = data.as_ptr() as usize;
+        BITMAPS.with(|m| m.borrow_mut().retain(|(key, _)| key.0 != address));
+    }
+}
+
 fn bitmap_key(data: &[u8], w: u32, h: u32) -> BitmapKey {
     // FNV-1a over 64 evenly spaced bytes: guards against a freed buffer whose address gets
     // reused for a different picture of the same size.

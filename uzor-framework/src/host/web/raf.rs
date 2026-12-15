@@ -18,12 +18,13 @@ use super::paint::paint_frame;
 use super::translate::physical_size;
 use super::WEB_CAPS;
 use crate::runtime::{Runtime, RuntimeConfig};
-use crate::types::bus::{ClipboardResult, InputEnvelope, InputEvent, WindowInput};
+use crate::types::bus::{ClipboardResult, HostEvent, InputEnvelope, InputEvent, WindowInput};
 use crate::types::error::FrameworkError;
 use crate::types::frame::Wake;
 use crate::types::ids::{Seconds, Ticket, WindowId};
 use crate::types::window::{CursorMode, FullscreenMode, WindowCommand, WindowSpec};
 use crate::{App, Handle, Spec, Waker};
+use uzor::input::KeyboardShortcut;
 use uzor::CursorIcon;
 
 /// `Send` wrapper around the single-threaded RAF arm.
@@ -68,6 +69,8 @@ struct RafDriver<S: Spec, A: App<Spec = S>> {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct WebOptions {
+    /// Additional key combinations claimed by this app instead of browser defaults.
+    pub reserved_shortcuts: Vec<KeyboardShortcut>,
     /// The dev-control bridge, installed when the page URL has `?dev=1`
     /// (feature `dev-control`; see [`WebDevControl`](super::WebDevControl)).
     #[cfg(feature = "dev-control")]
@@ -75,6 +78,14 @@ pub struct WebOptions {
 }
 
 impl WebOptions {
+    /// Prevent browser actions such as reload for these exact key combinations.
+    /// The app still receives the normal key events. A command shortcut accepts
+    /// both Ctrl and Cmd. Leave the clipboard shortcuts free for DOM paste/copy.
+    pub fn reserve_shortcuts(mut self, shortcuts: impl IntoIterator<Item = KeyboardShortcut>) -> Self {
+        self.reserved_shortcuts.extend(shortcuts);
+        self
+    }
+
     /// Offer the dev-control bridge (installed only with `?dev=1`).
     #[cfg(feature = "dev-control")]
     pub fn dev_control(mut self, dev: super::dev_bridge::WebDevControl) -> Self {
@@ -110,8 +121,6 @@ where
     S: Spec,
     A: App<Spec = S>,
 {
-    #[cfg(not(feature = "dev-control"))]
-    let _ = opts;
     let window =
         web_sys::window().ok_or_else(|| FrameworkError::Host("no window object".into()))?;
     let document = window
@@ -229,7 +238,7 @@ where
         driver.borrow_mut().dev = bridge;
     }
 
-    let listeners = listeners::install(&canvas, queue, wake).map_err(FrameworkError::from)?;
+    let listeners = listeners::install(&canvas, queue, wake, opts.reserved_shortcuts).map_err(FrameworkError::from)?;
     driver.borrow_mut()._listeners = Some(listeners);
     driver.borrow_mut().ensure_scheduled();
     Ok(())
@@ -269,9 +278,11 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
             self.runtime.push_input(env);
         }
         let out = self.runtime.tick(now);
-        self.execute_all(out.window_commands);
+        let screenshots = self.execute_all(out.window_commands);
+        let mut paint_failed = false;
         for req in &out.frames {
             if let Err(err) = paint_frame(&mut self.runtime, &self.canvas, req) {
+                paint_failed = true;
                 log::warn!("paint: {err}");
             }
             #[cfg(feature = "dev-control")]
@@ -282,6 +293,11 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
             if let Some(a) = &mut self.aria {
                 a.sync(&self.runtime.a11y_tree(req.window));
             }
+        }
+        // Capture the final pixels only after all layers have painted. On a
+        // command-only tick the existing canvas is the last presented frame.
+        if !screenshots.is_empty() {
+            self.capture(screenshots, paint_failed);
         }
         #[cfg(feature = "dev-control")]
         let dev_busy = match self.dev.as_mut() {
@@ -317,13 +333,15 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         }
     }
 
-    fn execute_all(&mut self, cmds: Vec<(WindowId, WindowCommand)>) {
+    fn execute_all(&mut self, cmds: Vec<(WindowId, WindowCommand)>) -> Vec<Ticket> {
+        let mut screenshots = Vec::new();
         for (id, cmd) in cmds {
-            self.execute_one(id, cmd);
+            self.execute_one(id, cmd, &mut screenshots);
         }
+        screenshots
     }
 
-    fn execute_one(&mut self, id: WindowId, cmd: WindowCommand) {
+    fn execute_one(&mut self, id: WindowId, cmd: WindowCommand, screenshots: &mut Vec<Ticket>) {
         let canvas = self.canvas.clone();
         let document = self.document.clone();
         let raw_delta = self.queue.raw_delta_flag();
@@ -350,6 +368,13 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
             WebFollowUp::ClipboardWrite(text) => self.write_clipboard(&text),
             WebFollowUp::ClipboardRead(ticket) => self.read_clipboard(ticket),
             WebFollowUp::ClipboardOffer(text) => *self.queue.copy_buf().borrow_mut() = text,
+            WebFollowUp::Screenshot(ticket) => {
+                if self.queue.window() == Some(id) {
+                    screenshots.push(ticket);
+                } else {
+                    self.push_runtime(id, InputEvent::Host(HostEvent::Screenshot { ticket, png: Arc::default() }));
+                }
+            }
             WebFollowUp::Spawn(spec) => self.bind_spawn(id, spec),
             WebFollowUp::Close => self.close_window(id),
             WebFollowUp::ExitApp => self.stop(),
@@ -404,6 +429,17 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
             event,
         });
         self.needs_tick = true;
+    }
+
+    fn capture(&mut self, tickets: Vec<Ticket>, paint_failed: bool) {
+        let (Some(window), Some(wake)) = (self.queue.window(), self.wake.clone()) else { return };
+        let pending = Rc::new(CanvasCapture { queue: self.queue.clone(), window, wake, tickets });
+        if paint_failed || pending.start(&self.canvas).is_err() {
+            // We are still borrowing the driver here, so wake.request alone
+            // cannot arm the next frame on a synchronous failure.
+            self.needs_tick = true;
+            pending.complete(None);
+        }
     }
 
     /// Async fallback for writes outside a copy gesture (where the browser
@@ -528,6 +564,68 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
                 window.clear_timeout_with_handle(id);
             }
         }
+    }
+}
+
+/// The browser snapshots the current bitmap when toBlob is called. Encoding
+/// and reading are asynchronous. All tickets for this frame share one PNG.
+struct CanvasCapture {
+    queue: Queue,
+    window: WindowId,
+    wake: RafWake,
+    tickets: Vec<Ticket>,
+}
+
+impl CanvasCapture {
+    fn start(self: &Rc<Self>, canvas: &HtmlCanvasElement) -> Result<(), wasm_bindgen::JsValue> {
+        let capture = Rc::clone(self);
+        let callback = Closure::once(move |value: wasm_bindgen::JsValue| {
+            let Ok(blob) = value.dyn_into::<web_sys::Blob>() else {
+                capture.complete(None);
+                return;
+            };
+            capture.read(&blob);
+        });
+        canvas.to_blob(callback.as_ref().unchecked_ref())?;
+        callback.forget();
+        Ok(())
+    }
+
+    fn read(self: &Rc<Self>, blob: &web_sys::Blob) {
+        let Ok(reader) = web_sys::FileReader::new() else {
+            self.complete(None);
+            return;
+        };
+        let capture = Rc::clone(self);
+        let source = reader.clone();
+        let callback = Closure::once(move || {
+            source.set_onloadend(None);
+            let buffer = source.result().ok().and_then(|v| v.dyn_into::<js_sys::ArrayBuffer>().ok());
+            capture.complete(buffer);
+        });
+        // loadend covers success, errors and cancellation.
+        reader.set_onloadend(Some(callback.as_ref().unchecked_ref()));
+        if reader.read_as_array_buffer(blob).is_err() {
+            reader.set_onloadend(None);
+            self.complete(None);
+        } else {
+            callback.forget();
+        }
+    }
+
+    fn complete(&self, buffer: Option<js_sys::ArrayBuffer>) {
+        if self.queue.window() != Some(self.window) {
+            return;
+        }
+        // Match headless: an empty payload completes a failed request rather
+        // than leaving the caller waiting for a ticket that will never arrive.
+        let png: Arc<[u8]> = buffer.map(|b| js_sys::Uint8Array::new(&b).to_vec().into()).unwrap_or_default();
+        for &ticket in &self.tickets {
+            self.queue.push_raw(InputEvent::Host(HostEvent::Screenshot {
+                ticket, png: Arc::clone(&png),
+            }));
+        }
+        self.wake.request();
     }
 }
 

@@ -85,7 +85,7 @@ web-sys = { version = "0.3", optional = true, features = [
 ] }
 uzor-render-canvas2d = { workspace = true, optional = true }
 uzor-window-web = { workspace = true, optional = true }
-# The dev-control RPC (feature `dev-control`).
+# App-specific automation requests and replies, including the dev-control RPC.
 serde_json = { version = "1", optional = true }
 # Dev control (feature `dev-control`): screenshots as base64 in the RPC.
 base64 = { version = "0.22", optional = true }
@@ -177,12 +177,12 @@ web = [
 # accessibility tree, injected input and screenshots. Off by default; a build
 # without it carries none of that code. The live-loop paint target is URX
 # CPU (deterministic, no GPU); offscreen screenshots stay tiny-skia for now.
-automation = ["dep:uzor-render-tiny-skia", "dep:png", "dep:uzor-render-urx", "dep:uzor-urx-cpu"]
+automation = ["dep:uzor-render-tiny-skia", "dep:png", "dep:uzor-render-urx", "dep:uzor-urx-cpu", "dep:serde_json"]
 # Dev control: the one switch a builder turns on (`features = ["dev-control"]`).
 # The native host then serves `NativeOptions::dev_control` on loopback (see
 # `dev_control`); the RPC core, uzor-devtools and the automation port come with
-# it. Without it none of that is compiled. Native only (on wasm it is inert).
-dev-control = ["automation", "dep:uzor-devtools", "dep:serde_json", "dep:base64"]
+# it. The web host installs an in-page bridge when requested.
+dev-control = ["automation", "dep:uzor-devtools", "dep:base64"]
 
 [dev-dependencies]
 # CPU context for goldens. F8 compares against the committed

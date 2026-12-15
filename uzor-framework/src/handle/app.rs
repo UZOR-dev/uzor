@@ -78,6 +78,12 @@ pub trait App: 'static {
         None
     }
 
+    /// Append the visible targets of an app-painted canvas to the automation
+    /// tree on demand. These nodes never participate in pointer hit testing.
+    /// Use unique stable IDs, clipped window coordinates and non-sensitive labels.
+    #[cfg(feature = "automation")]
+    fn automation_nodes(&self, _win: WindowId, _tree: &mut uzor::a11y::A11yTree) {}
+
     /// App-defined dev-control RPC methods (feature `automation`), advertised by
     /// `ping` alongside the core methods: `(name, replayable)`. Read-only queries
     /// should be replayable; state-mutating verbs should not. Default: none.
@@ -93,6 +99,22 @@ pub trait App: 'static {
     #[cfg(feature = "automation")]
     fn dev_rpc(&self, method: &str, params: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         let _ = (method, params);
+        None
+    }
+
+    /// Handle the `cmd` object of an explicit `app-command` request on the UI
+    /// thread. Implement an allowlist of operations and validate each argument
+    /// before mutating state. Do not expose scripting or arbitrary file access.
+    /// Return `None` to report `unsupported`, `Some(Err(message))` on rejection
+    /// or `Some(Ok(result))` on success. Keep responses free of secrets.
+    ///
+    /// Advertise `("app-command".into(), false)` in [`App::dev_methods`] for
+    /// discovery via `ping`. The dispatcher never replays this method. After
+    /// success it schedules a repaint and waits for the host's next paint pass.
+    /// Native clients can use `uzor-dev app-command cmd=@command.json`.
+    /// The browser bridge takes `{method:"app-command",params:{cmd:{...}}}`.
+    #[cfg(feature = "automation")]
+    fn automation_command(&mut self, _cmd: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         None
     }
 }

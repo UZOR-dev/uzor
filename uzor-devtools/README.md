@@ -53,7 +53,10 @@ it.
 | `type` | `text`, `selector?` (focused first, like `focus`), `clear?` (replace what the field holds), `ime?` (one IME commit) | `{chars}` |
 | `key` | `key` (e.g. `Enter`, `Ctrl+A`), `repeat?` | `{key}` |
 | `scroll` | `selector` or `x`,`y`; `dx?`, `dy`, `unit?` (`px`/`lines`) | `{x, y}` |
+| `drag` | `selector` or `x`,`y`, then `to` selector, `dx`,`dy` or `x2`,`y2`, optional `steps` (1–64) | `{id?, from, to, steps}` |
+| `input` | `events` array of pointer, wheel, touch, IME, drop, paste or window events | `{sent}` |
 | `screenshot` | `window?`, `source?` (`auto`/`window`/`offscreen`) | `{png_base64, width, height, source}` |
+| `capture` | `out_dir` on native host, `frames?` (2–240), `interval_ms?` (16–2000) | `{frames, out_dir, diff_shares}` relative to frame zero |
 | `state` | – | the app's whitelisted state report |
 | `wait-for` | `target` (selector) + `state?` (`present`/`gone`/`focused`/`enabled`), `value?`; or `cond` (a JSON subset of `state`); `timeout_ms?` (5000), `window?` | `{id?, checks, frame, waited_ms}` |
 | `settle` | `idle_ms?` (300), `timeout_ms?`, `window?` | `{frame, frames, checks, changes, waited_ms}` |
@@ -117,16 +120,67 @@ The CLI takes the new methods as `uzor-dev wait-for '#id' [state=gone]`,
 s.jsonl`, `uzor-dev replay s.jsonl secrets=@secrets.json` (a `@PATH` value is
 read from the file, so secrets stay off the command line).
 
-## Pixel compare (local, no app)
+## Driving a grid
 
-`uzor-dev compare <ref.png> <port.png> [out.png] [--tol N] [--region name:x,y,w,h ...] [--json]`
-compares two equal-size screenshots for the pixel-perfect port rule. A pixel
-differ when its max per-channel absolute difference exceeds `--tol` (default
-8). It writes a `reference | port | diff` composite to `out.png` (or `--out`):
-the diff panel paints every differing pixel red `(255,40,40)` over the
-reference dimmed to 40%, so divergence is visible at a glance. It prints the
-differing-pixel share overall and per `--region`; `--json` prints
-`{width, height, tol, all, regions:{name:share}, out}` for a test loop to
-gate on. Palette/grayscale PNGs are expanded to RGB; alpha is ignored. This
-is the Rust equivalent of the port's `tools/compare_shots.py`, so the loop
-needs no Python.
+Use the application's discovery name via `--app` or `UZOR_DEV_APP`. Selectors
+target registered widgets. Coordinates work on a custom canvas too.
+
+```sh
+uzor-dev dump-tree widgets=true
+uzor-dev click x=130 y=104 count=2
+uzor-dev type '=A2*$B$1'
+uzor-dev key Enter
+uzor-dev drag x=190 y=115 dx=0 dy=88 steps=12
+uzor-dev settle 300
+uzor-dev screenshot --out after.png
+```
+
+For a batch, `uzor-dev input events=@input.json` reads a JSON array, including
+pretty-printed files. For example, a focus change and a simulated paste into
+the focused field can be sent together.
+
+```json
+[
+  {"kind":"window", "phase":"focused", "flag":true},
+  {"kind":"paste", "text":"2\t3\n4\t5"}
+]
+```
+
+Use `uzor-dev capture out_dir=frames frames=5 interval_ms=100` on a native
+host to save a sequence of screenshots and thermal composites against the
+first frame. Paths in this command belong to the application process.
+
+## Offline pixel comparison
+
+```sh
+uzor-dev compare before.png after.png --json
+uzor-dev compare before.png after.png --heatmap changes.png --tol 0 --max-changed 0 --json
+uzor-dev compare before.png after.png review.png --map thermal --region grid:24,96,640,480
+```
+
+The CLI and `uzor_devtools::compare::compare_screenshots` run locally without a
+window or RPC connection. Supply two static PNGs of equal size. Palette and
+grayscale images expand to RGB, 16-bit samples are reduced to 8 bits, and
+alpha is ignored. A pixel changes when its largest absolute RGB channel
+difference exceeds `--tol` (0–255, default 8).
+
+* Omit output paths for statistics only. `--heatmap FILE` saves a map at the
+  original resolution. Unchanged pixels are black, changes run from blue
+  through green to red by magnitude.
+* A third path or `--out FILE` saves a `reference | port | diff` composite.
+  Use `--map red` (default) or `--map thermal` over a dimmed reference.
+  `--map abs` shows raw magnitudes in grayscale, including tolerated changes.
+* Each `--region name:x,y,w,h` adds measurements for one named rectangle.
+  Use unique names and positive sizes within the screenshot. Bounds and
+  coordinates are in pixels from the top left of the original image.
+* `--json` writes one object. `all` and `regions[name]` are fractions from 0
+  through 1. Both the top level and `region_stats[name]` contain `pixels`,
+  `changed`, `max`, `mean` and `bbox`. Magnitudes cover all sampled pixels.
+  The bounding box `{x,y,w,h}` encloses only pixels over tolerance and is
+  `null` if none changed.
+* By default a successful comparison exits 0. `--max-changed N` returns 4
+  and `ok:false` when more than N pixels changed in the whole image. The
+  report and images are still produced. Exit 2 means invalid arguments,
+  exit 1 means a processing error. With `--json`, these errors include
+  `error.code` and `error.message`. A `size_mismatch` also reports
+  `error.reference` and `error.port` as `[width,height]`.
