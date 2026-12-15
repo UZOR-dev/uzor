@@ -76,6 +76,72 @@ impl fmt::Display for PaintReport {
     }
 }
 
+/// Where a group is shown. A spread's own objects are distinct from those
+/// of either page on that same sheet, including objects supplied by masters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FrameOwner<'a> {
+    Page(&'a str),
+    Spread(&'a str),
+}
+
+/// A group as seen on one sheet. IDs need only be unique among siblings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FrameId<'a> {
+    pub sheet: &'a str,
+    pub owner: FrameOwner<'a>,
+    /// Group IDs from the outermost group through this group, inclusive.
+    pub path: &'a [&'a str],
+}
+
+/// Supplies live content at a group's position in the normal paint order.
+pub trait FrameResolver {
+    /// Draw in local points, clipped to `size`, with (0, 0) at the top left.
+    /// Keep the inherited alpha and balance any saves. For a sharp shadow,
+    /// paint the same silhouette in `ink`. Effects can request multiple passes
+    /// (including on a temporary context), so use a consistent snapshot.
+    ///
+    /// Return `Ok(true)` to replace the children for this pass, or `Ok(false)`
+    /// without drawing to visit them normally, including any nested bindings.
+    /// An error stops the sheet. Already painted pixels cannot be undone.
+    fn paint_frame(
+        &self,
+        ctx: &mut dyn RenderContext,
+        id: FrameId<'_>,
+        size: (f64, f64),
+        ink: Option<&str>,
+    ) -> Result<bool, Error>;
+}
+
+/// One borrowed path per page or spread. Static painting never pushes IDs.
+struct FrameStack<'a> {
+    sheet: &'a str,
+    owner: FrameOwner<'a>,
+    path: Vec<&'a str>,
+    resolver: Option<&'a dyn FrameResolver>,
+}
+
+impl FrameStack<'_> {
+    fn paint(&self, ctx: &mut dyn RenderContext, size: (f64, f64), ink: Option<&str>) -> Result<bool, Error> {
+        let Some(resolver) = self.resolver else { return Ok(false) };
+        if !(size.0 > 0.0 && size.1 > 0.0) {
+            return Ok(false);
+        }
+        let id = FrameId { sheet: self.sheet, owner: self.owner, path: &self.path };
+        saved(ctx, |ctx| {
+            ctx.clip_rect(0.0, 0.0, size.0, size.1);
+            resolver.paint_frame(ctx, id, size, ink)
+        })
+    }
+}
+
+/// Restore the caller's state on both success and a returned paint error.
+fn saved<T>(ctx: &mut dyn RenderContext, paint: impl FnOnce(&mut dyn RenderContext) -> Result<T, Error>) -> Result<T, Error> {
+    ctx.save();
+    let result = paint(ctx);
+    ctx.restore();
+    result
+}
+
 /// Everything the painter reads while it draws one sheet.
 struct Env<'a> {
     project: &'a Project,
@@ -111,40 +177,71 @@ pub fn paint_sheet(
     sheet: &Sheet,
     options: &PaintOptions,
 ) -> Result<PaintReport, Error> {
+    paint_sheet_impl(ctx, project, bitmaps, sheet, options, None)
+}
+
+/// Like [`paint_sheet`], offering each visible, nonempty group to `resolver`
+/// in place, inside its transforms, clipping, opacity and effect passes.
+pub fn paint_sheet_with(
+    ctx: &mut dyn RenderContext,
+    project: &Project,
+    bitmaps: &Bitmaps,
+    sheet: &Sheet,
+    options: &PaintOptions,
+    resolver: &dyn FrameResolver,
+) -> Result<PaintReport, Error> {
+    paint_sheet_impl(ctx, project, bitmaps, sheet, options, Some(resolver))
+}
+
+fn paint_sheet_impl(
+    ctx: &mut dyn RenderContext,
+    project: &Project,
+    bitmaps: &Bitmaps,
+    sheet: &Sheet,
+    options: &PaintOptions,
+    resolver: Option<&dyn FrameResolver>,
+) -> Result<PaintReport, Error> {
     let env = Env::new(project, bitmaps, *options);
     let mut report = PaintReport::default();
     let nothing = Pass { around: &[], grid: None, size: (0.0, 0.0), adjustments: Vec::new(), page: "", above: 1.0, ink: None, chain: Vec::new() };
     for at in &sheet.pages {
         let Some(page) = project.page(&at.page) else { continue };
         let bleed = page.bleed.max(0.0);
-        ctx.save();
-        ctx.translate(at.x, at.y);
-        // A page's objects may run into its bleed, and no further.
-        ctx.clip_rect(-bleed, -bleed, page.width + 2.0 * bleed, page.height + 2.0 * bleed);
-        if let Some(color) = &page.background {
-            ctx.set_global_alpha(1.0);
-            ctx.set_fill_color(color);
-            ctx.fill_rect(-bleed, -bleed, page.width + 2.0 * bleed, page.height + 2.0 * bleed);
-        }
-        let (grid, size) = project.grid_of(&page.id);
-        paint_list(ctx, &env, &project.shown(&page.id), &Pass { grid, size, page: page.id.as_str(), ..nothing.clone() }, &mut report)?;
-        // The grain of the paper, over everything on the page.
-        if let Some(texture) = &page.texture {
-            let (width, height) = (page.width + 2.0 * bleed, page.height + 2.0 * bleed);
-            if let Some(paper) = texture::paper(texture, width, height, env.options.raster_ppi / 72.0) {
-                draw(ctx, &paper, (-bleed, -bleed, width, height));
+        saved(ctx, |ctx| {
+            ctx.translate(at.x, at.y);
+            // A page's objects may run into its bleed, and no further.
+            ctx.clip_rect(-bleed, -bleed, page.width + 2.0 * bleed, page.height + 2.0 * bleed);
+            if let Some(color) = &page.background {
+                ctx.set_global_alpha(1.0);
+                ctx.set_fill_color(color);
+                ctx.fill_rect(-bleed, -bleed, page.width + 2.0 * bleed, page.height + 2.0 * bleed);
             }
-        }
-        ctx.restore();
+            let (grid, size) = project.grid_of(&page.id);
+            let pass = Pass { grid, size, page: &page.id, ..nothing.clone() };
+            let shown = project.shown(&page.id);
+            let mut frames = FrameStack { sheet: &sheet.id, owner: FrameOwner::Page(&page.id), path: Vec::new(), resolver };
+            paint_list(ctx, &env, &shown, &pass, &mut report, &mut frames)?;
+            // The grain of the paper, over everything on the page.
+            if let Some(texture) = &page.texture {
+                let (width, height) = (page.width + 2.0 * bleed, page.height + 2.0 * bleed);
+                if let Some(paper) = texture::paper(texture, width, height, env.options.raster_ppi / 72.0) {
+                    draw(ctx, &paper, (-bleed, -bleed, width, height));
+                }
+            }
+            Ok(())
+        })?;
     }
     if let Some(spread) = project.spread(&sheet.id) {
-        ctx.save();
-        ctx.translate(sheet.bleed, sheet.bleed);
-        ctx.clip_rect(-sheet.bleed, -sheet.bleed, sheet.width, sheet.height);
-        let (grid, size) = project.grid_of(&spread.id);
-        let page = sheet.pages.first().map(|at| at.page.as_str()).unwrap_or("");
-        paint_list(ctx, &env, &project.shown(&spread.id), &Pass { grid, size, page, ..nothing.clone() }, &mut report)?;
-        ctx.restore();
+        saved(ctx, |ctx| {
+            ctx.translate(sheet.bleed, sheet.bleed);
+            ctx.clip_rect(-sheet.bleed, -sheet.bleed, sheet.width, sheet.height);
+            let (grid, size) = project.grid_of(&spread.id);
+            let page = sheet.pages.first().map(|at| at.page.as_str()).unwrap_or("");
+            let pass = Pass { grid, size, page, ..nothing.clone() };
+            let shown = project.shown(&spread.id);
+            let mut frames = FrameStack { sheet: &sheet.id, owner: FrameOwner::Spread(&spread.id), path: Vec::new(), resolver };
+            paint_list(ctx, &env, &shown, &pass, &mut report, &mut frames)
+        })?;
     }
     if env.options.guides {
         guides(ctx, project, sheet);
@@ -183,7 +280,7 @@ struct Pass<'a> {
     /// holds it had.
     adjustments: Vec<&'a Adjustment>,
     page: &'a str,
-    /// The opacity of everything it is under, multiplied.
+    /// Opacity accumulated through the current level of the tree.
     above: f64,
     /// A colour every part of it is drawn in: a shadow of it.
     ink: Option<&'a str>,
@@ -199,7 +296,14 @@ fn gone_on_to(objects: &[Object], id: &str) -> bool {
 /// Draws `objects`, bottom first. An adjustment draws nothing: the images
 /// under it take it. A frame another text object's text goes on into is set
 /// with that object.
-fn paint_list(ctx: &mut dyn RenderContext, env: &Env<'_>, objects: &[Object], pass: &Pass<'_>, report: &mut PaintReport) -> Result<(), Error> {
+fn paint_list<'a>(
+    ctx: &mut dyn RenderContext,
+    env: &Env<'_>,
+    objects: &'a [Object],
+    pass: &Pass<'_>,
+    report: &mut PaintReport,
+    frames: &mut FrameStack<'a>,
+) -> Result<(), Error> {
     for (under, object) in objects.iter().enumerate() {
         if matches!(object.content, Content::Adjustment(_)) || gone_on_to(objects, &object.id) {
             continue;
@@ -214,29 +318,36 @@ fn paint_list(ctx: &mut dyn RenderContext, env: &Env<'_>, objects: &[Object], pa
             Content::Text(text) if text.next.is_some() => text_chain(objects, &object.id)?,
             _ => Vec::new(),
         };
-        // The object applies its own opacity once, then passes that alpha to children.
-        let below = Pass { around: objects, adjustments, chain, ..pass.clone() };
-        paint_object(ctx, env, object, frame, &below, report)?;
+        let above = pass.above * object.opacity;
+        if !object.visible || above <= 0.0 {
+            continue;
+        }
+        let below = Pass { around: objects, adjustments, chain, above, ..pass.clone() };
+        let track = frames.resolver.is_some() && matches!(object.content, Content::Group(_));
+        if track {
+            frames.path.push(&object.id);
+        }
+        let result = saved(ctx, |ctx| paint_object(ctx, env, object, frame, &below, report, frames));
+        if track {
+            frames.path.pop();
+        }
+        result?;
     }
     Ok(())
 }
 
-fn paint_object(
+fn paint_object<'a>(
     ctx: &mut dyn RenderContext,
     env: &Env<'_>,
-    object: &Object,
+    object: &'a Object,
     frame: Frame,
     pass: &Pass<'_>,
     report: &mut PaintReport,
+    frames: &mut FrameStack<'a>,
 ) -> Result<(), Error> {
-    let alpha = pass.above * object.opacity;
-    if !object.visible || alpha <= 0.0 {
-        return Ok(());
-    }
     let (w, h) = (frame.width, frame.height);
     let t = object.transform;
     let (ox, oy) = (t.origin_x * w, t.origin_y * h);
-    ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.translate(ox, oy);
     if t.rotation != 0.0 {
@@ -246,18 +357,14 @@ fn paint_object(
         ctx.scale(t.scale_x, t.scale_y);
     }
     ctx.translate(-ox, -oy);
-    ctx.set_global_alpha(alpha.min(1.0));
+    ctx.set_global_alpha(pass.above.min(1.0));
 
     let is_shape = matches!(object.content, Content::Shape(_));
-    // A vector clip, the object's own or a mask that is a path: the same on every backend.
-    let vector_clip = match (&object.clip, &object.mask) {
-        (Some(clip), _) => Some(clip),
-        (None, Some(Mask::Path(clip))) => Some(clip),
-        _ => None,
-    };
-    let clipped = vector_clip.is_some();
-    if let Some(clip) = vector_clip {
-        ctx.save();
+    // Both paths intersect the current clip, including any ancestor clips.
+    if let Some(clip) = &object.clip {
+        clip_path(ctx, clip, (w, h)).map_err(|why| problem(object, &why.to_string()))?;
+    }
+    if let Some(Mask::Path(clip)) = &object.mask {
         clip_path(ctx, clip, (w, h)).map_err(|why| problem(object, &why.to_string()))?;
     }
     // A mask that is pixels or a gradient is multiplied into the object's own pixels.
@@ -288,29 +395,43 @@ fn paint_object(
                     _ => (None, None),
                 };
                 let stroke = object.stroke.as_ref();
-                let mut draws = |ctx: &mut dyn RenderContext, ink: Option<&str>| {
+                let mut draws = |ctx: &mut dyn RenderContext, ink: Option<&str>, target: LayerTarget| {
                     if let Some(group) = group {
+                        if frames.paint(ctx, (w, h), ink)? {
+                            return Ok(());
+                        }
                         let inner = Pass {
                             around: &group.children,
                             grid: group.grid.as_ref(),
                             size: (w, h),
                             adjustments: pass.adjustments.clone(),
                             page: pass.page,
-                            above: alpha,
+                            // A temporary bitmap gets the group's alpha when composited.
+                            above: match target {
+                                LayerTarget::Direct => pass.above,
+                                LayerTarget::Raster => 1.0,
+                            },
                             ink,
                             chain: Vec::new(),
                         };
-                        paint_list(ctx, env, &group.children, &inner, report)
+                        paint_list(ctx, env, &group.children, &inner, report, frames)
                     } else if let Some(shape) = shape {
                         paint_shape(ctx, (w, h), shape, stroke, ink).map_err(|why| problem(object, &why.to_string()))
                     } else {
                         Ok(())
                     }
                 };
-                if pass.ink.is_some() {
-                    draws(ctx, pass.ink)?;
-                } else {
-                    paint_layers(ctx, env, object, (w, h), reaches(object, (w, h)), mask, &mut draws)?;
+                match (pass.ink, mask) {
+                    // A descendant still contributes its mask to a sharp
+                    // ancestor shadow, without casting further shadows.
+                    (Some(ink), Some(mask)) if w > 0.0 && h > 0.0 => {
+                        let rect = (0.0, 0.0, w, h);
+                        let (pixels, scale) = rasterize(env, rect, &mut |inner| draws(inner, Some(ink), LayerTarget::Raster))?;
+                        draw(ctx, &masked(pixels, mask, rect, (w, h), scale), rect);
+                    }
+                    (Some(_), Some(_)) => {}
+                    (Some(ink), None) => draws(ctx, Some(ink), LayerTarget::Direct)?,
+                    (None, mask) => paint_layers(ctx, env, object, (w, h), reaches(object, (w, h)), mask, &mut draws)?,
                 }
             }
             Content::Adjustment(_) => {}
@@ -322,10 +443,6 @@ fn paint_object(
         ctx.set_line_dash(&[]);
         ctx.stroke_rect(0.0, 0.0, w, h);
     }
-    if clipped {
-        ctx.restore();
-    }
-    ctx.restore();
     Ok(())
 }
 
@@ -368,7 +485,9 @@ fn reaches(object: &Object, size: (f64, f64)) -> Rect {
         for (x, y) in [(own.0, own.1), (own.0 + own.2, own.1), (own.0, own.1 + own.3), (own.0 + own.2, own.1 + own.3)] {
             let (across, down) = ((x - ox) * t.scale_x, (y - oy) * t.scale_y);
             let (x, y) = (frame.x + ox + across * cos - down * sin, frame.y + oy + across * sin + down * cos);
-            rect = (rect.0.min(x), rect.1.min(y), rect.2.max(x - rect.0).max(0.0), rect.3.max(y - rect.1).max(0.0));
+            // A child extending to the left or top must not crop the frame itself.
+            let (left, top) = (rect.0.min(x), rect.1.min(y));
+            rect = (left, top, (rect.0 + rect.2).max(x) - left, (rect.1 + rect.3).max(y) - top);
         }
     }
     rect
@@ -413,7 +532,7 @@ fn rasterize(env: &Env<'_>, rect: Rect, draws: &mut dyn FnMut(&mut dyn RenderCon
 
 /// `content`, of which only what `mask` lets through shows. `rect` is where
 /// the content sits in the object; `size` is the object's frame.
-fn masked(content: Bitmap, mask: RasterMask<'_>, rect: Rect, size: (f64, f64), per_point: f64) -> Bitmap {
+fn masked(mut content: Bitmap, mask: RasterMask<'_>, rect: Rect, size: (f64, f64), per_point: f64) -> Bitmap {
     // How many pixels the object's frame takes at the content's own scale.
     let frame_pixels = |points: f64| ((points.max(0.0) * per_point).ceil() as usize).max(1);
     let (across, down) = (frame_pixels(size.0), frame_pixels(size.1));
@@ -428,24 +547,27 @@ fn masked(content: Bitmap, mask: RasterMask<'_>, rect: Rect, size: (f64, f64), p
         RasterMask::Gradient(gradient) => sorted(&gradient.stops),
         _ => Vec::new(),
     };
-    let mut kept = Vec::with_capacity((content.width * content.height) as usize);
     for row in 0..content.height {
         let y = rect.1 + (f64::from(row) + 0.5) / per_point;
         for column in 0..content.width {
             let x = rect.0 + (f64::from(column) + 0.5) / per_point;
-            kept.push(match &mask {
-                RasterMask::Bitmap(_) => match ((x * per_point).floor(), (y * per_point).floor()) {
-                    // The pixel of the frame this pixel of the content sits in.
-                    (fx, fy) if fx >= 0.0 && fy >= 0.0 => stretched.get(fy as usize * across + fx as usize).copied().unwrap_or(0.0),
-                    _ => 0.0,
-                },
-                RasterMask::Gradient(gradient) => {
-                    if x < 0.0 || y < 0.0 || x >= size.0 || y >= size.1 { 0.0 } else { along(&stops, gradient.from, gradient.to, x, y) }
+            let coverage = if x < 0.0 || y < 0.0 || x >= size.0 || y >= size.1 {
+                0.0
+            } else {
+                match &mask {
+                    RasterMask::Bitmap(_) => {
+                        let at = (y * per_point) as usize * across + (x * per_point) as usize;
+                        stretched.get(at).copied().unwrap_or(0.0)
+                    }
+                    RasterMask::Gradient(gradient) => along(&stops, gradient.from, gradient.to, x, y),
                 }
-            });
+            };
+            // Keep holes and partial opacity in the source silhouette.
+            let alpha = &mut content.rgba[((row * content.width + column) * 4 + 3) as usize];
+            *alpha = (f32::from(*alpha) * coverage + 0.5) as u8;
         }
     }
-    raster::with_alpha(&content, &kept)
+    content
 }
 
 
@@ -705,6 +827,14 @@ fn layers(env: &Env<'_>, object: &Object, content: &Bitmap, per_point: f64, spre
     Ok((pad, under, over))
 }
 
+/// A fresh raster context starts at full alpha. The destination already
+/// carries the accumulated opacity of the object being composited.
+#[derive(Clone, Copy)]
+enum LayerTarget {
+    Direct,
+    Raster,
+}
+
 /// Draws an object that is not an image, with what goes under and over it.
 /// `draws` draws the object itself, in one flat colour when it is given one.
 fn paint_layers(
@@ -714,7 +844,7 @@ fn paint_layers(
     size: (f64, f64),
     bounds: Rect,
     mask: Option<RasterMask<'_>>,
-    draws: &mut dyn FnMut(&mut dyn RenderContext, Option<&str>) -> Result<(), Error>,
+    draws: &mut dyn FnMut(&mut dyn RenderContext, Option<&str>, LayerTarget) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let light = &env.project.light;
     let shadows: Vec<&Shadow> = object.shadows(light).collect();
@@ -728,19 +858,20 @@ fn paint_layers(
         || object.outlines.iter().any(|outline| !shape || outline.roughness > 0.0);
     if !as_pixels {
         for shadow in shadows.iter().filter(|shadow| !shadow.inner) {
-            ctx.save();
-            ctx.translate(shadow.x, shadow.y);
-            draws(ctx, Some(&shadow.color))?;
-            ctx.restore();
+            saved(ctx, |ctx| {
+                ctx.translate(shadow.x, shadow.y);
+                draws(ctx, Some(&shadow.color), LayerTarget::Direct)
+            })?;
         }
         stroke_outlines(ctx, object, size, &vector, false)?;
-        draws(ctx, None)?;
+        draws(ctx, None, LayerTarget::Direct)?;
         stroke_outlines(ctx, object, size, &vector, true)?;
         return Ok(());
     }
     let spread = spread_of(object, light);
     let rect = (bounds.0 - spread - 1.0, bounds.1 - spread - 1.0, bounds.2 + 2.0 * (spread + 1.0), bounds.3 + 2.0 * (spread + 1.0));
-    let (mut content, per_point) = rasterize(env, rect, &mut |inner| draws(inner, None))?;
+    let (mut content, per_point) = rasterize(env, rect, &mut |inner| draws(inner, None, LayerTarget::Raster))?;
+    let has_mask = mask.is_some();
     if let Some(mask) = mask {
         content = masked(content, mask, rect, size, per_point);
     }
@@ -760,7 +891,12 @@ fn paint_layers(
         Some(shown) => draw(ctx, shown, (rect.0, rect.1, rect.2, rect.3)),
         None => {
             stroke_outlines(ctx, object, size, &vector, false)?;
-            draws(ctx, None)?;
+            // Replaying the original commands here would bypass the raster mask.
+            if has_mask {
+                draw(ctx, content, rect);
+            } else {
+                draws(ctx, None, LayerTarget::Direct)?;
+            }
         }
     }
     for layer in &over {
@@ -851,7 +987,7 @@ fn paint_text(
         }
     };
     let color = &text.style.color;
-    let mut draws = |ctx: &mut dyn RenderContext, ink: Option<&str>| {
+    let mut draws = |ctx: &mut dyn RenderContext, ink: Option<&str>, _: LayerTarget| {
         ctx.save();
         ctx.clip_rect(bounds.0, bounds.1, bounds.2, bounds.3);
         draw_laid(ctx, &laid, ink, color);
@@ -859,7 +995,7 @@ fn paint_text(
         Ok(())
     };
     if let Some(ink) = pass.ink {
-        draws(ctx, Some(ink))?;
+        draws(ctx, Some(ink), LayerTarget::Direct)?;
     } else {
         paint_layers(ctx, env, object, size, bounds, mask, &mut draws)?;
     }
@@ -1141,3 +1277,7 @@ fn guides(ctx: &mut dyn RenderContext, project: &Project, sheet: &Sheet) {
     ctx.set_line_dash(&[]);
     ctx.restore();
 }
+
+#[cfg(test)]
+#[path = "layers_tests.rs"]
+mod layers_tests;
