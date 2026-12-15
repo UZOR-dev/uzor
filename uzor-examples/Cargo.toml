@@ -125,3 +125,14 @@ name = "live_spread_web"
 path = "src/live_spread/web.rs"
 required-features = ["office-web"]
 crate-type = ["cdylib"]
+
+[[bin]]
+name = "atelier"
+path = "src/bin/atelier.rs"
+required-features = ["native", "office"]
+
+[[example]]
+name = "atelier_web"
+path = "src/atelier/web.rs"
+required-features = ["office-web"]
+crate-type = ["cdylib"]
