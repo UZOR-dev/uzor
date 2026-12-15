@@ -87,6 +87,7 @@ mod colour;
 pub mod error;
 pub mod model;
 pub mod paint;
+pub mod frame_map;
 pub mod patch;
 pub mod path;
 pub mod plan;
@@ -116,7 +117,7 @@ pub use model::{
     Sheet, SheetPage, SheetSpine, Spread, Shadow, Stroke, Style, TextContent, TextStyle, Texture, TextureSource, Transform, WrapShape,
     find, find_mut, mm, sheets, spine_of,
 };
-pub use paint::{PaintOptions, PaintReport, paint_page, paint_sheet};
+pub use paint::{FrameId, FrameOwner, FrameResolver, PaintOptions, PaintReport, paint_page, paint_sheet, paint_sheet_with};
 pub use preflight::{Issue, IssueKind, Preflight, TARGET_PPI};
 pub use project::{crop, cut_out, import_original, register_generated, ASSET_DIR, ORIGINAL_DIR, PROJECT_FILE};
 pub use segment::{External, Key, Refine, Segmenter, Supplied, Wand, defringe, refine, segment};
