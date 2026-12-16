@@ -291,6 +291,30 @@ Use `uzor-dev capture out_dir=frames frames=5 interval_ms=100` on a native
 host to save a sequence of screenshots and thermal composites against the
 first frame. Paths in this command belong to the application process.
 
+## Record a resizing window and an owned placement preview
+
+The optional [Windows stage helper](tools/capture-stage/stage.cpp) keeps
+the original pixel scale when the window expands. The starting monitor
+sets the transparent canvas dimensions. Windows Graphics Capture supplies
+only the requested HWND and, if enabled, one matching popup directly owned
+by that window in the same process. The system pointer stays out of the
+recording. Use the existing `live` session for a visible app cursor.
+
+Run these commands from `uzor-devtools/tools/capture-stage` in an x64
+Visual Studio Developer Command Prompt with C++/WinRT and a recent
+Windows SDK. The wrapper uses Python 3 and FFmpeg on PATH.
+
+```bat
+cl /EHsc /std:c++20 /O2 stage.cpp /Fe:uzor-dev-stage.exe /link windowsapp.lib d3d11.lib dwmapi.lib user32.lib
+python record.py --pid 1234 --hwnd 5678 --preview-title "Workspace placement" --seconds 30 -o demo.mov
+```
+
+Replace both identifiers with those of the target dev window. Omit
+`--preview-title` to capture only that window. Keep it visible on the
+starting monitor throughout the take. The movie uses straight alpha and
+lossless QuickTime Animation. This helper is independent of the regular
+`uzor-dev video` command and the Rust build.
+
 ## Check hover feedback without clicking
 
 `check-hover` is a CLI command built on the existing protocol 1 methods.
