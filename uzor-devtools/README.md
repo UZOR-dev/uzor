@@ -150,6 +150,48 @@ Use `uzor-dev capture out_dir=frames frames=5 interval_ms=100` on a native
 host to save a sequence of screenshots and thermal composites against the
 first frame. Paths in this command belong to the application process.
 
+## Check hover feedback without clicking
+
+`check-hover` is a CLI command built on the existing protocol 1 methods.
+Use it with a native or headless dev-control endpoint.
+
+```sh
+uzor-dev --app hq-workspaces check-hover id=apps:modes hold_ms=500 leave_ms=300 -o layout.png
+uzor-dev check-hover 'button[name=Layout]' window=2 hold_ms=3000
+uzor-dev check-hover x=130 y=104 region=110,84,40,40 min_changed=10 max_residual=2
+```
+
+Use an exact widget ID, a selector as the first argument, or a point in
+logical window coordinates. A point must hit a widget. The command pins
+one window, sends a synthetic pointer leave, captures a baseline, hovers
+the target, captures the held state, then leaves and captures the result.
+Only the app receives input. The system cursor stays put. The command also
+attempts to leave if a capture fails.
+
+* `hold_ms` defaults to 500. The CLI checks the hovered widget on entry
+  and polls it during the hold, sleeping at most 200 ms between checks.
+  `leave_ms` defaults to 300 and applies after both leave events. Choose
+  times that let the forward and reverse animations finish.
+* `source=offscreen` paints Uzor content only. `source=window` and
+  `source=auto` use the host's screenshot support. All three frames
+  must have the same size and source.
+* By default the CLI scales the widget bounds to screenshot pixels and
+  clips them to the viewport. Override the comparison area with
+  `region=x,y,w,h` in screenshot pixels, for example to check a tooltip.
+  Only `-o FILE` writes an image, a strip of the three crops in time order.
+  The path is relative to the CLI.
+* The JSON report includes observed IDs, sample count, elapsed hold and
+  `first_mismatch` (time and ID of the first unexpected hover, or `null`).
+  `held_diff` and `residual` both compare against the baseline. Counts and
+  bounding boxes use the same RGB rule as `compare`, with `tol=8` by default.
+  Bounding boxes use the original screenshot coordinates.
+* Exit 0 means the target stayed hovered at every check, both leave events
+  cleared hover, at least `min_changed` pixels changed while held (default 1)
+  and at most `max_residual` remained changed after leaving (default 0).
+  Exit 4 reports failed assertions in `failures` and still produces the strip
+  if requested. Use `min_changed=0` for a control with no hover feedback.
+  Invalid options exit 2, RPC or image errors exit 1, missing endpoints exit 3.
+
 ## Offline pixel comparison
 
 ```sh

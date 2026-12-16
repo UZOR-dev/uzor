@@ -178,8 +178,11 @@ impl From<std::io::Error> for CompareError {
 /// Decode a PNG to 8-bit RGB (alpha dropped), expanding palette/grayscale
 /// inputs so any screenshot format compares the same way.
 fn load_rgb(path: &Path) -> Result<(u32, u32, Vec<u8>), CompareError> {
-    let file = std::fs::File::open(path)?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decode_rgb(std::io::BufReader::new(std::fs::File::open(path)?))
+}
+
+fn decode_rgb(input: impl std::io::Read) -> Result<(u32, u32, Vec<u8>), CompareError> {
+    let mut decoder = png::Decoder::new(input);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| CompareError::Png(e.to_string()))?;
     if reader.info().animation_control.is_some() {
@@ -216,6 +219,10 @@ fn pixel_diff(a: &[u8], b: &[u8]) -> u8 {
     a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0)
 }
 
+fn rgb_deltas<'a>(a: &'a [u8], b: &'a [u8]) -> impl Iterator<Item = u8> + 'a {
+    a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0).map(|(x, y)| pixel_diff(x, y))
+}
+
 /// Differing-pixel share of two equal-length RGB buffers at `tol`.
 pub fn diff_fraction(a: &[u8], b: &[u8], tol: u8) -> f64 {
     debug_assert_eq!(a.len(), b.len());
@@ -223,7 +230,7 @@ pub fn diff_fraction(a: &[u8], b: &[u8], tol: u8) -> f64 {
     if total == 0 {
         return 0.0;
     }
-    let differing = a.chunks_exact(3).zip(b.chunks_exact(3)).filter(|(x, y)| pixel_diff(x, y) > tol).count();
+    let differing = rgb_deltas(a, b).filter(|d| *d > tol).count();
     differing as f64 / total as f64
 }
 
@@ -315,6 +322,63 @@ fn write_composite(
     write_rgb(path, width, h, &composite)
 }
 
+fn validate_region(r: &Region, w: u32, h: u32) -> Result<(), CompareError> {
+    if r.w == 0 || r.h == 0 || r.w > w || r.h > h || r.x > w - r.w || r.y > h - r.h {
+        return Err(CompareError::BadRegion(format!("{}:{},{},{},{}", r.name, r.x, r.y, r.w, r.h)));
+    }
+    Ok(())
+}
+
+/// Compare the held and released screenshots to the unhovered frame, in that
+/// order. Bounding boxes are in image pixels. An optional output PNG contains
+/// only the three adjacent crops, in chronological order.
+pub fn compare_hover(
+    frames: [&[u8]; 3], region: &Region, tol: u8, out: Option<&Path>,
+) -> Result<[PixelStats; 2], CompareError> {
+    let (w, h, reference) = decode_rgb(frames[0])?;
+    validate_region(region, w, h)?;
+    let mut strip = Vec::new();
+    let stride = region.w as usize * 3;
+    let rows = |y: u32| {
+        let start = ((region.y + y) as usize * w as usize + region.x as usize) * 3;
+        start..start + stride
+    };
+    let strip_width = region.w.checked_mul(3).ok_or_else(|| CompareError::Png("hover strip too wide".into()))?;
+    if out.is_some() {
+        let len = (region.h as usize * stride).checked_mul(3).ok_or_else(|| CompareError::Png("hover strip too large".into()))?;
+        strip.resize(len, 0);
+    }
+    let mut compare = |png, column: usize| {
+        let (pw, ph, rgb) = decode_rgb(png)?;
+        if (pw, ph) != (w, h) {
+            return Err(CompareError::SizeMismatch { reference: (w, h), port: (pw, ph) });
+        }
+        let mut deltas = Vec::with_capacity(region.w as usize * region.h as usize);
+        for y in 0..region.h {
+            let a = &reference[rows(y)];
+            let b = &rgb[rows(y)];
+            deltas.extend(rgb_deltas(a, b));
+            if out.is_some() {
+                let start = y as usize * 3 * stride;
+                let dest = start + column * stride;
+                if column == 1 {
+                    strip[start..start + stride].copy_from_slice(a);
+                }
+                strip[dest..dest + stride].copy_from_slice(b);
+            }
+        }
+        let local = Region { x: 0, y: 0, ..region.clone() };
+        let mut stats = measure(&deltas, region.w as usize, &local, tol);
+        stats.bbox = stats.bbox.map(|(x, y, w, h)| (region.x + x, region.y + y, w, h));
+        Ok(stats)
+    };
+    let stats = [compare(frames[1], 1)?, compare(frames[2], 2)?];
+    if let Some(path) = out {
+        write_rgb(path, strip_width, region.h, &strip)?;
+    }
+    Ok(stats)
+}
+
 /// Compare two same-size PNG screenshots without connecting to an application.
 /// Leave both output paths empty for statistics only. `composite` selects the
 /// three-panel PNG with the requested [`MapMode`]. `heatmap` selects a separate
@@ -332,11 +396,9 @@ pub fn compare_screenshots(
         validate_paths(ref_path, port_path, composite, heatmap)?;
     }
     for r in &opts.regions {
-        if r.w == 0 || r.h == 0 || r.w > w || r.h > h || r.x > w - r.w || r.y > h - r.h {
-            return Err(CompareError::BadRegion(format!("{}:{},{},{},{}", r.name, r.x, r.y, r.w, r.h)));
-        }
+        validate_region(r, w, h)?;
     }
-    let magnitudes: Vec<u8> = reference.chunks_exact(3).zip(port.chunks_exact(3)).map(|(a, b)| pixel_diff(a, b)).collect();
+    let magnitudes: Vec<u8> = rgb_deltas(&reference, &port).collect();
     let stats = |region: &Region| measure(&magnitudes, w as usize, region, opts.tol);
     let overall = stats(&Region { name: String::new(), x: 0, y: 0, w, h });
     let regions = opts.regions.iter().map(|r| (r.name.clone(), stats(r))).collect();

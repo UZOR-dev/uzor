@@ -6,6 +6,7 @@
 //!   uzor-dev ping
 //!   uzor-dev dump-tree [widgets=true]
 //!   uzor-dev click '#lh-bind'            (a selector, or x=10 y=20)
+//!   uzor-dev check-hover id=apps:modes hold_ms=500 leave_ms=300 -o hover.png
 //!   uzor-dev type 'hello' [selector='#field']
 //!   uzor-dev key Enter
 //!   uzor-dev scroll '#list' dy=-120
@@ -45,9 +46,13 @@ use uzor_devtools::compare::{compare_screenshots, CompareError, CompareOptions, 
 use uzor_devtools::discovery::{self, DiscoveryInfo};
 use uzor_devtools::server::http_call;
 
+#[path = "uzor-dev/check_hover.rs"]
+mod check_hover;
+
 fn usage() -> ExitCode {
     eprintln!("usage: uzor-dev [--app DIR] [--pid N] [--file PATH] <method> [ARGS...] [--out FILE]");
-    eprintln!("methods: {} events raw compare", uzor_devtools::METHODS.join(" "));
+    eprintln!("methods: {} events raw compare check-hover", uzor_devtools::METHODS.join(" "));
+    eprintln!("{}", check_hover::USAGE);
     eprintln!("{COMPARE_USAGE}");
     ExitCode::from(2)
 }
@@ -74,12 +79,27 @@ fn main() -> ExitCode {
             "--pid" => pid = val().and_then(|v| v.parse().ok()),
             "--file" => file = val().map(PathBuf::from),
             "--out" | "-o" => out = val().map(PathBuf::from),
+            "-h" | "--help" if rest.first().is_some_and(|s| s == "check-hover") => {
+                println!("{}", check_hover::USAGE);
+                return ExitCode::SUCCESS;
+            }
             "-h" | "--help" => return usage(),
             _ => rest.push(a),
         }
         i += 1;
     }
     let Some((method, params)) = rest.split_first() else { return usage() };
+    let check = if method == "check-hover" {
+        match build_params(method, params).and_then(check_hover::Options::parse) {
+            Ok(opts) => Some(opts),
+            Err(message) => {
+                println!("{}", json!({"ok":false, "error":{"code":"bad_request", "message":message}}));
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        None
+    };
 
     let info = match locate(&app, pid, file) {
         Ok(i) => i,
@@ -91,6 +111,18 @@ fn main() -> ExitCode {
     let auth = format!("Bearer {}", info.token);
     let host = format!("127.0.0.1:{}", info.port);
     let headers = [("Host", host.as_str()), ("Authorization", auth.as_str()), ("Content-Type", "application/json")];
+
+    if let Some(options) = check {
+        return check_hover::run(options, out.as_deref(), |method, params| {
+            let req = json!({"id": 1, "method": method, "params": params}).to_string();
+            let (status, body) = http_call(info.port, "POST", "/rpc", &headers, &req).map_err(|e| e.to_string())?;
+            let mut reply: Value = serde_json::from_str(&body).map_err(|e| format!("{method}: {e}"))?;
+            if status != 200 || reply["ok"] != true {
+                return Err(format!("{method}: {}", reply["error"]));
+            }
+            Ok(reply["result"].take())
+        });
+    }
 
     let (status, body) = if method == "events" {
         let p = match build_params(method, params) {
@@ -327,12 +359,13 @@ fn build_params(method: &str, args: &[String]) -> Result<Value, String> {
                 };
                 // Pretty-printed input arrays are valid JSON. Multiple JSONL records
                 // fail whole-document parsing and are preserved verbatim for replay.
-                let val = if method == "type" && k == "text" { None } else { serde_json::from_str(&v).ok() };
+                let literal = (method == "type" && k == "text") || (method == "check-hover" && k == "id");
+                let val = if literal { None } else { serde_json::from_str(&v).ok() };
                 m.insert(k.to_string(), val.unwrap_or(Value::String(v)));
             }
             None if n == 0 => {
                 let (key, val) = match method {
-                    "click" | "hover" | "focus" | "scroll" | "drag" => ("selector", Value::String(a.clone())),
+                    "click" | "hover" | "check-hover" | "focus" | "scroll" | "drag" => ("selector", Value::String(a.clone())),
                     "type" => ("text", Value::String(a.clone())),
                     "key" => ("key", Value::String(a.clone())),
                     "wait-for" => ("target", Value::String(a.clone())),
