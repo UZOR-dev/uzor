@@ -315,6 +315,15 @@ starting monitor throughout the take. The movie uses straight alpha and
 lossless QuickTime Animation. This helper is independent of the regular
 `uzor-dev video` command and the Rust build.
 
+## Score and present a finished recording
+
+The [local promo tools](tools/promo/README.md) generate a stereo score,
+drive seekable Uzor instruments from the mix, and composite a matching
+transparent recording without running the application. The same project
+opens in an offline desk and in a line-oriented control session.
+`uzor-dev promo --help` lists the local commands. Set `UZOR_PROMO_TOOLS`
+to the absolute directory of the trusted companion scripts.
+
 ## Check hover feedback without clicking
 
 `check-hover` is a CLI command built on the existing protocol 1 methods.
