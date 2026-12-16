@@ -14,7 +14,7 @@ use web_sys::{Document, Event, HtmlCanvasElement, HtmlElement};
 
 use uzor::Rect;
 
-const ID: &str = "uzor-ime";
+pub(super) const ID: &str = "uzor-ime";
 
 /// The hidden textarea and whether a field wants the IME.
 pub(super) struct Ime {
@@ -36,6 +36,8 @@ impl Ime {
             )
             .ok()?;
         let el: HtmlElement = document.get_element_by_id(ID)?.dyn_into().ok()?;
+        // Avoid mobile Safari zooming in as the input proxy gains focus.
+        let _ = el.style().set_property("font-size", "16px");
         let on = Rc::new(Cell::new(false));
         // A click on the canvas takes DOM focus; while a field is focused, hand
         // it straight back so the next keystroke can compose.

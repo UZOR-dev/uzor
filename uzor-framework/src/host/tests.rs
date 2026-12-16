@@ -1650,6 +1650,33 @@ fn keys_scroll_the_hovered_container() {
 
 // -- clipboard: platform paste to the app --------------------------------------
 
+#[test]
+fn canvas_ime_is_opt_in_and_commits_only_once() {
+    use crate::types::command::WindowCmd;
+    use crate::types::intent::UnhandledInput;
+    let (mut h, handle) = host();
+    let win = open_with_panel(&mut h, &handle);
+    let caret = Rect::new(44., 120., 1., 19.);
+    for (enabled, value) in [(false, "before"), (true, "入力"), (false, "late")] {
+        handle.dispatch(AppCommand::Window(WindowCmd::CanvasIme {
+            win, caret: enabled.then_some(caret),
+        })).expect("dispatch");
+        let out = h.advance(0.017);
+        if enabled {
+            assert!(out.window_commands.iter().any(|(_, cmd)| matches!(cmd, WindowCommand::SetImeAllowed(true))));
+            assert!(out.window_commands.iter().any(|(_, cmd)| matches!(cmd, WindowCommand::SetImeCursorArea(r) if r == &caret)));
+        }
+        h.input(win, InputEvent::Ime(ImeInput::Preedit { text: "partial".into(), cursor: None }));
+        h.input(win, InputEvent::Ime(ImeInput::Commit(value.into())));
+        h.advance(0.017);
+    }
+    let inserts: Vec<_> = h.runtime().app().intents.iter().filter_map(|i| match i {
+        Intent::Unhandled(UnhandledInput::Paste { win: w, text }) if *w == win => Some(text.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(inserts, vec!["入力"]);
+}
+
 /// A paste with no text field focused reaches the app as
 /// `UnhandledInput::Paste` (its focused custom widget inserts it).
 #[test]

@@ -1934,6 +1934,10 @@ impl<'a> InputEngineView<'a> {
         self.w(win)?.focused_id()
     }
 
+    pub(crate) fn has_text_focus(&self, win: WindowId) -> bool {
+        self.w(win).is_some_and(|w| w.text_focus().is_some())
+    }
+
     /// The owner of the active (innermost) focus scope.
     pub fn active_scope(&self, win: WindowId) -> Option<&'a ScopeOwner> {
         self.w(win)?.scopes.last().map(|s| &s.owner)

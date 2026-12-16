@@ -683,6 +683,18 @@ impl<S: Spec> Kernel<S> {
     /// preedit never enters a buffer before commit).
     fn route_ime(&mut self, now: Seconds, win: WindowId, input: ImeInput) {
         self.trace_push("route::ime");
+        if self.windows.view().window(win).is_some_and(|w| w.canvas_ime())
+            && !self.input.view().has_text_focus(win)
+        {
+            if let ImeInput::Commit(text) = input {
+                if !text.is_empty() {
+                    self.outbox.intents.push(Intent::Unhandled(
+                        crate::types::intent::UnhandledInput::Paste { win, text },
+                    ));
+                }
+            }
+            return;
+        }
         let fx = self.input.apply(InputOp::Ime { win, now, input });
         self.conduct_input(now, fx);
     }
