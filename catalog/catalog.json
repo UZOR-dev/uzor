@@ -2,6 +2,22 @@
   "schema_version": 1,
   "components": [
     {
+      "id": "workspace-shell",
+      "crate": "uzor-framework",
+      "symbol": "uzor_framework::widgets::workspace::Shell",
+      "source": "uzor-framework/src/widgets/workspace.rs",
+      "features": [],
+      "summary": "Fit a rail or bottom navigation strip around the active views in a safe frame. Use identical slots for paint, actions and automation."
+    },
+    {
+      "id": "workspace-links",
+      "crate": "uzor-framework",
+      "symbol": "uzor_framework::widgets::workspace::Links",
+      "source": "uzor-framework/src/widgets/workspace.rs",
+      "features": [],
+      "summary": "Resolve typed actions against live object identities. Propagate a selection across cyclic links once per target."
+    },
+    {
       "id": "train",
       "crate": "uzor",
       "symbol": "uzor::ui::widgets::universal::train::Train",
