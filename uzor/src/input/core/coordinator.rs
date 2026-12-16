@@ -982,7 +982,12 @@ impl InputCoordinator {
         self.widget_state.focus.focused.as_ref()
     }
 
-    /// Get the rect of a registered widget (from last frame)
+    /// Borrow IDs and bounds in registration order without copying the widget tree.
+    #[cfg(feature = "testing")]
+    pub fn widget_bounds(&self) -> impl ExactSizeIterator<Item = (&WidgetId, Rect)> {
+        self.widgets.iter().map(|w| (&w.id, w.rect))
+    }
+
     /// Every widget registered this frame, in registration order.
     pub fn widget_snapshot(&self) -> Vec<WidgetInfo> {
         self.widgets
