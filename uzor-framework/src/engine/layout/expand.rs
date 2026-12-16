@@ -81,6 +81,26 @@ pub struct ExpandTarget {
 // Read doors for the native/web host briefs (F8+) - unused in-crate until then.
 #[allow(dead_code)]
 impl ExpandTarget {
+    /// Latch a programmatic right-hand panel in physical screen coordinates.
+    /// The caller retains its original rectangle for the reverse transition.
+    /// A maximized window or a full monitor has no room for an outer panel.
+    pub fn right(origin: Rect, work: Rect, width: f64) -> Option<Self> {
+        if ![origin.x, origin.y, origin.width, origin.height, work.x, work.y,
+              work.width, work.height, width].iter().all(|v| v.is_finite())
+            || origin.width <= 0. || origin.height <= 0. || work.height <= 0.
+        { return None; }
+        let thickness_px = width.min(work.width - origin.width).floor();
+        (thickness_px >= 1.).then_some(Self { side: EdgeSide::Right, origin, thickness_px })
+    }
+
+    /// Grow toward the right first. Borrow space from the left only when
+    /// the trailing edge reaches the work area. Never accumulate rounding.
+    pub fn fit_right(&self, work: Rect, t: f64) -> Rect {
+        let mut r = self.outer_at(ExpandKind::Outer, t);
+        r.x = r.x.min(work.right() - r.width).max(work.x);
+        r
+    }
+
     /// The gutter side.
     pub fn side(&self) -> EdgeSide {
         self.side
@@ -479,4 +499,16 @@ pub(super) fn commit_drop<P: DockPanel>(
         zone,
     }));
     true
+}
+
+#[test]
+fn programmatic_right_respects_monitor_and_has_no_drift() {
+    let area = Rect::new(-1440., 0., 1440., 840.);
+    let start = Rect::new(-1060., 40., 980., 720.);
+    let panel = ExpandTarget::right(start, area, 540.).unwrap();
+    assert_eq!(panel.fit_right(area, 1.), Rect::new(-1440., 40., 1440., 720.));
+    assert_eq!(panel.fit_right(area, 0.1).x, -1060.);
+    assert_eq!(panel.fit_right(area, 0.), start);
+    assert!(ExpandTarget::right(area, area, 500.).is_none());
+    assert!(ExpandTarget::right(start, area, f64::NAN).is_none());
 }
