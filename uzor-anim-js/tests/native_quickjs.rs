@@ -10,6 +10,58 @@ fn params() -> AnimParams {
 }
 
 #[test]
+fn instruments_follow_audio_and_seek_inside_device_surfaces() {
+    use uzor::ui::widgets::universal::frame_view::device::{Camera, Device, Simulator, Skin};
+    use uzor::Rect;
+    let host = JsAnimHost::new().unwrap();
+    host.load(uzor_anim_js::INSTRUMENTS_JS).unwrap();
+    let mut p = params();
+    p.args = [0.0, 0.0, 0.0, 0.0, 0xff8040 as f64, 0xffdf96 as f64, 1.0, 0.0];
+    let mut ctx = TinySkiaCpuRenderContext::new(1200, 720, 1.0);
+    ctx.clear(tiny_skia::Color::from_rgba8(21, 21, 27, 255));
+    let mut buf = Vec::new();
+    for name in ["coil", "weave", "lattice", "meter", "dial", "pads", "fader"] {
+        let mut anim = host.anim(name);
+        anim.frame(1.0, &p, &mut buf).unwrap();
+        let quiet = buf.clone();
+        p.args[..4].copy_from_slice(&[0.84, 0.64, 0.4, 0.95]);
+        anim.frame(1.0, &p, &mut buf).unwrap();
+        assert_ne!(quiet, buf, "{name} must respond at fixed time");
+        assert!(buf.iter().all(|n| n.is_finite()));
+        anim.frame(4.0, &p, &mut buf).unwrap();
+        p.args[..4].fill(0.0);
+        anim.frame(1.0, &p, &mut buf).unwrap();
+        assert_eq!(quiet, buf, "seek to an earlier frame");
+    }
+    let skin = Skin { frame: "#888891", chrome: "#2b2c35", ink: "#eeeeee",
+        accent: "#fc9160", glass: "#0f1018", title: "Signal" };
+    for (device, area) in [
+        (Device::Desktop { controls_left: false }, Rect::new(44.0, 98.0, 764.0, 524.0)),
+        (Device::Phone { camera: Camera::Island }, Rect::new(850.0, 40.0, 306.0, 640.0)),
+    ] {
+        let sim = Simulator::new(device, area.width as u32, area.height as u32);
+        sim.paint(&mut ctx, area, &skin, |ctx, l| {
+            let r = l.screen;
+            ctx.translate(r.x, r.y);
+            p.w = r.width;
+            p.h = r.height;
+            p.args[..4].copy_from_slice(&[0.64, 0.46, 0.3, 0.62]);
+            for (name, opacity) in [("lattice", 0.4), ("coil", 1.0)] {
+                p.args[6] = opacity;
+                host.anim(name).paint(ctx, 1.0, &p, &mut buf).unwrap();
+            }
+        });
+        let count = ctx.pixels().chunks_exact(4).enumerate().filter(|(i, px)| {
+            area.contains((i % 1200) as f64, (i / 1200) as f64) && px[0] > 170 && px[2] < 145
+        }).count();
+        assert!(count > 300, "missing signal in {device:?}");
+    }
+    if let Some(dir) = std::env::var_os("UZOR_ANIM_OUT") {
+        ctx.pixmap().save_png(std::path::Path::new(&dir).join("devices.png")).unwrap();
+    }
+}
+
+#[test]
 fn orbit_is_deterministic_and_paints() {
     let host = JsAnimHost::new().unwrap();
     host.load(ORBIT_JS).unwrap();

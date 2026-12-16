@@ -21,6 +21,7 @@ mod host;
 pub mod kit;
 pub mod lm;
 pub mod mobile;
+pub mod simulator;
 pub mod workspace;
 mod paint;
 mod scroll;

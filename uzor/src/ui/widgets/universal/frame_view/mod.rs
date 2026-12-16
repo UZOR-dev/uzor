@@ -5,6 +5,9 @@
 use crate::types::Rect;
 use crate::render::RenderContext;
 
+/// Interactive device chrome and a clipped content slot for live or recorded surfaces.
+pub mod device;
+
 /// Height for `width` that keeps the `vw`×`vh` aspect.
 pub fn aspect_height(width: f64, vw: f64, vh: f64) -> f64 {
     if vw <= 0.0 { 0.0 } else { width * vh / vw }

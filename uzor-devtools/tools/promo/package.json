@@ -1,0 +1,7 @@
+{
+  "name": "uzor-promo",
+  "private": true,
+  "scripts": {"test": "node --test test.cjs"},
+  "engines": {"node": ">=20"},
+  "dependencies": {"@napi-rs/canvas": "1.2.1"}
+}

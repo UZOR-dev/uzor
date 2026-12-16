@@ -28,6 +28,10 @@ pub use uzor::render::{replay_anim_ops, AnimParams, AnimRegistry, AnimScript, An
 pub const PRELUDE_JS: &str = include_str!("../js/prelude.js");
 /// Example script used by tests and demos.
 pub const ORBIT_JS: &str = include_str!("../js/orbit.js");
+/// Seekable `coil`, `weave`, `lattice`, `meter`, `dial`, `fader` and `pads`. Pass four
+/// normalized audio bands, two packed RGB inks, opacity and angle (radians)
+/// as the eight values of `AnimParams::args`. Time is in seconds.
+pub const INSTRUMENTS_JS: &str = include_str!("../js/instruments.js");
 /// The `hexstar` script, a texture of the hatchery domain (`js/domains/`).
 pub const HEXSTAR_JS: &str = include_str!("../js/domains/hatchery/hexstar.js");
 

@@ -16,6 +16,9 @@
 //!   uzor-dev screenshot --out shot.png
 //!   uzor-dev --pid 1234 screenshot source=compositor -o window.png
 //!   uzor-dev --pid 1234 video duration_ms=15000 -o demo.mov
+//!   uzor-dev promo control score.json previews
+//!   uzor-dev promo desk score.json studio.html
+//!   uzor-dev promo render --score score.json --out film --capture demo.mov
 //!   uzor-dev --app my-app --pid 1234 live prefix=toolbar:
 //!   uzor-dev --app my-app --pid 1234 remember-window hwnd=5678
 //!   uzor-dev capture out_dir=frames frames=5 interval_ms=100
@@ -57,6 +60,8 @@ mod check_hover;
 mod video;
 #[path = "uzor-dev/live.rs"]
 mod live;
+#[path = "uzor-dev/promo.rs"]
+mod promo;
 
 const WATCH_USAGE: &str = r#"uzor-dev watch [window=N] [id=ID] [ids='["ID",...]'] [region='[x,y,width,height]']
   [paths='["/state/path",...]'] [action='{"method":"click","params":{"id":"apps:modes"}}']
@@ -71,6 +76,7 @@ fn usage() -> ExitCode {
     #[cfg(windows)]
     eprintln!("uzor-dev --app DIR --pid PID remember-window hwnd=N");
     eprintln!("{}", video::USAGE);
+    eprintln!("{}", promo::USAGE);
     eprintln!("{WATCH_USAGE}");
     eprintln!("{}", check_hover::USAGE);
     eprintln!("{COMPARE_USAGE}");
@@ -79,6 +85,10 @@ fn usage() -> ExitCode {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Local tools own stdin and their complete option list, including --out.
+    if args.first().is_some_and(|s| s == "promo") {
+        return promo::run(&args[1..]);
+    }
     let mut app = std::env::var("UZOR_DEV_APP").unwrap_or_else(|_| "hatchery-hq".into());
     let mut pid: Option<u32> = None;
     let mut file: Option<PathBuf> = None;

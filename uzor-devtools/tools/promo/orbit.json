@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "width": 1920, "height": 1080, "fps": 30,
+  "bpm": 128, "bars": 16, "seed": 2718, "transpose": 0,
+  "mix": {"drums": 1, "bass": 0.96, "chords": 1, "lead": 0.94, "fx": 0.93},
+  "tone": {"fm": 0.16, "decay": 6.3, "drive": 1.15, "kickHz": 47, "echo": 0.3, "detune": 1, "duck": 0.68},
+  "compressor": {"threshold": -12, "ratio": 2, "attack": 12, "release": 112, "makeup": 0.7},
+  "cues": [
+    {
+      "beat": 0,
+      "palette": ["#100E1B","#8B4F95","#FF6848","#FFD296"],
+      "layers": [
+        {"kind":"lattice","opacity":0.44},
+        {"kind":"coil","scale":0.96,"x":0.16,"y":0.53,"spin":-0.18},
+        {"kind":"coil","scale":0.72,"x":0.87,"y":0.4,"spin":0.49,"bind":["hit","low","mid","high"]},
+        {"kind":"meter","scale":0.195,"y":0.917}
+      ]
+    },
+    {
+      "beat": 8, "fade": 1.5,
+      "palette": ["#080F1F","#1865AD","#1ADAC3","#A1DBFF"],
+      "layers": [
+        {"kind":"lattice","opacity":0.33},
+        {"kind":"weave","scale":1.12,"y":0.65,"spin":-0.035},
+        {"kind":"dial","x":0.89,"y":0.25,"scale":0.225},
+        {"kind":"pads","x":0.103,"y":0.27,"scale":0.16},
+        {"kind":"meter","scale":0.195,"y":0.917}
+      ]
+    },
+    {
+      "beat": 16, "fade": 1,
+      "palette": ["#0D1127","#373990","#7896FF","#6CFFEB"],
+      "layers": [
+        {"kind":"weave","scale":1.35,"y":0.36,"spin":0.09,"opacity":0.42},
+        {"kind":"coil","scale":0.73,"x":0.1,"y":0.54,"spin":0.31},
+        {"kind":"coil","scale":0.73,"x":0.9,"y":0.46,"spin":-0.32},
+        {"kind":"meter","scale":0.195,"y":0.917}
+      ]
+    },
+    {
+      "beat": 24, "fade": 1.5,
+      "palette": ["#111023","#8F49B8","#BB75EB","#FFE3A0"],
+      "layers": [
+        {"kind":"lattice","opacity":0.38},
+        {"kind":"weave","scale":1.15,"y":0.8,"spin":0.018,"opacity":0.64},
+        {"kind":"coil","scale":0.58,"x":0.12,"y":0.12,"spin":-0.14}
+      ]
+    },
+    {
+      "beat": 32, "fade": 2,
+      "palette": ["#150E23","#3B379A","#F89761","#FFF0BB"],
+      "layers": [
+        {"kind":"lattice","opacity":0.4},
+        {"kind":"coil","scale":1.08,"x":0.16,"y":0.59,"spin":0.048,"gain":0.72},
+        {"kind":"weave","scale":0.96,"x":0.85,"y":0.58,"spin":-0.012,"gain":0.65}
+      ]
+    },
+    {
+      "beat": 44,
+      "palette": ["#071524","#276AAF","#18D3C4","#C2F6FB"],
+      "layers": [
+        {"kind":"lattice","opacity":0.29},
+        {"kind":"weave","scale":1.3,"y":0.54,"spin":0.12,"opacity":0.62},
+        {"kind":"fader","x":0.062,"y":0.32,"scale":0.31,"param":"mix.bass"},
+        {"kind":"fader","x":0.14,"y":0.32,"scale":0.31,"bind":["mid","hit","low","high"]},
+        {"kind":"dial","x":0.89,"y":0.72,"scale":0.23,"bind":["level","low","hit","mid"]},
+        {"kind":"meter","scale":0.195,"y":0.917}
+      ]
+    },
+    {
+      "beat": 52, "fade": 1,
+      "palette": ["#101425","#694ABC","#9482FF","#93E1FF"],
+      "layers": [
+        {"kind":"lattice","opacity":0.4},
+        {"kind":"coil","x":0.08,"y":0.36,"scale":0.73,"spin":0.32},
+        {"kind":"coil","x":0.9,"y":0.64,"scale":0.73,"spin":-0.48,"bind":["high","low","hit","mid"]}
+      ]
+    },
+    {
+      "beat": 60, "fade": 0.75,
+      "palette": ["#100E1B","#8B4F95","#FF6848","#FFD296"],
+      "layers": [
+        {"kind":"lattice","opacity":0.44},
+        {"kind":"coil","scale":0.96,"x":0.16,"y":0.53,"spin":-0.18},
+        {"kind":"coil","scale":0.72,"x":0.87,"y":0.4,"spin":0.49,"bind":["hit","low","mid","high"]},
+        {"kind":"meter","scale":0.195,"y":0.917}
+      ]
+    }
+  ]
+}
