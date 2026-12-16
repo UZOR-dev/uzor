@@ -14,6 +14,10 @@
 //!   uzor-dev drag x=78 y=90 dx=0 dy=100 steps=12
 //!   uzor-dev input events=@input.json
 //!   uzor-dev screenshot --out shot.png
+//!   uzor-dev --pid 1234 screenshot source=compositor -o window.png
+//!   uzor-dev --pid 1234 video duration_ms=15000 -o demo.mov
+//!   uzor-dev --app my-app --pid 1234 live prefix=toolbar:
+//!   uzor-dev --app my-app --pid 1234 remember-window hwnd=5678
 //!   uzor-dev capture out_dir=frames frames=5 interval_ms=100
 //!   uzor-dev state
 //!   uzor-dev wait-for '#lh-bind' [state=gone] [timeout_ms=5000]
@@ -49,6 +53,10 @@ use uzor_devtools::server::http_call;
 
 #[path = "uzor-dev/check_hover.rs"]
 mod check_hover;
+#[path = "uzor-dev/video.rs"]
+mod video;
+#[path = "uzor-dev/live.rs"]
+mod live;
 
 const WATCH_USAGE: &str = r#"uzor-dev watch [window=N] [id=ID] [ids='["ID",...]'] [region='[x,y,width,height]']
   [paths='["/state/path",...]'] [action='{"method":"click","params":{"id":"apps:modes"}}']
@@ -58,7 +66,11 @@ the CLI writes the two PNGs beside the JSON report."#;
 
 fn usage() -> ExitCode {
     eprintln!("usage: uzor-dev [--app DIR] [--pid N] [--file PATH] <method> [ARGS...] [--out FILE]");
-    eprintln!("methods: {} events raw compare check-hover", uzor_devtools::METHODS.join(" "));
+    eprintln!("methods: {} events raw compare check-hover video live", uzor_devtools::METHODS.join(" "));
+    eprintln!("{}", live::USAGE);
+    #[cfg(windows)]
+    eprintln!("uzor-dev --app DIR --pid PID remember-window hwnd=N");
+    eprintln!("{}", video::USAGE);
     eprintln!("{WATCH_USAGE}");
     eprintln!("{}", check_hover::USAGE);
     eprintln!("{COMPARE_USAGE}");
@@ -90,6 +102,14 @@ fn main() -> ExitCode {
                 let Some(path) = val() else { return usage() };
                 out = Some(PathBuf::from(path));
             }
+            "-h" | "--help" if rest.first().is_some_and(|s| s == "live") => {
+                println!("{}", live::USAGE);
+                return ExitCode::SUCCESS;
+            }
+            "-h" | "--help" if rest.first().is_some_and(|s| s == "video" || s == "screenshot") => {
+                println!("{}", video::USAGE);
+                return ExitCode::SUCCESS;
+            }
             "-h" | "--help" if rest.first().is_some_and(|s| s == "watch") => {
                 println!("{WATCH_USAGE}");
                 return ExitCode::SUCCESS;
@@ -119,6 +139,9 @@ fn main() -> ExitCode {
             }
         }
     };
+    if method == "video" || (method == "screenshot" && params["source"] == "compositor") {
+        return video::run(pid, params, out, method == "screenshot");
+    }
     let check = if method == "check-hover" {
         match check_hover::Options::parse(params.take()) {
             Ok(opts) => Some(opts),
@@ -131,6 +154,16 @@ fn main() -> ExitCode {
         None
     };
 
+    if method == "live" && pid.unwrap_or(0) == 0 {
+        eprintln!("live needs an explicit --pid PID");
+        return ExitCode::from(2);
+    }
+    #[cfg(windows)]
+    if method == "remember-window" && (file.is_some() || pid.unwrap_or(0)==0 ||
+        !matches!(Path::new(&app).components().collect::<Vec<_>>().as_slice(), [std::path::Component::Normal(_)])) {
+        eprintln!("use --app DIR --pid PID remember-window hwnd=N");
+        return ExitCode::from(2);
+    }
     let info = match locate(&app, pid, file) {
         Ok(i) => i,
         Err(e) => {
@@ -142,8 +175,8 @@ fn main() -> ExitCode {
     let host = format!("127.0.0.1:{}", info.port);
     let headers = [("Host", host.as_str()), ("Authorization", auth.as_str()), ("Content-Type", "application/json")];
 
-    if let Some(options) = check {
-        return check_hover::run(options, out.as_deref(), |method, params| {
+    if check.is_some() || method == "live" || (cfg!(windows) && method == "remember-window") {
+        let rpc = |method: &str, params: Value| {
             let req = json!({"id": 1, "method": method, "params": params}).to_string();
             let (status, body) = http_call(info.port, "POST", "/rpc", &headers, &req).map_err(|e| e.to_string())?;
             let mut reply: Value = serde_json::from_str(&body).map_err(|e| format!("{method}: {e}"))?;
@@ -151,7 +184,33 @@ fn main() -> ExitCode {
                 return Err(format!("{method}: {}", reply["error"]));
             }
             Ok(reply["result"].take())
-        });
+        };
+        if let Some(options) = check {
+            return check_hover::run(options, out.as_deref(), rpc);
+        }
+        #[cfg(windows)]
+        if method == "remember-window" {
+            let save = || -> Result<_,String> {
+                let hwnd = params["hwnd"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("missing hwnd=N")?;
+                if rpc("ping",json!({}))?["pid"] != info.pid { return Err("unexpected dev process".into()) }
+                let dir = discovery::dir(&app).ok_or("no dev directory")?;
+                uzor_devtools::placement::Placement::remember(&dir,info.pid,hwnd)
+            };
+            return match save() {
+                Ok(p) => {
+                    println!("{}", json!({"ok":true,"origin":p.origin,"logical_size":p.size}));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => { eprintln!("uzor-dev: {e}"); ExitCode::FAILURE }
+            }
+        }
+        return match live::run(pid.unwrap(), params, out.as_deref(), rpc) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("uzor-dev live: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     let (status, body) = if method == "events" {

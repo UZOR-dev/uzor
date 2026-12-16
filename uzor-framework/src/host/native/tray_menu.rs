@@ -433,7 +433,7 @@ impl TrayMenu {
         f.window.request_redraw();
     }
 
-    fn hide(&mut self) {
+    pub(super) fn hide(&mut self) {
         if let Some(f) = self.flyout.as_mut().filter(|f| f.visible) {
             f.visible = false;
             f.inside = false;

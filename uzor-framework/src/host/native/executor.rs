@@ -228,7 +228,12 @@ pub fn execute(window: &mut dyn OsWindow, cmd: WindowCommand) -> Option<Executor
             None
         }
         WindowCommand::Spawn(spec) => Some(ExecutorFollowUp::Spawn(spec)),
-        WindowCommand::Close => Some(ExecutorFollowUp::Close),
+        WindowCommand::Close => {
+            // Close has been accepted (including AskApp). The GPU surface and
+            // platform integrations can retain the HWND well past this turn.
+            window.set_visible(false);
+            Some(ExecutorFollowUp::Close)
+        }
         WindowCommand::ExitApp => Some(ExecutorFollowUp::ExitApp),
         WindowCommand::Render(cmd) => Some(ExecutorFollowUp::Render(cmd)),
         WindowCommand::Screenshot(ticket) => Some(ExecutorFollowUp::Screenshot(ticket)),
@@ -388,6 +393,13 @@ mod tests {
             Some(ExecutorFollowUp::ExitApp)
         );
         assert!(w.log.is_empty());
+    }
+
+    #[test]
+    fn accepted_close_hides_before_the_host_releases_the_surface() {
+        let mut w = RecordingWindow::default();
+        assert_eq!(execute(&mut w, WindowCommand::Close), Some(ExecutorFollowUp::Close));
+        assert_eq!(w.log, ["set_visible:false"]);
     }
 
     #[test]
