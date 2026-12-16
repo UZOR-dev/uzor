@@ -39,25 +39,9 @@ fn axis_step(scale: &dyn Scale) -> f64 {
 pub fn draw_crosshair(ctx: &mut dyn RenderContext, area: &PlotArea, theme: &FigureTheme, data_x: f64, data_y: f64, xscale: &dyn Scale, yscale: &dyn Scale) {
     let x = area.x(xscale, data_x);
     let y = area.y(yscale, data_y);
-    if x < area.rect.x || x > area.rect.right() || y < area.rect.y || y > area.rect.bottom() {
+    if !draw_lines(ctx, area, theme, x, y) {
         return;
     }
-
-    ctx.set_stroke_color(&theme.label_color);
-    ctx.set_stroke_width(1.0);
-    ctx.set_line_dash(&DASH_PATTERN);
-
-    ctx.begin_path();
-    ctx.move_to(x, area.rect.y);
-    ctx.line_to(x, area.rect.bottom());
-    ctx.stroke();
-
-    ctx.begin_path();
-    ctx.move_to(area.rect.x, y);
-    ctx.line_to(area.rect.right(), y);
-    ctx.stroke();
-
-    ctx.set_line_dash(&[]); // restore solid — every other guide in this crate assumes solid by default
 
     // X goes through `xscale.format_value` (the `Scale`-provided
     // formatter) rather than the raw numeric `format_value`/`axis_step`
@@ -79,4 +63,25 @@ pub fn draw_crosshair(ctx: &mut dyn RenderContext, area: &PlotArea, theme: &Figu
     ctx.set_text_align(TextAlign::Right);
     ctx.set_text_baseline(TextBaseline::Middle);
     ctx.fill_text(&y_label, area.rect.x - LABEL_PAD, y);
+}
+
+/// A figure that already shows the values in a tooltip can leave its axis
+/// ticks intact. The point is in plot pixels. Return false outside the plot.
+pub(crate) fn draw_lines(ctx: &mut dyn RenderContext, area: &PlotArea, theme: &FigureTheme, x: f64, y: f64) -> bool {
+    if !(area.rect.x..=area.rect.right()).contains(&x) || !(area.rect.y..=area.rect.bottom()).contains(&y) {
+        return false;
+    }
+    ctx.set_stroke_color(&theme.label_color);
+    ctx.set_stroke_width(1.0);
+    ctx.set_line_dash(&DASH_PATTERN);
+    ctx.begin_path();
+    ctx.move_to(x, area.rect.y);
+    ctx.line_to(x, area.rect.bottom());
+    ctx.stroke();
+    ctx.begin_path();
+    ctx.move_to(area.rect.x, y);
+    ctx.line_to(area.rect.right(), y);
+    ctx.stroke();
+    ctx.set_line_dash(&[]);
+    true
 }

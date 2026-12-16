@@ -248,13 +248,19 @@ impl CurveFigure {
         self.legend_position.or(if self.series.len() > 1 { Some(LegendPosition::Right) } else { None })
     }
 
+    // A host can supply a monochrome theme, or omit its category colors.
+    // Lines and their legend samples must resolve to the same visible color.
+    fn series_color(theme: &FigureTheme, index: usize) -> String {
+        theme.palette.get(index % theme.palette.len().max(1)).unwrap_or(&theme.label_color).clone()
+    }
+
     fn legend_entries(&self, theme: &FigureTheme) -> Vec<LegendEntry> {
         self.series
             .iter()
             .enumerate()
             .map(|(i, s)| LegendEntry {
                 label: s.name.clone(),
-                color: theme.palette[i % theme.palette.len()].clone(),
+                color: Self::series_color(theme, i),
                 symbol: crate::guide::legend::LegendSymbol::Line,
             })
             .collect()
@@ -553,7 +559,7 @@ impl CurveFigure {
                 ctx.clip_rect(area.rect.x, area.rect.y, area.rect.width, area.rect.height);
             }
             for (i, s) in rendered.iter().enumerate() {
-                let color = theme.palette[i % theme.palette.len()].clone();
+                let color = Self::series_color(theme, i);
                 let style = MarkStyle { color, ..Default::default() };
                 if self.fill {
                     let fill_style = MarkStyle { fill_alpha: FILL_ALPHA, ..style.clone() };
@@ -575,7 +581,10 @@ impl CurveFigure {
                     let series_points: Vec<&[(f64, f64)]> = rendered.iter().map(|s| s.as_ref()).collect();
                     if let Some((si, pi)) = hit::nearest_point_x_multi(&area, x_scale, &y_scale, &series_points, hx) {
                         let (data_x, data_y) = rendered[si][pi];
-                        crosshair::draw_crosshair(ctx, &area, theme, data_x, data_y, x_scale, &y_scale);
+                        // The tooltip shows both values. Extra cursor labels
+                        // here would overwrite the existing axis ticks.
+                        let anchor = (area.x(x_scale, data_x), area.y(&y_scale, data_y));
+                        crosshair::draw_lines(ctx, &area, theme, anchor.0, anchor.1);
 
                         // Single-series: the ORIGINAL accent marker color
                         // (`theme.palette[1]`, distinct from the line's own
@@ -584,7 +593,11 @@ impl CurveFigure {
                         // hovered series' OWN color, so the marker visually
                         // corresponds to the line/legend swatch it belongs to.
                         let marker_color =
-                            if self.series.len() <= 1 { theme.palette[1].clone() } else { theme.palette[si % theme.palette.len()].clone() };
+                            if self.series.len() <= 1 {
+                                theme.palette.get(1).unwrap_or(&theme.highlight).clone()
+                            } else {
+                                Self::series_color(theme, si)
+                            };
                         let marker_style = MarkStyle { color: marker_color, ..Default::default() };
                         draw_points(ctx, &area, x_scale, &y_scale, &[(data_x, data_y)], HOVER_MARKER_RADIUS, &marker_style);
 
@@ -602,7 +615,6 @@ impl CurveFigure {
                             lines.push(("series".to_owned(), self.series[si].name.clone()));
                         }
                         lines.push(("y".to_owned(), format_value(data_y, y_step)));
-                        let anchor = (area.x(x_scale, data_x), area.y(&y_scale, data_y));
                         tooltip::draw_tooltip(ctx, theme, anchor, &lines, area.rect);
                     }
                 }
@@ -722,6 +734,25 @@ mod tests {
         });
         assert!(result.is_ok());
         assert!(CurveFigure::new(vec![(0.0, 0.0), (1.0, 1.0)]).annotations.is_empty());
+    }
+
+    #[test]
+    fn hover_with_short_palettes_preserves_the_line_and_marker() {
+        use uzor_export::{render_to_png, ExportSpec};
+
+        let figure = CurveFigure::new(vec![(0., 1.), (1., 3.), (2., 2.)]);
+        let spec = ExportSpec { width_px: 300, height_px: 200, dpr: 1.0, background: None };
+        let rect = Rect::new(0., 0., 300., 200.);
+        for n in 0..=1 {
+            let mut theme = FigureTheme::dark();
+            theme.palette.truncate(n);
+            let color = theme.palette.first().unwrap_or(&theme.label_color);
+            assert_eq!(&figure.legend_entries(&theme)[0].color, color);
+            let render = |hover_px| render_to_png(&spec, |ctx| {
+                figure.render_with(ctx, rect, &theme, &FigureOverlay { hover_px, ..Default::default() });
+            }).unwrap();
+            assert_ne!(render(None), render(Some((150., 100.))));
+        }
     }
 
     #[test]
