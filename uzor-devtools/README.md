@@ -105,12 +105,36 @@ pointer. External child views need an application adapter to handle their own in
 An optional new trace file contains numeric pointer samples only
 (`[unix_ms,x,y,click,dpr]`). It never contains widget labels or window contents.
 
+## Virtual cursor
+
+`uzor-dev --app my-app --pid 1234 cursor visible=true` enables a presentation
+cursor for one framework window. Give `window=N` to target a specific window.
+With no `visible` argument, `cursor` reports enabled state, logical coordinates,
+the last host-resolved CSS cursor name and button state. Set `visible=false`
+to clear it. The pointer appears on the next injected move, click, scroll or
+drag. It stays out of widget registration and cannot intercept input.
+
+For a recording, `live visible=true` enables it for the connection and restores
+the preceding enabled flag at EOF. A line with `{"op":"cursor","visible":false}`
+temporarily hides it. `{"op":"cursor"}` reads its status. The actual pointer
+is not repositioned. Leave the separate OS capture option `cursor=false`
+at its default to avoid recording a second pointer.
+
+The runtime paints the cursor last, including on offscreen shots. It uses
+the existing layout, widget and app cursor resolver. An independently
+composited child WebView can mirror the pointer through
+`App::automation_cursor`, the initialization script `web_cursor_script()`
+and `web_cursor_update`. The latter projects the hotspot from host coordinates
+and can use the child's CSS cursor. This visual mirroring does not send any
+DOM mouse events or infer interaction inside an opaque canvas.
+
 ## Methods
 
 | method | params | result |
 |---|---|---|
 | `ping` | – | `{pong, app, pid, protocol, methods}` |
 | `windows` | – | open windows |
+| `cursor` | `window?`, `visible?` | `{window,enabled,position,shape,pressed}` |
 | `dump-tree` | `window?`, `widgets?` | accessibility nodes (+ every registered widget) |
 | `click` | `id`, `selector` or `x`,`y`, optional `button` and `count` | `{id?, x, y}` |
 | `hover` | `id`, `selector` or `x`,`y` | `{id?, x, y}` |
