@@ -6,9 +6,10 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(super) const USAGE: &str = r#"uzor-dev --app DIR --pid PID live [window=N] [prefix=ID_PREFIX] [paths='["/field"]'] [-o pointer.jsonl]
-Send one JSON object per line. End with EOF. Read-only unless you request move, click or scroll.
+pub(super) const USAGE: &str = r#"uzor-dev --app DIR --pid PID live [window=N] [visible=true] [prefix=ID_PREFIX] [paths='["/field"]'] [-o pointer.jsonl]
+Send one JSON object per line. End with EOF. Only move, click and scroll send input.
   {"op":"observe"}
+  {"op":"cursor","visible":true}
   {"op":"click","id":"toolbar:menu","revision":1,"move_ms":650,"hold_ms":250,"after_ms":350}
   {"op":"move","x":254,"y":40,"move_ms":800}
   {"op":"scroll","x":256,"y":200,"dy":-120}
@@ -129,7 +130,7 @@ impl Session {
                 [start[0]+(point[0]-start[0])*u, start[1]+(point[1]-start[1])*u]
             };
             self.note(at,false)?;
-            rpc("hover",json!({"window":self.window,"x":at[0],"y":at[1]}))?;
+            rpc("hover",json!({"window":self.window,"x":at[0],"y":at[1],"settle":t>=1.}))?;
             if t >= 1. { break }
             let deadline = Duration::from_secs_f64((t * duration as f64 + 16.)/1000.);
             std::thread::sleep(deadline.saturating_sub(now.elapsed()));
@@ -177,11 +178,33 @@ pub(super) fn run(pid: u32, p: Value, out: Option<&Path>, mut rpc: impl FnMut(&s
         paths: p.get("paths").cloned().unwrap_or_else(|| json!([])),
         revision: 0, previous: Value::Null, cursor: None, trace,
     };
+    let visible = p.get("visible").map(|v| v.as_bool().ok_or("visible must be boolean")).transpose()?;
+    let previous = if visible.is_some() {
+        let state = rpc("cursor",json!({"window":window}))?;
+        let previous = state["enabled"].as_bool().ok_or("expected cursor status")?;
+        rpc("cursor",json!({"window":window,"visible":visible}))?;
+        Some(previous)
+    } else { None };
+    let result = serve(&mut session, &mut rpc);
+    if let Some(previous) = previous {
+        let _ = rpc("cursor",json!({"window":window,"visible":previous}));
+    }
+    result
+}
+
+fn serve(session: &mut Session, rpc: &mut Rpc<'_>) -> Result<(), String> {
     let mut stdout = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
         let result = serde_json::from_str::<Value>(&line).map_err(|e| e.to_string())
-            .and_then(|req| session.step(&mut rpc,req));
+            .and_then(|req| {
+                if req["op"] == "cursor" {
+                    let mut params = json!({"window":session.window});
+                    if let Some(v) = req.get("visible") { params["visible"] = v.clone(); }
+                    return rpc("cursor",params);
+                }
+                session.step(rpc,req)
+            });
         let reply = match result {
             Ok(value) => json!({"ok":true,"result":value}),
             Err(err) => json!({"ok":false,"error":err,"revision":session.revision}),

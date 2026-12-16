@@ -198,6 +198,7 @@ impl Bridge {
                 AutoCmd::Input { win, events } => match resolve_window(rt, win) {
                     Some(w) => {
                         for event in events {
+                            rt.note_automation_input(w, &event);
                             tap_input(&self.port, rt, w, &event);
                             rt.push_input(InputEnvelope { window: w, t: now, event });
                         }

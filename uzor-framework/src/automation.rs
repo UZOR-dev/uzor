@@ -39,6 +39,9 @@ use crate::types::snapshot::{VisualSnapshot, WindowView};
 use crate::types::spec::Spec;
 use crate::types::window::SizePx;
 
+pub(crate) mod cursor;
+pub use cursor::{CursorFrame, web_cursor_script, web_cursor_update};
+
 /// Reserved mutable app method. All other app RPCs use the read-only hook.
 pub(crate) const APP_COMMAND: &str = "app-command";
 
@@ -57,6 +60,13 @@ pub enum ShotSource {
 /// One request to the host.
 #[derive(Clone, Debug)]
 pub enum AutoCmd {
+    /// Query or toggle the local, painted automation cursor.
+    Cursor {
+        /// Target window, or the focused window.
+        win: Option<WindowId>,
+        /// Leave unchanged when absent.
+        visible: Option<bool>,
+    },
     /// List the open windows.
     Windows,
     /// The accessibility tree and every registered widget of a window
@@ -162,6 +172,15 @@ pub struct AutoShot {
 /// The host's answer.
 #[derive(Clone, Debug)]
 pub enum AutoReply {
+    /// Current presentation cursor configuration and resolved position.
+    Cursor {
+        /// Target window.
+        window: WindowId,
+        /// Whether subsequent automation input is shown.
+        enabled: bool,
+        /// None until the first injected pointer or after a leave.
+        frame: Option<CursorFrame>,
+    },
     /// Open windows.
     Windows(Vec<AutoWindow>),
     /// A window's tree.
@@ -761,6 +780,13 @@ pub(crate) fn answer_plain<S: Spec, A: App<Spec = S>>(
 ) -> Option<AutoReply> {
     Some(match cmd {
         AutoCmd::Windows => AutoReply::Windows(windows(rt, dpr_of)),
+        AutoCmd::Cursor { win, visible } => match resolve_window(rt, *win) {
+            Some(window) => {
+                let (enabled, frame) = rt.presentation_cursor(window, *visible);
+                AutoReply::Cursor { window, enabled, frame }
+            }
+            None => AutoReply::Error(AutoError::NoWindow),
+        },
         AutoCmd::Tree { win } => match resolve_window(rt, *win) {
             Some(w) => AutoReply::Tree(tree(rt, w)),
             None => AutoReply::Error(AutoError::NoWindow),
@@ -912,6 +938,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         t.join().expect("client thread")
+    }
+
+    #[test]
+    fn presentation_cursor_follows_roles_and_ignores_physical_input() {
+        let (mut host, c, p) = setup();
+        let win = host.snapshot().windows[0].id;
+        let cursor = |host: &mut HeadlessHost<TS, Form>, visible| {
+            match call(host, &c, &p, AutoCmd::Cursor { win: Some(win), visible }).unwrap() {
+                AutoReply::Cursor { enabled, frame, .. } => (enabled, frame),
+                reply => panic!("{reply:?}"),
+            }
+        };
+        assert_eq!(cursor(&mut host, None), (false, None));
+        assert_eq!(cursor(&mut host, Some(true)), (true, None));
+        let moved = |x, y| InputEvent::Pointer(PointerInput::Moved { pos: Point::new(x,y), mods: ModifierKeys::default() });
+        for (x,y,icon) in [(50.,34.,uzor::CursorIcon::PointingHand), (50.,82.,uzor::CursorIcon::Text),
+                           (280.,180.,uzor::CursorIcon::Default)] {
+            call(&mut host,&c,&p,AutoCmd::Input { win: Some(win), events: vec![moved(x,y)] }).unwrap();
+            let frame = cursor(&mut host,None).1.unwrap();
+            assert_eq!(frame.point, Point::new(x,y));
+            assert_eq!(frame.icon, icon);
+            assert!(!host.window_commands().iter().any(|(_,cmd)| matches!(cmd, crate::types::window::WindowCommand::SetCursor(_))));
+        }
+        let before = cursor(&mut host, None);
+        host.input(win, moved(80.,82.));
+        host.advance(0.017);
+        assert_eq!(cursor(&mut host,None), before);
+        let shot = |host: &mut HeadlessHost<TS, Form>| {
+            match call(host,&c,&p,AutoCmd::Screenshot {win:Some(win),source:ShotSource::Offscreen}).unwrap() {
+                AutoReply::Shot(s) => s.png,
+                reply => panic!("{reply:?}"),
+            }
+        };
+        let visible = shot(&mut host);
+        assert_eq!(cursor(&mut host,Some(false)), (false,None));
+        assert_ne!(visible, shot(&mut host), "the pointer must reach the renderer");
+        assert_eq!(host.runtime().app().clicks, 0);
     }
 
     fn tree_of(host: &mut HeadlessHost<TS, Form>, c: &AutomationClient, p: &AutomationPort) -> AutoTree {
