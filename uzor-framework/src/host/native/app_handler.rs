@@ -493,7 +493,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                         self.push(win, InputEvent::Host(HostEvent::Tray { id }));
                     }
                 }
-                TrayEvent::DoubleClick if self.tray_widgets.is_some() => self.raise_main(),
+                TrayEvent::DoubleClick if self.tray_widgets.as_ref().is_some_and(|widgets| !widgets.has_dom()) => self.raise_main(),
                 _ => {}
             }
         }
@@ -987,6 +987,8 @@ pub struct NativeOptions {
     /// icon, as the taskbar thumbnail (Windows) and a status dot on the icon. Keep a
     /// clone of the handle to update it.
     pub tray_widget: Option<TrayWidgetHandle>,
+    /// Application-owned DOM in the native flyout. Requires a tray widget handle.
+    pub tray_dom: Option<super::TrayDom>,
     /// The declarative tray context menu (needs [`Self::tray`]). The app names a title,
     /// rows and their stable [`TrayItemId`](crate::types::ids::TrayItemId)s; the host
     /// draws and hit-tests them with uzor's context-menu composite and delivers a pick
@@ -1119,7 +1121,7 @@ where
         clipboard: NativeClipboard::new(),
         tray: None,
         tray_spec: native.tray,
-        tray_widgets: native.tray_widget.clone().map(TrayWidgets::new),
+        tray_widgets: native.tray_widget.clone().map(|handle| TrayWidgets::new(handle).with_dom(native.tray_dom)),
         tray_menu: native.tray_menu.clone().map(TrayMenu::new),
         pending: Vec::new(),
         start: Instant::now(),

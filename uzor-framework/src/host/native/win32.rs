@@ -44,6 +44,16 @@ pub fn make_overlay_frameless(window: &Window) {
 mod overlay {
     const GWL_STYLE: i32 = -16;
     const GWL_EXSTYLE: i32 = -20;
+    const WS_POPUP: usize = 0x8000_0000;
+    const WM_NCCALCSIZE: u32 = 0x0083;
+    const WM_NCACTIVATE: u32 = 0x0086;
+    const WM_STYLECHANGING: u32 = 0x007c;
+    const WM_NCPAINT: u32 = 0x0085;
+    const WM_NCDESTROY: u32 = 0x0082;
+    const DWMWA_NCRENDERING_POLICY: u32 = 2;
+    const DWMNCRP_DISABLED: i32 = 1;
+    const SUBCLASS_ID: usize = 0x555A_4F52;
+
     const WS_CAPTION: usize = 0x00c0_0000;
     const WS_SYSMENU: usize = 0x0008_0000;
     const WS_THICKFRAME: usize = 0x0004_0000;
@@ -65,9 +75,57 @@ mod overlay {
         fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     }
 
+    type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
+
+    #[link(name = "comctl32")]
+    extern "system" {
+        fn SetWindowSubclass(hwnd: isize, callback: SubclassProc, id: usize, data: usize) -> i32;
+        fn RemoveWindowSubclass(hwnd: isize, callback: SubclassProc, id: usize) -> i32;
+        fn DefSubclassProc(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+    }
+
+    #[repr(C)]
+    struct StyleChange {
+        old: u32,
+        new: u32,
+    }
+
+    // Only the overlay's client surface takes part in the composition. Winit can
+    // refresh its native styles when it shows the window or changes activation.
+    unsafe extern "system" fn nonclient(hwnd: isize, message: u32, wparam: usize, lparam: isize, id: usize, _data: usize) -> isize {
+        match message {
+            WM_STYLECHANGING => unsafe {
+                let result = DefSubclassProc(hwnd, message, wparam, lparam);
+                // Visibility changes make Winit rewrite both style words. Constrain
+                // the proposed styles before Windows can rebuild the caption.
+                if let Some(change) = (lparam as *mut StyleChange).as_mut() {
+                    let proposed = change.new as usize;
+                    change.new = match wparam as i32 {
+                        GWL_STYLE => styles(proposed, 0).0 as u32,
+                        GWL_EXSTYLE => styles(0, proposed).1 as u32,
+                        _ => change.new,
+                    };
+                }
+                result
+            },
+            WM_NCCALCSIZE | WM_NCPAINT => 0,
+            WM_NCACTIVATE => unsafe { DefSubclassProc(hwnd, message, wparam, -1) },
+            WM_NCDESTROY => unsafe {
+                RemoveWindowSubclass(hwnd, nonclient, id);
+                DefSubclassProc(hwnd, message, wparam, lparam)
+            },
+            _ => unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
+        }
+    }
+
     fn styles(style: usize, ex_style: usize) -> (usize, usize) {
         (
-            style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
+            (style | WS_POPUP) & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
             (ex_style | WS_EX_TOOLWINDOW) & !(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE),
         )
     }
@@ -75,6 +133,9 @@ mod overlay {
     pub(super) fn apply(hwnd: isize) {
         unsafe {
             let (style, ex_style) = styles(GetWindowLongPtrW(hwnd, GWL_STYLE) as usize, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize);
+            SetWindowSubclass(hwnd, nonclient, SUBCLASS_ID, 0);
+            let policy = DWMNCRP_DISABLED;
+            DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, (&policy as *const i32).cast(), 4);
             SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style as isize);
             SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
