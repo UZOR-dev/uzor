@@ -10,6 +10,9 @@
 //! [`App::intent`]: crate::handle::App::intent
 
 mod app;
+mod view_link;
+
+pub use view_link::ViewLink;
 
 pub use app::{
     App, FrameTime, HookOp, HookOps, InitCx, IntentCx, OverlayCx, PanelCx, VisualView, Widgets,

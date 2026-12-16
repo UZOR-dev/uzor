@@ -88,7 +88,7 @@ div.m-av.sq { border-radius: 12px }
 div.m-av > span.m-dot { position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--m-bg) }
 div.m-main { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px }
 div.m-l1 { display: flex; align-items: center; gap: 8px }
-div.m-l1 > div.m-t { flex-grow: 1; min-width: 0; font-weight: 600; font-size: 16px }
+div.m-l1 > div.m-t { flex-grow: 1; min-width: 0; font-weight: 600; font-size: 16px; color: var(--m-txt) }
 div.m-l1 > div.m-time { font-size: 13px; color: var(--m-dim); flex-shrink: 0 }
 div.m-l2 { display: flex; align-items: center; gap: 8px; color: var(--m-sub); font-size: 14px }
 div.m-l2 > div.m-s { flex-grow: 1; min-width: 0 }
