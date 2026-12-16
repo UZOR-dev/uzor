@@ -422,7 +422,12 @@ fn install_keys(
                 mods(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key()),
                 allow_text,
             ) {
-                if kind_owned == "keydown" && matches!(&input, InputEvent::Key(k) if reserved(&shortcuts, k.code, k.mods)) {
+                // A hardware keystroke has already supplied the edit. Avoid a
+                // second insertion through beforeinput on our hidden textarea.
+                let handled_edit = kind_owned == "keydown" && ime_proxy(ev.unchecked_ref())
+                    && matches!(&input, InputEvent::Key(k) if k.text.is_some()
+                        || matches!(k.code, KeyCode::Enter | KeyCode::Backspace | KeyCode::Delete));
+                if handled_edit || (kind_owned == "keydown" && matches!(&input, InputEvent::Key(k) if reserved(&shortcuts, k.code, k.mods))) {
                     ev.prevent_default();
                 }
                 q.push_raw(input);
@@ -435,6 +440,11 @@ fn install_keys(
     Ok(())
 }
 
+fn ime_proxy(ev: &Event) -> bool {
+    ev.target().and_then(|t| t.dyn_into::<Element>().ok())
+        .is_some_and(|el| el.id() == super::ime::ID)
+}
+
 fn install_composition(
     target: &EventTarget,
     q: &Queue,
@@ -442,6 +452,36 @@ fn install_composition(
     composing: &Rc<Cell<bool>>,
     out: &mut Vec<Closure<dyn FnMut(Event)>>,
 ) -> Result<(), WebHostError> {
+    // Virtual keyboards and speech input can send beforeinput with no usable
+    // keydown. Restrict it to our proxy. Do not steal input from HTML controls.
+    {
+        let q = q.clone();
+        let wake = wake.clone();
+        let composing = Rc::clone(composing);
+        let closure = Closure::wrap(Box::new(move |ev: Event| {
+            if !ime_proxy(&ev) || composing.get() { return; }
+            let field = |key: &str| js_sys::Reflect::get(ev.as_ref(), &key.into()).ok();
+            if field("isComposing").and_then(|v| v.as_bool()).unwrap_or(false) { return; }
+            let kind = field("inputType").and_then(|v| v.as_string()).unwrap_or_default();
+            let key = |code: &str| key_from_dom("keydown", code, code, false, ModifierKeys::default(), false);
+            let input = match kind.as_str() {
+                "insertText" | "insertReplacementText" => field("data")
+                    .and_then(|v| v.as_string()).filter(|s| !s.is_empty())
+                    .map(|s| InputEvent::Ime(crate::types::bus::ImeInput::Commit(s))),
+                "deleteContentBackward" => key("Backspace"),
+                "deleteContentForward" => key("Delete"),
+                "insertLineBreak" | "insertParagraph" => key("Enter"),
+                _ => None,
+            };
+            if let Some(input) = input {
+                ev.prevent_default();
+                q.push_raw(input);
+                wake.request();
+            }
+        }) as Box<dyn FnMut(Event)>);
+        listen(target, "beforeinput", &closure, false)?;
+        out.push(closure);
+    }
     for kind in ["compositionstart", "compositionupdate", "compositionend"] {
         let q = q.clone();
         let wake = wake.clone();

@@ -239,6 +239,15 @@ pub enum WindowCmd {
         /// `true` = every event, `false` = presses only (the default).
         all: bool,
     },
+    /// Activate a canvas-owned text editor. Committed text goes through
+    /// `UnhandledInput::Paste` when no framework text field owns focus.
+    /// Close it on blur and before handing input to a standard field.
+    CanvasIme {
+        /// Target window.
+        win: WindowId,
+        /// Caret in logical window coordinates, or `None` to end editing.
+        caret: Option<Rect>,
+    },
     /// Start an OS window move from the app's own chrome (send it on the press that
     /// should drag, as a frameless window's title strip does). The host ends it when
     /// the button goes up.

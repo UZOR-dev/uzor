@@ -83,6 +83,7 @@ struct WindowState {
     app_cursor: Option<CursorIcon>,
     /// `WindowCmd::UnhandledPointer { all }`: every unclaimed pointer event is reported.
     unhandled_pointer_all: bool,
+    canvas_ime: bool,
     cursor_visible: bool,
     cursor_mode: CursorMode,
     ime_allowed: bool,
@@ -111,6 +112,7 @@ impl WindowState {
             cursor: CursorIcon::default(),
             app_cursor: None,
             unhandled_pointer_all: false,
+            canvas_ime: false,
             cursor_visible: true,
             cursor_mode: CursorMode::Normal,
             ime_allowed: false,
@@ -437,6 +439,13 @@ impl WindowEngine {
                     _ => true,
                 }
             }
+            WindowCmd::CanvasIme { win, caret } => {
+                let Some(st) = self.windows.get_mut(&win) else { return false };
+                let changed = st.canvas_ime != caret.is_some();
+                st.canvas_ime = caret.is_some();
+                let moved = caret.is_some_and(|r| self.push(win, WindowCommand::SetImeCursorArea(r)));
+                self.push(win, WindowCommand::SetImeAllowed(caret.is_some())) || moved || changed
+            }
             WindowCmd::UnhandledPointer { win, all } => {
                 let Some(st) = self.windows.get_mut(&win) else { return false };
                 let changed = st.unhandled_pointer_all != all;
@@ -715,6 +724,10 @@ impl<'a> WindowRead<'a> {
     /// (`WindowCmd::UnhandledPointer`).
     pub fn unhandled_pointer_all(&self) -> bool {
         self.st.unhandled_pointer_all
+    }
+
+    pub(crate) fn canvas_ime(&self) -> bool {
+        self.st.canvas_ime
     }
 
     /// Cursor visibility last requested.
