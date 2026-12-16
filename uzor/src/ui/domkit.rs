@@ -188,6 +188,8 @@ div.k-tr { display: grid; align-items: center; height: 30px; padding: 0 12px; co
 div.k-tr:hover { background: var(--k-hover) }
 div.k-tr.sel { background: var(--k-sel) }
 div.k-tr.k-th { color: var(--k-muted); font-size: 11px; font-weight: 600; background: var(--k-sunken) }
+div.k-tr.k-data-row { display: flex; flex-direction: row; padding: 0; column-gap: 0; align-items: center }
+div.k-data-cell { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 div.k-td.num { text-align: right }
 div.k-menu { position: fixed; z-index: 120; padding: 4px; border-radius: 10px; background: var(--k-panel); border: 1px solid var(--k-line);
              box-shadow: 0 8px 24px var(--k-shadow); display: flex; flex-direction: column }
@@ -481,6 +483,8 @@ pub fn grid_presets(id: &str, presets: &[(&str, &str)], active: &str) -> El {
 /// A data table (G7): sticky header with per-column sort hits `{id}:sort:{i}` and
 /// row hits `{id}:row:{i}`. `sort` = (column, ascending) draws the arrow.
 pub fn data_table(id: &str, columns: &[(&str, &str)], rows: &[Vec<String>], sort: Option<(usize, bool)>) -> El {
+    // Keep the sticky header and every body row on the same equal-width flex
+    // tracks. Only table() supplies the grid template for a grid-based k-tr.
     let head = El::new("div.k-thead").children(columns.iter().enumerate().map(|(i, (_, label))| {
         let arrow = match sort {
             Some((c, asc)) if c == i => {
@@ -492,10 +496,12 @@ pub fn data_table(id: &str, columns: &[(&str, &str)], rows: &[Vec<String>], sort
             }
             _ => "",
         };
-        El::new("div.k-th").id(format!("{id}:sort:{i}")).tab().text(format!("{label}{arrow}"))
+        El::new("div.k-th.k-data-cell").id(format!("{id}:sort:{i}")).tab().text(format!("{label}{arrow}"))
     }));
     let body = El::new("div.k-tbody").children(rows.iter().enumerate().map(|(r, row)| {
-        El::new("div.k-tr").id(format!("{id}:row:{r}")).tab().children(row.iter().map(|c| El::new("div.k-td").text(c.clone())))
+        El::new("div.k-tr.k-data-row").id(format!("{id}:row:{r}")).tab().children(
+            (0..columns.len()).map(|i| El::new("div.k-td.k-data-cell").text(row.get(i).cloned().unwrap_or_default()))
+        )
     }));
     El::new("div.k-table").id(id).child(head).child(body)
 }
@@ -1686,6 +1692,30 @@ mod tests {
         assert_eq!(ids, ["sym", "sym:rm:0", "sym:rm:1", "sym:field"]);
         assert_eq!(picked_chip_remove("sym", "sym:rm:1"), Some(1));
         assert_eq!(picked_chip_remove("sym", "sym:field"), None);
+    }
+
+    #[test]
+    fn data_table_cells_align_with_headers_and_stay_inside_the_row() {
+        let mut ctx = NullRenderContext::default();
+        let sheet = sheet();
+        let mut table = data_table("t", &[("a", "A"), ("b", "B"), ("c", "C")],
+            &[vec!["Long value ".repeat(20), "2".into()], vec!["3".into()]], None);
+        for (i, cell) in table.children[1].children[0].children.iter_mut().enumerate() {
+            cell.id = Some(format!("cell:{i}"));
+        }
+        for width in [288., 1024.] {
+            let dom = lay_out_in(&mut ctx, &sheet, &table, 0., 0., width, None, &|_| State::NONE);
+            let row = dom.rect("t:row:0").unwrap();
+            let mut last = row.x;
+            for i in 0..3 {
+                let cell = dom.rect(&format!("cell:{i}")).unwrap();
+                let head = dom.rect(&format!("t:sort:{i}")).unwrap();
+                assert!(cell.x >= last - 1. && cell.width > 0.);
+                assert!((cell.x - head.x).abs() <= 1. && (cell.width - head.width).abs() <= 1.);
+                assert!(cell.y >= row.y - 1. && cell.bottom() <= row.bottom() + 1.);
+                last = cell.right();
+            }
+        }
     }
 
     #[test]
