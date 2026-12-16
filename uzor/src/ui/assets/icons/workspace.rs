@@ -55,6 +55,18 @@ pub fn draw_mark(
     accent: &str,
     progress: f64,
 ) {
+    draw_mark_with_ink(ctx, bounds, ink, accent, progress, false);
+}
+
+/// A single stroke colour preserves exactly the same folds in high contrast.
+pub fn draw_mark_with_ink(
+    ctx: &mut dyn RenderContext,
+    bounds: Rect,
+    ink: &str,
+    accent: &str,
+    progress: f64,
+    monochrome: bool,
+) {
     let size = bounds.width.min(bounds.height);
     if size <= 0. {
         return;
@@ -84,7 +96,7 @@ pub fn draw_mark(
             );
         }
         let [a, b, c, d, e, f, g, h, i, j, k] = path;
-        ctx.set_stroke_color(color);
+        ctx.set_stroke_color(if monochrome { ink } else { color });
         ctx.begin_path();
         ctx.move_to(a.0, a.1);
         ctx.quadratic_curve_to(b.0, b.1, c.0, c.1);

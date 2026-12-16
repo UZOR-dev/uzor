@@ -390,6 +390,7 @@ impl TrayMenu {
     /// entry opens the same one.
     pub(crate) fn on_tray(&mut self, ev: &TrayEvent, icon: Option<IconRect>, el: &winit::event_loop::ActiveEventLoop, hub: &uzor_render_hub::RenderHub) {
         match ev {
+            TrayEvent::LeftClick => self.hide(),
             TrayEvent::RightClick => self.show(el, hub, icon),
             TrayEvent::MenuClick(id) if *id == TRAY_MENU_ID => self.show(el, hub, icon),
             _ => {}
