@@ -85,21 +85,39 @@ impl ExpandTarget {
     /// The caller retains its original rectangle for the reverse transition.
     /// A maximized window or a full monitor has no room for an outer panel.
     pub fn right(origin: Rect, work: Rect, width: f64) -> Option<Self> {
-        if ![origin.x, origin.y, origin.width, origin.height, work.x, work.y,
-              work.width, work.height, width].iter().all(|v| v.is_finite())
-            || origin.width <= 0. || origin.height <= 0. || work.height <= 0.
-        { return None; }
-        let thickness_px = width.min(work.width - origin.width).floor();
-        (thickness_px >= 1.).then_some(Self { side: EdgeSide::Right, origin, thickness_px })
+        Self::trailing(EdgeSide::Right, origin, work, width)
     }
 
-    /// Grow toward the right first. Borrow space from the left only when
-    /// the trailing edge reaches the work area. Never accumulate rounding.
-    pub fn fit_right(&self, work: Rect, t: f64) -> Rect {
+    /// As for a right panel, keep the same physical origin until the far edge
+    /// reaches the work area. No leading-edge expansion is requested here.
+    pub fn bottom(origin: Rect, work: Rect, height: f64) -> Option<Self> {
+        Self::trailing(EdgeSide::Bottom, origin, work, height)
+    }
+
+    fn trailing(side: EdgeSide, origin: Rect, work: Rect, extent: f64) -> Option<Self> {
+        if ![origin.x, origin.y, origin.width, origin.height, work.x, work.y,
+              work.width, work.height, extent].iter().all(|v| v.is_finite())
+            || origin.width <= 0. || origin.height <= 0. || work.width <= 0. || work.height <= 0.
+        { return None; }
+        let room = if side == EdgeSide::Right { work.width - origin.width }
+                   else { work.height - origin.height };
+        let thickness_px = extent.min(room).floor();
+        (thickness_px >= 1.).then_some(Self { side, origin, thickness_px })
+    }
+
+    /// Clamp along the expansion axis only. Never accumulate rounding.
+    pub fn fit_trailing(&self, work: Rect, t: f64) -> Rect {
         let mut r = self.outer_at(ExpandKind::Outer, t);
-        r.x = r.x.min(work.right() - r.width).max(work.x);
+        match self.side {
+            EdgeSide::Right => r.x = r.x.min(work.right() - r.width).max(work.x),
+            EdgeSide::Bottom => r.y = r.y.min(work.bottom() - r.height).max(work.y),
+            _ => {}
+        }
         r
     }
+
+    /// Backward-compatible shorthand for a right panel.
+    pub fn fit_right(&self, work: Rect, t: f64) -> Rect { self.fit_trailing(work, t) }
 
     /// The gutter side.
     pub fn side(&self) -> EdgeSide {
@@ -511,4 +529,17 @@ fn programmatic_right_respects_monitor_and_has_no_drift() {
     assert_eq!(panel.fit_right(area, 0.), start);
     assert!(ExpandTarget::right(area, area, 500.).is_none());
     assert!(ExpandTarget::right(start, area, f64::NAN).is_none());
+}
+
+
+#[test]
+fn programmatic_bottom_pins_width_and_respects_taskbar() {
+    let area = Rect::new(0., -1080., 1920., 1040.);
+    let start = Rect::new(104., -898., 1100., 740.);
+    let panel = ExpandTarget::bottom(start, area, 420.).unwrap();
+    assert_eq!(panel.extent(1.), 300.);
+    assert_eq!(panel.fit_trailing(area, 1.), Rect::new(104., -1080., 1100., 1040.));
+    assert_eq!(panel.fit_trailing(area, 0.5).y, -930.);
+    assert_eq!(panel.fit_trailing(area, 0.), start);
+    assert!(ExpandTarget::bottom(area, area, 480.).is_none());
 }
