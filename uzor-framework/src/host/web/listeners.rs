@@ -174,9 +174,16 @@ pub fn install(
         forget_all(closures);
         return Err(err);
     }
-    if let Err(err) = install_touch(canvas, canvas_target, &q, &wake, &mut closures) {
-        forget_all(closures);
-        return Err(err);
+    // Modern browsers send pointerdown *and* touchstart for a single contact.
+    // The kernel already synthesizes the primary press for a TouchInput. Use
+    // exactly one stream, including on devices with a trackpad and a touchscreen.
+    let has_pointer_events = js_sys::Reflect::has(window.as_ref(), &"PointerEvent".into())
+        .unwrap_or(false);
+    if !has_pointer_events {
+        if let Err(err) = install_touch(canvas, canvas_target, &q, &wake, &mut closures) {
+            forget_all(closures);
+            return Err(err);
+        }
     }
     if let Err(err) = install_focus(window_target, &q, &wake, &mut closures) {
         forget_all(closures);
@@ -291,7 +298,23 @@ fn install_pointers(
             let Ok(ev) = raw.dyn_into::<MouseEvent>() else {
                 return;
             };
-            let input = if q.raw_delta.get() && kind_owned == "pointermove" {
+            let finger = js_sys::Reflect::get(ev.as_ref(), &JsValue::from_str("pointerType"))
+                .is_ok_and(|v| v == "touch");
+            let input = if finger {
+                let kind = match kind_owned.as_str() {
+                    "pointerdown" => "touchstart",
+                    "pointermove" => "touchmove",
+                    "pointerup" => "touchend",
+                    "pointercancel" => "touchcancel",
+                    _ => return,
+                };
+                let Some(id) = js_sys::Reflect::get(ev.as_ref(), &JsValue::from_str("pointerId"))
+                    .ok().and_then(|v| v.as_f64()) else { return };
+                let bounds = canvas.get_bounding_client_rect();
+                let pos = canvas_local(ev.client_x() as f64, ev.client_y() as f64,
+                    bounds.left(), bounds.top());
+                touch_from_local(kind, id as i64 as u64, pos.x, pos.y)
+            } else if q.raw_delta.get() && kind_owned == "pointermove" {
                 Some(raw_delta(ev.movement_x() as f64, ev.movement_y() as f64))
             } else {
                 pointer_from_dom(
