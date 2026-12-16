@@ -11,6 +11,8 @@
 pub mod compare;
 pub mod discovery;
 pub mod events;
+#[cfg(windows)]
+pub mod placement;
 pub mod server;
 pub mod token;
 

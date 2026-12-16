@@ -192,7 +192,21 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
     fn execute_all(&mut self, el: &ActiveEventLoop, cmds: Vec<(WindowId, WindowCommand)>) {
         for (id, cmd) in cmds {
             self.execute_one(el, id, cmd);
+            if self.exit { break; }
         }
+    }
+
+    // Hide every native surface before app shutdown, cache writes or GPU
+    // destruction. A close request the app may veto never reaches this path.
+    fn begin_exit(&mut self) {
+        if self.exit { return; }
+        self.exit = true;
+        for nw in self.windows.values_mut() {
+            nw.defer_show = false;
+            nw.window.set_visible(false);
+        }
+        if let Some(menu) = &mut self.tray_menu { menu.hide(); }
+        if let Some(widget) = &mut self.tray_widgets { widget.hide(); }
     }
 
     fn execute_one(&mut self, el: &ActiveEventLoop, id: WindowId, cmd: WindowCommand) {
@@ -275,7 +289,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 return;
             }
             WindowCommand::ExitApp => {
-                self.exit = true;
+                self.begin_exit();
                 el.exit();
                 return;
             }
@@ -320,12 +334,12 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                     self.push(id, InputEvent::Window(WindowInput::Destroyed));
                 }
                 if self.windows.is_empty() {
-                    self.exit = true;
+                    self.begin_exit();
                     el.exit();
                 }
             }
             ExecutorFollowUp::ExitApp => {
-                self.exit = true;
+                self.begin_exit();
                 el.exit();
             }
             ExecutorFollowUp::Render(cmd) => self.apply_render(cmd),
@@ -625,6 +639,10 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.begin_exit();
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, id: WinitWindowId, ev: WindowEvent) {
         if let Some(tw) = self.tray_widgets.as_mut().filter(|t| t.owns(id)) {
             match tw.window_event(&ev) {
@@ -773,6 +791,13 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             }
         }
         self.execute_all(el, out.window_commands);
+        if self.exit || self.runtime.should_exit() {
+            self.begin_exit();
+            #[cfg(feature = "automation")]
+            self.automation_answer();
+            el.exit();
+            return;
+        }
         for wid in reveal {
             if let Some(nw) = self.windows.get(&wid) {
                 nw.window.set_visible(true);
@@ -810,11 +835,6 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         let auto_busy = self.automation_answer();
         #[cfg(not(feature = "automation"))]
         let auto_busy = false;
-
-        if self.exit || self.runtime.should_exit() {
-            el.exit();
-            return;
-        }
 
         // In the background nothing paints: park until the OS brings the app back
         // (frames the cadence still asks for would spin the loop for nothing).
@@ -1066,6 +1086,20 @@ where
         crate::host::run_headless(app, cfg, 1.0, port);
         return Ok(());
     }
+
+    // Explicitly saved studio placement is local to this dev app. Restore
+    // before window creation, never by relocating a displayed window.
+    #[cfg(all(windows, feature = "dev-control"))]
+    let cfg = {
+        let mut cfg = cfg;
+        let saved = _dev.as_ref().and_then(|d| d.discovery_path().parent())
+            .and_then(uzor_devtools::placement::Placement::load);
+        if let (Some(first), Some(place)) = (cfg.windows.first_mut(), saved) {
+            first.position = Some(place.origin);
+            first.inner_size = crate::types::window::SizePx::new(place.size.0, place.size.1);
+        }
+        cfg
+    };
 
     // The hub's adapter probe and the prewarm run on their own thread while
     // the event loop, the runtime and the app's first tick are built here.
