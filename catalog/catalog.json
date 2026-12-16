@@ -10,6 +10,14 @@
       "summary": "Fit a rail or bottom navigation strip around the active views in a safe frame. Use identical slots for paint, actions and automation."
     },
     {
+      "id": "workspace-mark",
+      "crate": "uzor",
+      "symbol": "uzor::icons::workspace::draw_mark",
+      "source": "uzor/src/ui/assets/icons/workspace.rs",
+      "features": [],
+      "summary": "Morph a woven knot into the two-line Uzor mark. Drive progress from hover and menu state."
+    },
+    {
       "id": "workspace-links",
       "crate": "uzor-framework",
       "symbol": "uzor_framework::widgets::workspace::Links",
