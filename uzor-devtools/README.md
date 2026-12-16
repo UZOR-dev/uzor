@@ -40,6 +40,71 @@ build without the feature refuses `--headless` with an error.
 This crate does not depend on the framework, so the framework can depend on
 it.
 
+## Window recording on Windows
+
+These local CLI commands use FFmpeg's `gfxcapture` input (Windows Graphics
+Capture). They also work with normal builds without a dev server.
+
+```text
+uzor-dev --pid 1234 screenshot source=compositor hwnd=5678 -o window.png
+uzor-dev --pid 1234 video hwnd=5678 duration_ms=20000 fps=30 -o master.mov
+uzor-dev --pid 1234 video hwnd=5678 duration_ms=20000 -o web-preview.webm
+uzor-dev --pid 1234 video duration_ms=90000 stop_file=finish.flag cursor=true -o preview.mp4
+```
+
+Specify the process ID explicitly. When several visible top-level windows match,
+select the decimal OS handle reported by the command. This is separate from
+the framework window ID. The source never falls back to a monitor or a window
+title. Only surfaces composed into that window are included. Separate popup
+windows have their own handles. Leave the window restored and at a fixed size.
+If resized, WGC fits the content to the initial frame while keeping its aspect ratio.
+
+PNG and QuickTime Animation MOV keep the compositor's straight RGBA pixels,
+including the original frame and any partial transparency. No shape, radius,
+chroma key or padding is added. VP9 WebM allows a browser that supports video
+alpha to composite the recorded window on a background. Its color uses
+chroma subsampling. The alpha plane bypasses color conversion and is
+encoded losslessly. H.264 MP4 is an opaque viewing copy. Audio and
+the system cursor are off by default. Existing files are refused. Create the
+optional stop file to finalize early. Closing or minimizing the target also
+ends the take. The command returns frame count, dimensions and start time in
+Unix milliseconds. The encoder repeats idle frames on a monotonic clock.
+
+## Live agent connection
+
+On Windows, `uzor-dev --app my-app --pid 1234 remember-window hwnd=5678`
+saves the current restored window's physical origin and logical client size
+to `capture-window.json` in the app's local discovery directory. Subsequent
+native `--dev` starts restore the main window there. Headless runs and normal
+launches are unaffected. A disconnected display falls back to the app default.
+This placement never supplies capture coordinates.
+
+Start a dev build with `--dev` and connect over the existing local RPC.
+
+```text
+uzor-dev --app my-app --pid 1234 live prefix=toolbar: paths='["/view"]' -o pointer.jsonl
+{"op":"observe"}
+{"op":"click","id":"toolbar:menu","revision":1,"move_ms":700,"hold_ms":250,"after_ms":350}
+{"op":"move","x":260,"y":110,"move_ms":900}
+{"op":"scroll","x":260,"y":110,"dy":-120}
+```
+
+Keep stdin open. Each line produces one flushed JSON reply. EOF disconnects.
+When the app has several framework windows, select one with `window=N`.
+The session is pinned to one process and one framework window. Each observation
+uses the scoped `watch` primitive with no screenshot or full accessibility tree.
+Map rows contain `[id,x,y,width,height,hovered,focused]` in logical points.
+Use stable scalar state paths for guards. A revision tracks geometry, DPI
+and selected fields. A changed map before the press cancels the action.
+Use `observe` again after a rejection. If the action succeeded but the
+follow-up observation failed (e.g. closing the window), the result contains
+`sent: true` and `observation_error`. Do not repeat the action.
+The prefix filters map IDs, not the
+underlying coordinate space. Inputs stay inside Uzor, without moving the system
+pointer. External child views need an application adapter to handle their own input.
+An optional new trace file contains numeric pointer samples only
+(`[unix_ms,x,y,click,dpr]`). It never contains widget labels or window contents.
+
 ## Methods
 
 | method | params | result |
