@@ -54,6 +54,12 @@ impl<S: Spec> Kernel<S> {
         self.input.view().coordinator(win).map(|c| c.widget_snapshot()).unwrap_or_default()
     }
 
+    /// Borrow only the last frame's registered bounds for automation.
+    #[cfg(feature = "automation")]
+    pub(crate) fn widget_bounds(&self, win: WindowId) -> Option<impl ExactSizeIterator<Item = (&uzor::WidgetId, uzor::Rect)>> {
+        Some(self.input.view().coordinator(win)?.widget_bounds())
+    }
+
     /// Phases 5-6 for one window. `render` paints at the window's own
     /// scale; time comes from the runtime, never from a clock.
     pub(crate) fn compose(

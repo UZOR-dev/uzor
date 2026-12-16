@@ -78,6 +78,27 @@ pub trait App: 'static {
         None
     }
 
+    /// Read only the requested safe scalar fields for a dev-control observation.
+    /// Keys in the returned object are literal JSON Pointers. An absent key
+    /// differs from an explicit null. Override to skip building a full report.
+    /// Only expose fields already safe for automation_state.
+    #[cfg(feature = "automation")]
+    fn automation_fields(&self, paths: &[String]) -> Result<serde_json::Value, String> {
+        let Some(report) = self.automation_state() else { return Ok(serde_json::json!({})); };
+        let report: serde_json::Value = serde_json::from_str(&report)
+            .map_err(|_| "app state is not JSON".to_owned())?;
+        let mut fields = serde_json::Map::new();
+        for path in paths {
+            if let Some(value) = report.pointer(path) {
+                if value.is_array() || value.is_object() {
+                    return Err("watch requires scalar state fields".into());
+                }
+                fields.insert(path.clone(), value.clone());
+            }
+        }
+        Ok(serde_json::Value::Object(fields))
+    }
+
     /// Append the visible targets of an app-painted canvas to the automation
     /// tree on demand. These nodes never participate in pointer hit testing.
     /// Use unique stable IDs, clipped window coordinates and non-sensitive labels.

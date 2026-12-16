@@ -254,6 +254,52 @@ fn events(port: u16) -> Vec<Value> {
 }
 
 #[test]
+fn watch_projects_deltas_and_keeps_pixels_optional() {
+    with_app(|port| {
+        let w = rpc(port, "watch", json!({
+            "ids":["go","nick"], "region":[20,20,110,30], "paths":["/clicks","/missing"],
+            "duration_ms":0,"action":{"method":"click","params":{"id":"go"}}
+        }));
+        assert_eq!(w["ok"], true, "{w}");
+        let report = &w["result"];
+        assert_eq!(report["baseline"]["total"],1);
+        assert_eq!(report["baseline"]["items"][0][0],"go");
+        assert_eq!(report["baseline"]["fields"],json!({"/clicks":0}));
+        assert_eq!(report["changes"][0]["fields"],json!({"/clicks":1}));
+        assert_eq!(report["samples"],2);
+        assert_eq!(report["truncated"],false);
+        assert!(report.get("before").is_none() && report.get("after").is_none());
+        let idle = rpc(port,"watch",json!({"id":"nick","duration_ms":60}));
+        assert_eq!(idle["result"]["changes"],json!([]),"{idle}");
+        assert!(!idle.to_string().contains("png_base64"));
+        let shots = rpc(port,"watch",json!({"paths":["/clicks"],"duration_ms":0,
+            "action":{"method":"click","params":{"id":"go"}},"screenshots":true,"source":"offscreen"}));
+        for key in ["before","after"] {
+            assert!(shots["result"][key]["png_base64"].as_str().is_some_and(|s|s.starts_with("iVBOR")));
+        }
+        assert_eq!(shots["result"]["changes"][0]["fields"]["/clicks"],2);
+        assert_eq!(shots["result"]["baseline"]["items"],json!([]));
+    });
+}
+
+#[test]
+fn watch_rejects_bad_scopes_and_nested_actions_before_input() {
+    with_app(|port| {
+        for p in [json!({}), json!({"ids":[]}),json!({"paths":["clicks"]}),
+            json!({"paths":["/bad~2"]}),json!({"region":[0,0,-1,20]}),
+            json!({"id":"go","action":{"method":"watch"}}),
+            json!({"id":"go","action":{"method":"click","params":{"window":999,"id":"go"}}}),
+            json!({"id":"go","duration_ms":30001}),json!({"id":"go","interval_ms":0}),
+            json!({"id":"go","screenshots":"false"}),json!({"id":"go","max_changes":0})] {
+            assert_eq!(err_code(port,"watch",p),"bad_request");
+        }
+        assert_eq!(err_code(port,"click",json!({"id":"go","selector":"#go"})),"bad_request");
+        assert_eq!(err_code(port,"hover",json!({"id":"not:there"})),"not_found");
+        assert_eq!(rpc(port,"state",json!({}))["result"]["clicks"],0);
+    });
+}
+
+#[test]
 fn wait_for_and_settle() {
     with_app(|port| {
         let w = rpc(port, "wait-for", json!({"target": "#go"}));

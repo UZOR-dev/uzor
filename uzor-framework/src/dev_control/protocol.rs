@@ -22,6 +22,8 @@ use crate::types::bus::WindowInput;
 use crate::types::window::SizePx;
 use crate::{DropInput, DroppedFile, ImeInput, InputEvent, KeyInput, KeyState, Point, PointerInput, TouchInput, WheelDelta, WheelInput};
 
+mod watch;
+
 use super::events::EventLog;
 use super::keys;
 use super::recorder::{self, Recorder, MASKED};
@@ -32,7 +34,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The methods this core answers.
 pub const METHODS: &[&str] = &[
     "ping", "windows", "dump-tree", "click", "hover", "focus", "type", "key", "scroll", "drag", "input", "screenshot", "capture", "state",
-    "wait-for", "settle", "record", "replay",
+    "wait-for", "settle", "record", "replay", "watch",
 ];
 
 /// Methods a replay may run.
@@ -193,6 +195,7 @@ impl Dispatcher {
                 "screenshot" => self.screenshot(p).await,
                 "capture" => self.capture(p).await,
                 "state" => self.state().await,
+                "watch" => self.watch(p).await,
                 "wait-for" => self.wait_for(p).await,
                 "settle" => self.settle(p).await,
                 "record" => self.record(p),
@@ -295,6 +298,12 @@ impl Dispatcher {
     /// Where a pointer command lands: a selector's centre or explicit x/y.
     async fn target(&self, p: &Value) -> R<(Option<WindowId>, Option<String>, Point)> {
         let win = window_param(p)?;
+        if let Some(id) = p.get("id") {
+            if p.get("selector").is_some() || p.get("x").is_some() || p.get("y").is_some() {
+                return Err(RpcError::bad("give only one of id, selector or coordinates"));
+            }
+            return self.exact_target(win, id).await;
+        }
         if let Some(sel) = p.get("selector").and_then(Value::as_str) {
             let t = self.tree(win).await?;
             let (id, r) = resolve(&t, sel)?;
@@ -340,7 +349,7 @@ impl Dispatcher {
     async fn drag(&self, p: &Value) -> R<Value> {
         let (win, id, start) = self.target(p).await?;
         let end = if let Some(to) = p.get("to").and_then(Value::as_str) {
-            let (_, _, pos) = self.target(&json!({ "selector": to })).await?;
+            let (_, _, pos) = self.target(&json!({ "selector": to, "window": win.map(|w| w.get()) })).await?;
             pos
         } else if let (Some(dx), Some(dy)) = (p.get("dx").and_then(Value::as_f64), p.get("dy").and_then(Value::as_f64)) {
             Point { x: start.x + dx, y: start.y + dy }
@@ -444,7 +453,7 @@ impl Dispatcher {
     }
 
     async fn focus(&self, p: &Value) -> R<Value> {
-        if p.get("selector").and_then(Value::as_str).is_none() {
+        if p.get("selector").and_then(Value::as_str).is_none() && p.get("id").is_none() {
             return Err(RpcError::bad("give \"selector\""));
         }
         let (win, id) = self.click_and_focus(p).await?;
@@ -473,7 +482,7 @@ impl Dispatcher {
 
     async fn type_text(&self, p: &Value) -> R<Value> {
         let text = p.get("text").and_then(Value::as_str).ok_or_else(|| RpcError::bad("give \"text\""))?;
-        let win = if p.get("selector").is_some() {
+        let win = if p.get("selector").is_some() || p.get("id").is_some() {
             self.click_and_focus(p).await?.0
         } else {
             window_param(p)?

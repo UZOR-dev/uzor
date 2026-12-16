@@ -35,6 +35,7 @@ use crate::runtime::Runtime;
 use crate::types::bus::InputEvent;
 use crate::types::frame::FrameRequest;
 use crate::types::ids::WindowId;
+use crate::types::snapshot::{VisualSnapshot, WindowView};
 use crate::types::spec::Spec;
 use crate::types::window::SizePx;
 
@@ -63,6 +64,17 @@ pub enum AutoCmd {
     Tree {
         /// Target window.
         win: Option<WindowId>,
+    },
+    /// Read registered widget geometry and interaction flags without painting.
+    Observe {
+        /// Target window, defaulting to the focused or first window.
+        win: Option<WindowId>,
+        /// Exact widget IDs. Empty matches every ID.
+        ids: Vec<String>,
+        /// Require positive-area overlap in logical pixels, in addition to the ID filter.
+        region: Option<Rect>,
+        /// App fields to read. A fields-only request skips the widget registry.
+        paths: Vec<String>,
     },
     /// Feed input events as if the OS sent them, in one tick; the reply
     /// comes after the following paint.
@@ -154,6 +166,17 @@ pub enum AutoReply {
     Windows(Vec<AutoWindow>),
     /// A window's tree.
     Tree(AutoTree),
+    /// A bounded sample of the last composed frame, in registration order.
+    Observed {
+        /// The window sampled.
+        window: WindowId,
+        /// Up to 256 tuples of widget ID, full bounds, hovered and focused.
+        items: Vec<(String, Rect, bool, bool)>,
+        /// Matching registrations, including those beyond the sample limit.
+        total: usize,
+        /// App-selected fields, or an empty object when none were requested.
+        fields: serde_json::Value,
+    },
     /// Input delivered and the next frame painted.
     InputDone {
         /// The window it went to.
@@ -603,16 +626,49 @@ impl FrameWaits {
 /// The window a command means: the given one if open, else the focused
 /// window, else the first.
 pub(crate) fn resolve_window<S: Spec, A: App<Spec = S>>(rt: &Runtime<S, A>, win: Option<WindowId>) -> Option<WindowId> {
-    let snap = rt.snapshot();
+    window_view(&rt.snapshot(), win).map(|w| w.id)
+}
+
+fn window_view<S: Spec>(snap: &VisualSnapshot<S>, win: Option<WindowId>) -> Option<&WindowView<S>> {
     match win {
-        Some(w) => snap.window(w).map(|v| v.id),
-        None => snap
-            .windows
-            .iter()
-            .find(|w| w.focused)
-            .or_else(|| snap.windows.first())
-            .map(|w| w.id),
+        Some(w) => snap.window(w),
+        None => snap.windows.iter().find(|w| w.focused).or_else(|| snap.windows.first()),
     }
+}
+
+fn observe<'a>(
+    window: WindowId,
+    widgets: impl ExactSizeIterator<Item = (&'a WidgetId, Rect)>,
+    hovered: Option<&WidgetId>,
+    focused: Option<&WidgetId>,
+    ids: &[String],
+    region: Option<Rect>,
+    fields: serde_json::Value,
+) -> AutoReply {
+    const LIMIT: usize = 256;
+    let item = |(id, rect): (&WidgetId, Rect)| (id.as_str().to_owned(), rect, hovered == Some(id), focused == Some(id));
+    if ids.is_empty() && region.is_none() {
+        let total = widgets.len();
+        return AutoReply::Observed { window, items: widgets.take(LIMIT).map(item).collect(), total, fields };
+    }
+    // Keep short watch lists allocation-free. For larger sets, hash only
+    // the requested IDs and keep walking the registry in its original order.
+    let index = (ids.len() > 8).then(|| ids.iter().map(String::as_str).collect::<std::collections::HashSet<_>>());
+    let mut matching = widgets.filter(|(id, rect)| {
+        if let Some(area) = region {
+            let overlap = rect.intersect(area);
+            if overlap.width <= 0. || overlap.height <= 0. {
+                return false;
+            }
+        }
+        match &index {
+            Some(set) => set.contains(id.as_str()),
+            None => ids.is_empty() || ids.iter().any(|wanted| wanted == id.as_str()),
+        }
+    });
+    let items: Vec<_> = matching.by_ref().take(LIMIT).map(item).collect();
+    let total = items.len() + matching.count();
+    AutoReply::Observed { window, items, total, fields }
 }
 
 /// Every open window; `dpr_of` gives the host's scale for a window.
@@ -709,6 +765,27 @@ pub(crate) fn answer_plain<S: Spec, A: App<Spec = S>>(
             Some(w) => AutoReply::Tree(tree(rt, w)),
             None => AutoReply::Error(AutoError::NoWindow),
         },
+        AutoCmd::Observe { win, ids, region, paths } => {
+            let snap = rt.snapshot();
+            let Some(w) = window_view(&snap, *win) else { return Some(AutoReply::Error(AutoError::NoWindow)) };
+            let fields = if paths.is_empty() {
+                serde_json::Value::Object(Default::default())
+            } else {
+                match rt.app().automation_fields(paths) {
+                    Ok(fields) => fields,
+                    Err(message) => return Some(AutoReply::Error(AutoError::Failed(message))),
+                }
+            };
+            let widgets = if !paths.is_empty() && ids.is_empty() && region.is_none() {
+                None
+            } else {
+                rt.kernel().widget_bounds(w.id)
+            };
+            match widgets {
+                Some(widgets) => observe(w.id, widgets, w.input.hovered.as_ref(), w.input.focused.as_ref(), ids, *region, fields),
+                None => AutoReply::Observed { window: w.id, items: Vec::new(), total: 0, fields },
+            }
+        }
         AutoCmd::AppState => AutoReply::State(rt.app().automation_state()),
         AutoCmd::DevMethods => AutoReply::DevMethods(rt.app().dev_methods()),
         AutoCmd::DevRpc { method, params } if method == APP_COMMAND => {
@@ -939,6 +1016,52 @@ mod tests {
         assert!(tok.focused);
         assert!(!format!("{t:?}").contains("s3cret"));
         assert!(t.widgets.iter().any(|w| w.id.as_str() == "go"));
+    }
+
+    #[test]
+    fn observe_keeps_registration_order_and_counts_beyond_the_limit() {
+        let ids: Vec<_> = (0..300).map(|i| WidgetId::from(format!("w{i}"))).collect();
+        let bounds = || ids.iter().enumerate().map(|(i, id)| (id, Rect::new(i as f64, 0., 1., 1.)));
+        let visits = std::cell::Cell::new(0);
+        let sample = |filter: &[String], region| observe(
+            WindowId(1), bounds().inspect(|_| visits.set(visits.get() + 1)),
+            Some(&ids[5]), Some(&ids[6]), filter, region, serde_json::json!({}),
+        );
+        let AutoReply::Observed { items, total, .. } = sample(&[], None) else { panic!("sample") };
+        assert_eq!((items.len(), total, visits.get()), (256, 300, 256));
+        assert_eq!(items[255].0, "w255");
+
+        let area = Some(Rect::new(4.5, 0., 290.5, 1.));
+        let AutoReply::Observed { items, total, .. } = sample(&[], area) else { panic!("region") };
+        assert_eq!((items.len(), total), (256, 291));
+        assert_eq!(items[0].1, Rect::new(4., 0., 1., 1.));
+        let requested = ["w295", "w6", "w5", "w6", "unknown"].map(String::from);
+        let AutoReply::Observed { items, total, .. } = sample(&requested, area) else { panic!("intersection") };
+        assert_eq!(total, 2);
+        assert_eq!(items, vec![
+            ("w5".into(), Rect::new(5., 0., 1., 1.), true, false),
+            ("w6".into(), Rect::new(6., 0., 1., 1.), false, true),
+        ]);
+    }
+
+    #[test]
+    fn observe_reads_requested_fields_and_registered_bounds_without_paint() {
+        let (mut host, c, p) = setup();
+        let paints = host.runtime().app().paints;
+        let mut read = |ids, paths| call(&mut host, &c, &p, AutoCmd::Observe { win: None, ids, region: None, paths });
+        let only_go = || vec!["go".to_string()];
+        let clicks = || vec!["/clicks".to_string()];
+        let AutoReply::Observed { fields, total, items, .. } = read(vec![], clicks()).unwrap() else { panic!("fields") };
+        assert_eq!(fields, serde_json::json!({"/clicks": 0}));
+        assert!(items.is_empty() && total == 0);
+        let AutoReply::Observed { fields, total, items, .. } = read(only_go(), clicks()).unwrap() else { panic!("both") };
+        assert_eq!(fields, serde_json::json!({"/clicks": 0}));
+        assert_eq!(total, 1);
+        assert_eq!(items[0].0, "go");
+        let AutoReply::Observed { fields, .. } = read(only_go(), vec![]).unwrap() else { panic!("widgets") };
+        assert_eq!(fields, serde_json::json!({}));
+        assert!(matches!(read(vec![], vec![String::new()]), Err(AutoError::Failed(_))));
+        assert_eq!(host.runtime().app().paints, paints);
     }
 
     #[test]

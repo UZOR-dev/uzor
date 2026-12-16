@@ -47,8 +47,8 @@ it.
 | `ping` | – | `{pong, app, pid, protocol, methods}` |
 | `windows` | – | open windows |
 | `dump-tree` | `window?`, `widgets?` | accessibility nodes (+ every registered widget) |
-| `click` | `selector` or `x`,`y`; `button?`, `count?` | `{id?, x, y}` |
-| `hover` | `selector` or `x`,`y` | `{id?, x, y}` |
+| `click` | `id`, `selector` or `x`,`y`, optional `button` and `count` | `{id?, x, y}` |
+| `hover` | `id`, `selector` or `x`,`y` | `{id?, x, y}` |
 | `focus` | `selector` (clicks it, waits until it holds the focus) | `{id, window, focused}` |
 | `type` | `text`, `selector?` (focused first, like `focus`), `clear?` (replace what the field holds), `ime?` (one IME commit) | `{chars}` |
 | `key` | `key` (e.g. `Enter`, `Ctrl+A`), `repeat?` | `{key}` |
@@ -58,6 +58,7 @@ it.
 | `screenshot` | `window?`, `source?` (`auto`/`window`/`offscreen`) | `{png_base64, width, height, source}` |
 | `capture` | `out_dir` on native host, `frames?` (2–240), `interval_ms?` (16–2000) | `{frames, out_dir, diff_shares}` relative to frame zero |
 | `state` | – | the app's whitelisted state report |
+| `watch` | `window?`, filters from `ids`, `region`, `paths`, optional `action`, `duration_ms`, `interval_ms`, `max_changes`, `screenshots` | `{window, baseline, changes, elapsed_ms, samples, frames, truncated, before?, after?}` |
 | `wait-for` | `target` (selector) + `state?` (`present`/`gone`/`focused`/`enabled`), `value?`; or `cond` (a JSON subset of `state`); `timeout_ms?` (5000), `window?` | `{id?, checks, frame, waited_ms}` |
 | `settle` | `idle_ms?` (300), `timeout_ms?`, `window?` | `{frame, frames, checks, changes, waited_ms}` |
 | `record` | `on` (`true`/`false`/`"on"`/`"off"`); none: status | off: `{recording, events, jsonl}` |
@@ -68,6 +69,57 @@ while nothing paints). `settle` waits until what the UI shows stopped
 changing: the accessibility tree (names, values, bounds, states), the widget
 rects, focus, hover and the state report. Pixel-only animation (a caret blink,
 a sprite) does not keep it from settling. Both fail with `timeout`.
+
+### Watch widget and state changes
+
+`watch` takes a baseline, runs one optional action and samples the selected
+widgets and state fields in one RPC. Supply at least one filter. Use `ids`
+for exact widget IDs, `region=[x,y,width,height]` for a rectangle in logical
+window coordinates, or `paths` for JSON pointers into the app's state report.
+The CLI accepts `id=apps:modes` as shorthand for `ids='["apps:modes"]'`.
+`watch`, `click` and `hover` keep an `id=` argument as a string, even for
+`id=123`. An exact ID can contain selector punctuation such as a colon.
+
+```sh
+uzor-dev watch id=apps:modes -o watch.json
+uzor-dev watch ids='["apps:modes","apps:mono"]' paths='["/workspace/menu"]' \
+  action='{"method":"click","params":{"id":"apps:modes"}}' \
+  duration_ms=800 interval_ms=40 max_changes=64 screenshots=true -o menu.json
+uzor-dev watch region='[20,40,320,160]' screenshots=false
+```
+
+An action can call `click`, `hover`, `focus`, `key`, `scroll`, `drag`, `input`
+or `app-command`. Pass its arguments in `action.params`.
+
+`baseline.items` contains rows of `[id,x,y,width,height,hovered,focused]`.
+The baseline also includes `total` and the selected state `fields`.
+Each entry in `changes` gives the elapsed `t_ms`. Apply its `set` rows by ID,
+drop the IDs in `removed` and replace the reported `fields`. Any of these
+three collections may be omitted when empty. Check `truncated` before
+assuming the report includes every change.
+
+`-o menu.json` writes the result object. With `screenshots=true` the CLI
+writes `menu-before.png` and `menu-after.png` beside it. Each screenshot
+keeps its metadata and a `path` relative to the report. Standard output
+uses the usual RPC envelope and omits image bytes. Without `-o`, the CLI
+keeps only the screenshot metadata and writes no files.
+
+The frame signal drives sampling. A watch on unchanged widget geometry
+or hover state can finish with just its baseline. State paths also trigger
+a fallback read on a quiet host. The interval limits sample rate, so a change
+that reverses between samples may be missed. The action runs once after the
+baseline. Samples resume when it returns. A truncated result requires a
+narrower scope or a larger change budget.
+
+### Native tray inspection
+
+With `native` and `dev-control`, pass a standalone `TrayDom` to
+`TrayDomProbe::new`. Call `render(seconds, false)` to populate its input map,
+`targets()` for local IDs and `click(id)` for a hit-tested pointer sequence.
+Render again after input. Use `render(seconds, true)` to include PNG bytes.
+The probe uses the production flyout layout and dispatch functions and does
+not create system windows. Tray placement, focus and OS events still need
+verification on a desktop.
 
 ### Recording
 

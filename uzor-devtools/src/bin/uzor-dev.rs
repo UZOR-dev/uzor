@@ -7,6 +7,7 @@
 //!   uzor-dev dump-tree [widgets=true]
 //!   uzor-dev click '#lh-bind'            (a selector, or x=10 y=20)
 //!   uzor-dev check-hover id=apps:modes hold_ms=500 leave_ms=300 -o hover.png
+//!   uzor-dev watch id=apps:modes action='{"method":"click","params":{"id":"apps:modes"}}' -o watch.json
 //!   uzor-dev type 'hello' [selector='#field']
 //!   uzor-dev key Enter
 //!   uzor-dev scroll '#list' dy=-120
@@ -37,7 +38,7 @@
 //! found under `$XDG_RUNTIME_DIR/<app>/` (else `~/.config/<app>/`); `--app`
 //! defaults to `hatchery-hq`, or `UZOR_DEV_APP`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use base64::Engine as _;
@@ -49,9 +50,16 @@ use uzor_devtools::server::http_call;
 #[path = "uzor-dev/check_hover.rs"]
 mod check_hover;
 
+const WATCH_USAGE: &str = r#"uzor-dev watch [window=N] [id=ID] [ids='["ID",...]'] [region='[x,y,width,height]']
+  [paths='["/state/path",...]'] [action='{"method":"click","params":{"id":"apps:modes"}}']
+  [duration_ms=800] [interval_ms=40] [max_changes=64] [screenshots=false] [-o watch.json]
+Supply at least one widget ID, region or state path. With screenshots=true and -o,
+the CLI writes the two PNGs beside the JSON report."#;
+
 fn usage() -> ExitCode {
     eprintln!("usage: uzor-dev [--app DIR] [--pid N] [--file PATH] <method> [ARGS...] [--out FILE]");
     eprintln!("methods: {} events raw compare check-hover", uzor_devtools::METHODS.join(" "));
+    eprintln!("{WATCH_USAGE}");
     eprintln!("{}", check_hover::USAGE);
     eprintln!("{COMPARE_USAGE}");
     ExitCode::from(2)
@@ -78,7 +86,14 @@ fn main() -> ExitCode {
             "--app" => app = val().unwrap_or_default(),
             "--pid" => pid = val().and_then(|v| v.parse().ok()),
             "--file" => file = val().map(PathBuf::from),
-            "--out" | "-o" => out = val().map(PathBuf::from),
+            "--out" | "-o" => {
+                let Some(path) = val() else { return usage() };
+                out = Some(PathBuf::from(path));
+            }
+            "-h" | "--help" if rest.first().is_some_and(|s| s == "watch") => {
+                println!("{WATCH_USAGE}");
+                return ExitCode::SUCCESS;
+            }
             "-h" | "--help" if rest.first().is_some_and(|s| s == "check-hover") => {
                 println!("{}", check_hover::USAGE);
                 return ExitCode::SUCCESS;
@@ -88,9 +103,24 @@ fn main() -> ExitCode {
         }
         i += 1;
     }
-    let Some((method, params)) = rest.split_first() else { return usage() };
+    let Some((method, args)) = rest.split_first() else { return usage() };
+    let mut params = if method == "raw" {
+        Value::Null
+    } else {
+        match build_params(method, args) {
+            Ok(p) => p,
+            Err(message) => {
+                if method == "watch" || method == "check-hover" {
+                    println!("{}", json!({"ok":false, "error":{"code":"bad_request", "message":message}}));
+                } else {
+                    eprintln!("uzor-dev: {message}");
+                }
+                return ExitCode::from(2);
+            }
+        }
+    };
     let check = if method == "check-hover" {
-        match build_params(method, params).and_then(check_hover::Options::parse) {
+        match check_hover::Options::parse(params.take()) {
             Ok(opts) => Some(opts),
             Err(message) => {
                 println!("{}", json!({"ok":false, "error":{"code":"bad_request", "message":message}}));
@@ -125,33 +155,33 @@ fn main() -> ExitCode {
     }
 
     let (status, body) = if method == "events" {
-        let p = match build_params(method, params) {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("uzor-dev: {e}");
-                return ExitCode::from(2);
-            }
-        };
-        let since = p.get("since").and_then(Value::as_u64).unwrap_or(0);
-        let wait = p.get("wait_ms").and_then(Value::as_u64).unwrap_or(0);
+        let since = params.get("since").and_then(Value::as_u64).unwrap_or(0);
+        let wait = params.get("wait_ms").and_then(Value::as_u64).unwrap_or(0);
         http_call(info.port, "GET", &format!("/events?since={since}&wait_ms={wait}"), &headers, "")
     } else {
         let req = if method == "raw" {
-            params.first().cloned().unwrap_or_default()
+            args.first().cloned().unwrap_or_default()
         } else {
-            match build_params(method, params) {
-                Ok(p) => json!({"id": 1, "method": method, "params": p}).to_string(),
-                Err(e) => {
-                    eprintln!("uzor-dev: {e}");
-                    return ExitCode::from(2);
-                }
-            }
+            json!({"id": 1, "method": method, "params": params}).to_string()
         };
         http_call(info.port, "POST", "/rpc", &headers, &req)
     }
     .unwrap_or_else(|e| (0, json!({"ok": false, "error": {"code": "connect_failed", "message": e.to_string()}}).to_string()));
 
-    let mut v: Value = serde_json::from_str(&body).unwrap_or(Value::String(body.clone()));
+    let mut v: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) if method == "watch" => {
+            eprintln!("uzor-dev watch: invalid RPC reply: {e}");
+            return ExitCode::from(1);
+        }
+        Err(_) => Value::String(body),
+    };
+    if method == "watch" && status == 200 && v["ok"] == true {
+        if let Err(e) = export_watch(&mut v["result"], out.as_deref()) {
+            eprintln!("uzor-dev watch: {e}");
+            return ExitCode::from(1);
+        }
+    }
     if let (Some(path), Some(jsonl)) = (out.as_ref(), v.pointer("/result/jsonl").and_then(Value::as_str).map(str::to_string)) {
         if let Err(e) = std::fs::write(path, &jsonl) {
             eprintln!("uzor-dev: cannot write {}: {e}", path.display());
@@ -174,13 +204,38 @@ fn main() -> ExitCode {
             }
         }
     }
-    println!("{}", serde_json::to_string_pretty(&v).unwrap_or(body));
+    println!("{v:#}");
     let ok = status == 200 && v.get("ok").and_then(Value::as_bool).unwrap_or(v.is_array());
     if ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
     }
+}
+
+/// Keep image bytes out of both the terminal and the portable JSON report.
+fn export_watch(result: &mut Value, out: Option<&Path>) -> Result<(), String> {
+    if !result.is_object() {
+        return Err("missing watch result".into());
+    }
+    for phase in ["before", "after"] {
+        let Some(shot) = result.get_mut(phase).and_then(Value::as_object_mut) else { continue };
+        let Some(encoded) = shot.remove("png_base64") else { continue };
+        let Some(path) = out else { continue };
+        let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("expected a report file name")?;
+        let name = format!("{stem}-{phase}.png");
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_str().ok_or("expected a base64 screenshot")?)
+            .map_err(|e| format!("invalid {phase} screenshot: {e}"))?;
+        let image = path.with_file_name(&name);
+        std::fs::write(&image, png).map_err(|e| format!("cannot write {}: {e}", image.display()))?;
+        shot.insert("path".into(), Value::String(name));
+    }
+    if let Some(path) = out {
+        let report = serde_json::to_vec_pretty(result).map_err(|e| e.to_string())?;
+        std::fs::write(path, report).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 const COMPARE_USAGE: &str = "\
@@ -359,7 +414,8 @@ fn build_params(method: &str, args: &[String]) -> Result<Value, String> {
                 };
                 // Pretty-printed input arrays are valid JSON. Multiple JSONL records
                 // fail whole-document parsing and are preserved verbatim for replay.
-                let literal = (method == "type" && k == "text") || (method == "check-hover" && k == "id");
+                let literal = (method == "type" && k == "text")
+                    || (k == "id" && matches!(method, "watch" | "click" | "hover" | "check-hover"));
                 let val = if literal { None } else { serde_json::from_str(&v).ok() };
                 m.insert(k.to_string(), val.unwrap_or(Value::String(v)));
             }
@@ -383,7 +439,49 @@ fn build_params(method: &str, args: &[String]) -> Result<Value, String> {
             None => return Err(format!("unexpected argument '{a}' (use key=value)")),
         }
     }
+    if method == "watch" {
+        watch_params(&mut m)?;
+    }
     Ok(Value::Object(m))
+}
+
+fn watch_params(params: &mut Map<String, Value>) -> Result<(), String> {
+    if let Some(id) = params.remove("id") {
+        let ids = params.entry("ids").or_insert_with(|| json!([]));
+        ids.as_array_mut().ok_or("ids must be an array")?.push(id);
+    }
+    let mut filtered = false;
+    for key in ["ids", "paths"] {
+        if let Some(value) = params.get(key) {
+            let list = value.as_array().ok_or_else(|| format!("{key} must be a JSON array"))?;
+            if list.iter().any(|entry| !entry.as_str().is_some_and(|s| !s.is_empty())) {
+                return Err(format!("{key} must contain nonempty strings"));
+            }
+            filtered |= !list.is_empty();
+        }
+    }
+    if let Some(region) = params.get("region") {
+        let valid = region.as_array().is_some_and(|r| {
+            r.len() == 4 && r.iter().all(Value::is_number)
+                && r[2].as_f64().is_some_and(|w| w > 0.0) && r[3].as_f64().is_some_and(|h| h > 0.0)
+        });
+        if !valid {
+            return Err("region must be [x,y,width,height] with positive dimensions".into());
+        }
+        filtered = true;
+    }
+    if !filtered {
+        return Err("watch needs at least one id, ids, region or paths filter".into());
+    }
+    if let Some(action) = params.get("action") {
+        if !matches!(action["method"].as_str(), Some("click" | "hover" | "focus" | "key" | "scroll" | "drag" | "input" | "app-command")) {
+            return Err("unsupported watch action".into());
+        }
+        if action.get("params").is_some_and(|p| !p.is_object()) {
+            return Err("watch action params must be an object".into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -410,6 +508,33 @@ mod tests {
         let v = p("input", &["events=[\n  {\"kind\":\"paste\", \"text\":\"=A1+$B$2\"}\n]"]).unwrap();
         assert_eq!(v["events"][0]["text"], "=A1+$B$2");
         assert_eq!(p("type", &["text=123"]).unwrap()["text"], "123");
+    }
+
+    #[test]
+    fn watch_filters_actions_and_exact_ids() {
+        for id in ["apps:modes", "123", "true", "null"] {
+            let arg = format!("id={id}");
+            assert_eq!(p("watch", &[&arg]).unwrap(), json!({"ids":[id]}));
+            for method in ["click", "hover", "check-hover"] {
+                assert_eq!(p(method, &[&arg]).unwrap(), json!({"id":id}));
+            }
+        }
+        let args = [
+            r#"ids=["apps:modes","ws:compose"]"#, "region=[0,5.5,120,40]", r#"paths=["/workspace/menu"]"#,
+            r#"action={"method":"click","params":{"id":"apps:modes"}}"#,
+            "duration_ms=800", "interval_ms=40", "max_changes=64", "screenshots=false",
+        ];
+        assert_eq!(p("watch", &args).unwrap(), json!({
+            "ids":["apps:modes","ws:compose"], "region":[0,5.5,120,40], "paths":["/workspace/menu"],
+            "action":{"method":"click","params":{"id":"apps:modes"}},
+            "duration_ms":800, "interval_ms":40, "max_changes":64, "screenshots":false,
+        }));
+        assert!(p("watch", &[r#"{"paths":["/workspace/menu"]}"#]).is_ok());
+        assert!(p("watch", &["region=[0,0,50,40]"]).is_ok());
+        assert!(p("watch", &[]).is_err());
+        assert!(p("watch", &["ids=[]", "paths=[]"]).is_err());
+        assert!(p("watch", &["region=[0,0,0,5]"]).is_err());
+        assert!(p("watch", &["id=x", r#"action={"method":"watch"}"#]).is_err());
     }
 
     #[test]
