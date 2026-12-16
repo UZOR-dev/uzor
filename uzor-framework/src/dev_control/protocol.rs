@@ -34,7 +34,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The methods this core answers.
 pub const METHODS: &[&str] = &[
     "ping", "windows", "dump-tree", "click", "hover", "focus", "type", "key", "scroll", "drag", "input", "screenshot", "capture", "state",
-    "wait-for", "settle", "record", "replay", "watch",
+    "wait-for", "settle", "record", "replay", "watch", "cursor",
 ];
 
 /// Methods a replay may run.
@@ -183,6 +183,7 @@ impl Dispatcher {
                     }))
                 },
                 "windows" => self.windows().await,
+                "cursor" => self.cursor(p).await,
                 "dump-tree" => self.dump_tree(p).await,
                 "click" => self.click(p).await,
                 "hover" => self.hover(p).await,
@@ -315,10 +316,26 @@ impl Dispatcher {
         }
     }
 
+    async fn cursor(&self, p: &Value) -> R<Value> {
+        let visible = p.get("visible").map(|v| v.as_bool()
+            .ok_or_else(|| RpcError::bad("visible must be boolean"))).transpose()?;
+        let reply = self.host(AutoCmd::Cursor { win: window_param(p)?, visible }).await?;
+        let AutoReply::Cursor { window, enabled, frame } = reply else { return Err(unexpected(reply)); };
+        if visible.is_some() { self.input(Some(window), vec![]).await?; }
+        Ok(json!({
+            "window":window.get(), "enabled":enabled,
+            "position":frame.map(|f| [f.point.x,f.point.y]),
+            "shape":frame.map(|f| f.icon.css_name()),
+            "pressed":frame.is_some_and(|f| f.pressed),
+        }))
+    }
+
     async fn hover(&self, p: &Value) -> R<Value> {
         let (win, id, pos) = self.target(p).await?;
         self.input(win, vec![InputEvent::Pointer(PointerInput::Moved { pos, mods: ModifierKeys::default() })]).await?;
-        self.input(win, vec![]).await?;
+        if p.get("settle").and_then(Value::as_bool) != Some(false) {
+            self.input(win, vec![]).await?;
+        }
         Ok(json!({"id": id, "x": pos.x, "y": pos.y}))
     }
 

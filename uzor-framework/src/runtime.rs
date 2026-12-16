@@ -91,6 +91,8 @@ pub struct Runtime<S: Spec, A: App<Spec = S>> {
     last_pass_changed: bool,
     /// A paint asked for another tick (see [`Runtime::take_paint_wants_tick`]).
     paint_wants_tick: bool,
+    #[cfg(feature = "automation")]
+    cursors: std::collections::HashMap<WindowId, crate::automation::cursor::CursorState>,
 }
 
 impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
@@ -131,6 +133,8 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
             now: Seconds::ZERO,
             last_pass_changed: false,
             paint_wants_tick: false,
+            #[cfg(feature = "automation")]
+            cursors: Default::default(),
         };
         (runtime, handle)
     }
@@ -160,6 +164,8 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         if self.last_pass_changed || !self.cmds.is_empty() {
             out.wake = Wake::Immediate;
         }
+        #[cfg(feature = "automation")]
+        self.resolve_cursors(&mut out);
         out
     }
 
@@ -206,6 +212,61 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
             .compose(self.now, req.window, &mut self.app, ctx);
         self.paint_wants_tick |= out.wants_frame || !out.commands.is_empty();
         self.cmds.extend(out.commands);
+        #[cfg(feature = "automation")]
+        if let Some(frame) = self.cursors.get(&req.window).and_then(|state| state.frame) {
+            frame.draw(ctx);
+        }
+    }
+
+    #[cfg(feature = "automation")]
+    fn redraw_cursor(&mut self, win: WindowId) {
+        // Request a pass, preserving the retained scene underneath.
+        self.cmds.push(AppCommand::Cadence(crate::CadenceCmd::Invalidate {
+            win, region: None, bits: uzor::render::InvalidateBits::NONE,
+        }));
+    }
+
+    #[cfg(feature = "automation")]
+    pub(crate) fn presentation_cursor(&mut self, win: WindowId, visible: Option<bool>)
+        -> (bool, Option<crate::automation::CursorFrame>)
+    {
+        match visible {
+            Some(true) => { self.cursors.entry(win).or_default(); }
+            Some(false) if self.cursors.remove(&win).is_some() => {
+                self.app.automation_cursor(win, None);
+                self.redraw_cursor(win);
+            }
+            _ => {}
+        }
+        let state = self.cursors.get(&win);
+        (state.is_some(), state.and_then(|s| s.frame))
+    }
+
+    #[cfg(feature = "automation")]
+    pub(crate) fn note_automation_input(&mut self, win: WindowId, event: &crate::InputEvent) {
+        if self.cursors.get_mut(&win).is_some_and(|s| s.track(event)) {
+            self.redraw_cursor(win);
+        }
+    }
+
+    #[cfg(feature = "automation")]
+    fn resolve_cursors(&mut self, out: &mut TickOutput) {
+        if self.cursors.is_empty() { return; }
+        let snap = self.snap.load();
+        self.cursors.retain(|win, cursor| {
+            let Some(view) = snap.window(*win) else { return false; };
+            if std::mem::take(&mut cursor.pending) {
+                // Virtual input shares the normal widget/layout resolver but
+                // cannot warp, hide, lock or restyle the physical pointer.
+                out.window_commands.retain(|(id, cmd)| *id != *win || !matches!(cmd,
+                    WindowCommand::SetCursor(_) | WindowCommand::SetCursorPosition(_) |
+                    WindowCommand::SetCursorVisible(_) | WindowCommand::SetCursorMode(_)
+                ));
+                if let Some(frame) = cursor.frame.as_mut() { frame.icon = view.cursor; }
+                self.app.automation_cursor(*win, cursor.frame);
+            }
+            true
+        });
     }
 
     /// A paint since the last call asked for more work (a hook's

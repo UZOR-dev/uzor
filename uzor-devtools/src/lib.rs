@@ -29,7 +29,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The methods of protocol 1 (answered by `uzor_framework::dev_control::Dispatcher`).
 pub const METHODS: &[&str] = &[
     "ping", "windows", "dump-tree", "click", "hover", "focus", "type", "key", "scroll", "drag", "input", "screenshot", "capture", "state",
-    "wait-for", "settle", "record", "replay", "watch",
+    "wait-for", "settle", "record", "replay", "watch", "cursor",
 ];
 
 /// A transport-agnostic RPC core: one JSON request in, one JSON response

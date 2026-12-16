@@ -70,6 +70,11 @@ pub trait App: 'static {
     /// `AppCommand::Shutdown`).
     fn shutdown(&mut self) {}
 
+    /// Mirror the dev pointer on embedded surfaces that composite above the
+    /// framework renderer. This is purely visual and must never inject input.
+    #[cfg(feature = "automation")]
+    fn automation_cursor(&self, _win: WindowId, _frame: Option<crate::automation::CursorFrame>) {}
+
     /// A JSON report of the app's own state for automation tools (feature
     /// `automation`). Must never carry secrets (tokens, keys, handles):
     /// report a whitelist of fields. `None` = the app reports nothing.

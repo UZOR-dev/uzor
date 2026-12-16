@@ -288,6 +288,7 @@ impl<S: Spec, A: App<Spec = S>> HeadlessHost<S, A> {
                 AutoCmd::Input { win, events } => match resolve_window(&self.rt, *win) {
                     Some(w) => {
                         for ev in events.clone() {
+                            self.rt.note_automation_input(w, &ev);
                             self.input(w, ev);
                         }
                         let dt = dt_of(self);

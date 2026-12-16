@@ -404,6 +404,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 AutoCmd::Input { win, events } => match resolve_window(&self.runtime, win) {
                     Some(w) => {
                         for ev in events {
+                            self.runtime.note_automation_input(w, &ev);
                             self.push(w, ev);
                         }
                         self.auto.after_paint.push((reply, w));
