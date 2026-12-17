@@ -1,5 +1,11 @@
 # Uzor Studio
 
+Use [source analysis](ANALYSIS.md) to import audio or video, inspect rhythm
+and pitch, edit a part or replay a transcription through the FM synth and
+drum kit. Press **A** to open that page. The two
+[acid sessions](presets/acid/README.md) include source generators and
+24-second examples with timed instrument feeds.
+
 Open **Timeline** to insert, overwrite or ripple cut individual audio and
 video tracks. Use **Wave** for sample-accurate editing, audition and kit
 assignment. **Gallery** opens the console, step sequencer, FM instrument

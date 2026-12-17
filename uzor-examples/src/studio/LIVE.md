@@ -167,11 +167,41 @@ and [Pulse](presets/pulse.json) illustrate a performance monitor, editors
 within an editor, and a musical workstation. Use the JSON object as the
 score's `stage` or the value of `studio/layout`. Open **Scene** to operate it.
 
+## Perform a timed stage
+
+An optional `beats` pair schedules a child or group from the first beat
+up to the second, exclusive. Studio rounds each boundary through the
+project clock. Invisible children contribute no hits. `state.deck.activeStage`
+lists the live paths. With a beat window, `to` moves the normalized box
+from its initial placement to the final one with smooth acceleration and
+deceleration. The final visible frame reaches the second placement for
+windows of two or more frames.
+
+Use `paper` for a background in #RRGGBB and `fx` for a raster pass over
+one child or group. `ascii` maps luminance to a terminal glyph ramp,
+`glitch` offsets scan lines and colour channels, and `crush` reduces
+resolution. All three keep the controls of the underlying layer. The
+semantic and vector queries preserve the unfiltered geometry.
+
+A leaf can also be a `card` with `title`, optional `top`, `bottom`, `ink`
+and `style`. [Editions](presets/editions.json) cycles through studio,
+office, classic, soft and club typography and finishes on a live dial.
+The [music presets](presets/acid/README.md) compose these views.
+
+| Feed | Action |
+| --- | --- |
+| `desk/analysis` | [Compare a recording with its performance](ANALYSIS.md) |
+| `desk/art/steps` | Trigger a voice, edit the 4 × 16 grid, seek and adjust the mid band |
+| `desk/art/laser` | Adjust the three EQ bands through the spectrum tunnel |
+| `desk/art/chrome` | Adjust the low band on a depth-tested trefoil |
+| `desk/art/orbit` | Select one of 16 steps around the spectrum or play from its centre |
+| `desk/art/terrain` | Adjust the EQ over a rolling 32-frame spectrum history |
+
 ## Nest and stream
 
 Place an optional `stage` at the root of the score. A child has a unique sibling
-ID and a normalized [left,top,width,height] box. Give it a built-in feed
-or another group. Repeated controls share musical state, with instance target suffixes `@1`, `@2` and so on. Groups use 1440 × 810. A fitted leaf retains its intrinsic
+ID and a normalized [left,top,width,height] box. Give it a built-in feed,
+a card or another group. Repeated controls share musical state, with instance target suffixes `@1`, `@2` and so on. Groups use 1440 × 810. A fitted leaf retains its intrinsic
 aspect ratio. The same transform places hit targets. Optional `pulse` follows a
 channel's level and `depth` specifies normalized scale excursion up to 0.5.
 The tree accepts 64 nodes down to depth eight. References to other groups

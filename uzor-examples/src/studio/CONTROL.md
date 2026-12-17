@@ -14,6 +14,7 @@ $bind = @('--app','uzor-studio','--pid',"$studioPid")
 & $dev @bind dump-tree widgets=true
 & $dev @bind studio-controls prefix=studio/dial/
 & $dev @bind studio-controls feed=desk/rack/synth
+& $dev @bind studio-analysis offset=0 limit=16
 & $dev @bind watch id=studio/dial/low duration_ms=0
 ~~~
 
@@ -75,7 +76,15 @@ $wasm = './target\wasm32-unknown-unknown\debug\examples\studio_web.wasm'
 python -B uzor/uzor-examples/src/studio/pack.py "$root/bindings" "$root/score.json" "$root/Studio.html" --reel "$root/Reel" --feed desk
 ~~~
 
-The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio and gzip DecompressionStream. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source. A packed session uses synthesized audio. Browser audio starts after a user gesture. **Export take** downloads the current score and WAV in a ZIP. Repack a saved score with the same media to start a new page.
+The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio and gzip DecompressionStream. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source.
+
+For an [analyzed](ANALYSIS.md) or previously synthesized session, add
+`--stems DIR` to the packer. It embeds five dry WAVs up to 184 MiB
+combined, plus the original source rhythm from the adjacent score. Use
+the original directory even when packing a revised score. Keep `--reel`
+for a project with video. Omitting `--stems` selects internal synthesis.
+
+Browser audio starts after a user gesture. **Export take** downloads the current score and WAV in a ZIP. Repack a saved score with the same media to start a new page.
 
 Use `?feed=stage` on a page with a stage. Add `dev=1` to the query to install the page-local development bridge. No RPC listener is opened by the browser.
 
