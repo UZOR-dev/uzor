@@ -2,6 +2,8 @@
 
 A view can be an editor, part of another editor, or a video output. Every
 instance reads one playhead, one sample clock and the same project revision.
+The [control guide](CONTROL.md) covers typed widget inspection, scoped commands,
+recording, virtual pointer gestures and the standalone WebAssembly build.
 An edit in a nested panel uses the same command as an edit at full size.
 The [widget primitives](../../../uzor/src/ui/widgets/universal/performance.rs)
 provide frame mapping, inline previews, signed envelopes, dials and uniform
@@ -59,7 +61,7 @@ switches and the one active range per channel remain in the score.
 
 ## Write music
 
-Select **Pads** in Pattern Code for a 4 × 4 bank. Select a voice and tap a pad to edit its step. While stopped, Windows auditions new hits and notes unless the host is quiet. These one-shot previews do not enter the exported mix. Click to add, move or remove an FM note in one of 16 columns. Zero in
+Select **Pads** in Pattern Code for a 4 × 4 bank. Select a voice and tap a pad to edit its step. While stopped, Windows and the web host audition new hits and notes unless the host is quiet. Web audio requires a user gesture. These one-shot previews do not enter the exported mix. Click to add, move or remove an FM note in one of 16 columns. Zero in
 `sequence` is a rest. Supported MIDI values are 62, 64, 66, 67, 69, 71, 73
 and 74. The voice joins the lead channel. Drag **Index**, **Tail** and
 **Level** vertically. Their values at the note onset control harmonic

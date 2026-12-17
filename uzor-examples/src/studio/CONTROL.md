@@ -1,0 +1,79 @@
+# Control Studio without a screenshot
+
+The native page and the WebAssembly page use the same Rust `Studio`, `PageApp`, widget registrations, score, clock, mixer and receiver for edits. An inspector can read the entire desk without requesting pixels. A mounted instrument stays bound to its original state and input vocabulary. For the individual panels and the stage grammar see [Live widgets](LIVE.md).
+
+## Inspect, edit and observe
+
+Launch the installed native development build with `--dev` or `--headless` and an existing capture library. Use that session's PID for `$studioPid` and its output directory for `$root`. An in-page WASM connection uses the same method and parameter objects.
+
+~~~powershell
+$dev = './bin\uzor-dev-dev.exe'
+$bind = @('--app','uzor-studio','--pid',"$studioPid")
+& $dev @bind ping
+& $dev @bind state
+& $dev @bind dump-tree widgets=true
+& $dev @bind studio-controls prefix=studio/dial/
+& $dev @bind studio-controls feed=desk/rack/synth
+& $dev @bind watch id=studio/dial/low duration_ms=0
+~~~
+
+`dump-tree` exposes the accessible name, role, value, checked state and bounds. `watch` can observe selected IDs and scalar JSON pointers. `live` can keep one named window connected and move its virtual pointer. None of these needs an image comparison. For drag operations use the current widget rectangle and the cursor returned by the host.
+
+~~~powershell
+& $dev @bind cursor visible=true
+& $dev @bind hover id=studio/dial/low
+& $dev @bind cursor
+& $dev @bind drag id=studio/dial/low dx=0 dy=-14 steps=6
+& $dev @bind cursor visible=false
+~~~
+
+`studio-controls` returns the ordered control list, accepted input types, live values, rectangles, cursor names, output paths and current stage declaration. The default space is the current host window in logical units. An explicit `feed` returns a local coordinate system that can be inspected with the real window on a different view. The optional prefix applies before pagination. Advance `offset` by the returned list length until reaching `total`. Use the IDs exactly as returned, including instance suffixes.
+
+Call `app-command` with a `cmd` object and the current project revision. A frame guard is optional. Playback can advance the frame independently of an edit. A rejected stale command needs a fresh observation. The following example changes a low band with the monitor on any page.
+
+~~~powershell
+$state = (& $dev @bind state | ConvertFrom-Json).result
+$edit = @{id='studio/dial/low'; feed='desk/rack/synth'; value=0.75; revision=$state.revision}
+$file = Join-Path $root 'low.json'
+[IO.File]::WriteAllText($file, ($edit | ConvertTo-Json -Compress))
+& $dev @bind app-command "cmd=@$file"
+~~~
+
+In addition to the controls in [the widget table](LIVE.md), an explicit boolean sets play, record, a note, mute or solo. A pad takes velocity 0, 1 or 2. Omitting the value uses the normal button gesture. The leaf command changes the underlying project without changing either the observed page or the connected output. A `feed` selects a space for a direct command. Native pointer operations always target the current window.
+
+`studio/layout` accepts a complete stage declaration as `value`. It validates the replacement tree and rebinds open views and streams by their paths. It rejects missing connected paths or a change to the live byte dimensions. A scene can reuse one panel more than once. The two visible copies have separate hit rectangles and shared values.
+
+## Capture
+
+`studio-frame` accepts the same optional `feed`. Without it the result is the full logical editor at 1440 × 810 including the enabled presentation cursor. With it the result is the clean local panel. Use `format=svg` for SVG paths and text, or `format=png` for a base64-encoded lossless image. The result includes frame, sample and revision. An SVG containing film images embeds them as PNG. The API reports the editor content area without OS chrome. Read values and widget bounds through `studio-controls` for an entirely non-raster workflow.
+
+The **Scene** button opens the composite declared in `stage`. The **Desk** button returns to the editor. **Frame** captures the editor. In a native session with a library the PNG is part of the normal revision receipt. In a browser it downloads as a PNG. **Rec** starts and stops a bounded sequence of changes. `studio/frame` and `studio/record` use the same controls. Captures contain up to 120 changed images or stop on crossing 48 MiB of PNG data. They are driven by observed changes to the playhead, edits, drag state and virtual pointer. Very fast gestures or playback can skip intermediate states.
+
+The resulting ZIP contains the PNGs, a `frames.json` index with elapsed milliseconds and project positions, the final editable score and its stereo master. The master follows the project timeline. The index preserves timing during the edit, including pauses. The archive only carries the final mix. Keep the original media alongside that score. For an exact sequence at project frame rate use `--frames` or `--pipe`. Native `--movie` performs full video and audio export.
+
+## Build a standalone web page
+
+Build on Flint using the dev lane. Use the wasm-bindgen version matching the workspace lockfile. The page packer expects the generated bindings and the same raw reel used by the native score. A film-free project can omit `--reel`.
+
+~~~powershell
+python cicd/cargo.py uzor dev -- build --locked -p uzor-examples --target wasm32-unknown-unknown --features studio-web --example studio_web --config profile.dev.opt-level=1 --config profile.dev.debug=0
+$wasm = './target\wasm32-unknown-unknown\debug\examples\studio_web.wasm'
+& $bindgen $wasm --target web --no-typescript --out-name studio --out-dir "$root/bindings"
+python -B uzor/uzor-examples/src/studio/pack.py "$root/bindings" "$root/score.json" "$root/Studio.html" --reel "$root/Reel" --feed desk
+~~~
+
+The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio and gzip DecompressionStream. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source. A packed session uses synthesized audio. Browser audio starts after a user gesture. **Export take** downloads the current score and WAV in a ZIP. Repack a saved score with the same media to start a new page.
+
+Use `?feed=stage` on a page with a stage. Add `dev=1` to the query to install the page-local development bridge. No RPC listener is opened by the browser.
+
+~~~js
+const rpc = async (method, params = {}) => {
+    const reply = await window.__uzorDev.call({id: 1, method, params})
+    if (!reply.ok) throw new Error(reply.error.message)
+    return reply.result
+}
+const map = await rpc("studio-controls", {feed: "desk/rack/bank"})
+await rpc("app-command", {cmd: {
+    feed: map.feed, id: "studio/voice/hat", revision: map.revision
+}})
+~~~

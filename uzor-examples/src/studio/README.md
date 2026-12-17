@@ -3,8 +3,10 @@
 Open **Desk** to edit real programme thumbnails, audio regions, FM notes,
 master EQ and rhythm code. [Live widgets](LIVE.md) covers the desk,
 individual instrument views, nested stages, channel WAVs and raw video feeds.
+See [Studio control and capture](CONTROL.md) for native and WASM builds,
+widget values, remote edits, cursor gestures, PNG and SVG output, and recordings.
 
-The editor is a native Uzor Framework host. The [binary](../bin/uzor_studio.rs) selects local assets and destinations at launch. A single [page](mod.rs) owns playback, actions, capture and deterministic movie output. [Studio widgets](../../../uzor/src/ui/widgets/universal/performance.rs) take their colours and normalized values from the painter. The [transport](../../../uzor-framework/src/production.rs) relates samples, beats, sixteenths and frames. The studio never needs a browser, a script runtime, a screen grab or the source application.
+The [native binary](../bin/uzor_studio.rs) selects local assets and destinations at launch. The [web host](web.rs) opens a self-contained session. A single [Rust page](mod.rs) owns playback, actions, capture and deterministic rendering. [Studio widgets](../../../uzor/src/ui/widgets/universal/performance.rs) take their colours and normalized values from the painter. The [transport](../../../uzor-framework/src/production.rs) relates samples, beats, sixteenths and frames. Native Studio can run without a browser, a screen grab or the source application.
 
 ## Run
 
