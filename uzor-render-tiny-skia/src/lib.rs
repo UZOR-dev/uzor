@@ -146,6 +146,16 @@ mod fill_text_scale_tests {
         widest
     }
 
+    #[test]
+    fn preview_shrinks_the_ink_as_well_as_the_advance() {
+        let width=|scale| {
+            let ctx=render_scaled("W",120,64,scale,scale);
+            let (left,right)=ink_bbox_x(ctx.pixmap()).unwrap();
+            (right-left+1) as f64
+        };
+        assert!((width(1.0)*0.45-width(0.45)).abs()<2.0);
+    }
+
     /// The core Fix A proof: the SAME string rendered once at `scale(1)`
     /// into a `w x h` pixmap and once at `scale(2)` into a `2w x 2h`
     /// pixmap must produce an ink bounding-box width that's ~2x, NOT ~4x.

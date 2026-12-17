@@ -1398,12 +1398,14 @@ impl TextRenderer for TinySkiaCpuRenderContext {
         let     pen_x0 = pen_x;
         let     pen_y = (y as f32 + y_off) * sy + ty;
 
-        // Glyphs are rasterized at `render_scale` (clamped to >= 1x so small
-        // scale factors don't blur the bitmap), so `metrics.advance_width` is
+        // A reduced preview also needs smaller glyph bitmaps. Clamping to
+        // 1x kept full-size ink while the pen advanced at thumbnail scale.
+        // Glyphs are rasterized at `render_scale`, so `metrics.advance_width` is
         // already expressed in device pixels at that scale. The pen must
         // therefore un-scale by `render_scale` before re-applying `sx`, or
         // advances get scaled twice (glyph bitmap at Nx, pen walk at N*sx).
-        let render_scale = sx.max(sy).max(1.0);
+        let render_scale = sx.max(sy);
+        if !render_scale.is_finite() || render_scale <= 0.0 { return; }
 
         for (ci, ch) in text.chars().enumerate() {
             if let Some(g) = &shaped {
