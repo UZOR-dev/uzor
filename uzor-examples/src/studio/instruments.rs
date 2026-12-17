@@ -8,6 +8,8 @@ pub(super) mod timeline;
 mod gallery;
 #[path="sample.rs"]
 mod sample;
+#[path="performance.rs"]
+mod performance;
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -87,6 +89,8 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         12..=17|20|21=>gallery::draw(d,s,shot,id),
         18=>sample::draw(d,s,shot),
         19=>sample::kit(d,s),
+        22..=26=>performance::draw(d,s,shot,id),
+        27=>performance::analysis(d,s,shot),
         _=>{}
     }
 }

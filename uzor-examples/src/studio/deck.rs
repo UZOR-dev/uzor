@@ -4,16 +4,20 @@ use super::{Action, Studio, Shot, Value, json, model, err, CHANNELS, TRACKS};
 use crate::surface::Surface;
 use uzor::{Rect,render::RenderContext,ui::widgets::universal::performance::{Mount,FrameWindow}};
 use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+#[path="motion.rs"]
+mod motion;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;22]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+pub(super) const NAMES:[&str;28]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
     "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
     "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
-    "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art"];
-pub(super) const SIZES:[(u32,u32);22]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art",
+    "desk/art/chrome","desk/art/laser","desk/art/orbit","desk/art/terrain","desk/art/steps","desk/analysis"];
+pub(super) const SIZES:[(u32,u32);28]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
     (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
     (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
-    (1404,720),(522,248),(788,408),(788,408)];
+    (1404,720),(522,248),(788,408),(788,408),
+    (810,810),(1440,810),(810,810),(810,810),(1440,810),(1404,720)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -21,6 +25,7 @@ pub(super) enum Op{
     Desk, Stage, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
     Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
     Shift(i8), Step(usize), Voice(usize), Page(i8), Edge(usize,bool),
+    Rescore, Redrum, Pitch(i8), Revert,
 }
 impl Op{
     pub fn name(self)->String{
@@ -36,6 +41,9 @@ impl Op{
             Self::Region(k)=>format!("region/{}",CHANNELS[k]),
             Self::Shift(i)=>format!("shift/{i}"),
             Self::Step(i)=>format!("step/{i}"),
+            Self::Pitch(0)=>"pitch".into(),
+            Self::Pitch(i)=>format!("pitch/{i}"),
+            Self::Revert=>"pitch/reset".into(),
             Self::Voice(i)=>format!("voice/{}",TRACKS[i]),
             Self::Page(n)=>format!("page/{n}"),
             Self::Edge(i,b)=>format!("edge/{}/{}",CHANNELS[i],if b{"end"}else{"start"}),
@@ -47,6 +55,7 @@ impl Op{
 struct Node{
     path:String,
     slot:[f64;4],
+    cue:motion::Cue,
     widget:Option<usize>,
     children:Vec<usize>,
     pulse:Option<usize>,
@@ -94,17 +103,20 @@ impl Deck{
         let widget=v.get("feed").map(|id|NAMES.iter().position(|k|id==*k).ok_or("unknown child feed")).transpose()?;
         let pulse=v.get("pulse").map(|id|CHANNELS.iter().position(|k|id==*k).ok_or("unknown pulse source")).transpose()?;
         let amount=v.get("depth").map(|d|model::unit(d,0.5)).transpose()?.unwrap_or(0.08);
+        let cue=motion::Cue::load(v,depth)?;
+        let title=cue.card.is_some();
+        if title&&widget.is_some(){return Err("choose a card or feed".into());}
         let id=self.nodes.len()+ROOT;
-        self.nodes.push(Node{path:path.clone(),slot,widget,children:vec![],pulse,depth:amount});
+        self.nodes.push(Node{path:path.clone(),slot,cue,widget,children:vec![],pulse,depth:amount});
         if let Some(children)=v.get("children"){
-            if widget.is_some(){return Err("choose a feed or a group".into());}
+            if widget.is_some()||title{return Err("choose a leaf or group".into());}
             for child in children.as_array().filter(|a|!a.is_empty()).ok_or("empty group")?{
                 let name=child["id"].as_str().filter(|s|!s.is_empty()&&s.len()<=40&&s.bytes().all(|c|
                     c.is_ascii_alphanumeric()||c==b'_'||c==b'-')).ok_or("invalid child name")?;
                 let child=self.parse(child,format!("{path}/{name}"),depth+1)?;
                 self.nodes[id-ROOT].children.push(child);
             }
-        }else if widget.is_none(){return Err("expected stage children or feed".into());}
+        }else if widget.is_none()&&!title{return Err("expected stage children, card or feed".into());}
         Ok(id)
     }
     pub fn resolve(&self,name:&str)->Result<usize,String>{
@@ -140,11 +152,21 @@ impl Deck{
     pub fn report(&self,s:&Studio)->Value{
         let win=self.window(s);
         let feeds=(0..ROOT+self.nodes.len()).map(|i|(self.name(i),self.size(i))).collect::<std::collections::BTreeMap<_,_>>();
+        let mut active=Vec::new();
+        if !self.nodes.is_empty(){self.active(s,ROOT,&mut active);}
         json!({"view":self.focus.map(|i|self.name(i)),"output":self.output.map(|i|self.name(i)),
+            "activeStage":active,
+            "rescore":s.score["rescore"]==true,"redrum":s.score["redrum"]==true,
             "feeds":feeds,"window":[win.first,win.count],"zoom":self.zoom,"channel":CHANNELS[self.channel],
             "instrument":s.mix.knobs[s.frame as usize],"voice":TRACKS[self.voice],
             "sequence":model::notes(&s.score,&s.time,s.frame),
             "mute":s.score["mute"],"solo":s.score["solo"],"regions":s.score["regions"]})
+    }
+    fn active<'a>(&'a self,s:&Studio,id:usize,out:&mut Vec<&'a str>){
+        let n=&self.nodes[id-ROOT];
+        if n.cue.placement(s,n.slot).is_none(){return;}
+        out.push(&n.path);
+        for &i in &n.children{self.active(s,i,out);}
     }
 }
 
@@ -165,10 +187,25 @@ pub(super) fn mount(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,slot:Rect,id:usize){
 fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
     if id<ROOT{super::instruments::draw(d,s,shot,id);return;}
     let node=&s.deck.nodes[id-ROOT];
+    if node.cue.placement(s,node.slot).is_none(){return;}
+    if let Some(effect)=node.cue.effect{
+        motion::filtered(d,s,shot,id,effect);
+    }else{
+        layer(d,s,shot,id);
+    }
+}
+
+fn layer(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
+    let node=&s.deck.nodes[id-ROOT];
+    if let Some(color)=node.cue.paper.as_deref(){
+        let (w,h)=s.deck.size(id);
+        d.rect(color,0.,0.,w as f64,h as f64,0.);
+    }
+    if let Some(card)=&node.cue.card{card.paint(d,s);return;}
     if let Some(i)=node.widget{super::instruments::draw(d,s,shot,i);return;}
     for &index in &node.children{
         let child=&s.deck.nodes[index-ROOT];
-        let [x,y,w,h]=child.slot;
+        let Some([x,y,w,h])=child.cue.placement(s,child.slot) else{continue};
         let scale=child.pulse.map_or(1.,|k|1.-child.depth*(1.-s.mix.levels[s.frame as usize][k] as f64));
         let slot=Rect::new((x+w*(1.-scale)/2.)*1440.,(y+h*(1.-scale)/2.)*810.,w*scale*1440.,h*scale*810.);
         mount(d,s,shot,slot,index);
@@ -262,6 +299,7 @@ impl Studio {
             (plain(End),range(Tool::End),false),(plain(Home),Action::Deck(Op::Page(0)),false),
             (plain(R),range(Tool::Ripple),false),(plain(T),Action::Deck(Op::Focus(11)),false),
             (plain(W),Action::Deck(Op::Focus(18)),false),(plain(G),Action::Deck(Op::Focus(12)),false),
+            (plain(A),Action::Deck(Op::Focus(27)),false),
         ];
         if self.edit.pick.is_some(){
             keys.extend([(plain(Escape),range(Tool::Clear),false),(plain(Delete),range(Tool::Delete),false),

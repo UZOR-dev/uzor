@@ -101,6 +101,9 @@ impl Studio {
                 Op::Region(k)=>(K::Button,C::PointingHand,json!(model::region(&self.score,&self.time,k)),"select | [first,end)"),
                 Op::Mute(k)=>(K::Toggle,C::PointingHand,json!(self.score["mute"][CHANNELS[k]]==true),"toggle | bool"),
                 Op::Solo(k)=>(K::Toggle,C::PointingHand,json!(self.score["solo"]==CHANNELS[k]),"toggle | bool"),
+                Op::Rescore=>(K::Toggle,C::PointingHand,json!(self.score["rescore"]==true),"toggle | bool"),
+                Op::Redrum=>(K::Toggle,C::PointingHand,json!(self.score["redrum"]==true),"toggle | bool"),
+                Op::Pitch(0)=>(K::Button,C::Cell,json!(model::pitch(&self.score,self.time.step(self.frame) as usize).unwrap_or(0)),"rest / restore | MIDI:0..127"),
                 Op::Dial(k)=>{
                     let v=match self.drag{Some((Deck(Op::Dial(j)),v)) if j==k=>v,_=>self.mix.knobs[frame][k]};
                     (K::Slider,C::ResizeVertical,json!(v),"normalized:0..1")

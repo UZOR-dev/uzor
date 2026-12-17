@@ -19,6 +19,8 @@ pub struct Mix {
     imported:Option<Vec<[u8;4]>>,
     overdub:Vec<Pair>,
     keys:Vec<Pair>,
+    rescore:bool,
+    redrum:bool,
     end:usize,
     pcm:Vec<[i16;2]>,
     pub peaks:Vec<f32>,
@@ -29,8 +31,14 @@ pub struct Mix {
     buffer:Vec<u8>,
 }
 
-fn read_part(path:&Path,n:usize)->Result<Vec<[f32;2]>,String>{
-    let bytes=std::fs::read(path).map_err(|e|e.to_string())?;
+#[derive(Clone,Copy)]
+pub(super) enum Stems<'a>{
+    Folder(&'a Path),
+    #[cfg(any(test,all(feature="studio-web",target_arch="wasm32")))]
+    Packed(&'a [u8]),
+}
+
+fn read_part(bytes:&[u8],n:usize)->Result<Vec<[f32;2]>,String>{
     if bytes.len()!=44+n*8 || &bytes[0..4]!=b"RIFF" || &bytes[8..16]!=b"WAVEfmt "
         || bytes[20..24]!=[3,0,2,0] || bytes[24..28]!=RATE.to_le_bytes()
         || bytes[34]!=32 || &bytes[36..40]!=b"data" {return Err("expected matching stereo float stem".into());}
@@ -130,13 +138,33 @@ impl Lane {
 }
 
 impl Mix {
-    pub fn new(score:&Value,t:&Timeline,stems:Option<&Path>)->Result<Self,String>{
+    pub fn new(score:&Value,t:&Timeline,stems:Option<Stems<'_>>)->Result<Self,String>{
         let kit=super::bank::voices(score)?;
         let source=super::model::source_clock(score)?;
         let n=source.samples() as usize;
         let mut parts=std::array::from_fn(|_|if stems.is_some(){Vec::new()}else{vec![[0.;2];n]});
-        if let Some(dir)=stems{
-            for (i,k) in CHANNELS.iter().enumerate(){parts[i]=read_part(&dir.join(format!("{k}.wav")),n)?;}
+        let mut original=None;
+        if let Some(input)=stems{
+            match input{
+                Stems::Folder(dir)=>{
+                    for (i,k) in CHANNELS.iter().enumerate(){
+                        let file=dir.join(format!("{k}.wav"));
+                        if std::fs::metadata(&file).map_err(super::err)?.len()!=(44+n*8) as u64{return Err("wrong stem duration".into());}
+                        parts[i]=read_part(&std::fs::read(file).map_err(super::err)?,n)?;
+                    }
+                    let file=dir.join("score.json");
+                    if file.is_file(){original=Some(super::read(&file)?);}
+                }
+                #[cfg(any(test,all(feature="studio-web",target_arch="wasm32")))]
+                Stems::Packed(bytes)=>{
+                    let unit=44+n*8;
+                    let extra=bytes.get(unit*5..).filter(|v|v.len()<=8*1024*1024).ok_or("invalid stem package")?;
+                    for (i,part) in parts.iter_mut().enumerate(){
+                        *part=read_part(&bytes[unit*i..unit*(i+1)],n)?;
+                    }
+                    if !extra.is_empty(){original=Some(serde_json::from_slice(extra).map_err(super::err)?);}
+                }
+            }
         }else if let Some(style)=score.get("music"){
             super::music::compose(&mut parts,&source,style.as_str().ok_or("invalid music")?)?;
         }else{
@@ -164,10 +192,8 @@ impl Mix {
         super::music::effects(&mut parts[4],score,&source)?;
         // A flattened imported kit cannot be separated into individual hits.
         // Only overdub edits to the grid or explicitly assigned sample voices.
-        let imported=if let Some(dir)=stems{
-            let original=dir.join("score.json");
-            let base=if original.is_file(){
-                let saved=super::read(&original)?;
+        let imported=if stems.is_some(){
+            let base=if let Some(saved)=original{
                 let rhythm=super::model::events(&saved).iter().filter(|e|e["action"]=="pattern")
                     .cloned().collect::<Vec<_>>();
                 if rhythm.iter().any(|e|e["beat"].as_f64().is_none()){
@@ -179,7 +205,7 @@ impl Mix {
             };
             Some((0..source.beats*4).map(|step|Self::cells(&base,&source,step)).collect())
         }else{None};
-        let mut mix=Self{source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,
+        let mut mix=Self{source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,rescore:false,redrum:false,
             pcm:vec![],peaks:vec![],traces:Default::default(),knobs:vec![],levels:vec![],
             listening:false,buffer:vec![]};
         mix.remix(score,t,true);
@@ -200,6 +226,8 @@ impl Mix {
     fn drums(&mut self,score:&Value){
         let t=&self.source;
         let part=if self.imported.is_some(){&mut self.overdub}else{&mut self.parts[0]};
+        self.redrum=self.imported.is_some() && score["redrum"]==true;
+        if self.redrum{part.resize(t.samples() as usize,[0.;2]);}
         part.fill([0.;2]);
         for step in 0..t.beats*4{
             let beat=step as f64/4.;
@@ -215,7 +243,7 @@ impl Mix {
             };
             for (k,v) in cells.into_iter().enumerate(){
                 let voice=self.kit[k].as_deref();
-                if v==0||voice.is_none()&&self.imported.as_ref().is_some_and(|base|base[step as usize][k]==v){
+                if v==0||!self.redrum&&voice.is_none()&&self.imported.as_ref().is_some_and(|base|base[step as usize][k]==v){
                     continue;
                 }
                 if part.is_empty(){part.resize(t.samples() as usize,[0.;2]);}
@@ -294,7 +322,11 @@ impl Mix {
 
     fn read_lane(&self,lane:&Lane,k:usize,start:usize,out:&mut [Pair]){
         let extra:&[Pair]=match k{0=>&self.overdub,3=>&self.keys,_=>&[]};
-        lane.read(&self.parts[k],extra,start,out);
+        if k==0&&self.redrum||k==3&&self.rescore{
+            lane.read(extra,&[],start,out);
+        }else{
+            lane.read(&self.parts[k],extra,start,out);
+        }
     }
 
     /// Extract only the requested channel and interval. The output follows
@@ -372,12 +404,16 @@ impl Mix {
         // beyond a shortened output. An edit can move it to the first sample.
         self.keys.fill([0.;2]);
         let source=&self.source;
+        self.rescore=score["rescore"]==true;
+        if self.rescore{self.keys.resize(source.samples() as usize,[0.;2]);}
         for j in 0..source.beats*4{
             let beat=j as f64/4.;
             let at=source.sample(beat) as usize;
             if at>=source.samples() as usize{break;}
             let f=source.frame(beat).min(source.frames-1);
-            let note=super::model::notes(score,source,f)[(j%16) as usize];
+            let note=if self.rescore{
+                super::model::pitch(score,j as usize).unwrap_or(0) as i16
+            }else{super::model::notes(score,source,f)[(j%16) as usize]};
             if note>0{
                 if self.keys.is_empty(){self.keys.resize(source.samples() as usize,[0.;2]);}
                 let p:[f32;3]=std::array::from_fn(|i|value(&controls[i],f*source.hop()) as f32);
@@ -392,6 +428,7 @@ impl Mix {
         // Preserve the original music bed's end fade on untrimmed scores.
         // Authored sample endpoints, including a one-sample project, are exact.
         let fade_end=score.get("durationSamples").is_none()&&score.get("sampleEdits").is_none();
+        let linear=score["master"]=="linear";
         for frame in 0..t.frames as usize{
             let start=frame*hop;
             sum.fill([0.;2]);
@@ -427,7 +464,7 @@ impl Mix {
                 let s=eq.tick(pair,std::array::from_fn(|k|first[k]+slope[k]*j as f32));
                 let fade=if fade_end{((self.end-ix) as f32/2400.).min(1.)}else{1.};
                 for ch in 0..2{
-                    let v=0.76*(s[ch]*1.18).tanh()*fade;
+                    let v=if linear{s[ch].clamp(-1.,1.)}else{0.76*(s[ch]*1.18).tanh()*fade};
                     peak=peak.max(v.abs());
                     self.pcm[ix][ch]=(v*32767.) as i16;
                 }

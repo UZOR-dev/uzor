@@ -7,6 +7,7 @@ mod paint;
 mod export;
 mod reel;
 mod assemble;
+mod extract;
 mod deck;
 mod instruments;
 mod controls;
@@ -114,14 +115,20 @@ impl Studio{
 
     pub fn load(score:Option<&Path>,stems:Option<&Path>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let score=if let Some(path)=score{read(path)?}else{serde_json::from_str(STARTER).map_err(err)?};
-        Self::from_score(score,stems,proxy,take,quiet)
+        Self::from_score(score,stems.map(sound::Stems::Folder),proxy,take,quiet)
     }
 
     #[cfg(all(feature="studio-web",target_arch="wasm32"))]
     pub fn web_project(source:&str,bytes:Vec<u8>,name:&str)->Result<Self,String>{
         if source.len()>8*1024*1024{return Err("project too large".into());}
         let score=serde_json::from_str(source).map_err(err)?;
-        let mut page=Self::from_score(score,None,None,None,false)?;
+        let (mut page,bytes)=if bytes.starts_with(b"UZS1"){
+            let size=bytes.get(4..8).ok_or("truncated stem package")?;
+            let n=u32::from_le_bytes(size.try_into().unwrap()) as usize;
+            if n>192*1024*1024||n+8>bytes.len(){return Err("invalid web stems".into());}
+            let parts=sound::Stems::Packed(&bytes[8..8+n]);
+            (Self::from_score(score,Some(parts),None,None,false)?,bytes[8+n..].to_vec())
+        }else{(Self::from_score(score,None,None,None,false)?,bytes)};
         if page.score.get("film").is_some(){
             page.reel=Some(reel::Reel::from_bytes(&page.score,page.time.frames,bytes)?);
             page.editing=true;
@@ -130,7 +137,7 @@ impl Studio{
         Ok(page)
     }
 
-    fn from_score(score:Value,stems:Option<&Path>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
+    fn from_score(score:Value,stems:Option<sound::Stems<'_>>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let time=model::clock(&score)?;
         let deck=deck::Deck::load(&score)?;
         let mut edit=Edits::default();
@@ -447,6 +454,31 @@ impl Studio{
                     let beat=((self.time.step(self.frame)/16)*16+i as u32) as f64/4.;
                     seek=Some(self.time.frame(beat).min(self.time.frames-1));
                 }
+                Op::Rescore|Op::Redrum=>{
+                    let name=if op==Op::Rescore{"rescore"}else{"redrum"};
+                    next[name]=json!(flag(self.score[name]==true)?);
+                    sound=true;
+                    drums=op==Op::Redrum;
+                }
+                Op::Pitch(_)|Op::Revert=>{
+                    let i=self.time.step(self.frame) as usize;
+                    let row=model::list(&self.score["transcription"]["steps"]).get(i).ok_or("no source step here")?;
+                    let before=model::pitch(&self.score,i);
+                    let root=row["pitch"].as_u64().filter(|v|(1..=127).contains(v)).unwrap_or(60) as u8;
+                    if let Op::Pitch(delta)=op{
+                        pitch=if let Some(v)=patch{
+                            v.as_u64().filter(|v|*v<=127).ok_or("expected 0 for rest or MIDI 1..127")? as u8
+                        }else if delta==0{
+                            if before.is_some(){0}else{root}
+                        }else{(before.unwrap_or(root) as i16+delta as i16).clamp(1,127) as u8};
+                        next["pitchEdits"][i.to_string()]=json!(pitch);
+                        next["rescore"]=json!(true);
+                    }else if let Some(edits)=next["pitchEdits"].as_object_mut(){
+                        edits.remove(&i.to_string());
+                        pitch=model::pitch(&next,i).unwrap_or(0);
+                    }
+                    sound=true;
+                }
                 Op::Scrub|Op::Row(_)=>{
                     let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected waveform position")?;
                     seek=Some(self.deck.window(self).frame(u));
@@ -759,7 +791,7 @@ impl Studio{
         let at=|x,y|if feed.is_some(){None}else{Some(self.logical(x,y))};
         let value=v["value"].as_f64();
         if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_)
-            |Op::Mute(_)|Op::Solo(_)|Op::Note(..))|Action::Cell(..)|Action::Pad(..)|Action::Play|Action::Record){
+            |Op::Mute(_)|Op::Solo(_)|Op::Rescore|Op::Redrum|Op::Pitch(0)|Op::Note(..))|Action::Cell(..)|Action::Pad(..)|Action::Play|Action::Record){
             return self.edit_action(action,None,at(r.center_x(),r.center_y()),None,v.get("value").filter(|p|!p.is_null()));
         }
         if let Action::Panel(_)=action{
@@ -784,11 +816,12 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
             "studio-frame"=>Some(self.frame_query(p)),
+            "studio-analysis"=>Some(self.analysis_query(p)),
             _=>None,
         }
     }
@@ -975,6 +1008,93 @@ impl Page for Studio{
 mod tests{
     use super::*;
     use crate::page_app::testing::{open,click_at};
+    #[test]
+    fn timed_stage_cuts_and_filters_keep_the_same_live_targets(){
+        let score=json!({"version":1,"bars":1,"bpm":160,"fps":30,"performance":{},"stage":{"children":[
+            {"id":"before","box":[0.,0.,1.,1.],"beats":[0,1],"card":{"title":"ACID","style":"club"}},
+            {"id":"after","box":[0.,0.,0.4,0.5],"to":[0.6,0.5,0.4,0.5],"beats":[1,4],
+                "feed":"desk/art/steps","fx":"ascii"}
+        ]}});
+        let mut p=Studio::from_score(score,None,None,None,true).unwrap();
+        p.feed("stage",false).unwrap();
+        p.seek(10).unwrap();
+        assert!(p.feed_hits(deck::ROOT).is_empty());
+        p.seek(11).unwrap();
+        assert_eq!(p.state()["deck"]["activeStage"],json!(["stage","stage/after"]));
+        let pos=|p:&Studio|p.feed_hits(deck::ROOT).into_iter().find(|(a,_)|*a==Action::Pad(0,0)).unwrap().1.x;
+        let left=pos(&p);
+        p.seek(44).unwrap();
+        assert!((pos(&p)-left-864.).abs()<0.01);
+        for fx in ["ascii","glitch","crush"]{
+            let mut next=p.score["stage"].clone();
+            next["children"][1]["fx"]=json!(fx);
+            p.command(&json!({"revision":p.revision,"id":"studio/layout","value":next})).unwrap();
+            let (ctx,info)=p.painted(false);
+            assert!(ctx.pixmap().data().iter().any(|b|*b==255));
+            assert!(info["targets"].as_array().unwrap().len()>64);
+        }
+        let mut bad=p.score.clone();
+        bad["stage"]["children"][1]["beats"]=json!([4,3]);
+        assert!(deck::Deck::load(&bad).is_err());
+        for (name,count) in [("desk/art/orbit",17),("desk/art/terrain",3)]{
+            p.feed(name,false).unwrap();
+            let (first,info)=p.painted(false);
+            assert_eq!(info["targets"].as_array().unwrap().len(),count);
+            p.seek(3).unwrap();
+            assert!(first.pixmap().data()!=p.painted(false).0.pixmap().data());
+            p.seek(44).unwrap();
+            assert!(first.pixmap().data()==p.painted(false).0.pixmap().data());
+        }
+    }
+
+    #[test]
+    fn embedded_stems_match_source_length_and_linear_samples(){
+        let score=json!({"version":1,"bars":1,"bpm":160,"fps":30,"performance":{},
+            "master":"linear","transcription":{"method":"estimated","attacks":[25],"steps":[{"sample":0,"pitch":42}]}});
+        let n=72000usize;
+        let mut parts=vec![0u8;(44+n*8)*5];
+        for p in parts.chunks_exact_mut(44+n*8){
+            p[..4].copy_from_slice(b"RIFF");
+            p[8..16].copy_from_slice(b"WAVEfmt ");
+            p[20..24].copy_from_slice(&[3,0,2,0]);
+            p[24..28].copy_from_slice(&48000u32.to_le_bytes());
+            p[34]=32;
+            p[36..40].copy_from_slice(b"data");
+            p[44..48].copy_from_slice(&0.125f32.to_le_bytes());
+        }
+        let packed=sound::Stems::Packed(&parts);
+        let mut p=Studio::from_score(score.clone(),Some(packed),None,None,true).unwrap();
+        let query=p.analysis_query(&json!({})).unwrap();
+        assert_eq!(query["attacks"],json!([25]));
+        assert_eq!(query["steps"][0]["pitch"],42);
+        let first=p.mix.wave(0,1);
+        assert_eq!(&first[44..46],&((32767.*0.625) as i16).to_le_bytes());
+        let edit=|p:&mut Studio,id:&str,value:Value|p.command(&json!({"revision":p.revision,
+            "id":format!("studio/{id}"),"feed":"desk/analysis","value":value}));
+        let dry=p.mix.wave(0,4800);
+        assert!(edit(&mut p,"pitch",json!(128)).is_err());
+        assert_eq!(p.revision,0);
+        edit(&mut p,"pitch",json!(55)).unwrap();
+        let played=p.mix.wave(0,4800);
+        assert_ne!(dry,played);
+        assert_eq!(p.analysis_query(&json!({})).unwrap()["pitches"][0],55);
+        assert_eq!(p.score["transcription"]["steps"][0]["pitch"],42);
+        edit(&mut p,"pitch/-1",Value::Null).unwrap();
+        assert_eq!(model::pitch(&p.score,0),Some(54));
+        edit(&mut p,"pitch",json!(0)).unwrap();
+        assert!(p.mix.wave(0,4800)[48..].iter().all(|b|*b==0));
+        edit(&mut p,"pitch/reset",Value::Null).unwrap();
+        assert_eq!(model::pitch(&p.score,0),Some(42));
+        edit(&mut p,"rescore",json!(false)).unwrap();
+        assert_eq!(p.mix.wave(0,4800),dry);
+        edit(&mut p,"redrum",json!(true)).unwrap();
+        assert_ne!(p.mix.wave(0,4800),dry);
+        edit(&mut p,"redrum",json!(false)).unwrap();
+        assert_eq!(p.mix.wave(0,4800),dry);
+        let short=sound::Stems::Packed(&parts[..parts.len()-1]);
+        assert!(Studio::from_score(score,Some(short),None,None,true).is_err());
+    }
+
     #[test]
     fn native_clicks_drive_the_same_score_and_change_the_next_frame(){
         let mut h=open(Studio::load(None,None,None,None,true).unwrap());

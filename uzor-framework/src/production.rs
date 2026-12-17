@@ -5,6 +5,7 @@
 pub mod edit;
 pub mod instrument;
 pub mod splice;
+pub mod transcribe;
 
 /// Clock of the stereo project, in samples per channel per second.
 pub const RATE: u32 = 48_000;

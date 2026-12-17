@@ -6,6 +6,11 @@ pub const TRACKS: [&str;4]=["kick","clap","hat","bell"];
 pub const PARAMS:[&str;6]=["index","release","level","low","mid","high"];
 pub const INITIAL:[f64;6]=[0.35,0.44,0.60,0.5,0.5,0.5];
 pub const NOTES:[i16;8]=[74,73,71,69,67,66,64,62];
+/// Source steps are immutable. Zero in an override is a deliberate rest.
+pub fn pitch(score:&Value,i:usize)->Option<u8>{
+    score["pitchEdits"].get(i.to_string()).unwrap_or(&score["transcription"]["steps"][i]["pitch"])
+        .as_u64().filter(|n|(1..=127).contains(n)).map(|n|n as u8)
+}
 pub fn sequence(v:&Value)->Result<[i16;16],String>{
     let a=serde_json::from_value::<[i16;16]>(v.clone()).map_err(|_|"expected 16 notes")?;
     if a.iter().any(|n|*n!=0&&!NOTES.contains(n)){return Err("note outside the keyboard".into());}
@@ -70,6 +75,20 @@ pub fn clock(score:&Value)->Result<Timeline,String>{
     super::arrange::validate(score,&source,&t)?;
     let spec=&score["performance"];
     if let Some(v)=score.get("sequence"){sequence(v)?;}
+    let steps=list(&score["transcription"]["steps"]);
+    for field in ["rescore","redrum"]{
+        if score.get(field).is_some_and(|v|!v.is_boolean()||v==true&&steps.is_empty()){
+            return Err("synthesis requires a source sequence and a boolean switch".into());
+        }
+    }
+    if let Some(v)=score.get("pitchEdits"){
+        for (i,n) in v.as_object().ok_or("expected a map of note overrides")?{
+            let step=i.parse::<usize>().map_err(|_|"invalid step")?;
+            if step>=steps.len()||step.to_string()!=*i||!n.as_u64().is_some_and(|k|k<=127){
+                return Err("expected source step and pitch 0..127".into());
+            }
+        }
+    }
     for (field,allowed) in [("instrument",&PARAMS[..]),("regions",&CHANNELS[..]),("mute",&CHANNELS[..])]{
         if let Some(v)=score.get(field){
             for (name,item) in v.as_object().ok_or("expected an instrument or channel map")?{

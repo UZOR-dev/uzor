@@ -303,17 +303,18 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     }
     let active=studio.capture.active();
     if studio.can_save(){
-        button(d,Action::Frame,"Frame",513.,17.,78.,38.,false);
-        button(d,Action::Record,if active{"Stop"}else{"Rec"},600.,17.,67.,38.,active);
-        d.dot(if active{LITE}else{WARM},611.,36.,3.);
+        button(d,Action::Frame,"Frame",511.,17.,66.,38.,false);
+        button(d,Action::Record,if active{"Stop"}else{"Rec"},583.,17.,56.,38.,active);
+        d.dot(if active{LITE}else{WARM},590.,36.,2.5);
     }
-    button(d,Action::Deck(super::Op::Focus(11)),"Timeline",676.,17.,92.,38.,studio.deck.focus==Some(11));
-    button(d,Action::Deck(super::Op::Focus(18)),"Wave",776.,17.,63.,38.,studio.deck.focus==Some(18));
+    button(d,Action::Deck(super::Op::Focus(11)),"Timeline",645.,17.,84.,38.,studio.deck.focus==Some(11));
+    button(d,Action::Deck(super::Op::Focus(18)),"Wave",735.,17.,62.,38.,studio.deck.focus==Some(18));
+    button(d,Action::Deck(super::Op::Focus(27)),"Analysis",803.,17.,80.,38.,studio.deck.focus==Some(27));
     if let Some(job)=&studio.exporter {
-        if job.active(){d.mid("Rendering…",907.,36.,15,MINT);}
-        else {button(d,Action::Movie,"Render MP4",848.,17.,117.,38.,false);}
+        if job.active(){d.mid("Render…",926.,36.,15,MINT);}
+        else {button(d,Action::Movie,"MP4",889.,17.,76.,38.,false);}
     }else{
-        d.label(&format!("{} FPS  /  48 kHz",t.fps),840.,36.,14,MUTED);
+        d.mid(&format!("{} FPS",t.fps),927.,36.,14,MUTED);
     }
     button(d,Action::Prev,"− 1",975.,17.,62.,38.,false);
     button(d,Action::Play,if studio.playing{"Pause"}else{"Play"},1046.,17.,97.,38.,true);

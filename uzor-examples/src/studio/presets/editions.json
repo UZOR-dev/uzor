@@ -1,0 +1,13 @@
+{
+  "paper": "#07090f",
+  "children": [
+    {"id":"studio","beats":[0,4],"box":[0,0,1,1],"card":{"style":"studio","title":"Studio","top":"01    /    DESIGN","bottom":"Motion studies","ink":"#ffffff"}},
+    {"id":"office","beats":[4,8],"box":[0,0,1,1],"paper":"#f2f5fb","card":{"style":"office","title":"In review","top":"02    /    PRODUCT","bottom":"Quarterly briefing","ink":"#173e7a"}},
+    {"id":"classic","beats":[8,12],"box":[0,0,1,1],"paper":"#192a25","card":{"style":"classic","title":"Nocturne","top":"03    /    PROGRAMME","bottom":"Opus IV","ink":"#fbe4ad"}},
+    {"id":"soft","beats":[12,16],"box":[0,0,1,1],"paper":"#feece6","card":{"style":"soft","title":"Drift","top":"04    /    AMBIENT","bottom":"Study for strings","ink":"#8c3949"}},
+    {"id":"club","beats":[16,20],"box":[0,0,1,1],"card":{"style":"club","title":"ACID","top":"05    /    CLUB","bottom":"After hours","ink":"#ceff35"}},
+    {"id":"bit","beats":[20,24],"box":[0,0,1,1],"feed":"desk/art/laser","fx":"ascii"},
+    {"id":"outro","beats":[20,24],"box":[0.03,0.2,0.54,0.6],"card":{"style":"club","title":"FM","top":"06    /    SIGNAL","bottom":"Synthesis","ink":"#fff7ef"}},
+    {"id":"encore","beats":[20,24],"box":[0.5,0.13,0.5,0.86],"feed":"desk/art/orbit"}
+  ]
+}

@@ -5,6 +5,14 @@ use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 
 fn main()->Result<(),String>{
     let mut args=std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|s|s=="--analyze"){
+        args.next();
+        let out=PathBuf::from(args.next().ok_or("uzor-studio --analyze NEW_DIR MEDIA [BPM]")?);
+        let media=PathBuf::from(args.next().ok_or("missing audio or video path")?);
+        let bpm=args.next().map(|n|n.to_string_lossy().parse::<u32>().map_err(|_|"invalid BPM")).transpose()?;
+        if args.next().is_some(){return Err("unexpected analysis option".into());}
+        return Studio::analyze(&out,&media,bpm);
+    }
     if args.peek().is_some_and(|s|s=="--assemble"){
         args.next();
         let out=PathBuf::from(args.next().ok_or("uzor-studio --assemble NEW_DIR TAKE_OR_FILE...")?);
@@ -34,6 +42,12 @@ fn main()->Result<(),String>{
             }
             Some("--reel")=>reel=Some(path()?),
             Some("--workspace")=>workspace=true,
+            Some("--project")=>{
+                let dir=path()?;
+                score=Some(dir.join("score.json"));
+                stems=Some(dir.clone());
+                reel=dir.join("source.rgba").is_file().then_some(dir);
+            }
             Some("--score")=>score=Some(path()?),
             Some("--stems")=>stems=Some(path()?),
             Some("--proxy")=>proxy=Some(path()?),
@@ -48,7 +62,7 @@ fn main()->Result<(),String>{
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
         }
     }
     if [board.is_some(),movie.is_some(),pipe.is_some(),live].iter().filter(|v|**v).count()>1 {

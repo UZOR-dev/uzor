@@ -43,7 +43,7 @@ def encode(blob):
     return base64.b64encode(gzip.compress(blob, compresslevel=5, mtime=0)).decode("ascii")
 
 
-def pack(bindings, score_file, output, reel=None, feed="desk"):
+def pack(bindings, score_file, output, reel=None, feed="desk", stems=None):
     if not re.fullmatch(r"[a-zA-Z0-9_/-]+", feed):
         raise ValueError("Invalid feed")
     glue = (bindings / "studio.js").read_text(encoding="utf-8")
@@ -52,6 +52,20 @@ def pack(bindings, score_file, output, reel=None, feed="desk"):
         raise ValueError("Expected wasm-bindgen --target web --out-name studio")
     score = score_file.read_bytes()
     packed = media(json.loads(score), reel)
+    if stems:
+        paths = [stems / (name + ".wav") for name in ("drums", "bass", "chords", "lead", "fx")]
+        if sum(p.stat().st_size for p in paths) > 184 * 1024**2:
+            raise ValueError("Web stem data exceeds 184 MiB")
+        tracks = bytearray()
+        for path in paths:
+            tracks.extend(path.read_bytes())
+        original = stems / "score.json"
+        if original.is_file():
+            saved = json.loads(original.read_bytes())["performance"]
+            pattern = {"program": saved.get("program"),
+                       "events": [e for e in saved.get("events", []) if e.get("action") == "pattern"]}
+            tracks.extend(json.dumps({"performance": pattern}, separators=(",", ":")).encode())
+        packed = b"UZS1" + struct.pack("<I", len(tracks)) + tracks + packed
     fonts = Path(__file__).resolve().parents[3] / "uzor-fonts/fonts"
     body = Path(__file__).with_name("studio.html").read_text(encoding="utf-8")
     for name, value in {
@@ -71,5 +85,6 @@ if __name__ == "__main__":
     cli.add_argument("score_file", type=Path)
     cli.add_argument("output", type=Path)
     cli.add_argument("--reel", type=Path)
+    cli.add_argument("--stems", type=Path)
     cli.add_argument("--feed", default="desk")
     pack(**vars(cli.parse_args()))

@@ -3,7 +3,7 @@
 use super::{err, fs, json, model, music, read, reel, save, Path, PathBuf, Value};
 use std::process::{Command, Stdio};
 
-fn tool(name: &str) -> Command {
+pub(super) fn tool(name: &str) -> Command {
     let mut cmd=Command::new(name);
     #[cfg(windows)]
     {
