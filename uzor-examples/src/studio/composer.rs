@@ -171,11 +171,22 @@ pub(super) fn load(score:&mut Value)->Result<Option<Program>,String>{
         return Err("recipe requires its authored source clock".into());
     }
     let time=model::source_clock(score)?;
-    let grid=Grid::read(score,&time);
-    let mut result=render(s,recipe,grid)?;
-    // The dry parts already contain the edited rhythms. Preserve the exact
-    // performance as their reference for kit assignment and replacement.
-    result.source["performance"]=score["performance"].clone();
+    settings(s,recipe)?;
+    let result=if let Some(base)=score["live"].get("base"){
+        // A live edit keeps the source print addressable. Reopen using its
+        // original oscillator settings and grid, then apply the live layer.
+        let rows:Vec<[u8;4]>=serde_json::from_value(base["rows"].clone()).map_err(err)?;
+        if rows.len()!=time.beats as usize*4||rows.iter().flatten().any(|&v|v>2){
+            return Err("invalid live source grid".into());
+        }
+        let grid=Grid(rows.into_iter().map(|row|row.map(|v|b".xX"[v as usize])).collect());
+        render(s,&base["recipe"],grid)?
+    }else{
+        let grid=Grid::read(score,&time);
+        let mut program=render(s,recipe,grid)?;
+        program.source["performance"]=score["performance"].clone();
+        program
+    };
     score["transcription"]=result.source["transcription"].clone();
     Ok(Some(result))
 }

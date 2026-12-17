@@ -1,5 +1,8 @@
-//! Offline stereo synthesis, channel envelopes and a small Windows audition sink.
-//! The editor owns the buffers, so moving a fader never needs a device callback.
+//! One stereo renderer for scheduled playback, live edits and offline export.
+//! The transport consumes PCM independently from gesture and revision handling.
+#[path="rack.rs"]
+mod rack;
+use super::{live::Patch,machines::Compressor};
 use super::model::{lines, value, Shot, CHANNELS};
 use serde_json::Value;
 use uzor_framework::production::{Timeline, RATE};
@@ -9,6 +12,11 @@ use std::{f32::consts::TAU, path::Path};
 
 type Pair=[f32;2];
 type Kit=[Option<Vec<Pair>>;4];
+
+struct Pass{
+    lanes:[Lane;5],cursor:usize,hop:usize,eq:Equalizer,dynamics:Compressor,
+    patch:Patch,low:Pair,fade:bool,linear:bool,
+}
 
 pub struct Mix {
     // Arranging changes the destination clock only. The bank, dry stems,
@@ -28,7 +36,20 @@ pub struct Mix {
     pub traces:[Vec<[f32;2]>;5],
     pub knobs:Vec<[f64;6]>,
     pub listening:bool,
-    buffer:Vec<u8>,
+    pub reduction:Vec<f32>,
+    snapshots:Vec<Compressor>,
+    rack:rack::Rack,
+    pending:Option<(Pass,usize)>,
+    prefix:Option<(Pass,usize)>,
+    pages_rendered:usize,
+    edit_micros:Option<u64>,
+    dirty:bool,
+    range:(usize,usize),
+    repeat:bool,
+    starts:u64,updates:u64,full:u64,shots:u64,
+    block:[usize;2],
+    #[cfg(windows)]
+    speaker:Option<super::speaker::Speaker>,
 }
 
 #[derive(Clone,Copy)]
@@ -216,13 +237,17 @@ impl Mix {
         }else{None};
         let mut mix=Self{source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,rescore:false,redrum:false,
             pcm:vec![],peaks:vec![],traces:Default::default(),knobs:vec![],levels:vec![],
-            listening:false,buffer:vec![]};
+            listening:false,reduction:Vec::new(),snapshots:Vec::new(),rack:Default::default(),
+            pending:None,prefix:None,pages_rendered:0,edit_micros:None,dirty:false,range:(0,0),repeat:false,starts:0,updates:0,full:0,shots:0,block:[0,0],
+            #[cfg(windows)]
+            speaker:None};
         mix.remix(score,t,true);
         Ok(mix)
     }
     /// Decode replacements first so a bad sample cannot partially update a kit.
     pub fn change_kit(&mut self,score:&Value,t:&Timeline)->Result<(),String>{
         self.kit=super::bank::voices(score)?;
+        self.rack.invalidate();
         self.remix(score,t,true);
         Ok(())
     }
@@ -233,6 +258,13 @@ impl Mix {
     }
 
     fn drums(&mut self,score:&Value){
+        let patch=Patch::read(score);
+        if score["redrum"]!=true&&(patch.kit<3||patch.pinned){
+            self.rack_drums(score,patch);
+            return;
+        }
+        self.rack.invalidate();
+        if self.imported.is_none(){self.overdub.clear();}
         let t=&self.source;
         let part=if self.imported.is_some(){&mut self.overdub}else{&mut self.parts[0]};
         self.redrum=self.imported.is_some() && score["redrum"]==true;
@@ -327,7 +359,7 @@ impl Mix {
         for pair in part{
             for v in eq.tick(pair,gains){bytes.extend((((v*1.18).tanh()*24902.) as i16).to_le_bytes());}
         }
-        self.play_bytes(bytes);
+        self.start_bytes(bytes,false);
     }
 
     pub fn remix(&mut self,score:&Value,t:&Timeline,rebuild:bool){
@@ -343,6 +375,8 @@ impl Mix {
         self.levels.resize(frames,[0.;5]);
         self.knobs.resize(frames,[0.;6]);
         self.peaks.resize(frames,0.);
+        self.snapshots.resize(frames,Compressor::default());
+        self.reduction.resize(frames,0.);
         for trace in &mut self.traces{trace.resize(frames*BINS,[0.;2]);}
         self.process(score,t);
     }
@@ -424,7 +458,7 @@ impl Mix {
         result
     }
 
-    fn process(&mut self,score:&Value,t:&Timeline){
+    fn plan(&mut self,score:&Value,t:&Timeline,cursor:usize,voices:bool)->Pass{
         let hop=t.hop() as usize;
         let controls=super::model::controls(score,t);
         for (frame,knob) in self.knobs.iter_mut().enumerate(){
@@ -433,6 +467,7 @@ impl Mix {
 
         // Generate every source note, even when its original onset lies
         // beyond a shortened output. An edit can move it to the first sample.
+        if voices{
         self.keys.fill([0.;2]);
         let source=&self.source;
         self.rescore=score["rescore"]==true;
@@ -451,19 +486,30 @@ impl Mix {
                 strike(&mut self.keys[at..],note as u8,p[0],p[1],p[2]);
             }
         }
-        let lanes:[Lane;5]=std::array::from_fn(|k|self.lane(score,t,k));
-        let mut eq=Equalizer::default();
+        self.live_lead(score,Patch::read(score));
+        }
+        let dynamics=if cursor==0{Default::default()}else{self.snapshots[cursor].clone()};
+        Pass{lanes:std::array::from_fn(|k|self.lane(score,t,k)),dynamics,eq:Equalizer::default(),
+            cursor,hop,low:[0.;2],patch:Patch::read(score),linear:score["master"]=="linear",
+            fade:score.get("durationSamples").is_none()&&score.get("sampleEdits").is_none()}
+    }
+
+    fn render(&mut self,pass:&mut Pass,end:usize){
+        let hop=pass.hop;
         let gains=|p:[f64;6]|std::array::from_fn::<f32,3,_>(|k|10f32.powf((p[k+3] as f32-0.5)*1.2));
         let mut sum=vec![[0f32;2];hop];
         let mut block=vec![[0f32;2];hop];
         // Preserve the original music bed's end fade on untrimmed scores.
         // Authored sample endpoints, including a one-sample project, are exact.
-        let fade_end=score.get("durationSamples").is_none()&&score.get("sampleEdits").is_none();
-        let linear=score["master"]=="linear";
-        for frame in 0..t.frames as usize{
+        let patch=pass.patch;
+        self.drum_window(patch,&pass.lanes[0],pass.cursor*hop,end*hop);
+        let (fade_end,linear)=(pass.fade,pass.linear);
+        let shade=(patch.tone-1.).clamp(-0.88,1.3);
+        for frame in pass.cursor..end{
+            self.snapshots[frame]=pass.dynamics.clone();
             let start=frame*hop;
             sum.fill([0.;2]);
-            for (k,lane) in lanes.iter().enumerate(){
+            for (k,lane) in pass.lanes.iter().enumerate(){
                 self.read_lane(lane,k,start,&mut block);
                 let bins=&mut self.traces[k][frame*BINS..(frame+1)*BINS];
                 bins.fill([f32::INFINITY,f32::NEG_INFINITY]);
@@ -492,7 +538,18 @@ impl Mix {
                     self.pcm[ix]=[0;2];
                     continue;
                 }
-                let s=eq.tick(pair,std::array::from_fn(|k|first[k]+slope[k]*j as f32));
+                let mut s=pass.eq.tick(pair,std::array::from_fn(|k|first[k]+slope[k]*j as f32));
+                if patch.pinned&&(shade!=0.||patch.drive!=1.){
+                    for (ch,x) in s.iter_mut().enumerate(){
+                        pass.low[ch]+=0.128*(*x-pass.low[ch]);
+                        *x+=shade*(*x-pass.low[ch]);
+                        if patch.drive!=1.{
+                            let g=patch.drive;
+                            *x=(*x*g).tanh()/(0.48+0.52*g);
+                        }
+                    }
+                }
+                if patch.comp>0{s=pass.dynamics.process(patch.comp,patch.p,s);}
                 let fade=if fade_end{((self.end-ix) as f32/2400.).min(1.)}else{1.};
                 for ch in 0..2{
                     let v=if linear{s[ch].clamp(-1.,1.)}else{0.76*(s[ch]*1.18).tanh()*fade};
@@ -501,7 +558,19 @@ impl Mix {
                 }
             }
             self.peaks[frame]=peak;
+            self.reduction[frame]=if patch.comp==0{0.}else{pass.dynamics.reduction()};
         }
+        pass.cursor=end;
+    }
+
+    fn process(&mut self,score:&Value,t:&Timeline){
+        let mut pass=self.plan(score,t,0,true);
+        self.render(&mut pass,t.frames as usize);
+        self.finish_drums(pass.patch);
+        self.pending=None;
+        self.prefix=None;
+        self.dirty=false;
+        self.full+=1;
     }
     /// Thirty log-spaced Goertzel bins over the stereo master, kept
     /// independent of the order in which the user visits frames.
@@ -543,58 +612,175 @@ impl Mix {
         for pair in &self.pcm[from..to]{for ch in pair{data.extend(ch.to_le_bytes());}}
         data
     }
+    pub fn elapsed(&self)->Option<u64>{
+        if !self.listening{return None;}
+        #[cfg(windows)]
+        {self.speaker.as_ref()?.elapsed()}
+        #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+        {
+            let n=super::head_web();
+            (n.is_finite()&&n>=0.).then_some(n as u64)
+        }
+        #[cfg(not(any(windows,all(feature="studio-web",target_arch="wasm32"))))]
+        {None}
+    }
+    pub fn stats(&self)->Value{
+        #[cfg(windows)]
+        let queued=self.speaker.as_ref().map(|s|s.submitted());
+        #[cfg(not(windows))]
+        let queued=None::<usize>;
+        serde_json::json!({"starts":self.starts,"updates":self.updates,"passes":self.full,"monitorHits":self.shots,
+            "synthesizedHits":self.rack.hits,"drumSamplesChanged":self.rack.changed,
+            "lastEditSamples":self.block,"pending":self.pending.is_some()||self.prefix.is_some(),"dirty":self.dirty,
+            "firstBlockDrumSamples":self.pages_rendered,"editMicros":self.edit_micros,
+            "submitted":queued,"played":self.elapsed(),"audio":self.listening})
+    }
+
+    fn send_patch(&self,first:usize,end:usize,blend:bool){
+        if !self.listening{return;}
+        let a=first.max(self.range.0);
+        let b=end.min(self.range.1);
+        if a>=b{return;}
+        let offset=a-self.range.0;
+        let data=self.transport(a,b);
+        #[cfg(windows)]
+        if let Some(player)=&self.speaker{player.patch(offset,&data,blend);}
+        #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+        super::patch_web(offset as u32,data.as_flattened(),blend);
+        let _=(offset,blend,data);
+    }
+    fn send_shot(&mut self,data:Vec<[i16;2]>){
+        if data.is_empty(){return;}
+        self.shots+=1;
+        #[cfg(windows)]
+        if let Some(s)=&self.speaker{s.shot(data);}
+        #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+        super::strike_web(data.as_flattened());
+    }
+
+    // Render the audible region first. The cache for later frames catches
+    // up in bounded chunks. A newer move supersedes the pending work.
+    pub fn update(&mut self,score:&Value,t:&Timeline,frame:u32,drums:bool,notes:bool,cycle:Option<(u32,u32)>){
+        #[cfg(not(target_arch="wasm32"))]
+        let stamp=std::time::Instant::now();
+        self.rack.rendered=0;
+        if drums{self.drums(score);}
+        let from=frame.saturating_sub(1) as usize;
+        let mut pass=self.plan(score,t,from,notes);
+        let frames=t.frames as usize;
+        let hop=pass.hop;
+        let guard=(t.fps as usize).div_ceil(6).max(1);
+        let limit=cycle.map_or(frames,|(_,b)|(b as usize).div_ceil(hop).min(frames));
+        let end=(frame as usize+guard).min(limit);
+        self.render(&mut pass,end);
+        self.block=[frame as usize*hop,(end*hop).min(self.end)];
+        self.send_patch(from*hop,end*hop,true);
+        self.pending=(end<limit).then_some((pass,limit));
+        self.prefix=None;
+        // Update the loop entrance immediately and retain its own DSP state.
+        // Never skip the middle of the loop while the tail is still playing.
+        if let Some((a,_))=cycle{
+            let first=a as usize/hop;
+            if first<from{
+                let mut head=self.plan(score,t,first.saturating_sub(1),false);
+                let right=(first+guard).min(from);
+                self.render(&mut head,right);
+                self.send_patch(a as usize,right*hop,false);
+                if right<from{self.prefix=Some((head,from));}
+            }
+        }
+        self.updates+=1;
+        self.dirty=true;
+        self.pages_rendered=self.rack.rendered;
+        #[cfg(not(target_arch="wasm32"))]
+        {self.edit_micros=Some(stamp.elapsed().as_micros() as u64);}
+    }
+
+    pub fn advance(&mut self,score:&Value,t:&Timeline,frame:u32,cycle:Option<(u32,u32)>){
+        let count=(t.fps as usize).div_ceil(6).max(2);
+        let prefix=self.pending.is_none() ||
+            self.prefix.as_ref().is_some_and(|(_,stop)|(frame as usize)<*stop);
+        let job=if prefix{self.prefix.take()}else{self.pending.take()};
+        let Some((mut pass,limit))=job else{return};
+        let hop=pass.hop;
+        if frame as usize>pass.cursor && (frame as usize)<limit && cycle.is_none(){
+            // The UI can be suspended while the audio thread keeps playing.
+            pass=self.plan(score,t,frame.saturating_sub(1) as usize,false);
+        }
+        let first=pass.cursor;
+        let end=(first+count).min(limit);
+        self.render(&mut pass,end);
+        self.send_patch(first*hop,end*hop,false);
+        if end<limit{
+            let queue=if prefix{&mut self.prefix}else{&mut self.pending};
+            *queue=Some((pass,limit));
+        }
+    }
+
+    pub fn settle(&mut self,score:&Value,t:&Timeline){
+        if self.dirty{
+            self.remix(score,t,true);
+            self.send_patch(0,self.end,false);
+        }
+    }
+
     pub fn stop(&mut self){
         if !self.listening{return;}
         #[cfg(all(feature="studio-web",target_arch="wasm32"))]
         super::play_web(&[],false);
         #[cfg(windows)]
-        // SAFETY: null asks the process-local player to finish before the
-        // backing allocation is retired. Retain the bytes on a stop failure.
-        if unsafe {PlaySoundW(std::ptr::null(),0,0)}==0 {
-            std::mem::forget(std::mem::take(&mut self.buffer));
-        }
+        {self.speaker=None;}
         self.listening=false;
     }
     pub fn play(&mut self,start:usize){
         if start>=self.end{self.stop();return;}
-        self.play_bytes(self.wave(start,self.end));
+        self.range=(start,self.end);
+        self.start_bytes(self.wave(start,self.end),false);
     }
     pub fn cycle(&mut self,start:usize,end:usize){
         let end=end.min(self.end);
         if start>=end{self.stop();return;}
-        let mut wav=self.wave(start,end);
-        // A short taper at the wrap avoids clicks in a non-zero crossing.
-        let taper=if end-start>=240{120}else{0};
-        for i in 0..taper{
-            for f in [i,end-start-1-i]{
-                for ch in [0,2]{
-                    let ix=44+f*4+ch;
-                    let sample=i16::from_le_bytes([wav[ix],wav[ix+1]]) as i32;
-                    let v=(sample*i as i32/taper as i32) as i16;
-                    wav[ix..ix+2].copy_from_slice(&v.to_le_bytes());
-                }
-            }
+        self.range=(start,end);
+        self.repeat=true;
+        let mut wav=Self::header(end-start);
+        for pair in self.transport(start,end).iter(){
+            for ch in pair{wav.extend(ch.to_le_bytes());}
         }
         self.start_bytes(wav,true);
     }
-    fn play_bytes(&mut self,bytes:Vec<u8>){
-        self.start_bytes(bytes,false);
+    // Fade exactly the same samples on the first pass and on replacements
+    // straddling a loop boundary. The canonical export stays untouched.
+    fn transport(&self,a:usize,b:usize)->std::borrow::Cow<'_,[[i16;2]]>{
+        let (start,end)=self.range;
+        let data=&self.pcm[a..b];
+        if !self.repeat || end-start<240 || a>=start+120&&b<=end-120{
+            return std::borrow::Cow::Borrowed(data);
+        }
+        let mut out=data.to_vec();
+        for (i,p) in out.iter_mut().enumerate(){
+            let f=(a+i-start).min(end-1-a-i);
+            if f<120{*p=p.map(|x|(x as i32*f as i32/120) as i16);}
+        }
+        std::borrow::Cow::Owned(out)
     }
-    fn start_bytes(&mut self,bytes:Vec<u8>,_repeat:bool){
+    fn start_bytes(&mut self,bytes:Vec<u8>,repeat:bool){
         self.stop();
-        self.buffer=bytes;
+        self.repeat=repeat;
+        self.starts+=1;
         #[cfg(all(feature="studio-web",target_arch="wasm32"))]
-        {self.listening=super::play_web(&self.buffer,_repeat);}
+        {self.listening=super::play_web(&bytes,repeat);}
         #[cfg(windows)]
-        // SAFETY: SND_MEMORY | SND_ASYNC | SND_NODEFAULT. This is a complete
-        // PCM RIFF. The private Vec is stable until stop(), including Drop.
-        {self.listening=unsafe {PlaySoundW(self.buffer.as_ptr(),0,if _repeat{0x000f}else{0x0007})}!=0;}
+        {
+            let pcm=bytes[44..].chunks_exact(4).map(|p|[
+                i16::from_le_bytes([p[0],p[1]]),i16::from_le_bytes([p[2],p[3]])
+            ]).collect();
+            self.speaker=super::speaker::Speaker::open(pcm,repeat);
+            self.listening=self.speaker.is_some();
+        }
+        let _=(bytes,repeat);
     }
 }
 impl Drop for Mix {fn drop(&mut self){self.stop();}}
-#[cfg(windows)]
-#[link(name="winmm")]
-extern "system" { fn PlaySoundW(sound:*const u8,module:usize,flags:u32)->i32; }
 
 #[cfg(test)]
 mod tests{
@@ -604,6 +790,38 @@ mod tests{
 
     fn project()->Value{
         json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{}})
+    }
+
+    #[test]
+    fn loop_tail_edits_reach_the_middle_and_preserve_the_wrap(){
+        let mut score=project();
+        score["live"]=serde_json::json!({"kit":"hard","tune":0.2});
+        score["performance"]["program"]=serde_json::json!({"kick":"every(4)"});
+        let t=model::source_clock(&score).unwrap();
+        let mut mix=Mix::new(&score,&t,None).unwrap();
+        let before=mix.wave(24000,30000);
+        let cycle=Some((11,t.samples()-7));
+        mix.range=(11,t.samples() as usize-7);
+        mix.repeat=true;
+        score["live"]["tune"]=serde_json::json!(0.7);
+        mix.update(&score,&t,t.frames-2,true,false,cycle);
+        assert!(mix.pages_rendered<t.samples() as usize/2);
+        assert_eq!(before,mix.wave(24000,30000));
+        for _ in 0..t.frames{
+            mix.advance(&score,&t,t.frames-1,cycle);
+        }
+        assert!(mix.pending.is_none()&&mix.prefix.is_none());
+        let heard=mix.wave(24000,30000);
+        assert_ne!(before,heard);
+        let (a,b)=mix.range;
+        let looped=mix.transport(a,b);
+        assert_eq!(looped[0],[0;2]);
+        assert_eq!(looped[b-a-1],[0;2]);
+        assert_eq!(mix.transport(a+4,a+256)[..],looped[4..256]);
+        mix.settle(&score,&t);
+        assert_eq!(heard,mix.wave(24000,30000));
+        let pristine=Mix::new(&score,&t,None).unwrap();
+        assert_eq!(mix.pcm,pristine.pcm);
     }
 
     #[test]

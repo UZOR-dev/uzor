@@ -4,6 +4,10 @@ mod model;
 mod sound;
 mod music;
 mod composer;
+mod live;
+mod machines;
+#[cfg(windows)]
+mod speaker;
 mod paint;
 mod export;
 mod reel;
@@ -34,6 +38,12 @@ const BYTES:usize=640*360*4;
 extern "C" {
     #[wasm_bindgen(js_namespace=globalThis,js_name=uzorPlay)]
     fn play_web(wav:&[u8],repeat:bool)->bool;
+    #[wasm_bindgen(js_namespace=globalThis,js_name=uzorHead)]
+    fn head_web()->f64;
+    #[wasm_bindgen(js_namespace=globalThis,js_name=uzorPatch)]
+    fn patch_web(first:u32,pcm:&[i16],blend:bool);
+    #[wasm_bindgen(js_namespace=globalThis,js_name=uzorStrike)]
+    fn strike_web(pcm:&[i16]);
     #[wasm_bindgen(js_namespace=globalThis,js_name=uzorSave)]
     fn save_web(name:&str,data:&[u8]);
 }
@@ -221,6 +231,7 @@ impl Studio{
             "selected":self.reel.as_ref().map(|r|&r.film.clips[r.selected].id),
             "editing":self.editing,"music":self.score["music"],
             "composer":self.score["composer"],
+            "live":self.live_state(),
             "deck":self.deck.report(self),"program":s.pattern,"capture":self.capture.report(),
             "timeline":self.edit.report(self),"sampler":self.inventory(),
             "controls":"studio-controls","frameQuery":"studio-frame","status":self.status,
@@ -429,6 +440,24 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Stage=>self.deck.focus=Some(self.deck.resolve("stage")?),
+                Op::Live(i)=>{
+                    let v=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected live value 0..1")?;
+                    next["live"][live::NAMES[i]]=json!(v);
+                    if i<4{
+                        next["redrum"]=json!(false);
+                        if self.live_kit()==3{next["live"]["kit"]=json!(live::KITS[0]);}
+                    }
+                    sound=i<8;drums=i<4;
+                }
+                Op::KitMode(i)=>{
+                    next["live"]["kit"]=json!(live::KITS[i]);
+                    next["redrum"]=json!(false);
+                    sound=true;drums=true;
+                }
+                Op::CompMode(i)=>{
+                    next["live"]["comp"]=json!(live::COMPS[i]);
+                    sound=true;
+                }
                 Op::Engine(k)=>{
                     let value=param.ok_or("expected tone or drive value")?;
                     composer::revise(&mut next,Some(&json!({(composer::PARAMS[k]):value})))?;
@@ -671,7 +700,7 @@ impl Studio{
                 row[i]=if let Some(v)=patch{
                     v.as_u64().filter(|n|*n<=2).ok_or("velocity must be 0, 1 or 2")? as u8
                 }else if self.deck.focus.is_some(){(row[i]+1)%3}else if row[i]>0 {0}else{1};
-                if self.deck.focus.is_some(){preview=Some((k,row[i]));}
+                if self.playing||self.deck.focus.is_some(){preview=Some((k,row[i]));}
                 let mask:String=row.iter().map(|&v|['.','x','X'][v as usize]).collect();
                 key("pattern",Some(TRACKS[k]),json!(format!("mask({mask})")));
                 sound=true;drums=true;
@@ -712,11 +741,19 @@ impl Studio{
         let exact=change.as_ref().and_then(|c|c.cursor);
         if let Some(at)=exact{seek=Some((at/time.hop()).min(time.frames-1));}
         if seek.is_some_and(|f|f>=time.frames){return Err("position outside project".into());}
-        // A written part is still an instrument. Rebuild the voices, their
-        // ducking and sends together, including when a pad removes an onset.
-        if drums && next["composer"].is_object() && !matches!(action,Action::Deck(Op::Redrum)){
-            music_changed=true;
-            sound=false;
+        // Only a stopped, unlayered source edit needs the entire oscillator
+        // programme. A live gesture retains the print and edits a layer.
+        let pattern_change=drums&&matches!(action,Action::Cell(..)|Action::Pad(..)|Action::Deck(Op::Run(_)|Op::Code(_)));
+        if next["composer"].is_object() && (pattern_change||music_changed){
+            if self.playing||self.live_kit()!=3||self.score["live"]["base"].is_object(){
+                self.mix.pin(&mut next,&self.score);
+                drums|=next["composer"]["seed"]!=self.score["composer"]["seed"];
+                sound=true;
+                music_changed=false;
+            }else{
+                music_changed=true;
+                sound=false;
+            }
         }
         let mut new_mix=if music_changed{
             if let Some(program)=composer::load(&mut next)?{
@@ -753,14 +790,31 @@ impl Studio{
         }
         if action==Action::Workspace{self.editing=!self.editing;self.deck.focus=None;}
         if !matches!(action,Action::Deck(Op::Code(_)|Op::Run(_))){self.deck.editor=None;}
-        self.mix.stop();
+        let running=play.unwrap_or(self.playing);
+        let continuous=self.playing&&running&&seek.is_none()&&!samples_changed&&!kit_changed
+            &&new_mix.is_none()&&!matches!(action,Action::Range(_)|Action::Play);
+        if !continuous{self.mix.stop();self.started=None;}
         if let Some(mix)=new_mix.take(){self.mix=mix;}
-        self.playing=play.unwrap_or(self.playing&&(self.deck.focus.is_some()||matches!(action,Action::Frame|Action::Record)));
-        self.started=None;
+        self.playing=running;
         self.score=next;
-        if sound||samples_changed{self.mix.remix(&self.score,&self.time,drums);}
+        if continuous&&sound{
+            let notes=matches!(action,Action::Deck(Op::Pitch(_)|Op::Note(..)|Op::Revert|
+                Op::Rescore|Op::Dial(0..=2)|Op::KitMode(_)))||
+                drums&&self.score["live"]["base"].is_object();
+            self.mix.update(&self.score,&self.time,self.frame,drums,notes,self.cycle_bounds());
+        }else if sound||samples_changed{self.mix.remix(&self.score,&self.time,drums);}
+        if !continuous||matches!(action,Action::Save|Action::Record|Action::Movie|Action::Range(Tool::Sample)){
+            self.mix.settle(&self.score,&self.time);
+        }
+        if self.playing{
+            if let Some((k,v))=preview{
+                let i=match action{Action::Cell(_,i)|Action::Pad(_,i)=>i,_=>0};
+                let step=self.time.step(self.frame) as usize/16*16+i;
+                self.mix.monitor_voice(k,v,step,&self.score);
+            }
+        }
         if !self.quiet&&!self.playing&&(preview.is_some()||pitch>0){
-            if let Some((k,v))=preview.filter(|_|self.score["composer"].is_object()){
+            if let Some((k,v))=preview.filter(|_|self.score["composer"].is_object()||self.live_kit()!=3){
                 let bar=self.time.step(self.frame) as usize/16;
                 let col=match action{
                     Action::Cell(_,i)|Action::Pad(_,i)=>Some(i),
@@ -861,12 +915,13 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
             "studio-frame"=>Some(self.frame_query(p)),
             "studio-analysis"=>Some(self.analysis_query(p)),
+            "studio-live"=>Some(Ok(self.live_state())),
             _=>None,
         }
     }
@@ -903,13 +958,20 @@ impl Page for Studio{
                 self.started=Some((now,first));
             }
             let (origin,first)=self.started.unwrap();
-            let elapsed=now.saturating_sub(origin)*uzor_framework::production::RATE as u64/1000;
+            let elapsed=self.mix.elapsed().unwrap_or_else(||
+                now.saturating_sub(origin)*uzor_framework::production::RATE as u64/1000);
             let position=first as u64+cycle.map_or(elapsed,|(a,b)|elapsed%(b-a).max(1) as u64);
             let at=position.min(length as u64) as u32;
             let frame=(at/hop).min(self.time.frames-1);
             if let Err(why)=self.seek(frame){self.status=why;self.playing=false;}
             else{self.sub=at-frame*hop;}
-            if position>=length as u64||!self.playing{self.playing=false;self.edit.looping=false;self.mix.stop();}else{cx.out.request_frame();}
+            if position>=length as u64||!self.playing{
+                self.playing=false;self.edit.looping=false;self.mix.stop();
+                self.mix.settle(&self.score,&self.time);
+            }else{
+                self.mix.advance(&self.score,&self.time,self.frame,cycle);
+                cx.out.request_frame();
+            }
         }
         let z=(cx.rect.width/W).min(cx.rect.height/H);
         self.deck.origin=(cx.rect.center_x()-W*z/2.,cx.rect.center_y()-H*z/2.,z);
@@ -918,6 +980,7 @@ impl Page for Studio{
         self.record_update(now);
         let mut over=None;
         let mut pressed=None;
+        let mut monitor=None;
         // The release commits on this paint. Its coordinator click is
         // delivered on the following paint, even for an in-bounds drag.
         let released=std::mem::take(&mut self.released);
@@ -952,16 +1015,16 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
-                        Action::Deck(Op::Dial(_))=>fraction(r,x,y,true),
+                        Action::Deck(Op::Dial(_)|Op::Live(_))=>fraction(r,x,y,true),
                         Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
                         Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
                         _=>(fraction(r,x,y,true)*200.).round()/100.,
                     }));
-                    if drag!=self.drag{self.drag=drag;cx.out.request_frame();}
+                    if drag!=self.drag{self.drag=drag;monitor=drag;cx.out.request_frame();}
                 }
             }
             if let Action::Panel(i)=a {
@@ -995,7 +1058,7 @@ impl Page for Studio{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
-                    Action::Deck(Op::Dial(_))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Dial(_)|Op::Live(_))=>Some(fraction(r,x,y,true)),
                     Action::Deck(Op::Engine(_))=>Some(0.5+1.1*fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,
@@ -1003,6 +1066,7 @@ impl Page for Studio{
                 pressed=Some((a,param,self.logical(x,y)));
             }
         }
+        if let Some((a,v))=monitor{self.monitor_drag(a,v);}
         let mut placement=None;
         if let (Some(mut g),Some((x,y)))=(self.edit.drag,cx.view.raw_pointer()){
             let old=g.preview;

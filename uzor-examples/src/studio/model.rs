@@ -38,6 +38,9 @@ pub fn region(score:&Value,t:&Timeline,k:usize)->[u32;2]{
 pub const VIEWS: [&str;8]=["art","desktop","phone","tablet","drums","code","amp","empty"];
 pub const WALLS: [&str;5]=["clear","mesh","tape","notation","rack"];
 const DEFAULTS:[&str;4]=["every(4,0)","every(8,4)","euclid(7,2)","mask(..x...x....x..x.)"];
+pub fn initial_patterns(score:&Value)->[&str;4]{
+    std::array::from_fn(|i|score["performance"]["program"][TRACKS[i]].as_str().unwrap_or(DEFAULTS[i]))
+}
 
 pub fn list(value:&Value)->&[Value] { value.as_array().map(Vec::as_slice).unwrap_or_default() }
 pub fn events(score:&Value)->&[Value] { list(&score["performance"]["events"]) }
@@ -63,6 +66,7 @@ pub fn source_clock(score:&Value)->Result<Timeline,String>{
 }
 
 pub fn clock(score:&Value)->Result<Timeline,String>{
+    super::live::validate(score)?;
     let source=source_clock(score)?;
     let length=score.get("durationSamples").map(integer).transpose()?.unwrap_or(source.samples());
     let t=source.for_samples(length)?;

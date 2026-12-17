@@ -15,29 +15,101 @@ html,body,canvas{background:#0c0e14;color:#e8eaf0;margin:0;width:100%;height:100
 __BINDINGS__
 
 // Host services only. Rust owns the transport, synthesis, painting and input.
-let audioContext, source;
+let audioContext, output, boot, generation=0, head=0, failed=false;
+const pending=[];
+const sink=`
+class StudioOutput extends AudioWorkletProcessor {
+    constructor(){
+        super();
+        this.data=null;
+        this.shots=[];
+        this.last=[0,0];
+        this.port.onmessage=({data:m})=>{
+            if(m.kind==="patch"){
+                if(!this.data || m.first+m.data.length>this.data.length) return;
+                this.data.set(m.data,m.first);
+                if(m.blend) this.fade=96;
+            }else if(m.kind==="shot"){
+                if(this.shots.length>=8) this.shots.shift();
+                this.shots.push({data:m.data,at:0});
+            }else{
+                this.data=m.data;
+                this.repeat=m.repeat;
+                this.generation=m.generation;
+                this.rendered=this.sent=0;
+                this.at=0;
+                this.fade=0;
+                this.shots.length=0;
+            }
+        };
+    }
+    process(_,outputs){
+        const [l,r]=outputs[0];
+        if(!this.data || !l || !r) return true;
+        const left=this.last[0],right=this.last[1];
+        let produced=0;
+        for(let i=0;i<l.length;i++){
+            if(this.at>=this.data.length){
+                if(!this.repeat){this.data=null;break;}
+                this.at=0;
+            }
+            let a=this.data[this.at++]/32768,b=this.data[this.at++]/32768;
+            if(this.fade>0){
+                const k=this.fade--/96;
+                a+=(left-a)*k;
+                b+=(right-b)*k;
+            }
+            for(let j=this.shots.length-1;j>=0;j--){
+                const p=this.shots[j];
+                a+=p.data[p.at++]/32768;
+                b+=p.data[p.at++]/32768;
+                if(p.at>=p.data.length) this.shots.splice(j,1);
+            }
+            produced++;
+            this.last[0]=l[i]=Math.max(-1,Math.min(1,a));
+            this.last[1]=r[i]=Math.max(-1,Math.min(1,b));
+        }
+        this.rendered+=produced;
+        if(this.rendered-this.sent>=480 || !this.data || this.at===this.data.length){
+            this.sent=this.rendered;
+            this.port.postMessage([this.generation,this.rendered]);
+        }
+        return true;
+    }
+}
+registerProcessor("studio-output",StudioOutput);`;
+function send(m){
+    if(failed) return;
+    if(!output) pending.push(m);
+    else output.port.postMessage(m,m.data?[m.data.buffer]:[]);
+}
 function unlock(){
-    if(!window.AudioContext) return;
-    audioContext ??= new AudioContext();
+    if(!window.AudioContext || failed) return;
+    audioContext ??= new AudioContext({sampleRate:48000,latencyHint:"interactive"});
     if(audioContext.state === "suspended") audioContext.resume();
+    if(!boot){
+        const url="data:text/javascript;charset=utf-8,"+encodeURIComponent(sink);
+        if(!audioContext.audioWorklet){failed=true;return;}
+        boot=audioContext.audioWorklet.addModule(url).then(()=>{
+            output=new AudioWorkletNode(audioContext,"studio-output",{numberOfInputs:0,outputChannelCount:[2]});
+            output.port.onmessage=({data:[seq,n]})=>{if(seq===generation) head=n;};
+            output.onprocessorerror=()=>{failed=true;};
+            output.connect(audioContext.destination);
+            for(const m of pending.splice(0)) send(m);
+        }).catch(e=>{failed=true;pending.length=0;console.warn("Studio audio",e);});
+    }
 }
 for(const event of ["pointerdown","keydown"]) addEventListener(event,unlock,true);
-globalThis.uzorPlay = (data,repeat) => {
-    if(source){ source.stop(); source.disconnect(); source = null; }
-    if(!data.length || !audioContext || audioContext.state !== "running") return false;
-    const pcm = new DataView(data.buffer,data.byteOffset+44,data.length-44);
-    const buffer = audioContext.createBuffer(2,pcm.byteLength/4,48000);
-    for(let i=0;i<2;i++){
-        const samples=buffer.getChannelData(i);
-        for(let j=0;j<samples.length;j++) samples[j]=pcm.getInt16(4*j+i*2,true)/32768;
-    }
-    source=audioContext.createBufferSource();
-    source.loop=repeat;
-    source.buffer=buffer;
-    source.connect(audioContext.destination);
-    source.start();
-    return true;
+globalThis.uzorHead=()=>failed?-1:head;
+globalThis.uzorPlay=(data,repeat)=>{
+    if(!audioContext || failed) return false;
+    const pcm=data.length>44?new Int16Array(data.slice(44).buffer):null;
+    head=0;
+    send({kind:"play",data:pcm,repeat,generation:++generation});
+    return !!pcm;
 };
+globalThis.uzorPatch=(first,data,blend)=>send({kind:"patch",first:first*2,data:data.slice(),blend});
+globalThis.uzorStrike=data=>send({kind:"shot",data:data.slice()});
 globalThis.uzorSave = (name,bytes) => {
     const link=document.createElement("a");
     link.download=name;

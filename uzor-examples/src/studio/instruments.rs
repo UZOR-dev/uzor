@@ -12,6 +12,12 @@ mod sample;
 mod performance;
 #[path="racing.rs"]
 mod racing;
+#[path="booth.rs"]
+mod booth;
+#[path="dimension.rs"]
+mod dimension;
+#[path="transducer.rs"]
+mod transducer;
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -94,6 +100,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         22..=26=>performance::draw(d,s,shot,id),
         27=>performance::analysis(d,s,shot),
         28..=30=>racing::draw(d,s,shot,id),
+        31..=34=>booth::draw(d,s,shot,id),
+        35..=38=>dimension::draw(d,s,shot,id),
+        39=>transducer::draw(d,s,shot),
         _=>{}
     }
 }
