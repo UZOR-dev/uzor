@@ -44,6 +44,7 @@ use uzor::render::RenderContext;
 use uzor_render_svg::SvgRenderContext;
 use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 
+pub mod html;
 pub mod pdf;
 
 pub use pdf::{
