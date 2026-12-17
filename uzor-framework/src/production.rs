@@ -3,6 +3,7 @@
 //! derived independently from the absolute beat to prevent cumulative drift.
 
 pub mod edit;
+pub mod instrument;
 
 /// Clock of the stereo project, in samples per channel per second.
 pub const RATE: u32 = 48_000;
@@ -82,9 +83,17 @@ impl Timeline {
 /// Parse the closed rhythm grammar into silence, normal and accented cells.
 /// No program evaluation is involved.
 pub fn pattern(source: &str) -> Result<[u8;16], &'static str> {
+    pattern_at(source,0)
+}
+
+/// Evaluate a voice at one zero-based bar. A pipe chains closed transforms.
+/// `turn(n)` moves the rhythm n steps farther right each bar.
+pub fn pattern_at(source:&str,bar:u32)->Result<[u8;16],&'static str>{
     let bad = "invalid rhythm function";
     if source.len() > 96 { return Err(bad); }
     let text: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut parts=text.split('|');
+    let text=parts.next().ok_or(bad)?;
     let (name,args) = text.strip_suffix(')').and_then(|s| s.split_once('(')).ok_or(bad)?;
     let mut cells = [0;16];
     if name == "mask" {
@@ -109,6 +118,17 @@ pub fn pattern(source: &str) -> Result<[u8;16], &'static str> {
             };
         }
     }
+    for op in parts{
+        if op=="rev"{cells.reverse();continue;}
+        let (name,arg)=op.strip_suffix(')').and_then(|s|s.split_once('(')).ok_or(bad)?;
+        let n=arg.parse::<u32>().ok().filter(|&v|v<=16).ok_or(bad)?;
+        match name{
+            "rot"=>cells.rotate_right(n as usize%16),
+            "turn"=>cells.rotate_right(((bar%16)*n%16) as usize),
+            "accent" if n>0=>for i in (0..16).step_by(n as usize){if cells[i]>0 {cells[i]=2;}},
+            _=>return Err(bad),
+        }
+    }
     Ok(cells)
 }
 
@@ -125,5 +145,9 @@ mod tests {
         assert_eq!(pattern("euclid(5,2)").unwrap().iter().sum::<u8>(),5);
         assert_eq!(pattern("mask(..X.....x.......)").unwrap()[2],2);
         assert!(pattern("every(0)").is_err());
+        assert_eq!(pattern_at("every(4) | turn(1) | accent(2)",2).unwrap()[2],2);
+        assert_eq!(pattern_at("every(4) | turn(1) | rev",1).unwrap()[14],1);
+        assert!(pattern("every(4)|rotate(2)").is_err());
+        assert!(pattern("every(4)|accent(0)").is_err());
     }
 }
