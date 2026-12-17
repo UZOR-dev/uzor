@@ -200,7 +200,7 @@ pub struct InputCoordinator {
     tab_indices: Vec<(WidgetId, i32)>,
     /// Accessible names and checked states declared this frame
     /// ([`Self::set_a11y`]); read by [`Self::a11y_tree`].
-    a11y: Vec<(WidgetId, String, Option<bool>)>,
+    a11y: Vec<(WidgetId, String, Option<bool>, Option<String>)>,
     /// Widgets declared secret or disabled for accessibility this frame
     /// ([`Self::set_a11y_masked`], [`Self::set_a11y_disabled`]).
     a11y_masked: Vec<WidgetId>,
@@ -1000,7 +1000,13 @@ impl InputCoordinator {
     /// means) and, for switches and checkboxes, its checked state. Per frame,
     /// like registration.
     pub fn set_a11y(&mut self, id: &WidgetId, name: impl Into<String>, checked: Option<bool>) {
-        self.a11y.push((id.clone(), name.into(), checked));
+        self.a11y.push((id.clone(), name.into(), checked, None));
+    }
+
+    /// Supply the current value of a custom control. Registered text fields
+    /// retain their own values and masking always takes precedence.
+    pub fn set_a11y_value(&mut self, id: &WidgetId, name: impl Into<String>, checked: Option<bool>, value: String) {
+        self.a11y.push((id.clone(), name.into(), checked, Some(value)));
     }
 
     /// Declare `id`'s value secret (a token or password drawn in clear or as
@@ -1043,9 +1049,10 @@ impl InputCoordinator {
             }
             let mut n = A11yNode::new(w.id.clone(), role, "", w.rect).with_focused(focus == Some(&w.id));
             n.kind = Some(w.kind);
-            if let Some((_, name, checked)) = self.a11y.iter().rev().find(|a| a.0 == w.id) {
+            if let Some((_, name, checked, value)) = self.a11y.iter().rev().find(|a| a.0 == w.id) {
                 n.name = name.clone();
                 n.checked = *checked;
+                if !self.a11y_masked.contains(&w.id) { n.value = value.clone(); }
             }
             n.disabled = self.a11y_disabled.contains(&w.id);
             if let Some(st) = self.text_fields().field_state(&w.id) {
@@ -1887,11 +1894,15 @@ mod tests {
         coord.text_fields_mut().set_text(&plain, "lavr");
         coord.text_fields_mut().set_text(&token, "s3cret");
         coord.text_fields_mut().set_text(&pw, "hunter2");
-        coord.set_a11y(&token, "Token", None);
+        coord.set_a11y_value(&token, "Token", None, "s3cret".to_owned());
+        let slider = WidgetId::new("volume");
+        coord.register_atomic(slider.clone(), WidgetKind::Slider, Rect::new(0.,90.,40.,18.), Sense::CLICK, &LayerId::main());
+        coord.set_a11y_value(&slider, "Volume", None, "32%".to_owned());
         coord.set_a11y_masked(&token);
         coord.set_a11y_disabled(&pw);
         let t = coord.a11y_tree();
         let n = t.get(&plain).expect("nick node");
+        assert_eq!(t.get(&slider).unwrap().value.as_deref(), Some("32%"));
         assert_eq!(n.role, A11yRole::TextInput);
         assert_eq!(n.value.as_deref(), Some("lavr"));
         assert!(!n.masked && !n.disabled);

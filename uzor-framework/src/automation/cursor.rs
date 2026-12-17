@@ -26,7 +26,8 @@ impl CursorFrame {
         if self.pressed { 27. } else { 32. }
     }
 
-    pub(crate) fn draw(self, ctx: &mut dyn RenderContext) {
+    /// Composite the host cursor in a recording, without injecting pointer input.
+    pub fn draw(self, ctx: &mut dyn RenderContext) {
         if self.icon == CursorIcon::None { return; }
         let (svg, x, y) = self.artwork();
         let size = self.size();
