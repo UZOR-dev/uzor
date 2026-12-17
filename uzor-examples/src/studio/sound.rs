@@ -3,6 +3,8 @@
 use super::model::{lines, value, Shot, CHANNELS};
 use serde_json::Value;
 use uzor_framework::production::{Timeline, RATE};
+use uzor_framework::production::instrument::{strike,Equalizer};
+pub const BINS:usize=16;
 use std::{f32::consts::TAU, path::Path};
 
 pub struct Mix {
@@ -10,6 +12,8 @@ pub struct Mix {
     pcm:Vec<[i16;2]>,
     pub peaks:Vec<f32>,
     pub levels:Vec<[f32;5]>,
+    pub traces:[Vec<[f32;2]>;5],
+    pub knobs:Vec<[f64;6]>,
     pub listening:bool,
     buffer:Vec<u8>,
 }
@@ -59,6 +63,8 @@ impl Mix {
         }
         super::music::effects(&mut parts[4],score,t)?;
         let mut mix=Self{parts,pcm:vec![[0;2];n],peaks:vec![0.;t.frames as usize],
+            traces:std::array::from_fn(|_|vec![[0.;2];t.frames as usize*BINS]),
+            knobs:vec![[0.;6];t.frames as usize],
             levels:vec![[0.;5];t.frames as usize],listening:false,buffer:vec![]};
         // A saved pad edit must still be audible after reopening an imported
         // take. Compare rhythm material only, so a fader edit keeps the stem.
@@ -92,30 +98,90 @@ impl Mix {
             for k in 0..4{
                 let v=shot.cells[k][(step%16) as usize];
                 if v==0 {continue;}
-                let mut seed=step.wrapping_mul(5237)+k as u32+83;
-                let n=[14000,8500,3900,16000][k];
-                let offset=start.min(part.len());
-                for (j,pair) in part[offset..].iter_mut().take(n).enumerate(){
-                    let u=j as f32/RATE as f32;
-                    seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    let noise=seed as i32 as f32/i32::MAX as f32;
-                    let sample=match k {
-                        0=>(TAU*(48.*u+1.9*(1.-(-60.*u).exp()))).sin()*(-14.*u).exp()*0.64,
-                        1=>noise*(-25.*u).exp()*(0.6+0.38*(395.*u).cos())*0.32,
-                        2=>noise*(-78.*u).exp()*0.13,
-                        _=>(TAU*880.*u+1.5*(TAU*1730.*u).sin()).sin()*(-19.*u).exp()*0.12,
-                    }*(if v==2 {1.25} else {1.})*((n-j) as f32/190.).min(1.);
-                    let sample=sample*dynamics;
-                    pair[0]+=sample;pair[1]+=if k==3 {sample*0.68}else{sample};
-                }
+                Self::drum_hit(part,start,step,k,v,dynamics);
             }
         }
     }
+    fn drum_hit(part:&mut [[f32;2]],start:usize,step:u32,k:usize,v:u8,dynamics:f32){
+        let mut seed=step.wrapping_mul(5237)+k as u32+83;
+        let n=[14000,8500,3900,16000][k];
+        let offset=start.min(part.len());
+        for (j,pair) in part[offset..].iter_mut().take(n).enumerate(){
+            let u=j as f32/RATE as f32;
+            seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise=seed as i32 as f32/i32::MAX as f32;
+            let sample=match k {
+                0=>(TAU*(48.*u+1.9*(1.-(-60.*u).exp()))).sin()*(-14.*u).exp()*0.64,
+                1=>noise*(-25.*u).exp()*(0.6+0.38*(395.*u).cos())*0.32,
+                2=>noise*(-78.*u).exp()*0.13,
+                _=>(TAU*880.*u+1.5*(TAU*1730.*u).sin()).sin()*(-19.*u).exp()*0.12,
+            }*(if v==2 {1.25} else {1.})*((n-j) as f32/190.).min(1.);
+            let sample=sample*dynamics;
+            pair[0]+=sample;pair[1]+=if k==3 {sample*0.68}else{sample};
+        }
+    }
+
+    /// Audition one new note while stopped. The same oscillators are used by
+    /// the sequencer. An audition never modifies the mix or score.
+    pub fn audition(&mut self,frame:u32,voice:Option<(usize,u8)>,pitch:u8){
+        let mut part=vec![[0.;2];48000];
+        let p=self.knobs[frame as usize];
+        if let Some((k,v))=voice{
+            if v==0{return;}
+            part.truncate(16000);
+            Self::drum_hit(&mut part,0,0,k,v,0.65);
+        }else if pitch>0{
+            strike(&mut part,pitch,p[0] as f32,p[1] as f32,p[2] as f32);
+        }else{return;}
+        let mut eq=Equalizer::default();
+        let gains=std::array::from_fn(|k|10f32.powf((p[k+3] as f32-0.5)*1.2));
+        let mut bytes=Self::header(part.len());
+        for pair in part{
+            for v in eq.tick(pair,gains){bytes.extend((((v*1.18).tanh()*24902.) as i16).to_le_bytes());}
+        }
+        self.play_bytes(bytes);
+    }
+
     pub fn remix(&mut self,score:&Value,t:&Timeline,rebuild:bool){
         if rebuild{self.drums(score,t);}
+        self.process(score,t,|_,_,_|{});
+    }
+    /// Aligned stereo PCM for each post-trim channel before the master bus.
+    pub fn tracks(&mut self,score:&Value,t:&Timeline,a:usize,b:usize)->[Vec<u8>;5]{
+        let mut files=std::array::from_fn(|_|Self::header(b-a));
+        self.process(score,t,|k,ix,samples|{
+            if (a..b).contains(&ix){
+                for v in samples{files[k].extend(((v*32767.) as i16).to_le_bytes());}
+            }
+        });
+        files
+    }
+    fn process(&mut self,score:&Value,t:&Timeline,mut output:impl FnMut(usize,usize,[f32;2])){
         let hop=t.hop() as usize;
         let mut sum=vec![[0f32;2];self.pcm.len()];
+        let controls=super::model::controls(score,t);
+        for (frame,knob) in self.knobs.iter_mut().enumerate(){
+            *knob=std::array::from_fn(|i|value(&controls[i],(frame*hop) as u32));
+        }
+        let mut keys=vec![[0f32;2];self.pcm.len()];
+        for j in 0..t.beats*4{
+            let beat=j as f64/4.;
+            let at=t.sample(beat) as usize;
+            if at>=keys.len(){continue;}
+            let f=t.frame(beat).min(t.frames-1);
+            let note=super::model::notes(score,t,f)[(j%16) as usize];
+            if note>0{
+                let p=self.knobs[f as usize];
+                strike(&mut keys[at..],note as u8,p[0] as f32,p[1] as f32,p[2] as f32);
+            }
+        }
         for (k,name) in CHANNELS.iter().enumerate(){
+            let [a,b]=super::model::region(score,t,k);
+            let start=a as usize*hop;
+            let end=b as usize*hop;
+            let silent=score["mute"][name]==true||score["solo"].as_str().is_some_and(|s|s!=*name);
+            let trace=&mut self.traces[k];
+            trace.fill([0.;2]);
             let line=lines(score,t,name);
             let gain=score["mix"][name].as_f64().unwrap_or(1.).clamp(0.,2.);
             let mut ride=vec![];
@@ -129,16 +195,41 @@ impl Mix {
                 let first=volume(at);
                 let delta=(volume(at+hop as u32)-first)/hop as f32;
                 let mut power=0.;
+                if frame<a as usize||frame>=b as usize{
+                    self.levels[frame][k]=0.;
+                    for j in 0..hop{output(k,frame*hop+j,[0.;2]);}
+                    continue;
+                }
                 for (j,pair) in chunk.iter_mut().enumerate(){
-                    let g=first+delta*j as f32;
-                    let src=self.parts[k][frame*hop+j];
-                    for ch in 0..2{let v=src[ch]*g;pair[ch]+=v;power+=v*v;}
+                    let ix=frame*hop+j;
+                    let mut g=first+delta*j as f32;
+                    if start>0{g*=((ix-start) as f32/120.).min(1.);}
+                    if end<self.pcm.len(){g*=((end-ix) as f32/120.).min(1.);}
+                    let bin=&mut trace[frame*BINS+j*BINS/hop];
+                    let mut side=[0.;2];
+                    for ch in 0..2{
+                        let raw=self.parts[k][ix][ch]+if k==3{keys[ix][ch]}else{0.};
+                        let v=raw*g;
+                        bin[0]=bin[0].min(v);bin[1]=bin[1].max(v);
+                        if !silent{side[ch]=v;pair[ch]+=v;power+=v*v;}
+                    }
+                    output(k,ix,side);
                 }
                 self.levels[frame][k]=((power/(2*hop) as f32).sqrt()*3.5).min(1.);
             }
         }
         self.peaks.fill(0.);
+        let mut eq=Equalizer::default();
+        let gains=|p:[f64;6]|std::array::from_fn::<f32,3,_>(|k|10f32.powf((p[k+3] as f32-0.5)*1.2));
+        let mut first=gains(self.knobs[0]);
+        let mut slope=[0.;3];
         for (i,s) in sum.into_iter().enumerate(){
+            if i%hop==0{
+                first=gains(self.knobs[i/hop]);
+                let last=gains(self.knobs[(i/hop+1).min(self.knobs.len()-1)]);
+                slope=std::array::from_fn(|k|(last[k]-first[k])/hop as f32);
+            }
+            let s=eq.tick(s,std::array::from_fn(|k|first[k]+slope[k]*(i%hop) as f32));
             let fade=((self.pcm.len()-i) as f32/2400.).min(1.);
             for ch in 0..2{
                 let v=0.76*(s[ch]*1.18).tanh()*fade;
@@ -147,13 +238,43 @@ impl Mix {
             }
         }
     }
-    pub fn wave(&self,from:usize,to:usize)->Vec<u8>{
-        let size=((to-from)*4) as u32;
+    /// Thirty log-spaced Goertzel bins over the stereo master, kept
+    /// independent of the order in which the user visits frames.
+    pub fn spectrum(&self,frame:u32,hop:u32)->[f64;30]{
+        let end=((frame as usize+1)*hop as usize).min(self.pcm.len());
+        let samples=&self.pcm[end.saturating_sub(2048)..end];
+        let mut window=[0f64;2048];
+        for (i,p) in samples.iter().enumerate(){
+            let w=0.5-0.5*(std::f64::consts::TAU*i as f64/samples.len() as f64).cos();
+            window[i]=(p[0] as f64+p[1] as f64)/65536.*w;
+        }
+        std::array::from_fn(|i|{
+            let hz=48.*2f64.powf(i as f64/3.6);
+            let c=2.*(std::f64::consts::TAU*hz/RATE as f64).cos();
+            let (mut a,mut b)=(0.,0.);
+            for x in &window[..samples.len()]{(a,b)=(x+c*a-b,a);}
+            let amp=(a*a+b*b-c*a*b).max(0.).sqrt()*4./samples.len() as f64;
+            (1.+(amp+1e-8).log10()/3.6).clamp(0.,1.)
+        })
+    }
+    pub fn scope(&self,frame:u32,hop:u32)->[f64;144]{
+        let at=(frame*hop) as usize;
+        std::array::from_fn(|i|{
+            let s=self.pcm[at+i*(hop as usize).min(700)/144];
+            (s[0] as f64+s[1] as f64)/65536.
+        })
+    }
+    fn header(length:usize)->Vec<u8>{
+        let size=(length*4) as u32;
         let mut data=Vec::with_capacity(44+size as usize);
         data.extend_from_slice(b"RIFF");data.extend((36+size).to_le_bytes());
         data.extend_from_slice(b"WAVEfmt ");data.extend(16u32.to_le_bytes());
         data.extend([1,0,2,0]);data.extend(RATE.to_le_bytes());data.extend((4*RATE).to_le_bytes());
         data.extend([4,0,16,0]);data.extend_from_slice(b"data");data.extend(size.to_le_bytes());
+        data
+    }
+    pub fn wave(&self,from:usize,to:usize)->Vec<u8>{
+        let mut data=Self::header(to-from);
         for pair in &self.pcm[from..to]{for ch in pair{data.extend(ch.to_le_bytes());}}
         data
     }
@@ -168,8 +289,11 @@ impl Mix {
         self.listening=false;
     }
     pub fn play(&mut self,start:usize){
+        self.play_bytes(self.wave(start,self.pcm.len()));
+    }
+    fn play_bytes(&mut self,bytes:Vec<u8>){
         self.stop();
-        self.buffer=self.wave(start,self.pcm.len());
+        self.buffer=bytes;
         #[cfg(windows)]
         // SAFETY: SND_MEMORY | SND_ASYNC | SND_NODEFAULT. This is a complete
         // PCM RIFF. The private Vec is stable until stop(), including Drop.

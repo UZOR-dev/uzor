@@ -15,11 +15,23 @@ fn main()->Result<(),String>{
     let mut quiet=false;
     let mut reel=None;
     let mut workspace=false;
+    let mut feed=None;
+    let mut live=false;
+    let mut pipe=None;
     let mut library=None;
     while let Some(flag)=args.next(){
         let mut path=||args.next().map(PathBuf::from).ok_or("missing path");
         let option=flag.to_str();
         match option{
+            Some("--feed"|"--live-feed")=>{
+                if feed.is_some(){return Err("select one output feed".into());}
+                live=option==Some("--live-feed");
+                feed=Some(args.next().and_then(|v|v.into_string().ok()).ok_or("expected feed name")?);
+            }
+            Some("--pipe")=>{
+                let mut n=||args.next().and_then(|v|v.to_str()?.parse::<u32>().ok()).ok_or("expected frame number");
+                pipe=Some((n()?,n()?));
+            }
             Some("--reel")=>reel=Some(path()?),
             Some("--workspace")=>workspace=true,
             Some("--score")=>score=Some(path()?),
@@ -28,7 +40,7 @@ fn main()->Result<(),String>{
             Some("--take")=>take=Some(path()?),
             Some("--library")=>library=Some(path()?),
             Some("--board")=>board=Some((path()?,path()?)),
-            Some("--movie"|"--frames"|"--audio")=>{
+            Some("--movie"|"--frames"|"--audio"|"--tracks")=>{
                 if movie.is_some(){return Err("only one output range allowed".into());}
                 let out=path()?;
                 let mut n=||args.next().and_then(|v|v.to_str()?.parse::<u32>().ok()).ok_or("expected frame number");
@@ -36,10 +48,13 @@ fn main()->Result<(),String>{
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | (--movie|--frames|--audio) NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
         }
     }
-    if board.is_some()&&movie.is_some(){return Err("choose board or movie".into());}
+    if [board.is_some(),movie.is_some(),pipe.is_some(),live].iter().filter(|v|**v).count()>1 {
+        return Err("select one board, range, pipe or live output".into());
+    }
+    if workspace&&feed.is_some(){return Err("choose --workspace or --feed".into());}
     if let Some(dir)=library{
         if take.is_some()||!dir.is_dir(){return Err("use --library with an existing folder".into());}
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?;
@@ -47,9 +62,12 @@ fn main()->Result<(),String>{
     }
     let mut page=Studio::load(score.as_deref(),stems.as_deref(),proxy.as_deref(),take,quiet)?;
     page.bind_reel(reel.as_deref(),workspace)?;
+    if let Some(route)=feed{page.feed(&route,live)?;}
+    if let Some((start,count))=pipe{return page.pipe(start,count);}
     if let Some((story,out))=board{return page.board(&story,&out);}
     if let Some((out,start,count,kind))=movie{
         if kind=="--movie"{return page.movie(&out,start,count);}
+        if kind=="--tracks"{return page.tracks(&out,start,count);}
         return page.frames(&out,start,count,kind=="--frames");
     }
     page.enable_movie_export(stems,proxy)?;

@@ -7,6 +7,9 @@ mod paint;
 mod export;
 mod reel;
 mod assemble;
+mod deck;
+mod instruments;
+use deck::Op;
 use crate::{page_app::{Page,PageSpec},surface::Surface};
 use serde_json::{json,Value};
 use uzor::{Rect,WidgetId,input::{WidgetKind,Sense},render::RenderContext,ui::widgets::universal::performance::fraction};
@@ -48,6 +51,7 @@ fn save(path:PathBuf,bytes:&[u8])->Result<(),String>{
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 enum Action {
+    Deck(Op),
     View(usize), Wall, Cell(usize,usize), Fader(usize), Seek, Cut(usize), Play, Next, Prev, Save,
     Pad(usize,usize), Knob(usize), Panel(usize), Movie,
     Workspace, Clip(usize), Earlier, Later, Freeze, Music, Split, Join, Insert, Remove,
@@ -55,6 +59,7 @@ enum Action {
 impl Action{
     fn id(self,score:&Value)->String{
         let name=match self{
+            Self::Deck(op)=>op.name(),
             Self::Cell(k,i)=>format!("cell/{}/{i}",TRACKS[k]),
             Self::Fader(k)=>format!("fader/{}",CHANNELS[k]),
             Self::Pad(k,i)=>format!("scene/pad/{}/{i}",TRACKS[k]),
@@ -77,6 +82,7 @@ pub struct Studio {
     moving:Option<(usize,[f64;3])>,
     exporter:Option<export::Exporter>,
     reel:Option<reel::Reel>, editing:bool, workspace_output:bool, imported:bool,
+    deck:deck::Deck,
 }
 
 impl Studio{
@@ -88,11 +94,12 @@ impl Studio{
     pub fn load(score:Option<&Path>,stems:Option<&Path>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let score=if let Some(path)=score{read(path)?}else{serde_json::from_str(STARTER).map_err(err)?};
         let time=model::clock(&score)?;
+        let deck=deck::Deck::load(&score)?;
         let mut proxy=proxy.map(|p|Proxy::new(p,&time)).transpose()?;
         if let Some(p)=&mut proxy{p.seek(0)?;}
         let mix=sound::Mix::new(&score,&time,stems)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
-        Ok(Self{time,score,mix,proxy,take,frame:0,revision:0,playing:false,started:None,quiet,
+        Ok(Self{time,score,mix,proxy,take,deck,frame:0,revision:0,playing:false,started:None,quiet,
             hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,moving:None,exporter:None,
             reel:None,editing:false,workspace_output:false,imported:stems.is_some()})
     }
@@ -118,8 +125,27 @@ impl Studio{
     fn seek(&mut self,frame:u32)->Result<(),String>{
         if frame>=self.time.frames{return Err("frame outside timeline".into());}
         if let Some(p)=&mut self.proxy{p.seek(frame)?;}
-        if let Some(r)=&mut self.reel{r.seek(frame)?;}
+        if let Some(r)=&mut self.reel{
+            r.seek(frame)?;
+            if self.deck.focus.is_some(){
+                let selected=self.score["desk"]["clip"].as_str().and_then(|id|
+                    r.film.clips.iter().position(|c|c.id==id&&c.at(frame).is_some()));
+                if let Some(i)=selected.or_else(||r.film.clips.iter().enumerate()
+                    .filter(|(_,c)|c.source.is_some()&&c.at(frame).is_some_and(|p|p.alpha>0.))
+                    .min_by_key(|(_,c)|c.track).map(|(i,_)|i)){r.selected=i;}
+            }
+        }
         self.frame=frame;Ok(())
+    }
+    fn target_ids(&self,hits:&[(Action,Rect)])->Vec<String>{
+        let mut instances=std::collections::BTreeMap::new();
+        hits.iter().map(|(a,_)|{
+            let mut name=a.id(&self.score);
+            let index=instances.entry(name.clone()).or_insert(0usize);
+            if *index>0{name.push_str(&format!("@{index}"));}
+            *index+=1;
+            name
+        }).collect()
     }
     fn state(&self)->Value{
         let s=Shot::at(&self.score,&self.time,self.frame);
@@ -132,8 +158,9 @@ impl Studio{
             "clips":self.reel.as_ref().map(|r|r.state(self.frame)),
             "selected":self.reel.as_ref().map(|r|&r.film.clips[r.selected].id),
             "editing":self.editing,"music":self.score["music"],
+            "deck":self.deck.report(self),"program":s.pattern,
             "positions":s.panels.iter().map(|(key,_,pos)|(key.clone(),json!(pos))).collect::<serde_json::Map<_,_>>(),
-            "last":self.last,"targets":self.hits.iter().map(|(a,_)|a.id(&self.score)).collect::<Vec<_>>()})
+            "last":self.last,"targets":self.target_ids(&self.hits)})
     }
     fn draw(&self,c:&mut dyn RenderContext,b:Rect)->(Vec<(Action,Rect)>,Vec<String>){
         let scale=(b.width/W).min(b.height/H);
@@ -153,10 +180,12 @@ impl Studio{
         (d.hits,d.geometry.unwrap_or_default())
     }
     fn dimensions(&self,receipt:bool)->(u32,u32){
+        if !receipt{if let Some(id)=self.deck.output{return self.deck.size(id);}}
         if self.reel.is_some()&&!self.workspace_output&&!receipt{(reel::WIDTH,reel::HEIGHT)}
         else{(W as u32,H as u32)}
     }
     fn output(&self,ctx:&mut TinySkiaCpuRenderContext,receipt:bool)->(Vec<(Action,Rect)>,Vec<String>){
+        if !receipt{if let Some(id)=self.deck.output{return self.feed_draw(ctx,id);}}
         if let Some(r)=self.reel.as_ref().filter(|_|!self.workspace_output&&!receipt){
             let size=Rect::new(0.,0.,reel::WIDTH as f64,reel::HEIGHT as f64);
             (vec![],r.draw(ctx,self.frame,self.time.fps,size))
@@ -171,17 +200,19 @@ impl Studio{
         let mut state=self.state();
         state["size"]=json!([w,h]);
         state["panels"]=json!(panels);
-        state["targets"]=json!(hits.iter().map(|(a,_)|a.id(&self.score)).collect::<Vec<_>>());
+        state["targets"]=json!(self.target_ids(&hits));
         let img=ctx.pixmap().data();
         // 16 x 9 tile averages allow a review to compare a reference without
         // retaining media in a database or comparing font rasterizers exactly.
         let mut tiles=[0u64;144];
-        let pitch=w as usize/16;
         for (i,p) in img.chunks_exact(4).enumerate(){
-            let k=i/w as usize/pitch*16+(i%w as usize)/pitch;
+            let k=(i/w as usize)*9/h as usize*16+(i%w as usize)*16/w as usize;
             tiles[k]+=54*p[0] as u64+183*p[1] as u64+19*p[2] as u64;
         }
-        state["luma"]=json!(tiles.iter().map(|x|x/((pitch*pitch*256) as u64)).collect::<Vec<_>>());
+        let width=|i:u32,total:u32,n:u32|((i+1)*total).div_ceil(n)-(i*total).div_ceil(n);
+        state["luma"]=json!(tiles.iter().enumerate().map(|(i,x)|{
+            x/(width(i as u32%16,w,16)*width(i as u32/16,h,9)*256) as u64
+        }).collect::<Vec<_>>());
         (ctx,state)
     }
     fn checkpoint(&self,dir:&Path,name:&str,receipt:bool)->Result<Value,String>{
@@ -226,6 +257,14 @@ impl Studio{
         }
         save(out.join("score.json"),&serde_json::to_vec_pretty(&self.score).map_err(err)?)
     }
+    /// Print time-aligned channel WAVs alongside the master for the same range.
+    pub fn tracks(&mut self,out:&Path,start:u32,count:u32)->Result<(),String>{
+        self.frames(out,start,count,false)?;
+        let hop=self.time.hop() as usize;
+        let files=self.mix.tracks(&self.score,&self.time,start as usize*hop,(start+count) as usize*hop);
+        for (k,bytes) in files.iter().enumerate(){save(out.join(format!("{}.wav",CHANNELS[k])),bytes)?;}
+        Ok(())
+    }
     /// Stream native programme or editor pixels and matching sound. FFmpeg only encodes.
     pub fn movie(&mut self,out:&Path,start:u32,count:u32)->Result<(),String>{
         use std::process::{Command,Stdio};
@@ -267,6 +306,8 @@ impl Studio{
         let mut seek=None;
         let mut sound=false;
         let mut drums=false;
+        let mut preview=None;
+        let mut pitch=0;
         let mut selected=None;
         let mut film_changed=false;
         let mut music_changed=false;
@@ -274,6 +315,105 @@ impl Studio{
         let mut key=|op:&str,id:Option<&str>,v:Value|model::write(&mut next,&self.time,self.frame,op,id,v);
         match action{
             Action::Workspace=>{}
+            Action::Deck(op)=>match op{
+                Op::Desk=>{
+                    self.deck.focus=if let Some(name)=patch{
+                        let name=name.as_str().ok_or("expected feed name")?;
+                        if name=="off"{None}else{Some(self.deck.resolve(name)?)}
+                    }else{match self.deck.focus{None=>Some(0),Some(0)=>None,_=>Some(0)}};
+                }
+                Op::Focus(id)=>self.deck.focus=Some(if self.deck.focus==Some(id){0}else{id}),
+                Op::Page(n)=>{
+                    let len=[self.time.frames,self.time.fps*4,self.time.fps,8][self.deck.zoom];
+                    seek=Some(match n{
+                        -1=>self.frame.saturating_sub(len),
+                        1=>(self.frame+len).min(self.time.frames-1),
+                        _=>0,
+                    });
+                }
+                Op::Voice(k)=>{self.deck.voice=k;preview=Some((k,1));}
+                Op::Edge(k,end)=>{
+                    let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected region position")?;
+                    let win=self.deck.window(self);
+                    let point=win.first+(u*win.count as f64).round() as u32;
+                    let [a,b]=model::region(&self.score,&self.time,k);
+                    let range=if end{[a,point.max(a+1)]}else{[point.min(b-1),b]};
+                    next["regions"][CHANNELS[k]]=json!(range);
+                    sound=true;
+                }
+                Op::Zoom=>{
+                    self.deck.zoom=if let Some(v)=param{
+                        if !(0.0..=3.0).contains(&v)||v.fract()!=0.{return Err("zoom must be 0..3".into());}
+                        v as usize
+                    }else{(self.deck.zoom+1)%4};
+                }
+                Op::Step(i)=>{
+                    let beat=((self.time.step(self.frame)/16)*16+i as u32) as f64/4.;
+                    seek=Some(self.time.frame(beat).min(self.time.frames-1));
+                }
+                Op::Scrub|Op::Row(_)=>{
+                    let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected waveform position")?;
+                    seek=Some(self.deck.window(self).frame(u));
+                    if let Op::Row(k)=op{self.deck.channel=k;}
+                }
+                Op::Dial(k)=>{
+                    let g=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected knob value 0..1")?;
+                    key("control",Some(model::PARAMS[k]),json!(g));sound=true;
+                }
+                Op::Note(row,col)=>{
+                    let mut line=model::notes(&self.score,&self.time,self.frame);
+                    let note=model::NOTES[row];
+                    line[col]=if line[col]==note{0}else{note};
+                    pitch=line[col] as u8;
+                    key("notes",None,json!(line));sound=true;
+                }
+                Op::Code(k)|Op::Run(k)=>{
+                    let current=&shot.pattern[k];
+                    let expr=if let Some(value)=patch{
+                        Some(value.as_str().ok_or("expected rhythm expression")?.to_owned())
+                    }else if matches!(op,Op::Code(_)){
+                        self.deck.editor=Some((k,current.clone(),true));None
+                    }else if let Some((_,expr,_))=self.deck.editor.as_ref().filter(|e|e.0==k){
+                        Some(expr.clone())
+                    }else{
+                        let presets=["euclid(5,1)|turn(1)","every(4)|accent(8)","euclid(9)|rev","every(8,4)"];
+                        let i=presets.iter().position(|v|*v==current).map_or(0,|i|(i+1)%presets.len());
+                        Some(presets[i].into())
+                    };
+                    if let Some(expr)=expr{
+                        uzor_framework::production::pattern(&expr)?;
+                        key("pattern",Some(TRACKS[k]),json!(expr));sound=true;drums=true;
+                        self.deck.editor=None;
+                    }
+                }
+                Op::Mute(k)=>{
+                    next["mute"][CHANNELS[k]]=json!(self.score["mute"][CHANNELS[k]]!=true);sound=true;
+                }
+                Op::Solo(k)=>{
+                    next["solo"]=if self.score["solo"]==CHANNELS[k]{Value::Null}else{json!(CHANNELS[k])};
+                    sound=true;
+                }
+                Op::Region(k)=>{
+                    if let Some(v)=patch{
+                        let pair=serde_json::from_value::<[u32;2]>(v.clone()).map_err(|_|"expected [in,out]")?;
+                        if pair[0]>=pair[1]||pair[1]>self.time.frames{return Err("invalid audio range".into());}
+                        next["regions"][CHANNELS[k]]=v.clone();sound=true;
+                    }
+                    self.deck.channel=k;
+                }
+                Op::In|Op::Out|Op::Whole=>{
+                    let k=self.deck.channel;
+                    let [a,b]=model::region(&self.score,&self.time,k);
+                    let range=match op{Op::In=>[self.frame,b],Op::Out=>[a,self.frame+1],_=>[0,self.time.frames]};
+                    next["regions"][CHANNELS[k]]=json!(range);sound=true;
+                }
+                Op::Shift(n)=>{
+                    let r=self.reel.as_ref().ok_or("no picture")?;
+                    let span=r.film.clips[r.selected].span.map(|v|v as i64+n as i64);
+                    next["film"]["clips"][r.selected]["span"]=json!(span);
+                    film_changed=true;
+                }
+            },
             Action::Music=>{
                 if self.imported{return Err("music selection requires synthesized parts".into());}
                 music::cycle(&mut next);
@@ -366,7 +506,8 @@ impl Studio{
             }
             Action::Cell(k,i)|Action::Pad(k,i)=>{
                 let mut row=shot.cells[k];
-                row[i]=if row[i]>0 {0}else{1};
+                row[i]=if self.deck.focus.is_some(){(row[i]+1)%3}else if row[i]>0 {0}else{1};
+                if self.deck.focus.is_some(){preview=Some((k,row[i]));}
                 let mask:String=row.iter().map(|&v|['.','x','X'][v as usize]).collect();
                 key("pattern",Some(TRACKS[k]),json!(format!("mask({mask})")));
                 sound=true;drums=true;
@@ -387,6 +528,12 @@ impl Studio{
                 model::write(&mut next,&self.time,self.frame,"pointer",None,json!([(x/W).clamp(0.,1.),(y/H).clamp(0.,1.),true]));
             }
         }
+        if self.deck.focus.is_some(){
+            next["desk"]["zoom"]=json!(self.deck.zoom);
+            next["desk"]["channel"]=json!(self.deck.channel);
+            next["desk"]["voice"]=json!(self.deck.voice);
+            if let Some(i)=selected{next["desk"]["clip"]=next["film"]["clips"][i]["id"].clone();}
+        }
         model::clock(&next)?;
         let mut new_mix=if music_changed{Some(sound::Mix::new(&next,&self.time,None)?)}else{None};
         if film_changed{
@@ -394,16 +541,21 @@ impl Studio{
             let r=self.reel.as_mut().ok_or("no reel")?;
             let prev=std::mem::replace(&mut r.film,film);
             if let Err(why)=r.seek(self.frame){r.film=prev;return Err(why);}
+            r.invalidate();
         }
         if let Some(f)=seek{self.seek(f)?;}
         if let Some(i)=selected{self.reel.as_mut().unwrap().selected=i;}
-        if action==Action::Workspace{self.editing=!self.editing;}
+        if action==Action::Workspace{self.editing=!self.editing;self.deck.focus=None;}
+        if !matches!(action,Action::Deck(Op::Code(_)|Op::Run(_))){self.deck.editor=None;}
         self.mix.stop();
         if let Some(mix)=new_mix.take(){self.mix=mix;}
-        self.playing=action==Action::Play&&!self.playing;
+        self.playing=if action==Action::Play{!self.playing}else{self.playing&&self.deck.focus.is_some()};
         self.started=None;
         self.score=next;
         if sound{self.mix.remix(&self.score,&self.time,drums);}
+        if !self.quiet&&!self.playing&&(preview.is_some()||pitch>0){
+            self.mix.audition(self.frame,preview,pitch);
+        }
         self.revision+=1;
         self.cursor=cursor;
         self.last=action.id(&self.score);
@@ -417,7 +569,7 @@ impl Studio{
                 self.status=format!("Saved take {:05}",self.revision);
                 reply["captured"]=json!(true);
                 if let (Action::Movie,Some(job),Some(dir))=(action,&mut self.exporter,&self.take){
-                    match job.start(dir,self.revision,self.time.frames){
+                    match job.start(dir,self.revision,self.time.frames,self.deck.output.map(|k|self.deck.name(k))){
                         Ok(())=>self.status=format!("Rendering film-{:05}",self.revision),
                         Err(why)=>{
                             self.status=format!("Export failed: {why}");
@@ -437,9 +589,10 @@ impl Studio{
         if v["revision"].as_u64()!=Some(self.revision as u64){return Err("stale edit".into());}
         let id=v["id"].as_str().ok_or("missing studio ID")?;
         if self.moving.is_some()||self.drag.is_some(){return Err("gesture in progress".into());}
-        let (action,r)=self.hits.iter().find(|(a,_)|a.id(&self.score)==id).copied().ok_or("unknown action")?;
+        let i=self.target_ids(&self.hits).iter().position(|name|name==id).ok_or("unknown action")?;
+        let (action,r)=self.hits[i];
         let value=v["value"].as_f64();
-        if matches!(action,Action::Clip(_)|Action::Insert){
+        if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_))){
             let position=self.logical(r.center_x(),r.center_y());
             return self.edit_action(action,None,Some(position),None,v.get("value").filter(|p|!p.is_null()));
         }
@@ -458,14 +611,13 @@ impl Studio{
         self.commit(action,value,Some(pos),None)
     }
     fn logical(&self,x:f64,y:f64)->(f64,f64){
-        // The transport hit rectangle anchors the scale independently of window chrome.
-        let (_,r)=self.hits.iter().find(|(a,_)|*a==Action::Seek).unwrap();
-        let z=r.width/1211.;
-        ((x-r.x)/z+180.,(y-r.y)/z+689.)
+        let (ox,oy,z)=self.deck.origin;
+        if z>0.{((x-ox)/z,(y-oy)/z)}else{(x,y)}
     }
 }
 
 impl Page for Studio{
+    fn on_key(&mut self,key:&uzor_framework::KeyInput)->bool{self.keyboard(key)}
     fn title(&self)->&str{"Studio"}
     fn size(&self)->(u32,u32){(W as u32,H as u32+32)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
@@ -487,16 +639,27 @@ impl Page for Studio{
             if let Err(why)=self.seek(f.min(end as u64) as u32){self.status=why;self.playing=false;}
             if f>end as u64||!self.playing{self.playing=false;self.mix.stop();}else{cx.out.request_frame();}
         }
+        let z=(cx.rect.width/W).min(cx.rect.height/H);
+        self.deck.origin=(cx.rect.center_x()-W*z/2.,cx.rect.center_y()-H*z/2.,z);
         self.hits=self.draw(cx.render,cx.rect).0;
+        self.broadcast();
         let mut over=None;
         let mut pressed=None;
-        for &(a,r) in &self.hits{
-            let id=WidgetId::from(a.id(&self.score));
+        for (&(a,r),name) in self.hits.iter().zip(self.target_ids(&self.hits)){
+            let id=WidgetId::from(name);
             cx.widgets.coord.register_atomic(id.clone(),WidgetKind::Button,r,Sense::CLICK|Sense::HOVER,&cx.widgets.layer);
             if cx.view.pointer_over(&id).is_some(){over=Some(a);}
-            if matches!(a,Action::Fader(_)|Action::Knob(_)) && cx.view.pressed_at(&id).is_some(){
+            let region=if let Action::Deck(Op::Edge(k,_))=a{
+                self.hits.iter().find(|(x,b)|*x==Action::Deck(Op::Row(k))&&
+                    (b.y-r.y).abs()<0.5&&r.center_x()>=b.x-0.1&&r.center_x()<=b.right()+0.1).map(|(_,b)|*b)
+            }else{None};
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Scrub|Op::Row(_)|Op::Edge(..))) && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
-                    let drag=Some((a,(fraction(r,x,y,true)*200.).round()/100.));
+                    let drag=Some((a,match a{
+                        Action::Deck(Op::Dial(_))=>fraction(r,x,y,true),
+                        Action::Deck(_)=>fraction(region.unwrap_or(r),x,y,false),
+                        _=>(fraction(r,x,y,true)*200.).round()/100.,
+                    }));
                     if drag!=self.drag{self.drag=drag;cx.out.request_frame();}
                 }
             }
@@ -528,12 +691,23 @@ impl Page for Studio{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)=>Some(fraction(r,x,y,false)),
+                    Action::Deck(Op::Dial(_))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,
                 };
                 pressed=Some((a,param,self.logical(x,y)));
             }
         }
         let mut placement=None;
+        if let Some((Action::Deck(Op::Scrub|Op::Row(_)),u))=self.drag{
+            let f=self.deck.window(self).frame(u);
+            if f!=self.frame{
+                self.playing=false;
+                self.mix.stop();
+                if let Err(why)=self.seek(f){self.status=why;}
+                cx.out.request_frame();
+            }
+        }
         if !cx.view.button_down(){
             if let Some((i,p))=self.moving.take(){
                 if let Some((x,y))=cx.view.raw_pointer(){
@@ -542,7 +716,7 @@ impl Page for Studio{
                 }
             }
             if let Some((a,g))=self.drag.take(){
-                if let Some((x,y))=cx.view.raw_pointer(){pressed.get_or_insert((a,Some(g),self.logical(x,y)));}
+                if let Some((x,y))=cx.view.raw_pointer(){pressed=Some((a,Some(g),self.logical(x,y)));}
             }
         }
         if self.hot!=over{self.hot=over;cx.out.request_frame();}
@@ -644,6 +818,76 @@ mod tests{
         p.commit(Action::Remove,None,None,None).unwrap();
         assert_eq!(p.state()["selected"],"callout");
         assert_eq!(p.score["film"]["clips"].as_array().unwrap().len(),2);
+    }
+
+    #[test]
+    fn nested_feed_controls_are_the_actual_instrument_and_do_not_redirect_output(){
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.score["stage"]=json!({"children":[{"id":"device","box":[0.1,0.1,0.8,0.8],
+            "children":[{"id":"voice","box":[0.05,0.1,0.9,0.8],"feed":"desk/rack/roll"}]}]});
+        p.deck=deck::Deck::load(&p.score).unwrap();
+        p.feed("stage",false).unwrap();
+        let rendered=p.painted(false);
+        assert_eq!(rendered.1["size"],json!([1440,810]));
+        assert_eq!(p.deck.resolve("stage/device/voice").unwrap(),deck::ROOT+2);
+        let mut host=open(p);
+        let a=Action::Deck(Op::Note(0,0));
+        let page=&host.runtime().app().page;
+        let before=page.mix.wave(0,4800);
+        let (_,rect)=page.hits.iter().find(|(k,_)|*k==a).unwrap();
+        let xy=(rect.center_x(),rect.center_y());
+        click_at(&mut host,xy.0,xy.1);
+        let page=&host.runtime().app().page;
+        assert_eq!(page.state()["deck"]["sequence"][0],74);
+        assert_ne!(before,page.mix.wave(0,4800));
+        assert_eq!(page.state()["deck"]["output"],"stage");
+        assert!(deck::Deck::load(&json!({"stage":{"feed":"stage"}})).is_err());
+    }
+
+    #[test]
+    fn desk_changes_mix_and_rejects_bad_code_and_inverted_regions(){
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.feed("desk",false).unwrap();
+        let mut ctx=TinySkiaCpuRenderContext::new(1440,810,1.);
+        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,1440.,810.)).0;
+        let cmd=|p:&mut Studio,id:&str,v:Value|p.command(&json!({"id":format!("studio/{id}"),"revision":p.revision,"value":v}));
+        let before=p.mix.wave(0,24000);
+        cmd(&mut p,"program/kick",json!("every(2)|turn(1)")).unwrap();
+        assert_ne!(before,p.mix.wave(0,24000));
+        assert!(cmd(&mut p,"program/kick",json!("every(2)|turn(-1)")).is_err());
+        assert!(cmd(&mut p,"region/bass",json!([5,2])).is_err());
+        assert_eq!(p.revision,1);
+        let dry=p.mix.wave(0,24000);
+        cmd(&mut p,"dial/low",json!(0.9)).unwrap();
+        assert_ne!(dry,p.mix.wave(0,24000));
+        cmd(&mut p,"region/bass",json!([3,8])).unwrap();
+        assert_eq!(p.mix.levels[2][1],0.);
+        assert_eq!(p.mix.levels[8][1],0.);
+        assert!(p.mix.traces[1].iter().any(|a|a[0]<0.));
+        // Selecting a lane mounts its handles on the next host paint.
+        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,1440.,810.)).0;
+        cmd(&mut p,"edge/bass/start",json!(0.)).unwrap();
+        assert_eq!(p.score["regions"]["bass"],json!([0,8]));
+        cmd(&mut p,"region/bass",json!([3,8])).unwrap();
+        let tracks=p.mix.tracks(&p.score,&p.time,0,9*1600);
+        assert_eq!(tracks[1].len(),44+9*1600*4);
+        assert!(tracks[1][44..44+3*1600*4].iter().all(|v|*v==0));
+        assert!(tracks[1][44+3*1600*4..44+8*1600*4].iter().any(|v|*v!=0));
+        cmd(&mut p,"solo/bass",Value::Null).unwrap();
+        assert_eq!(p.mix.levels[0],[0.;5]);
+        cmd(&mut p,"mute/bass",Value::Null).unwrap();
+        assert!(p.mix.peaks.iter().all(|v|*v==0.));
+        cmd(&mut p,"zoom",json!(3)).unwrap();
+        cmd(&mut p,"scrub",json!(1.)).unwrap();
+        assert_eq!(p.frame,7);
+        assert_eq!(p.sample(),11200);
+        assert_eq!(deck::Deck::load(&p.score).unwrap().zoom,3);
+        cmd(&mut p,"page/1",Value::Null).unwrap();
+        assert_eq!(p.frame,15);
+        cmd(&mut p,"desk",json!("desk/rack/bank")).unwrap();
+        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,1440.,810.)).0;
+        cmd(&mut p,"voice/bell",Value::Null).unwrap();
+        assert_eq!(p.state()["deck"]["voice"],"bell");
     }
 
     #[test]

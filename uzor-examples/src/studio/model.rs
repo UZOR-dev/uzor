@@ -1,8 +1,35 @@
 use serde_json::{json,Value};
-use uzor_framework::production::{Timeline,pattern};
+use uzor_framework::production::{Timeline,pattern,pattern_at};
 
 pub const CHANNELS: [&str;5]=["drums","bass","chords","lead","fx"];
 pub const TRACKS: [&str;4]=["kick","clap","hat","bell"];
+pub const PARAMS:[&str;6]=["index","release","level","low","mid","high"];
+pub const INITIAL:[f64;6]=[0.35,0.44,0.60,0.5,0.5,0.5];
+pub const NOTES:[i16;8]=[74,73,71,69,67,66,64,62];
+pub fn sequence(v:&Value)->Result<[i16;16],String>{
+    let a=serde_json::from_value::<[i16;16]>(v.clone()).map_err(|_|"expected 16 notes")?;
+    if a.iter().any(|n|*n!=0&&!NOTES.contains(n)){return Err("note outside the keyboard".into());}
+    Ok(a)
+}
+pub fn notes(score:&Value,t:&Timeline,f:u32)->[i16;16]{
+    let v=events(score).iter().rev().find(|e|e["action"]=="notes"&&
+        t.frame(e["beat"].as_f64().unwrap())<=f).map_or(&score["sequence"],|e|&e["value"]);
+    sequence(v).unwrap_or([0;16])
+}
+pub fn controls(score:&Value,t:&Timeline)->[Vec<(u32,f64)>;6]{
+    std::array::from_fn(|i|{
+        let mut line=vec![(0,score["instrument"][PARAMS[i]].as_f64().unwrap_or(INITIAL[i]))];
+        for e in events(score).iter().filter(|e|e["action"]=="control"&&e["key"]==PARAMS[i]){
+            let s=t.sample(e["beat"].as_f64().unwrap());
+            if line.last().unwrap().0==s{line.pop();}
+            line.push((s,e["value"].as_f64().unwrap()));
+        }
+        line
+    })
+}
+pub fn region(score:&Value,t:&Timeline,k:usize)->[u32;2]{
+    serde_json::from_value(score["regions"][CHANNELS[k]].clone()).unwrap_or([0,t.frames])
+}
 pub const VIEWS: [&str;8]=["art","desktop","phone","tablet","drums","code","amp","empty"];
 pub const WALLS: [&str;5]=["clear","mesh","tape","notation","rack"];
 const DEFAULTS:[&str;4]=["every(4,0)","every(8,4)","euclid(7,2)","mask(..x...x....x..x.)"];
@@ -28,6 +55,25 @@ pub fn clock(score:&Value)->Result<Timeline,String>{
     for a in list(&score["anchors"]){anchors.push((integer(&a["beat"])?,integer(&a["frame"])?));}
     let t=Timeline::new(integer(&score["fps"])?,integer(&score["bpm"])?,integer(&score["bars"])?,&anchors)?;
     let spec=&score["performance"];
+    if let Some(v)=score.get("sequence"){sequence(v)?;}
+    for (field,allowed) in [("instrument",&PARAMS[..]),("regions",&CHANNELS[..]),("mute",&CHANNELS[..])]{
+        if let Some(v)=score.get(field){
+            for (name,item) in v.as_object().ok_or("expected an instrument or channel map")?{
+                if !allowed.contains(&name.as_str()){return Err(format!("unknown {field} control"));}
+                match field{
+                    "instrument"=>{unit(item,1.)?;}
+                    "mute"=>{item.as_bool().ok_or("expected mute flag")?;}
+                    _=>{
+                        let [a,b]=serde_json::from_value::<[u32;2]>(item.clone()).map_err(|_|"expected region")?;
+                        if a>=b||b>t.frames{return Err("invalid audio range".into());}
+                    }
+                }
+            }
+        }
+    }
+    if !score["solo"].is_null()&&!CHANNELS.contains(&score["solo"].as_str().unwrap_or("")){
+        return Err("unknown solo track".into());
+    }
     if events(score).len()>4096 || list(&spec["objects"]).len()>48 {return Err("score too large".into());}
     let mut ids = std::collections::BTreeSet::new();
     for obj in objects(score) {
@@ -47,6 +93,11 @@ pub fn clock(score:&Value)->Result<Timeline,String>{
         prev=b;
         match e["action"].as_str(){
             Some("pattern")=>{pattern(e["value"].as_str().ok_or("missing pattern")?)?;}
+            Some("notes")=>{sequence(&e["value"])?;}
+            Some("control")=>{
+                if !PARAMS.contains(&e["key"].as_str().unwrap_or("")){return Err("unknown control".into());}
+                unit(&e["value"],1.)?;
+            }
             Some("fader")=>{unit(&e["value"],2.0)?;}
             Some("place")=>{position(&e["value"])?;}
             Some("view") if !VIEWS.contains(&e["value"].as_str().unwrap_or(""))=>return Err("unknown view".into()),
@@ -188,7 +239,7 @@ impl Shot {
             }
         }
         if !approaching && frame-last_cursor>t.fps{pointer=None;}
-        let cells=std::array::from_fn(|i|pattern(&voices[i]).unwrap_or_default());
+        let cells=std::array::from_fn(|i|pattern_at(&voices[i],t.step(frame)/16).unwrap_or_default());
         Self {view:view.into(),wall:wall.into(),open:open.into(),shade,pattern:voices,cells,trims,
             active,messages,pointer,panels,caption,player,timer}
     }
@@ -201,16 +252,20 @@ pub fn write(score:&mut Value,t:&Timeline,frame:u32,op:&str,key:Option<&str>,v:V
     if let Some(k)=key{e["key"]=json!(k);}
     let slot=|x:&Value| x["action"]==op && x["key"].as_str()==key;
     let mut items=events(score).to_vec();
-    if op=="pattern"{
+    if op=="pattern"||op=="notes"{
         e["beat"]=json!(t.step(frame) as f64/4.);
         items.retain(|x|!slot(x)||x["beat"].as_f64()!=e["beat"].as_f64());
     }else{
         items.retain(|x|!slot(x)||t.frame(x["beat"].as_f64().unwrap())!=frame);
     }
-    if op=="fader" && frame>0 && !items.iter().any(|x|slot(x)&&t.frame(x["beat"].as_f64().unwrap())==frame-1){
+    if (op=="fader"||op=="control") && frame>0 && !items.iter().any(|x|slot(x)&&t.frame(x["beat"].as_f64().unwrap())==frame-1){
         let mut anchor=e.clone();
         anchor["beat"]=json!(t.beat(frame-1));
-        anchor["value"]=json!(value(&lines(score,t,key.unwrap()),(frame-1)*t.hop()));
+        let line=if op=="control"{
+            let k=PARAMS.iter().position(|k|Some(*k)==key).unwrap();
+            controls(score,t)[k].clone()
+        }else{lines(score,t,key.unwrap())};
+        anchor["value"]=json!(value(&line,(frame-1)*t.hop()));
         items.push(anchor);
     }
     items.push(e);

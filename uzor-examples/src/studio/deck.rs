@@ -1,0 +1,251 @@
+//! An addressed tree of native, interactive views. A render feed selects
+//! a node in that tree, independent of the window and playback device.
+use super::{Action, Studio, Shot, Value, json, model, err, CHANNELS, TRACKS};
+use crate::surface::Surface;
+use uzor::{Rect,render::RenderContext,ui::widgets::universal::performance::{Mount,FrameWindow}};
+use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+
+pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
+pub(super) const NAMES:[&str;11]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+    "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank"];
+pub(super) const SIZES:[(u32,u32);11]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    (864,252),(528,720),(528,228),(528,214),(528,254),(528,528)];
+pub(super) const ROOT:usize=NAMES.len();
+
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(super) enum Op{
+    Desk, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
+    Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
+    Shift(i8), Step(usize), Voice(usize), Page(i8), Edge(usize,bool),
+}
+impl Op{
+    pub fn name(self)->String{
+        match self{
+            Self::Focus(i)=>format!("focus/{}",NAMES[i]),
+            Self::Row(k)=>format!("lane/{}",CHANNELS[k]),
+            Self::Dial(k)=>format!("dial/{}",model::PARAMS[k]),
+            Self::Note(k,i)=>format!("note/{}/{i}",model::NOTES[k]),
+            Self::Code(k)=>format!("program/{}",TRACKS[k]),
+            Self::Run(k)=>format!("run/{}",TRACKS[k]),
+            Self::Mute(k)=>format!("mute/{}",CHANNELS[k]),
+            Self::Solo(k)=>format!("solo/{}",CHANNELS[k]),
+            Self::Region(k)=>format!("region/{}",CHANNELS[k]),
+            Self::Shift(i)=>format!("shift/{i}"),
+            Self::Step(i)=>format!("step/{i}"),
+            Self::Voice(i)=>format!("voice/{}",TRACKS[i]),
+            Self::Page(n)=>format!("page/{n}"),
+            Self::Edge(i,b)=>format!("edge/{}/{}",CHANNELS[i],if b{"end"}else{"start"}),
+            _=>format!("{self:?}").to_lowercase(),
+        }
+    }
+}
+
+struct Node{
+    path:String,
+    slot:[f64;4],
+    widget:Option<usize>,
+    children:Vec<usize>,
+    pulse:Option<usize>,
+    depth:f64,
+}
+
+#[derive(Default)]
+pub(super) struct Deck {
+    pub focus:Option<usize>,
+    pub output:Option<usize>,
+    pub zoom:usize,
+    pub channel:usize,
+    pub voice:usize,
+    pub editor:Option<(usize,String,bool)>,
+    nodes:Vec<Node>,
+    pub origin:(f64,f64,f64),
+    live:Option<Live>,
+}
+
+impl Deck{
+    pub fn load(score:&Value)->Result<Self,String>{
+        let mut d=Self::default();
+        if let Some(set)=score.get("desk"){
+            if !set.is_object(){return Err("desk expects a settings map".into());}
+            let index=|k:&str,n:usize|set.get(k).map(|v|v.as_u64().filter(|i|*i<n as u64)
+                .map(|i|i as usize).ok_or("invalid desk setting")).unwrap_or(Ok(0));
+            d.zoom=index("zoom",4)?;
+            d.channel=index("channel",5)?;
+            d.voice=index("voice",4)?;
+        }
+        if let Some(tree)=score.get("stage"){d.parse(tree,"stage".into(),0)?;}
+        Ok(d)
+    }
+    fn parse(&mut self,v:&Value,path:String,depth:usize)->Result<usize,String>{
+        if self.nodes.len()>=64||depth>8||self.nodes.iter().any(|n|n.path==path){return Err("invalid stage tree".into());}
+        let slot=if depth==0{[0.,0.,1.,1.]}else{
+            serde_json::from_value::<[f64;4]>(v["box"].clone()).map_err(|_|"expected normalized stage box")?
+        };
+        let [x,y,w,h]=slot;
+        if x<0.||y<0.||w<0.01||h<0.01||x+w>1.00001||y+h>1.00001{return Err("stage slot out of bounds".into());}
+        let widget=v.get("feed").map(|id|NAMES.iter().position(|k|id==*k).ok_or("unknown child feed")).transpose()?;
+        let pulse=v.get("pulse").map(|id|CHANNELS.iter().position(|k|id==*k).ok_or("unknown pulse source")).transpose()?;
+        let amount=v.get("depth").map(|d|model::unit(d,0.5)).transpose()?.unwrap_or(0.08);
+        let id=self.nodes.len()+ROOT;
+        self.nodes.push(Node{path:path.clone(),slot,widget,children:vec![],pulse,depth:amount});
+        if let Some(children)=v.get("children"){
+            if widget.is_some(){return Err("choose a feed or a group".into());}
+            for child in children.as_array().filter(|a|!a.is_empty()).ok_or("empty group")?{
+                let name=child["id"].as_str().filter(|s|!s.is_empty()&&s.len()<=40&&s.bytes().all(|c|
+                    c.is_ascii_alphanumeric()||c==b'_'||c==b'-')).ok_or("invalid child name")?;
+                let child=self.parse(child,format!("{path}/{name}"),depth+1)?;
+                self.nodes[id-ROOT].children.push(child);
+            }
+        }else if widget.is_none(){return Err("expected stage children or feed".into());}
+        Ok(id)
+    }
+    pub fn resolve(&self,name:&str)->Result<usize,String>{
+        NAMES.iter().position(|n|*n==name).or_else(||
+            self.nodes.iter().position(|n|n.path==name).map(|i|i+ROOT)).ok_or_else(||"unknown feed".into())
+    }
+    pub fn name(&self,k:usize)->&str{
+        if k<ROOT{NAMES[k]}else{&self.nodes[k-ROOT].path}
+    }
+    pub fn size(&self,k:usize)->(u32,u32){
+        if k<ROOT{SIZES[k]}else{self.nodes[k-ROOT].widget.map_or((1440,810),|i|SIZES[i])}
+    }
+    pub fn window(&self,s:&Studio)->FrameWindow{
+        FrameWindow::page(s.time.frames,s.frame,[s.time.frames,s.time.fps*4,s.time.fps,8][self.zoom])
+    }
+    pub fn report(&self,s:&Studio)->Value{
+        let win=self.window(s);
+        let feeds=(0..ROOT+self.nodes.len()).map(|i|(self.name(i),self.size(i))).collect::<std::collections::BTreeMap<_,_>>();
+        json!({"view":self.focus.map(|i|self.name(i)),"output":self.output.map(|i|self.name(i)),
+            "feeds":feeds,"window":[win.first,win.count],"zoom":self.zoom,"channel":CHANNELS[self.channel],
+            "instrument":s.mix.knobs[s.frame as usize],"voice":TRACKS[self.voice],
+            "sequence":model::notes(&s.score,&s.time,s.frame),
+            "mute":s.score["mute"],"solo":s.score["solo"],"regions":s.score["regions"]})
+    }
+}
+
+pub(super) fn mount(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,slot:Rect,id:usize){
+    let (w,h)=s.deck.size(id);
+    let m=Mount::fit(slot,w as f64,h as f64);
+    if m.scale<=0. {return;}
+    let (x,y,z)=(d.x,d.y,d.scale);
+    d.c.save();
+    d.c.translate(m.bounds.x,m.bounds.y);
+    d.c.scale(m.scale,m.scale);
+    d.x+=m.bounds.x*z;d.y+=m.bounds.y*z;d.scale*=m.scale;
+    draw(d,s,shot,id);
+    d.c.restore();
+    d.x=x;d.y=y;d.scale=z;
+}
+
+fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
+    if id<ROOT{super::instruments::draw(d,s,shot,id);return;}
+    let node=&s.deck.nodes[id-ROOT];
+    if let Some(i)=node.widget{super::instruments::draw(d,s,shot,i);return;}
+    for &index in &node.children{
+        let child=&s.deck.nodes[index-ROOT];
+        let [x,y,w,h]=child.slot;
+        let scale=child.pulse.map_or(1.,|k|1.-child.depth*(1.-s.mix.levels[s.frame as usize][k] as f64));
+        let slot=Rect::new((x+w*(1.-scale)/2.)*1440.,(y+h*(1.-scale)/2.)*810.,w*scale*1440.,h*scale*810.);
+        mount(d,s,shot,slot,index);
+    }
+}
+
+struct Live{
+    route:usize,
+    last:Option<(u32,u32)>,
+    sender:std::sync::mpsc::SyncSender<Vec<u8>>,
+}
+
+impl Studio {
+    /// Select a separately addressable programme output. Interactive
+    /// navigation can subsequently change the monitor without rewiring it.
+    pub fn feed(&mut self,name:&str,live:bool)->Result<(),String>{
+        let route=self.deck.resolve(name)?;
+        self.deck.focus=Some(route);
+        self.deck.output=Some(route);
+        if live{
+            use std::io::Write;
+            let (sender,receiver)=std::sync::mpsc::sync_channel::<Vec<u8>>(1);
+            std::thread::Builder::new().name("studio-feed".into()).spawn(move||{
+                let mut out=std::io::stdout().lock();
+                while let Ok(bytes)=receiver.recv(){
+                    if out.write_all(&bytes).and_then(|_|out.flush()).is_err(){break;}
+                }
+            }).map_err(err)?;
+            self.deck.live=Some(Live{route,last:None,sender});
+        }
+        Ok(())
+    }
+    pub(super) fn broadcast(&mut self){
+        let Some(live)=&self.deck.live else{return;};
+        let stamp=(self.revision,self.frame);
+        if live.last==Some(stamp){return;}
+        let id=live.route;
+        let (w,h)=self.deck.size(id);
+        let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
+        self.feed_draw(&mut ctx,id);
+        let live=self.deck.live.as_mut().unwrap();
+        match live.sender.try_send(ctx.pixmap().data().to_vec()){
+            Ok(())=>live.last=Some(stamp),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))=>self.deck.live=None,
+            Err(_)=>{}
+        }
+    }
+    pub(super) fn feed_draw(&self,c:&mut dyn RenderContext,id:usize)->(Vec<(Action,Rect)>,Vec<String>){
+        let (w,h)=self.deck.size(id);
+        c.set_fill_color("#0b0d12");
+        c.fill_rect(0.,0.,w as f64,h as f64);
+        let mut d=Surface{c,scale:1.,x:0.,y:0.,hits:vec![],hot:None,geometry:None};
+        let shot=Shot::at(&self.score,&self.time,self.frame);
+        draw(&mut d,self,&shot,id);
+        (d.hits,d.geometry.unwrap_or_default())
+    }
+    /// Lossless scheduled stream. The reader chooses its clock and backpressure.
+    pub fn pipe(&mut self,start:u32,count:u32)->Result<(),String>{
+        use std::io::Write;
+        let id=self.deck.output.ok_or("pipe requires --feed")?;
+        let end=start.checked_add(count).filter(|v|count>0&&*v<=self.time.frames).ok_or("invalid frame range")?;
+        let (w,h)=self.deck.size(id);
+        let mut out=std::io::stdout().lock();
+        for f in start..end{
+            self.seek(f)?;
+            let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
+            self.feed_draw(&mut ctx,id);
+            out.write_all(ctx.pixmap().data()).map_err(err)?;
+        }
+        out.flush().map_err(err)
+    }
+}
+
+impl Studio {
+    pub(super) fn keyboard(&mut self,key:&uzor_framework::KeyInput)->bool{
+        use uzor::input::KeyCode::*;
+        if key.state==uzor_framework::KeyState::Up||key.mods.ctrl||key.mods.alt||key.mods.meta{return false;}
+        if let Some((k,text,replace))=&mut self.deck.editor{
+            let k=*k;
+            match key.code {
+                Escape=>self.deck.editor=None,
+                Enter=>{
+                    let txt=Value::String(text.clone());
+                    let res=self.edit_action(Action::Deck(Op::Code(k)),None,None,None,Some(&txt));
+                    if let Err(why)=res{self.status=why;}
+                }
+                Backspace=>{if *replace{text.clear();}else{text.pop();}*replace=false;}
+                _=>if let Some(chars)=&key.text{
+                    if chars.is_ascii()&&!chars.chars().any(char::is_control){
+                        if *replace{text.clear();*replace=false;}
+                        if text.len()+chars.len()<=96{text.push_str(chars);}
+                    }
+                },
+            }
+            return true;
+        }
+        let action=match key.code{
+            Space=>Action::Play,ArrowLeft=>Action::Prev,ArrowRight=>Action::Next,
+            Escape if self.deck.focus.is_some()=>Action::Deck(Op::Desk),
+            _=>return false,
+        };
+        if let Err(why)=self.commit(action,None,None,None){self.status=why;}
+        true
+    }
+}

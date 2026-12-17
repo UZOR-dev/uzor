@@ -29,7 +29,7 @@ impl Exporter {
         json!({"revision":self.revision,"status":self.result})
     }
 
-    pub fn start(&mut self, root: &Path, rev: u32, frames: u32) -> Result<(),String> {
+    pub fn start(&mut self, root: &Path, rev: u32, frames: u32,feed:Option<&str>) -> Result<(),String> {
         if self.active() { return Err("movie already rendering".into()); }
         self.revision=rev;
         self.result="failed";
@@ -39,6 +39,7 @@ impl Exporter {
         if let Some(path)=&self.proxy { cmd.arg("--proxy").arg(path); }
         if let Some(path)=&self.reel { cmd.arg("--reel").arg(path); }
         if self.workspace { cmd.arg("--workspace"); }
+        if let Some(name)=feed {cmd.arg("--feed").arg(name);}
         let log=File::create_new(root.join(format!("film-{rev:05}.log"))).map_err(err)?;
         #[cfg(windows)]
         {

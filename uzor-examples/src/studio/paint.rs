@@ -287,8 +287,11 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     for (i,h) in [12.,27.,18.,35.,21.].iter().enumerate(){d.rect(WARM,26.+i as f64*7.,36.-h/2.,4.,*h,2.);}
     d.label("Uzor Studio",78.,35.,26,LITE);
     if studio.reel.is_some(){
-        button(d,Action::Workspace,if studio.editing{"Mixer"}else{"Video"},239.,17.,134.,38.,false);
-    }else{d.label(" /   DIRECTOR",230.,37.,15,MUTED);}
+        button(d,Action::Workspace,if studio.editing{"Mixer"}else{"Video"},239.,17.,86.,38.,false);
+    }else{d.label("LIVE",245.,37.,15,MUTED);}
+    button(d,Action::Deck(super::Op::Desk),match studio.deck.focus{
+        None=>"Desk",Some(0)=>"Back",_=>"Desk"
+    },333.,17.,87.,38.,studio.deck.focus.is_some());
     d.dot(if studio.take.is_some(){WARM}else{MUTED},451.,36.,4.);
     d.label(&format!("TAKE  {:03}",studio.revision),465.,36.,16,LITE);
     if let Some(job)=&studio.exporter {
@@ -302,6 +305,14 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     button(d,Action::Play,if studio.playing{"Pause"}else{"Play"},1046.,17.,97.,38.,true);
     button(d,Action::Next,"+ 1",1152.,17.,62.,38.,false);
     button(d,Action::Save,"Export take",1226.,17.,190.,38.,false);
+    if let Some(id)=studio.deck.focus{
+        super::deck::mount(d,studio,shot,Rect::new(18.,68.,1404.,720.),id);
+        d.rect("#272e39",18.,59.,1404.,3.,1.);
+        d.rect(MINT,18.,59.,1404.*at,3.,1.);
+        d.hit(Action::Seek,18.,55.,1404.,12.);
+        if !studio.status.is_empty(){d.end(&short(&studio.status,90),1414.,799.,13,MUTED);}
+        return;
+    }
     if let Some(r)=studio.reel.as_ref().filter(|_|studio.editing){
         edit(d,studio,r);
     }else{

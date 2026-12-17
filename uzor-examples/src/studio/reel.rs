@@ -2,6 +2,7 @@
 //! from the launch directory. A clip can seek independently of its siblings.
 use super::{err, File, Path, PathBuf, Read, Seek, SeekFrom, Value, json};
 use std::collections::BTreeMap;
+use std::cell::RefCell;
 use uzor::{Rect,render::{RenderContext, TextAlign, TextBaseline}};
 use uzor_framework::production::edit::{Clip, Film, Pose};
 
@@ -16,6 +17,7 @@ pub(super) struct Reel {
     // be used at two different times within one frame.
     images:BTreeMap<(String,u32),Vec<u8>>,
     pub selected:usize,
+    thumbnails:RefCell<BTreeMap<u32,Vec<u8>>>,
 }
 
 pub(super) fn compile(score:&Value,frames:u32)->Result<Film,String>{
@@ -70,9 +72,31 @@ impl Reel {
             if file.metadata().map_err(err)?.len()!=n {return Err(format!("media length mismatch: {id}"));}
             files.insert(id.clone(),file);
         }
-        let mut reel=Self{film,root:root.into(),files,images:BTreeMap::new(),selected:0};
+        let mut reel=Self{film,root:root.into(),files,images:BTreeMap::new(),selected:0,thumbnails:RefCell::default()};
         reel.seek(0)?;
         Ok(reel)
+    }
+
+    pub fn invalidate(&mut self){self.thumbnails.get_mut().clear();}
+
+    /// Render the actual programme on a separate seek cursor. No preview
+    /// operation changes the monitor, playback clock or current image set.
+    pub fn thumbnail(&self,c:&mut dyn RenderContext,b:Rect,frame:u32,fps:u32)->Result<(),String>{
+        let mut cache=self.thumbnails.borrow_mut();
+        if !cache.contains_key(&frame){
+            let mut reader=Self{film:self.film.clone(),root:self.root.clone(),files:BTreeMap::new(),
+                images:BTreeMap::new(),selected:0,thumbnails:RefCell::default()};
+            for (id,file) in &self.files{reader.files.insert(id.clone(),file.try_clone().map_err(err)?);}
+            reader.seek(frame)?;
+            let mut ctx=super::TinySkiaCpuRenderContext::new(192,108,1.);
+            reader.draw(&mut ctx,frame,fps,Rect::new(0.,0.,192.,108.));
+            if cache.len()>=96{cache.clear();}
+            cache.insert(frame,ctx.pixmap().data().to_vec());
+        }
+        let fit=uzor::ui::widgets::universal::performance::Mount::fit(b,192.,108.).bounds;
+        c.image_painter().ok_or("no picture renderer")?.draw_image_rgba(
+            &cache[&frame],192,108,fit.x,fit.y,fit.width,fit.height);
+        Ok(())
     }
 
     pub fn seek(&mut self,frame:u32)->Result<(),String>{
