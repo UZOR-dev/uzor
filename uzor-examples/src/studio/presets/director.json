@@ -1,0 +1,37 @@
+{
+  "children": [
+    {
+      "id": "art",
+      "feed": "desk/gallery/glyph/art",
+      "box": [0, 0, 1, 1]
+    },
+    {
+      "id": "offline",
+      "box": [0.03, 0.095, 0.64, 0.78],
+      "children": [
+        {
+          "id": "edit",
+          "feed": "desk/timeline",
+          "box": [0, 0, 1, 0.8]
+        },
+        {
+          "id": "rack",
+          "feed": "desk/gallery/steps",
+          "box": [0, 0.81, 1, 0.19]
+        }
+      ]
+    },
+    {
+      "id": "live",
+      "feed": "desk/gallery",
+      "box": [0.68, 0.145, 0.31, 0.43],
+      "pulse": "drums",
+      "depth": 0.033
+    },
+    {
+      "id": "wave",
+      "feed": "desk/sample",
+      "box": [0.68, 0.565, 0.31, 0.35]
+    }
+  ]
+}

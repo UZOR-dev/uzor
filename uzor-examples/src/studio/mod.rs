@@ -12,6 +12,7 @@ mod instruments;
 mod controls;
 mod capture;
 mod arrange;
+mod bank;
 use arrange::{Edits,Lane,Tool};
 use deck::Op;
 use crate::{page_app::{Page,PageSpec},surface::Surface};
@@ -35,17 +36,18 @@ extern "C" {
     fn save_web(name:&str,data:&[u8]);
 }
 
-struct Proxy{file:File,frame:Option<u32>,data:Vec<u8>}
+struct Proxy{file:File,frames:u32,frame:Option<u32>,data:Vec<u8>}
 impl Proxy{
     fn new(path:&Path,t:&Timeline)->Result<Self,String>{
         let file=File::open(path).map_err(err)?;
         if file.metadata().map_err(err)?.len()!=t.frames as u64*BYTES as u64{
             return Err("expected 640x360 RGBA proxy, one image per project frame".into());
         }
-        Ok(Self{file,frame:None,data:vec![0;BYTES]})
+        Ok(Self{file,frames:t.frames,frame:None,data:vec![0;BYTES]})
     }
     fn seek(&mut self,frame:u32)->Result<(),String>{
         if self.frame==Some(frame){return Ok(());}
+        if frame>=self.frames{self.data.fill(0);self.frame=Some(frame);return Ok(());}
         self.frame=None;
         self.file.seek(SeekFrom::Start(frame as u64*BYTES as u64)).map_err(err)?;
         self.file.read_exact(&mut self.data).map_err(err)?;
@@ -64,7 +66,7 @@ fn save(path:PathBuf,bytes:&[u8])->Result<(),String>{
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 enum Action {
-    Range(Tool),
+    Range(Tool),Kit(usize),
     Deck(Op),
     View(usize), Wall, Cell(usize,usize), Fader(usize), Seek, Cut(usize), Play, Next, Prev, Save,
     Pad(usize,usize), Knob(usize), Panel(usize), Movie, Frame, Record, Layout,
@@ -74,6 +76,7 @@ impl Action{
     fn id(self,score:&Value)->String{
         let name=match self{
             Self::Range(tool)=>tool.name(),
+            Self::Kit(k)=>format!("kit/{}",TRACKS[k]),
             Self::Deck(op)=>op.name(),
             Self::Cell(k,i)=>format!("cell/{}/{i}",TRACKS[k]),
             Self::Fader(k)=>format!("fader/{}",CHANNELS[k]),
@@ -91,7 +94,7 @@ impl Action{
 
 pub struct Studio {
     time:Timeline,score:Value,mix:sound::Mix,proxy:Option<Proxy>,take:Option<PathBuf>,
-    frame:u32,revision:u32,playing:bool,started:Option<(u64,u32)>,quiet:bool,
+    frame:u32,sub:u32,revision:u32,playing:bool,started:Option<(u64,u32)>,quiet:bool,
     hot:Option<Action>,hits:Vec<(Action,Rect)>,cursor:Option<(f64,f64)>,
     status:String,last:String,drag:Option<(Action,f64)>,
     released:bool,
@@ -130,13 +133,16 @@ impl Studio{
     fn from_score(score:Value,stems:Option<&Path>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let time=model::clock(&score)?;
         let deck=deck::Deck::load(&score)?;
-        let mut proxy=proxy.map(|p|Proxy::new(p,&time)).transpose()?;
+        let mut edit=Edits::default();
+        edit.ripple=score["desk"]["ripple"]==true;
+        bank::validate(&score)?;
+        let mut proxy=proxy.map(|p|Proxy::new(p,&model::source_clock(&score)?)).transpose()?;
         if let Some(p)=&mut proxy{p.seek(0)?;}
         let mix=sound::Mix::new(&score,&time,stems)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
-        Ok(Self{time,score,mix,proxy,take,deck,frame:0,revision:0,playing:false,started:None,quiet,
+        Ok(Self{time,score,mix,proxy,take,deck,frame:0,sub:0,revision:0,playing:false,started:None,quiet,
             hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:false,moving:None,exporter:None,
-            reel:None,editing:false,workspace_output:false,imported:stems.is_some(),capture:Default::default(),edit:Edits::default()})
+            reel:None,editing:false,workspace_output:false,imported:stems.is_some(),capture:Default::default(),edit})
     }
     /// A media inventory is always explicitly bound. Never render an empty
     /// placeholder for a missing reel or infer an input path from the score.
@@ -156,7 +162,12 @@ impl Studio{
         }
         Ok(())
     }
-    fn sample(&self)->usize{(self.time.hop()*self.frame) as usize}
+    fn length(&self)->u32{arrange::duration(&self.score,&self.time)}
+    fn sample(&self)->usize{(self.time.hop()*self.frame+self.sub).min(self.length()) as usize}
+    fn inventory(&self)->Value{
+        json!({"kit":self.score["kit"],"voices":TRACKS,
+            "bank":model::list(&self.score["bank"]).iter().map(|r|json!({"id":r["id"],"label":r["label"]})).collect::<Vec<_>>()})
+    }
     fn seek(&mut self,frame:u32)->Result<(),String>{
         if frame>=self.time.frames{return Err("frame outside timeline".into());}
         if let Some(p)=&mut self.proxy{p.seek(frame)?;}
@@ -170,7 +181,7 @@ impl Studio{
                     .min_by_key(|(_,c)|c.track).map(|(i,_)|i)){r.selected=i;}
             }
         }
-        self.frame=frame;Ok(())
+        self.frame=frame;self.sub=0;Ok(())
     }
     fn target_ids(&self,hits:&[(Action,Rect)])->Vec<String>{
         let mut instances=std::collections::BTreeMap::new();
@@ -194,7 +205,7 @@ impl Studio{
             "selected":self.reel.as_ref().map(|r|&r.film.clips[r.selected].id),
             "editing":self.editing,"music":self.score["music"],
             "deck":self.deck.report(self),"program":s.pattern,"capture":self.capture.report(),
-            "timeline":self.edit.report(&self.score),
+            "timeline":self.edit.report(self),"sampler":self.inventory(),
             "controls":"studio-controls","frameQuery":"studio-frame","status":self.status,
             "positions":s.panels.iter().map(|(key,_,pos)|(key.clone(),json!(pos))).collect::<serde_json::Map<_,_>>(),
             "last":self.last,"targets":self.target_ids(&self.hits)})
@@ -266,7 +277,7 @@ impl Studio{
         let name=format!("{:05}",self.revision);
         self.checkpoint(dir,&name,true)?;
         save(dir.join(format!("{name}.score.json")),&serde_json::to_vec_pretty(&self.score).map_err(err)?)?;
-        if export{save(dir.join(format!("{name}.wav")),&self.mix.wave(0,self.time.samples() as usize))?;}
+        if export{save(dir.join(format!("{name}.wav")),&self.mix.wave(0,self.length() as usize))?;}
         Ok(())
     }
     pub fn board(&mut self,script:&Path,out:&Path)->Result<(),String>{
@@ -286,7 +297,7 @@ impl Studio{
         let end=start.checked_add(count).filter(|&v|count>0&&v<=self.time.frames).ok_or("invalid range")?;
         fs::create_dir(out).map_err(err)?;
         let hop=self.time.hop() as usize;
-        save(out.join("mix.wav"),&self.mix.wave(start as usize*hop,end as usize*hop))?;
+        save(out.join("mix.wav"),&self.mix.wave(start as usize*hop,(end as usize*hop).min(self.length() as usize)))?;
         if images{
             for f in start..end{
                 self.seek(f)?;
@@ -299,8 +310,10 @@ impl Studio{
     pub fn tracks(&mut self,out:&Path,start:u32,count:u32)->Result<(),String>{
         self.frames(out,start,count,false)?;
         let hop=self.time.hop() as usize;
-        let files=self.mix.tracks(&self.score,&self.time,start as usize*hop,(start+count) as usize*hop);
-        for (k,bytes) in files.iter().enumerate(){save(out.join(format!("{}.wav",CHANNELS[k])),bytes)?;}
+        for (k,name) in CHANNELS.iter().enumerate(){
+            let bytes=self.mix.track(&self.score,&self.time,k,start as usize*hop,((start+count) as usize*hop).min(self.length() as usize));
+            save(out.join(format!("{name}.wav")),&bytes)?;
+        }
         Ok(())
     }
     /// Stream native programme or editor pixels and matching sound. FFmpeg only encodes.
@@ -310,7 +323,7 @@ impl Studio{
         fs::create_dir(out).map_err(err)?;
         let hop=self.time.hop() as usize;
         let audio=out.join("mix.wav");
-        save(audio.clone(),&self.mix.wave(start as usize*hop,end as usize*hop))?;
+        save(audio.clone(),&self.mix.wave(start as usize*hop,(end as usize*hop).min(self.length() as usize)))?;
         let mut enc=Command::new("ffmpeg");
         let (w,h)=self.dimensions(false);
         #[cfg(windows)]
@@ -356,6 +369,17 @@ impl Studio{
         let shot=Shot::at(&self.score,&self.time,self.frame);
         let mut key=|op:&str,id:Option<&str>,v:Value|model::write(&mut next,&self.time,self.frame,op,id,v);
         match action{
+            Action::Kit(k)=>{
+                bank::assign(&mut next,k,patch)?;
+                preview=Some((k,2));
+            }
+            Action::Range(Tool::Wave(k))=>{
+                let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected sample position")?;
+                let [a,b]=self.edit.window(self);
+                let sample=a+((b-a) as f64*u).floor() as u32;
+                self.deck.channel=k;
+                return self.edit_action(Action::Range(Tool::Seek),None,cursor,None,Some(&json!(sample.min(b-1))));
+            }
             Action::Range(Tool::Ruler|Tool::Video(_))=>{
                 let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected timeline position")?;
                 seek=Some(if self.deck.focus.is_none(){
@@ -364,9 +388,9 @@ impl Studio{
             }
             Action::Range(tool)=>{
                 let plan=self.edit.plan(self,&mut next,tool,patch)?;
-                seek=plan.frame;
+                if tool==Tool::Ripple{next["desk"]["ripple"]=json!(plan.ripple);}
                 play=Some(plan.looping);
-                sound=next["audioEdits"]!=self.score["audioEdits"];
+
                 film_changed=next["film"]["clips"]!=self.score["film"]["clips"]||next["hiddenLayers"]!=self.score["hiddenLayers"];
                 if let Some(clips)=next["film"]["clips"].as_array().filter(|_|self.reel.is_some()){
                     selected=plan.selected.or_else(||{
@@ -601,7 +625,7 @@ impl Studio{
             }
             Action::Play=>{
                 play=Some(flag(self.playing)?);
-                if play==Some(true)&&self.frame+1==self.time.frames{seek=Some(0);}
+                if play==Some(true)&&self.sample() as u32>=self.length(){seek=Some(0);}
             }
             Action::Save|Action::Frame|Action::Record if !self.can_save()=>return Err("export needs --library".into()),
             Action::Record=>rolling=flag(rolling)?,
@@ -617,30 +641,45 @@ impl Studio{
         }
         if self.deck.focus.is_some(){
             next["desk"]["zoom"]=json!(self.deck.zoom);
-            let channel=match change.as_ref().and_then(|c|c.pick).map(|p|p.lane){
+            let channel=match change.as_ref().filter(|c|c.pick!=self.edit.pick).and_then(|c|c.pick).map(|p|p.lane){
                 Some(Lane::Audio(k))=>k,_=>self.deck.channel,
             };
             next["desk"]["channel"]=json!(channel);
             next["desk"]["voice"]=json!(self.deck.voice);
             if let Some(i)=selected{next["desk"]["clip"]=next["film"]["clips"][i]["id"].clone();}
         }
-        model::clock(&next)?;
-        let mut new_mix=if music_changed{Some(sound::Mix::new(&next,&self.time,None)?)}else{None};
+        let time=model::clock(&next)?;
+        let clock_changed=arrange::duration(&next,&time)!=self.length();
+        let kit_changed=next["kit"]!=self.score["kit"];
+        let samples_changed=clock_changed||["audioEdits","sampleEdits"].iter().any(|k|next[*k]!=self.score[*k]);
+        let exact=change.as_ref().and_then(|c|c.cursor);
+        if let Some(at)=exact{seek=Some((at/time.hop()).min(time.frames-1));}
+        if seek.is_some_and(|f|f>=time.frames){return Err("position outside project".into());}
+        let mut new_mix=if music_changed{Some(sound::Mix::new(&next,&time,None)?)}else{None};
+        if let (Some(p),Some(f))=(&mut self.proxy,seek){p.seek(f)?;}
         if film_changed{
-            let film=reel::compile(&next,self.time.frames)?;
+            let film=reel::compile(&next,time.frames)?;
             let r=self.reel.as_mut().ok_or("no reel")?;
             let prev=std::mem::replace(&mut r.film,film);
             let mask=std::mem::replace(&mut r.hidden,next["hiddenLayers"].as_u64().unwrap_or(0) as u8);
             if let Err(why)=r.seek(seek.unwrap_or(self.frame)){r.film=prev;r.hidden=mask;return Err(why);}
             r.invalidate();
         }
-        if film_changed||next["audioEdits"]!=self.score["audioEdits"]{Edits::remember(self,change.as_ref());}
+        if !film_changed{
+            if let (Some(r),Some(f))=(&mut self.reel,seek){r.seek(f)?;}
+        }
+        if kit_changed{self.mix.change_kit(&next,&time)?;}
+        if film_changed||samples_changed||kit_changed||next["laneSamples"]!=self.score["laneSamples"]{
+            Edits::remember(self,change.as_ref());
+        }
+        self.time=time;
         if let Some(f)=seek{
             if film_changed{self.frame=f;}else{self.seek(f)?;}
+            self.sub=exact.map_or(0,|at|at-f*self.time.hop());
         }
         if let Some(i)=selected{self.reel.as_mut().unwrap().selected=i;}
         if let Some(plan)=change{
-            if let Some(Lane::Audio(k))=plan.pick.map(|p|p.lane){self.deck.channel=k;}
+            if let Some(Lane::Audio(k))=plan.pick.filter(|_|plan.pick!=self.edit.pick).map(|p|p.lane){self.deck.channel=k;}
             self.edit.apply(plan);
         }else if seek.is_some()||action==Action::Play||film_changed{
             self.edit.looping=false;
@@ -652,7 +691,7 @@ impl Studio{
         self.playing=play.unwrap_or(self.playing&&(self.deck.focus.is_some()||matches!(action,Action::Frame|Action::Record)));
         self.started=None;
         self.score=next;
-        if sound{self.mix.remix(&self.score,&self.time,drums);}
+        if sound||samples_changed{self.mix.remix(&self.score,&self.time,drums);}
         if !self.quiet&&!self.playing&&(preview.is_some()||pitch>0){
             self.mix.audition(self.frame,preview,pitch);
         }
@@ -660,8 +699,8 @@ impl Studio{
         self.cursor=cursor;
         self.last=action.id(&self.score);
         self.status.clear();
-        let mut reply=json!({"revision":self.revision,"frame":self.frame,"action":self.last});
-        if matches!(action,Action::Range(_)){reply["timeline"]=self.edit.report(&self.score);}
+        let mut reply=json!({"revision":self.revision,"frame":self.frame,"sample":self.sample(),"frames":self.time.frames,"action":self.last});
+        if matches!(action,Action::Range(_)){reply["timeline"]=self.edit.report(self);}
         if self.take.is_some(){
             if let Err(why)=self.record(action==Action::Save){
                 self.status=format!("Capture failed: {why}");
@@ -698,8 +737,14 @@ impl Studio{
         let id=v["id"].as_str().ok_or("missing studio ID")?;
         if self.moving.is_some()||self.drag.is_some()||self.edit.drag.is_some(){return Err("gesture in progress".into());}
         let feed=self.scope(v)?;
+        if let Some(expected)=v.get("sample"){
+            if expected.as_u64()!=Some(self.sample() as u64){return Err("stale sample".into());}
+        }
         if let Some(expected)=v.get("frame"){
             if expected.as_u64()!=Some(self.frame as u64){return Err("stale frame".into());}
+        }
+        if let Some(k)=TRACKS.iter().position(|name|id==format!("studio/kit/{name}")){
+            return self.edit_action(Action::Kit(k),None,None,None,v.get("value"));
         }
         if let Some(tool)=Tool::from_id(id){
             return self.edit_action(Action::Range(tool),None,None,None,v.get("value").filter(|p|!p.is_null()));
@@ -749,6 +794,12 @@ impl Page for Studio{
     }
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.capture.pointer.set(frame);}
     fn on_key(&mut self,key:&uzor_framework::KeyInput)->bool{self.keyboard(key)}
+    fn local_shortcuts(&self)->Vec<uzor::input::KeyboardShortcut>{
+        // The music and film clipboard stores source spans, never OS text.
+        use uzor::input::KeyCode::{X,C,V};
+        self.shortcuts().into_iter().map(|(key,_,_)|key)
+            .filter(|key|matches!(key.key,X|C|V)&&key.modifiers.ctrl).collect()
+    }
     fn title(&self)->&str{"Studio"}
     fn size(&self)->(u32,u32){(W as u32,H as u32+32)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
@@ -760,23 +811,27 @@ impl Page for Studio{
             if job.active(){cx.out.request_frame();}
         }
         if self.playing{
-            let cycle=self.edit.pick.filter(|_|self.edit.looping);
+            let hop=self.time.hop();
+            let length=self.length();
+            let cycle=self.edit.pick.filter(|_|self.edit.looping).map(|p|{
+                let [a,b]=p.samples(hop);(a,b.min(length))
+            });
             if self.started.is_none(){
-                if let Some(p)=cycle{
-                    if !self.quiet{
-                        let hop=self.time.hop() as usize;
-                        self.mix.cycle(p.a as usize*hop,p.b as usize*hop);
-                    }
-                    self.frame=p.a;
-                }else if !self.quiet{self.mix.play(self.sample());}
-                self.started=Some((now,self.frame));
+                let first=cycle.map_or(self.sample() as u32,|p|p.0);
+                if !self.quiet{
+                    if let Some((a,b))=cycle{self.mix.cycle(a as usize,b as usize);}
+                    else if first<length{self.mix.play(first as usize);}
+                }
+                self.started=Some((now,first));
             }
             let (origin,first)=self.started.unwrap();
-            let elapsed=now.saturating_sub(origin)*self.time.fps as u64/1000;
-            let f=first as u64+cycle.map_or(elapsed,|p|elapsed%p.len() as u64);
-            let end=self.time.frames-1;
-            if let Err(why)=self.seek(f.min(end as u64) as u32){self.status=why;self.playing=false;}
-            if f>end as u64||!self.playing{self.playing=false;self.edit.looping=false;self.mix.stop();}else{cx.out.request_frame();}
+            let elapsed=now.saturating_sub(origin)*uzor_framework::production::RATE as u64/1000;
+            let position=first as u64+cycle.map_or(elapsed,|(a,b)|elapsed%(b-a).max(1) as u64);
+            let at=position.min(length as u64) as u32;
+            let frame=(at/hop).min(self.time.frames-1);
+            if let Err(why)=self.seek(frame){self.status=why;self.playing=false;}
+            else{self.sub=at-frame*hop;}
+            if position>=length as u64||!self.playing{self.playing=false;self.edit.looping=false;self.mix.stop();}else{cx.out.request_frame();}
         }
         let z=(cx.rect.width/W).min(cx.rect.height/H);
         self.deck.origin=(cx.rect.center_x()-W*z/2.,cx.rect.center_y()-H*z/2.,z);
@@ -860,7 +915,7 @@ impl Page for Studio{
                 let param=match a{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
-                    Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_))=>Some(fraction(r,x,y,false)),
+                    Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
                     Action::Deck(Op::Dial(_))=>Some(fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,
@@ -871,7 +926,7 @@ impl Page for Studio{
         let mut placement=None;
         if let (Some(mut g),Some((x,y)))=(self.edit.drag,cx.view.raw_pointer()){
             let old=g.preview;
-            g.update(x,self.time.frames);
+            g.update(x,self.time.frames,self.length());
             self.edit.drag=Some(g);
             if old!=g.preview{cx.out.request_frame();}
             if !cx.view.button_down(){
@@ -964,7 +1019,7 @@ mod tests{
     fn both_crops_reach_the_native_painter_and_a_hidden_one_leaves_the_proof(){
         let mut p=Studio::load(None,None,None,None,true).unwrap();
         let backing=File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-        p.proxy=Some(Proxy{file:backing,frame:Some(0),data:vec![255;BYTES]});
+        p.proxy=Some(Proxy{file:backing,frames:1,frame:Some(0),data:vec![255;BYTES]});
         p.score["performance"]["objects"]=json!([
             {"id":"left","kind":"panel","crop":[0,0,0.5,1],"pos":[0.25,0.5,1]},
             {"id":"right","kind":"panel","crop":[0.5,0,0.5,1],"pos":[0.75,0.5,1]}
@@ -1011,6 +1066,92 @@ mod tests{
 
     fn range(p:&mut Studio,op:&str,value:Value)->Result<Value,String>{
         p.command(&json!({"revision":p.revision,"id":format!("studio/range/{op}"),"value":value}))
+    }
+
+    #[test]
+    fn ripple_and_insert_change_the_program_and_recover_original_clocks(){
+        let score=json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{},
+            "film":{"sources":{},"paper":"#0b1619","clips":[
+                {"id":"title","track":0,"span":[0,60],"text":"Heading","keys":[[0,16,80,40,1],[59,600,94,64,1]]}
+            ]}});
+        let mut p=Studio::from_score(score,None,None,None,true).unwrap();
+        p.bind_reel(Some(Path::new(".")),false).unwrap();
+        let pose=p.reel.as_ref().unwrap().film.clips[0].at(48);
+        range(&mut p,"select",json!({"lane":"all","span":[10,25]})).unwrap();
+        range(&mut p,"ripple-cut",Value::Null).unwrap();
+        assert_eq!((p.time.frames,p.length()),(45,72000));
+        assert_eq!(p.reel.as_ref().unwrap().film.clips[1].at(33),pose);
+        for channel in CHANNELS{
+            assert_eq!(p.score["audioEdits"][channel],json!([[0,10,0],[10,45,25]]));
+        }
+        range(&mut p,"insert",json!(10)).unwrap();
+        assert_eq!(p.time.frames,60);
+        assert_eq!(p.reel.as_ref().unwrap().film.clips[2].at(48),pose);
+        range(&mut p,"insert",json!(60)).unwrap();
+        assert_eq!(p.time.frames,75);
+        assert_eq!(p.score["audioEdits"]["drums"],json!([[0,60,0],[60,75,10]]));
+        let mut reload=Studio::from_score(p.score.clone(),None,None,None,true).unwrap();
+        reload.bind_reel(Some(Path::new(".")),false).unwrap();
+        assert_eq!(reload.time.frames,75);
+        assert_eq!(reload.mix.wave(0,120000),p.mix.wave(0,120000));
+        range(&mut p,"undo",Value::Null).unwrap();
+        assert_eq!(p.time.frames,60);
+        range(&mut p,"redo",Value::Null).unwrap();
+        assert_eq!(p.time.frames,75);
+    }
+
+    #[test]
+    fn single_sample_edits_keep_other_lanes_and_do_not_repeat_on_held_cut(){
+        use uzor_framework::{KeyState,KeyInput};
+        use uzor::input::{KeyCode,ModifierKeys};
+        let score=json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{},"desk":{"start":"desk/sample","ripple":true}});
+        let mut p=Studio::from_score(score,None,None,None,true).unwrap();
+        let dry=p.mix.track(&p.score,&p.time,1,1598,1602);
+        assert!(range(&mut p,"select",json!({"lane":"all","samples":[1599,1600]})).is_err());
+        range(&mut p,"select",json!({"lane":"bass","samples":[1599,1600]})).unwrap();
+        assert_eq!(p.sample(),1599);
+        let mut e=KeyInput{code:KeyCode::X,state:KeyState::Repeat,text:None,mods:ModifierKeys{ctrl:true,..Default::default()}};
+        assert!(!p.keyboard(&e));
+        e.state=KeyState::Down;
+        assert!(p.keyboard(&e));
+        assert_eq!(p.last,"studio/range/ripple-cut");
+        assert_eq!(p.length(),96000);
+        assert_eq!(p.score["laneSamples"]["bass"],95999);
+        assert_eq!(p.score["sampleEdits"]["bass"],json!([[0,1599,0],[1599,95999,1600]]));
+        let cut=p.mix.track(&p.score,&p.time,1,1598,1601);
+        assert_eq!(cut[48..],dry[52..]);
+        range(&mut p,"insert",json!({"sample":1599})).unwrap();
+        assert_eq!(p.length(),96000);
+        assert_eq!(p.mix.track(&p.score,&p.time,1,1598,1602),dry);
+        range(&mut p,"end",Value::Null).unwrap();
+        range(&mut p,"insert",Value::Null).unwrap();
+        assert_eq!((p.length(),p.time.frames,p.sample()),(96001,61,96000));
+        assert_eq!(p.mix.track(&p.score,&p.time,1,96000,96001)[44..],dry[48..52]);
+        assert_eq!(p.mix.track(&p.score,&p.time,0,96000,96001)[44..],[0;4]);
+        let mut reload=Studio::from_score(p.score.clone(),None,None,None,true).unwrap();
+        assert_eq!(reload.length(),96001);
+        range(&mut reload,"seek",json!(1599)).unwrap();
+        range(&mut reload,"right",Value::Null).unwrap();
+        assert_eq!((reload.frame,reload.sample()),(1,1600));
+    }
+
+    #[test]
+    fn framework_routes_local_clipboard_without_a_system_paste(){
+        use uzor_framework::{InputEvent,KeyState,KeyInput};
+        use uzor::input::{KeyCode,ModifierKeys};
+        let score=json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{},"desk":{"start":"desk/sample","ripple":true}});
+        let mut p=Studio::from_score(score,None,None,None,true).unwrap();
+        range(&mut p,"select",json!({"lane":"bass","samples":[1599,1600]})).unwrap();
+        let mut h=open(p);
+        let w=h.snapshot().windows[0].id;
+        for (code,op,length) in [(KeyCode::X,"ripple-cut",95999),(KeyCode::V,"insert",96000)]{
+            let mods=ModifierKeys{ctrl:true,..Default::default()};
+            h.input(w,InputEvent::Key(KeyInput{code,state:KeyState::Down,mods,text:None}));
+            h.advance(0.02);
+            let page=&h.runtime().app().page;
+            assert_eq!(page.last,format!("studio/range/{op}"));
+            assert_eq!(page.state()["timeline"]["laneSamples"]["bass"],length);
+        }
     }
 
     #[test]
@@ -1093,7 +1234,7 @@ mod tests{
         assert_eq!(changed[1],original[1]);
         let rev=p.revision;
         let score=p.score.clone();
-        let overrun=p.time.frames-5;
+        let overrun=p.time.frames+1;
         assert!(range(&mut p,"paste",json!(overrun)).is_err());
         assert_eq!((p.revision,&p.score),(rev,&score));
         range(&mut p,"paste",json!(30)).unwrap();

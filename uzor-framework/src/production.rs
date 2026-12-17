@@ -4,6 +4,7 @@
 
 pub mod edit;
 pub mod instrument;
+pub mod splice;
 
 /// Clock of the stereo project, in samples per channel per second.
 pub const RATE: u32 = 48_000;
@@ -26,10 +27,11 @@ impl Timeline {
     /// coordinates. The final beat is a boundary and cannot be a cue.
     pub fn new(fps: u32, bpm: u32, bars: u32, pins: &[(u32,u32)]) -> Result<Self, &'static str> {
         if !(1..=60).contains(&fps) || RATE % fps != 0 || !(40..=240).contains(&bpm)
-            || !(1..=64).contains(&bars) { return Err("invalid transport"); }
-        let beats = bars * 4;
-        let frames = (beats * 60 * fps + bpm / 2) / bpm;
-        if frames > fps * 180 { return Err("timeline exceeds three minutes"); }
+            || bars==0 { return Err("invalid transport"); }
+        let beats = bars.checked_mul(4).ok_or("beat clock overflow")?;
+        let frames = u32::try_from((beats as u64 * 60 * fps as u64 + bpm as u64 / 2) / bpm as u64)
+            .map_err(|_|"frame clock overflow")?;
+        frames.checked_mul(RATE/fps).ok_or("sample clock overflow")?;
         let mut points = vec![(0,0)];
         for (b,f) in pins.iter().copied().chain([(beats,frames)]) {
             let (last,prev) = *points.last().unwrap();
@@ -45,6 +47,20 @@ impl Timeline {
     pub fn hop(&self) -> u32 { RATE / self.fps }
     /// First sample outside the film.
     pub fn samples(&self) -> u32 { self.frames * self.hop() }
+
+    /// Project the original tempo map onto an edited output. A partial
+    /// final video frame covers the remaining samples. Pins never move
+    /// when a clip changes duration. The original source clock stays valid.
+    pub fn for_samples(&self, length:u32) -> Result<Self,&'static str> {
+        if length==0 {return Err("empty project");}
+        let mut output=self.clone();
+        output.frames=length.div_ceil(self.hop());
+        output.frames.checked_mul(self.hop()).ok_or("sample clock overflow")?;
+        if output.frames>self.frames {
+            output.beats=(self.beat(output.frames).ceil() as u32).max(self.beats);
+        }
+        Ok(output)
+    }
 
     fn interpolate(&self, x: f64, reverse: bool) -> f64 {
         let coords = |&(b,f): &(u32,u32)| {
@@ -135,6 +151,19 @@ pub fn pattern_at(source:&str,bar:u32)->Result<[u8;16],&'static str>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editing_preserves_the_source_clock_past_bars_and_partial_frames(){
+        let source=Timeline::new(30,120,128,&[(3,50)]).unwrap();
+        assert_eq!(source.samples(),256*RATE);
+        let trimmed=source.for_samples(RATE*10+1).unwrap();
+        assert_eq!(trimmed.frames,301);
+        let extended=source.for_samples(RATE*300).unwrap();
+        assert!(extended.beats>source.beats);
+        assert_eq!(extended.sample(3.),source.sample(3.));
+        assert_eq!(trimmed.frame(3.),50);
+        assert!(source.for_samples(u32::MAX).is_err());
+        assert!(Timeline::new(30,120,u32::MAX,&[]).is_err());
+    }
     #[test]
     fn pinned_subdivisions_reach_the_same_frames_in_both_directions() {
         let t=Timeline::new(30,128,16,&[(4,63),(22,316)]).unwrap();

@@ -603,11 +603,14 @@ impl<S: Spec> Kernel<S> {
         // Step 1: the focused text field's editing chords and text, and
         // Tab / Shift+Tab focus cycling.
         let focus_before = self.input.view().window(win).map(|v| (v.focused.clone(), v.focus_visible));
-        let fx = self.input.apply(InputOp::Key {
-            win,
-            now,
-            input: input.clone(),
-        });
+        let fx = if input.code != uzor::input::KeyCode::Tab
+            && self.keymap.reserved(&input)
+            && !self.input.view().has_text_focus(win)
+        {
+            std::iter::once(InputEffect::KeyPassed { win, key: input }).collect()
+        } else {
+            self.input.apply(InputOp::Key { win, now, input })
+        };
         // A Tab that moved focus repaints now (focus ring, active descendant),
         // not on the next unrelated input.
         if self.input.view().window(win).map(|v| (v.focused.clone(), v.focus_visible)) != focus_before {

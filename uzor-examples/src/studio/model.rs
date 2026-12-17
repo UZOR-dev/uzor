@@ -49,12 +49,25 @@ pub fn position(v: &Value) -> Result<[f64;3],String> {
     Ok(pos)
 }
 pub fn objects(score: &Value) -> &[Value] { list(&score["performance"]["objects"]) }
-pub fn clock(score:&Value)->Result<Timeline,String>{
+pub fn source_clock(score:&Value)->Result<Timeline,String>{
     if score["version"]!=1 || !score["performance"].is_object(){return Err("expected performance score v1".into());}
     let mut anchors=vec![];
     for a in list(&score["anchors"]){anchors.push((integer(&a["beat"])?,integer(&a["frame"])?));}
     let t=Timeline::new(integer(&score["fps"])?,integer(&score["bpm"])?,integer(&score["bars"])?,&anchors)?;
-    super::arrange::validate(score,t.frames)?;
+    Ok(t)
+}
+
+pub fn clock(score:&Value)->Result<Timeline,String>{
+    let source=source_clock(score)?;
+    let length=score.get("durationSamples").map(integer).transpose()?.unwrap_or(source.samples());
+    let t=source.for_samples(length)?;
+    // The current offline host keeps five dry stereo parts plus output,
+    // waveform bins and a playback buffer in memory. Guard allocations in
+    // bytes, independently of tempo, bar count or picture duration.
+    let bytes=source.samples() as u64*56+t.samples() as u64*12+t.frames as u64*768;
+    let budget=if cfg!(target_arch="wasm32"){768}else{2048};
+    if bytes>budget*1024*1024{return Err("mix exceeds this host's PCM memory budget".into());}
+    super::arrange::validate(score,&source,&t)?;
     let spec=&score["performance"];
     if let Some(v)=score.get("sequence"){sequence(v)?;}
     for (field,allowed) in [("instrument",&PARAMS[..]),("regions",&CHANNELS[..]),("mute",&CHANNELS[..])]{
@@ -89,8 +102,11 @@ pub fn clock(score:&Value)->Result<Timeline,String>{
     }
     let mut prev=0.0;
     for e in events(score) {
-        let b=unit(&e["beat"],t.beats as f64)?;
-        if b<prev || t.sample(b)>=t.samples() {return Err("invalid cue order".into());}
+        // A shorter arrangement can hide automation that is still needed
+        // by a dry source, a later insert or an undo.
+        let edited=score.get("durationSamples").is_some();
+        let b=unit(&e["beat"],if edited{u32::MAX as f64/8000.}else{t.beats as f64})?;
+        if b<prev || (!edited&&t.sample(b)>=t.samples()) || t.sample(b)==u32::MAX {return Err("invalid cue order".into());}
         prev=b;
         match e["action"].as_str(){
             Some("pattern")=>{pattern(e["value"].as_str().ok_or("missing pattern")?)?;}

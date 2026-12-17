@@ -63,6 +63,7 @@ struct Entry<A> {
 #[derive(Clone, Debug)]
 pub struct KeymapEngine<O, A: Clone> {
     table: KeymapRegistry<Entry<A>, O>,
+    reserved: Vec<KeyboardShortcut>,
     rev: Revision,
 }
 
@@ -70,6 +71,7 @@ impl<O, A: Clone> Default for KeymapEngine<O, A> {
     fn default() -> Self {
         Self {
             table: KeymapRegistry::default(),
+            reserved: Vec::new(),
             rev: Revision::ZERO,
         }
     }
@@ -81,8 +83,7 @@ impl<O: Copy + Eq + Hash, A: Copy + Eq> KeymapEngine<O, A> {
         Self::default()
     }
 
-    /// The only mutation door. Bumps the revision iff a binding was added or
-    /// removed.
+    /// The only mutation door. Changes to bindings or reservations bump the revision.
     pub fn apply(&mut self, op: KeymapOp<O, A>) -> KeymapEffects {
         let changed = match op {
             KeymapOp::Cmd(cmd) => self.cmd(cmd),
@@ -121,8 +122,19 @@ impl<O: Copy + Eq + Hash, A: Copy + Eq> KeymapEngine<O, A> {
         KeymapEngineView { e: self }
     }
 
+    pub(crate) fn reserved(&self, key: &crate::KeyInput) -> bool {
+        self.reserved.iter().any(|shortcut| key.invokes(shortcut, true))
+    }
+
     fn cmd(&mut self, cmd: KeymapCmd<O, A>) -> bool {
         match cmd {
+            KeymapCmd::Reserve(keys) => {
+                if keys == self.reserved {
+                    return false;
+                }
+                self.reserved = keys;
+                true
+            }
             KeymapCmd::Bind { scope, binding } => {
                 let Binding {
                     chord,

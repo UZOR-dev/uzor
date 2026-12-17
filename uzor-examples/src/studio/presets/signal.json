@@ -1,0 +1,44 @@
+{
+  "children": [
+    {
+      "id": "field",
+      "feed": "desk/gallery/field/art",
+      "box": [0, 0, 1, 1]
+    },
+    {
+      "id": "band",
+      "box": [0, 0, 1, 1],
+      "children": [
+        {
+          "id": "sample",
+          "feed": "desk/kit",
+          "box": [0.018, 0.036, 0.34, 0.307],
+          "pulse": "drums",
+          "depth": 0.036
+        },
+        {
+          "id": "mix",
+          "feed": "desk/gallery/mix",
+          "box": [0.018, 0.371, 0.34, 0.43]
+        },
+        {
+          "id": "monitor",
+          "feed": "desk/cut/monitor",
+          "box": [0.378, 0.04, 0.605, 0.604],
+          "pulse": "bass",
+          "depth": 0.033
+        },
+        {
+          "id": "synth",
+          "feed": "desk/gallery/tone",
+          "box": [0.378, 0.679, 0.3, 0.279]
+        },
+        {
+          "id": "matrix",
+          "feed": "desk/gallery/steps",
+          "box": [0.69, 0.693, 0.293, 0.255]
+        }
+      ]
+    }
+  ]
+}

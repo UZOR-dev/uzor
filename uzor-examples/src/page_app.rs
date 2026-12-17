@@ -37,6 +37,8 @@ pub trait Page: 'static {
     }
     /// Unconsumed keys on the page. Return true to invalidate its next frame.
     fn on_key(&mut self, _key: &uzor_framework::KeyInput) -> bool { false }
+    /// Chords managed by this page outside text fields, e.g. a media clipboard.
+    fn local_shortcuts(&self) -> Vec<uzor::input::KeyboardShortcut> { Vec::new() }
     /// Paint into `cx.rect` (the whole leaf: the panel has no dock header). `now_ms` is the frame clock.
     fn paint(&mut self, cx: &mut PanelCx<'_, PageSpec>, now_ms: u64);
 }
@@ -162,6 +164,10 @@ impl<P: Page> App for PageApp<P> {
             return;
         }
         if let Intent::Window(WindowIntent::Opened { win, .. }) = intent {
+            let keys = self.page.local_shortcuts();
+            if !keys.is_empty() {
+                cx.command(AppCommand::Keymap(uzor_framework::KeymapCmd::Reserve(keys)));
+            }
             cx.command(AppCommand::Layout(LayoutCmd::SetChrome { win, visible: self.page.show_chrome(), height: 32.0 }));
             cx.command(AppCommand::Layout(LayoutCmd::OpenPanel { win, panel: PagePanel, at: DockTarget::Root }));
         }

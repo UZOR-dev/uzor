@@ -56,13 +56,20 @@ impl Studio {
             Fader(i)|Knob(i)=>(K::Slider,C::ResizeVertical,json!(shot.trims[i]),"gain:0..2"),
             Seek=>(K::Slider,C::ResizeHorizontal,json!(frame),"frame"),
             Clip(i)=>(K::Slider,C::ResizeHorizontal,json!(self.score["film"]["clips"][i]["span"]),"select | clip patch"),
+            Kit(k)=>(K::Button,C::PointingHand,json!(super::bank::label(&self.score,k)),"cycle | sample id | synth"),
             Range(tool)=>match tool{
+                Tool::Wave(_)=>{
+                    let [a,b]=self.edit.window(self);
+                    (K::Slider,C::ResizeHorizontal,json!((self.sample() as f64-a as f64)/(b-a) as f64),"sample window:0..1")
+                }
+                Tool::Ripple=>(K::Toggle,C::PointingHand,json!(self.edit.ripple),"toggle | bool"),
+                Tool::Zoom=>(K::Button,C::ZoomIn,json!(self.edit.zoom),"cycle | index:0..4"),
                 Tool::Video(_)|Tool::Ruler=>(K::Slider,C::ResizeHorizontal,json!(win.position(self.frame)),"page:0..1"),
                 Tool::Hide(k)=>(K::Toggle,C::PointingHand,json!(self.reel.as_ref().is_some_and(|r|r.hidden&(1<<k)!=0)),"toggle | bool"),
                 Tool::Link=>(K::Toggle,C::PointingHand,json!(self.edit.linked),"toggle | bool"),
                 Tool::Loop=>(K::Toggle,C::PointingHand,json!(self.edit.looping),"toggle | bool"),
-                Tool::Move|Tool::Paste=>(K::Button,C::Move,json!(frame),"playhead | frame"),
-                Tool::Select=>(K::Button,C::PointingHand,Value::Null,"current clip | {lane,span:[first,end)}"),
+                Tool::Move|Tool::Paste|Tool::Insert=>(K::Button,C::Move,json!(frame),"playhead | frame | {sample:n}"),
+                Tool::Select=>(K::Button,C::PointingHand,Value::Null,"clip | {lane,span:[a,b)} | {lane,samples:[a,b)}"),
                 _=>(K::Button,C::PointingHand,Value::Null,"press"),
             },
             Insert=>(K::Button,C::Copy,Value::Null,"duplicate | clip"),
@@ -141,7 +148,7 @@ impl Studio {
             "space":if route.is_some(){"feed"}else{"window"},"feed":route.map(|k|self.deck.name(k)),
             "size":route.map(|k|self.deck.size(k)),"view":self.deck.focus.map(|k|self.deck.name(k)),
             "total":total,"offset":offset,"controls":rows,"stage":self.score["stage"],
-            "timeline":self.edit.report(&self.score),
+            "timeline":self.edit.report(self),"sampler":self.inventory(),"hotkeys":self.hotkeys(),
             "feeds":self.deck.report(self)["feeds"]}))
     }
 }

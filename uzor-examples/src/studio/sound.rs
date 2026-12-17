@@ -7,8 +7,19 @@ use uzor_framework::production::instrument::{strike,Equalizer};
 pub const BINS:usize=16;
 use std::{f32::consts::TAU, path::Path};
 
+type Pair=[f32;2];
+type Kit=[Option<Vec<Pair>>;4];
+
 pub struct Mix {
-    parts:[Vec<[f32;2]>;5],
+    // Arranging changes the destination clock only. The bank, dry stems,
+    // drum overdub and FM performance stay on the original project clock.
+    source:Timeline,
+    parts:[Vec<Pair>;5],
+    kit:Kit,
+    imported:Option<Vec<[u8;4]>>,
+    overdub:Vec<Pair>,
+    keys:Vec<Pair>,
+    end:usize,
     pcm:Vec<[i16;2]>,
     pub peaks:Vec<f32>,
     pub levels:Vec<[f32;5]>,
@@ -32,16 +43,105 @@ fn read_part(path:&Path,n:usize)->Result<Vec<[f32;2]>,String>{
     Ok(out)
 }
 
+/// One channel's immutable playback schedule. A source sample and its ride
+/// move together, while trim, fader automation and the bus stay in project time.
+struct Lane {
+    spans:Vec<[u32;3]>,
+    gain:f64,
+    line:Vec<(u32,f64)>,
+    ride:Vec<(u32,f64)>,
+    hop:usize,
+    trim:[u32;2],
+    exact:bool,
+    silent:bool,
+    end:u32,
+}
+
+impl Lane {
+    fn new(score:&Value,t:&Timeline,source:&Timeline,k:usize,end:u32)->Self{
+        let name=CHANNELS[k];
+        let trim=super::model::region(score,t,k).map(|f|f.min(t.frames)*t.hop());
+        let mut spans=super::arrange::sample_segments(score,k,t);
+        spans.retain_mut(|p|{
+            let [a,b,src]=*p;
+            let available=source.samples().saturating_sub(src);
+            let left=a.max(trim[0]);
+            let right=b.min(trim[1]).min(end).min(a.saturating_add(available));
+            if left>=right{return false;}
+            *p=[left,right,src+(left-a)];
+            true
+        });
+        let mut ride=vec![];
+        for row in super::model::list(&score["rides"][name]){
+            if let (Some(b),Some(v))=(row[0].as_f64(),row[1].as_f64()){
+                ride.push((source.sample(b),v.clamp(0.,1.)));
+            }
+        }
+        Self{
+            spans,trim,ride,end,hop:t.hop() as usize,line:lines(score,t,name),
+            gain:score["mix"][name].as_f64().unwrap_or(1.).clamp(0.,2.),
+            silent:score["mute"][name]==true||score["solo"].as_str().is_some_and(|s|s!=name),
+            exact:score["sampleEdits"].get(name).is_some(),
+        }
+    }
+
+    /// The slope always starts at a frame or edit boundary. Requesting only
+    /// part of a block therefore gives the same PCM as rendering the song.
+    fn read(&self,dry:&[Pair],extra:&[Pair],first:usize,out:&mut [Pair]){
+        out.fill([0.;2]);
+        let end=first+out.len();
+        let start=self.spans.partition_point(|p|(p[1] as usize)<=first);
+        for &[a,b,source] in &self.spans[start..]{
+            if a as usize>=end{break;}
+            // Legacy frame trims have automatic tapers. A new sample cut
+            // keeps both its endpoints, including a one-sample transient.
+            let fade_in=a>0&&(!self.exact||a==self.trim[0])&&b-a>=240;
+            let fade_out=b<self.end&&(!self.exact||b==self.trim[1])&&b-a>=240;
+            let (left,right)=(a as usize,b as usize);
+            let stop=right.min(end);
+            let volume=|s:usize|{
+                let ride=if self.ride.is_empty(){1.}else{value(&self.ride,source+(s-left) as u32)};
+                (self.gain*value(&self.line,s as u32)*ride) as f32
+            };
+            let mut cursor=left.max(first);
+            while cursor<stop{
+                let frame=cursor/self.hop*self.hop;
+                let origin=left.max(frame);
+                let limit=right.min(frame+self.hop);
+                let base=volume(origin);
+                let slope=(volume(limit)-base)/(limit-origin) as f32;
+                let last=limit.min(stop);
+                for i in cursor..last{
+                    let mut g=base+slope*(i-origin) as f32;
+                    if fade_in{g*=((i-left) as f32/120.).min(1.);}
+                    if fade_out{g*=((right-i) as f32/120.).min(1.);}
+                    let ix=source as usize+(i-left);
+                    let mut p=dry[ix];
+                    if let Some(add)=extra.get(ix){
+                        p[0]+=add[0];
+                        p[1]+=add[1];
+                    }
+                    out[i-first]=[p[0]*g,p[1]*g];
+                }
+                cursor=last;
+            }
+        }
+    }
+}
+
 impl Mix {
     pub fn new(score:&Value,t:&Timeline,stems:Option<&Path>)->Result<Self,String>{
-        let n=t.samples() as usize;
-        let mut parts:[Vec<[f32;2]>;5]=std::array::from_fn(|_|vec![[0.;2];n]);
+        let kit=super::bank::voices(score)?;
+        let source=super::model::source_clock(score)?;
+        let n=source.samples() as usize;
+        let mut parts=std::array::from_fn(|_|if stems.is_some(){Vec::new()}else{vec![[0.;2];n]});
         if let Some(dir)=stems{
             for (i,k) in CHANNELS.iter().enumerate(){parts[i]=read_part(&dir.join(format!("{k}.wav")),n)?;}
         }else if let Some(style)=score.get("music"){
-            super::music::compose(&mut parts,t,style.as_str().ok_or("invalid music")?)?;
+            super::music::compose(&mut parts,&source,style.as_str().ok_or("invalid music")?)?;
         }else{
             // A small playable four-bar phrase for the standalone instrument.
+            let t=&source;
             for i in 0..t.beats*2 {
                 let b=i as f64/2.;
                 let root=[55.,41.203,48.999,36.708][(i/8%4) as usize];
@@ -61,32 +161,50 @@ impl Mix {
                 }
             }
         }
-        super::music::effects(&mut parts[4],score,t)?;
-        let mut mix=Self{parts,pcm:vec![[0;2];n],peaks:vec![0.;t.frames as usize],
-            traces:std::array::from_fn(|_|vec![[0.;2];t.frames as usize*BINS]),
-            knobs:vec![[0.;6];t.frames as usize],
-            levels:vec![[0.;5];t.frames as usize],listening:false,buffer:vec![]};
-        // A saved pad edit must still be audible after reopening an imported
-        // take. Compare rhythm material only, so a fader edit keeps the stem.
-        let changed=if let Some(dir)=stems{
+        super::music::effects(&mut parts[4],score,&source)?;
+        // A flattened imported kit cannot be separated into individual hits.
+        // Only overdub edits to the grid or explicitly assigned sample voices.
+        let imported=if let Some(dir)=stems{
             let original=dir.join("score.json");
-            if original.is_file(){
-                let base=super::read(&original)?;
-                let rhythm=|v:&Value|super::model::events(v).iter().filter(|e|e["action"]=="pattern")
+            let base=if original.is_file(){
+                let saved=super::read(&original)?;
+                let rhythm=super::model::events(&saved).iter().filter(|e|e["action"]=="pattern")
                     .cloned().collect::<Vec<_>>();
-                base["performance"]["program"]!=score["performance"]["program"]||rhythm(&base)!=rhythm(score)
-            }else{false}
-        }else{true};
-        mix.remix(score,t,changed);
+                if rhythm.iter().any(|e|e["beat"].as_f64().is_none()){
+                    return Err("invalid stem rhythm".into());
+                }
+                serde_json::json!({"performance":{"program":saved["performance"]["program"],"events":rhythm}})
+            }else{
+                serde_json::json!({"performance":{"program":score["performance"]["program"]}})
+            };
+            Some((0..source.beats*4).map(|step|Self::cells(&base,&source,step)).collect())
+        }else{None};
+        let mut mix=Self{source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,
+            pcm:vec![],peaks:vec![],traces:Default::default(),knobs:vec![],levels:vec![],
+            listening:false,buffer:vec![]};
+        mix.remix(score,t,true);
         Ok(mix)
     }
-    fn drums(&mut self,score:&Value,t:&Timeline){
-        let part=&mut self.parts[0];
+    /// Decode replacements first so a bad sample cannot partially update a kit.
+    pub fn change_kit(&mut self,score:&Value,t:&Timeline)->Result<(),String>{
+        self.kit=super::bank::voices(score)?;
+        self.remix(score,t,true);
+        Ok(())
+    }
+
+    fn cells(score:&Value,t:&Timeline,step:u32)->[u8;4]{
+        let shot=Shot::at(score,t,t.frame(step as f64/4.));
+        shot.cells.map(|row|row[step as usize%16])
+    }
+
+    fn drums(&mut self,score:&Value){
+        let t=&self.source;
+        let part=if self.imported.is_some(){&mut self.overdub}else{&mut self.parts[0]};
         part.fill([0.;2]);
         for step in 0..t.beats*4{
             let beat=step as f64/4.;
             let start=t.sample(beat) as usize;
-            let shot=Shot::at(score,t,t.frame(beat));
+            let cells=Self::cells(score,t,step);
             let dynamics=match score["music"].as_str(){
                 Some(_) if t.beats>8 && step>=t.beats*4-15=>0.,
                 Some(_) if t.beats>20 && step/16==t.beats/8=>0.,
@@ -95,17 +213,27 @@ impl Mix {
                 Some("Pulse")=>1.07,
                 _=>1.,
             };
-            for k in 0..4{
-                let v=shot.cells[k][(step%16) as usize];
-                if v==0 {continue;}
-                Self::drum_hit(part,start,step,k,v,dynamics);
+            for (k,v) in cells.into_iter().enumerate(){
+                let voice=self.kit[k].as_deref();
+                if v==0||voice.is_none()&&self.imported.as_ref().is_some_and(|base|base[step as usize][k]==v){
+                    continue;
+                }
+                if part.is_empty(){part.resize(t.samples() as usize,[0.;2]);}
+                Self::drum_hit(part,start,step,k,v,dynamics,voice);
             }
         }
     }
-    fn drum_hit(part:&mut [[f32;2]],start:usize,step:u32,k:usize,v:u8,dynamics:f32){
+    fn drum_hit(part:&mut [Pair],start:usize,step:u32,k:usize,v:u8,dynamics:f32,voice:Option<&[Pair]>){
+        let offset=start.min(part.len());
+        if let Some(wav)=voice{
+            let gain=dynamics*if v==2{1.25}else{1.};
+            for (dst,sample) in part[offset..].iter_mut().zip(wav){
+                for ch in 0..2{dst[ch]+=sample[ch]*gain;}
+            }
+            return;
+        }
         let mut seed=step.wrapping_mul(5237)+k as u32+83;
         let n=[14000,8500,3900,16000][k];
-        let offset=start.min(part.len());
         for (j,pair) in part[offset..].iter_mut().take(n).enumerate(){
             let u=j as f32/RATE as f32;
             seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -128,8 +256,9 @@ impl Mix {
         let p=self.knobs[frame as usize];
         if let Some((k,v))=voice{
             if v==0{return;}
-            part.truncate(16000);
-            Self::drum_hit(&mut part,0,0,k,v,0.65);
+            let sample=self.kit[k].as_deref();
+            part.resize(sample.map_or(16000,|s|s.len()),[0.;2]);
+            Self::drum_hit(&mut part,0,0,k,v,0.65,sample);
         }else if pitch>0{
             strike(&mut part,pitch,p[0] as f32,p[1] as f32,p[2] as f32);
         }else{return;}
@@ -143,106 +272,167 @@ impl Mix {
     }
 
     pub fn remix(&mut self,score:&Value,t:&Timeline,rebuild:bool){
-        if rebuild{self.drums(score,t);}
-        self.process(score,t,|_,_,_|{});
+        if rebuild{self.drums(score);}
+        let frames=t.frames as usize;
+        self.end=super::arrange::duration(score,t) as usize;
+        let samples=t.samples() as usize;
+        if samples>self.pcm.capacity(){
+            // A one-sample extension must not double a long PCM allocation.
+            self.pcm.reserve_exact(samples-self.pcm.len());
+        }
+        self.pcm.resize(samples,[0;2]);
+        self.levels.resize(frames,[0.;5]);
+        self.knobs.resize(frames,[0.;6]);
+        self.peaks.resize(frames,0.);
+        for trace in &mut self.traces{trace.resize(frames*BINS,[0.;2]);}
+        self.process(score,t);
     }
-    /// Aligned stereo PCM for each post-trim channel before the master bus.
-    pub fn tracks(&mut self,score:&Value,t:&Timeline,a:usize,b:usize)->[Vec<u8>;5]{
-        let mut files=std::array::from_fn(|_|Self::header(b-a));
-        self.process(score,t,|k,ix,samples|{
-            if (a..b).contains(&ix){
-                for v in samples{files[k].extend(((v*32767.) as i16).to_le_bytes());}
+
+    fn lane(&self,score:&Value,t:&Timeline,k:usize)->Lane{
+        Lane::new(score,t,&self.source,k,self.end as u32)
+    }
+
+    fn read_lane(&self,lane:&Lane,k:usize,start:usize,out:&mut [Pair]){
+        let extra:&[Pair]=match k{0=>&self.overdub,3=>&self.keys,_=>&[]};
+        lane.read(&self.parts[k],extra,start,out);
+    }
+
+    /// Extract only the requested channel and interval. The output follows
+    /// trim, automation and mute/solo, before master bus processing.
+    pub fn track(&self,score:&Value,t:&Timeline,k:usize,a:usize,b:usize)->Vec<u8>{
+        let lane=self.lane(score,t,k);
+        let mut data=Self::header(b-a);
+        if lane.silent{
+            data.resize(44+(b-a)*4,0);
+            return data;
+        }
+        let mut block=[[0.;2];1024];
+        for start in (a..b).step_by(block.len()){
+            let n=(b-start).min(block.len());
+            self.read_lane(&lane,k,start,&mut block[..n]);
+            for pair in &block[..n]{
+                for v in pair{data.extend(((*v*32767.) as i16).to_le_bytes());}
             }
-        });
-        files
+        }
+        data
     }
-    fn process(&mut self,score:&Value,t:&Timeline,mut output:impl FnMut(usize,usize,[f32;2])){
+
+    #[cfg(test)]
+    pub fn tracks(&self,score:&Value,t:&Timeline,a:usize,b:usize)->[Vec<u8>;5]{
+        std::array::from_fn(|k|self.track(score,t,k,a,b))
+    }
+
+    /// Exact pre-mute extrema per visible column. Reuse complete signed
+    /// peak bins and read only their fractional edges from the arrangement.
+    pub fn detail(&self,score:&Value,t:&Timeline,k:usize,first:u32,end:u32,columns:usize)->Vec<Pair>{
+        let first=first as usize;
+        let end=(end as usize).min(self.pcm.len());
+        let count=end.saturating_sub(first);
+        let n=columns.min(count);
+        if n==0||k>=CHANNELS.len(){return vec![];}
+        let lane=self.lane(score,t,k);
         let hop=t.hop() as usize;
-        let mut sum=vec![[0f32;2];self.pcm.len()];
+        let mut result=vec![[f32::INFINITY,f32::NEG_INFINITY];n];
+        let column=|i:usize|((i-first) as u64*n as u64/count as u64) as usize;
+        let mut block=[[0.;2];1024];
+        let mut at=first;
+        while at<end{
+            let frame=at/hop;
+            let bin=(at%hop)*BINS/hop;
+            let boundary=|i:usize|frame*hop+(i*hop).div_ceil(BINS);
+            let next=boundary(bin+1);
+            let x=column(at);
+            if at==boundary(bin)&&next<=end&&column(next-1)==x{
+                let [lo,hi]=self.traces[k][frame*BINS+bin];
+                result[x][0]=result[x][0].min(lo);
+                result[x][1]=result[x][1].max(hi);
+                at=next;
+            }else{
+                let len=(next.min(end)-at).min(block.len());
+                self.read_lane(&lane,k,at,&mut block[..len]);
+                for &[l,r] in &block[..len]{
+                    let p=&mut result[column(at)];
+                    p[0]=p[0].min(l).min(r);
+                    p[1]=p[1].max(l).max(r);
+                    at+=1;
+                }
+            }
+        }
+        result
+    }
+
+    fn process(&mut self,score:&Value,t:&Timeline){
+        let hop=t.hop() as usize;
         let controls=super::model::controls(score,t);
         for (frame,knob) in self.knobs.iter_mut().enumerate(){
             *knob=std::array::from_fn(|i|value(&controls[i],(frame*hop) as u32));
         }
-        let mut keys=vec![[0f32;2];self.pcm.len()];
-        for j in 0..t.beats*4{
+
+        // Generate every source note, even when its original onset lies
+        // beyond a shortened output. An edit can move it to the first sample.
+        self.keys.fill([0.;2]);
+        let source=&self.source;
+        for j in 0..source.beats*4{
             let beat=j as f64/4.;
-            let at=t.sample(beat) as usize;
-            if at>=keys.len(){continue;}
-            let f=t.frame(beat).min(t.frames-1);
-            let note=super::model::notes(score,t,f)[(j%16) as usize];
+            let at=source.sample(beat) as usize;
+            if at>=source.samples() as usize{break;}
+            let f=source.frame(beat).min(source.frames-1);
+            let note=super::model::notes(score,source,f)[(j%16) as usize];
             if note>0{
-                let p=self.knobs[f as usize];
-                strike(&mut keys[at..],note as u8,p[0] as f32,p[1] as f32,p[2] as f32);
+                if self.keys.is_empty(){self.keys.resize(source.samples() as usize,[0.;2]);}
+                let p:[f32;3]=std::array::from_fn(|i|value(&controls[i],f*source.hop()) as f32);
+                strike(&mut self.keys[at..],note as u8,p[0],p[1],p[2]);
             }
         }
-        for (k,name) in CHANNELS.iter().enumerate(){
-            let [a,b]=super::model::region(score,t,k);
-            let spans=super::arrange::segments(&score["audioEdits"],k,t.frames);
-            let mut segment=0;
-            let silent=score["mute"][name]==true||score["solo"].as_str().is_some_and(|s|s!=*name);
-            let trace=&mut self.traces[k];
-            trace.fill([0.;2]);
-            let line=lines(score,t,name);
-            let gain=score["mix"][name].as_f64().unwrap_or(1.).clamp(0.,2.);
-            let mut ride=vec![];
-            for row in super::model::list(&score["rides"][name]){
-                let (Some(b),Some(v))=(row[0].as_f64(),row[1].as_f64()) else {continue};
-                ride.push((t.sample(b),v.clamp(0.,1.)));
-            }
-            for (frame,chunk) in sum.chunks_mut(hop).enumerate(){
-                let at=(frame*hop) as u32;
-                let f=frame as u32;
-                while segment<spans.len()&&spans[segment][1]<=f{segment+=1;}
-                let active=spans.get(segment).filter(|p|f>=p[0]&&f>=a&&f<b);
-                let Some(&[left,right,source])=active else{
-                    self.levels[frame][k]=0.;
-                    for j in 0..hop{output(k,frame*hop+j,[0.;2]);}
-                    continue;
-                };
-                let start=left.max(a) as usize*hop;
-                let end=right.min(b) as usize*hop;
-                let from=(source+f-left)*t.hop();
-                let volume=|s| (gain*value(&line,s)*if ride.is_empty(){1.}else{value(&ride,from+(s-at))}) as f32;
-                let first=volume(at);
-                let delta=(volume(at+hop as u32)-first)/hop as f32;
+        let lanes:[Lane;5]=std::array::from_fn(|k|self.lane(score,t,k));
+        let mut eq=Equalizer::default();
+        let gains=|p:[f64;6]|std::array::from_fn::<f32,3,_>(|k|10f32.powf((p[k+3] as f32-0.5)*1.2));
+        let mut sum=vec![[0f32;2];hop];
+        let mut block=vec![[0f32;2];hop];
+        // Preserve the original music bed's end fade on untrimmed scores.
+        // Authored sample endpoints, including a one-sample project, are exact.
+        let fade_end=score.get("durationSamples").is_none()&&score.get("sampleEdits").is_none();
+        for frame in 0..t.frames as usize{
+            let start=frame*hop;
+            sum.fill([0.;2]);
+            for (k,lane) in lanes.iter().enumerate(){
+                self.read_lane(lane,k,start,&mut block);
+                let bins=&mut self.traces[k][frame*BINS..(frame+1)*BINS];
+                bins.fill([f32::INFINITY,f32::NEG_INFINITY]);
                 let mut power=0.;
-                for (j,pair) in chunk.iter_mut().enumerate(){
-                    let ix=frame*hop+j;
-                    let mut g=first+delta*j as f32;
-                    if start>0{g*=((ix-start) as f32/120.).min(1.);}
-                    if end<self.pcm.len(){g*=((end-ix) as f32/120.).min(1.);}
-                    let bin=&mut trace[frame*BINS+j*BINS/hop];
-                    let mut side=[0.;2];
-                    for ch in 0..2{
-                        let input=from as usize+j;
-                        let raw=self.parts[k][input][ch]+if k==3{keys[input][ch]}else{0.};
-                        let v=raw*g;
-                        bin[0]=bin[0].min(v);bin[1]=bin[1].max(v);
-                        if !silent{side[ch]=v;pair[ch]+=v;power+=v*v;}
+                for (j,&[l,r]) in block.iter().enumerate(){
+                    let bin=&mut bins[j*BINS/hop];
+                    bin[0]=bin[0].min(l).min(r);
+                    bin[1]=bin[1].max(l).max(r);
+                    if !lane.silent{
+                        sum[j][0]+=l;
+                        sum[j][1]+=r;
+                        power+=l*l;
+                        power+=r*r;
                     }
-                    output(k,ix,side);
                 }
                 self.levels[frame][k]=((power/(2*hop) as f32).sqrt()*3.5).min(1.);
             }
-        }
-        self.peaks.fill(0.);
-        let mut eq=Equalizer::default();
-        let gains=|p:[f64;6]|std::array::from_fn::<f32,3,_>(|k|10f32.powf((p[k+3] as f32-0.5)*1.2));
-        let mut first=gains(self.knobs[0]);
-        let mut slope=[0.;3];
-        for (i,s) in sum.into_iter().enumerate(){
-            if i%hop==0{
-                first=gains(self.knobs[i/hop]);
-                let last=gains(self.knobs[(i/hop+1).min(self.knobs.len()-1)]);
-                slope=std::array::from_fn(|k|(last[k]-first[k])/hop as f32);
+            let first=gains(self.knobs[frame]);
+            let last=gains(self.knobs[(frame+1).min(self.knobs.len()-1)]);
+            let slope:[f32;3]=std::array::from_fn(|k|(last[k]-first[k])/hop as f32);
+            let mut peak=0f32;
+            for (j,&pair) in sum.iter().enumerate(){
+                let ix=start+j;
+                if ix>=self.end{
+                    // Padded video-frame samples stay silent even with EQ tails.
+                    self.pcm[ix]=[0;2];
+                    continue;
+                }
+                let s=eq.tick(pair,std::array::from_fn(|k|first[k]+slope[k]*j as f32));
+                let fade=if fade_end{((self.end-ix) as f32/2400.).min(1.)}else{1.};
+                for ch in 0..2{
+                    let v=0.76*(s[ch]*1.18).tanh()*fade;
+                    peak=peak.max(v.abs());
+                    self.pcm[ix][ch]=(v*32767.) as i16;
+                }
             }
-            let s=eq.tick(s,std::array::from_fn(|k|first[k]+slope[k]*(i%hop) as f32));
-            let fade=((self.pcm.len()-i) as f32/2400.).min(1.);
-            for ch in 0..2{
-                let v=0.76*(s[ch]*1.18).tanh()*fade;
-                self.peaks[i/hop]=self.peaks[i/hop].max(v.abs());
-                self.pcm[i][ch]=(v*32767.) as i16;
-            }
+            self.peaks[frame]=peak;
         }
     }
     /// Thirty log-spaced Goertzel bins over the stereo master, kept
@@ -298,12 +488,15 @@ impl Mix {
         self.listening=false;
     }
     pub fn play(&mut self,start:usize){
-        self.play_bytes(self.wave(start,self.pcm.len()));
+        if start>=self.end{self.stop();return;}
+        self.play_bytes(self.wave(start,self.end));
     }
     pub fn cycle(&mut self,start:usize,end:usize){
+        let end=end.min(self.end);
+        if start>=end{self.stop();return;}
         let mut wav=self.wave(start,end);
         // A short taper at the wrap avoids clicks in a non-zero crossing.
-        let taper=120.min((end-start)/2);
+        let taper=if end-start>=240{120}else{0};
         for i in 0..taper{
             for f in [i,end-start-1-i]{
                 for ch in [0,2]{
@@ -334,3 +527,111 @@ impl Drop for Mix {fn drop(&mut self){self.stop();}}
 #[cfg(windows)]
 #[link(name="winmm")]
 extern "system" { fn PlaySoundW(sound:*const u8,module:usize,flags:u32)->i32; }
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use super::super::model;
+    use serde_json::json;
+
+    fn project()->Value{
+        json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{}})
+    }
+
+    #[test]
+    fn exact_samples_cross_frames_and_survive_shortening_and_extension(){
+        let mut score=project();
+        let original=model::source_clock(&score).unwrap();
+        let mut mix=Mix::new(&score,&original,None).unwrap();
+        let tail=original.samples()-1;
+        mix.parts[1][tail as usize]=[0.5,-0.25];
+        mix.parts[1][1]=[-0.125,-0.25];
+        mix.parts[1][2]=[0.125,0.25];
+        score["solo"]=json!("bass");
+        score["durationSamples"]=json!(1605);
+        score["sampleEdits"]=json!({"bass":[[1599,1600,tail],[1600,1601,1],[1604,1605,2]]});
+        let short=original.for_samples(1605).unwrap();
+        mix.remix(&score,&short,false);
+        assert_eq!(mix.detail(&score,&short,1,1599,1605,100),vec![
+            [-0.25,0.5],[-0.25,-0.125],[0.;2],[0.;2],[0.;2],[0.125,0.25],
+        ]);
+        assert_eq!(mix.detail(&score,&short,1,0,3200,2),vec![[-0.25,0.5],[-0.25,0.25]]);
+        let track=mix.track(&score,&short,1,1599,1605);
+        let samples:Vec<_>=track[44..].chunks_exact(2)
+            .map(|pair|i16::from_le_bytes([pair[0],pair[1]])).collect();
+        assert_eq!(samples,[16383,-8191,-4095,-8191,0,0,0,0,0,0,4095,8191]);
+        assert_ne!(mix.pcm[1604],[0;2]);
+        assert!(mix.pcm[1605..].iter().all(|p|*p==[0;2]));
+
+        let length=original.samples()+17;
+        let long=original.for_samples(length).unwrap();
+        score["durationSamples"]=json!(length);
+        score["sampleEdits"]["bass"]=json!([[length-1,length,tail]]);
+        mix.remix(&score,&long,true);
+        assert_eq!(mix.levels.len(),long.frames as usize);
+        assert_eq!(mix.parts[1].len(),original.samples() as usize);
+        assert_eq!(mix.track(&score,&long,1,length as usize-1,length as usize)[44..],track[44..48]);
+
+        score["durationSamples"]=json!(1);
+        score["sampleEdits"]["bass"]=json!([[0,1,tail]]);
+        mix.remix(&score,&original.for_samples(1).unwrap(),false);
+        assert_eq!(mix.wave(0,1).len(),48);
+        assert_ne!(mix.pcm[0],[0;2]);
+        assert!(mix.pcm[1..].iter().all(|p|*p==[0;2]));
+    }
+
+    #[test]
+    fn instrument_keeps_a_late_note_and_subrange_exports_keep_gain_phase(){
+        let mut score=project();
+        score["sequence"]=json!([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,74]);
+        let original=model::source_clock(&score).unwrap();
+        let late=original.sample(3.75);
+        let before=Mix::new(&score,&original,None).unwrap();
+        let full=before.track(&score,&original,3,late as usize,(late+4096) as usize);
+        score["durationSamples"]=json!(4097);
+        score["sampleEdits"]=json!({"lead":[[1,4097,late]]});
+        let short=original.for_samples(4097).unwrap();
+        let mut mix=Mix::new(&score,&short,None).unwrap();
+        assert_eq!(mix.track(&score,&short,3,1,4097),full);
+        score["performance"]["events"]=json!([
+            {"beat":0.0,"action":"fader","key":"lead","value":0.1},
+            {"beat":0.12,"action":"fader","key":"lead","value":1.0}
+        ]);
+        mix.remix(&score,&short,false);
+        let complete=mix.track(&score,&short,3,0,4097);
+        let excerpt=mix.track(&score,&short,3,37,4062);
+        assert_eq!(excerpt[44..],complete[44+4*37..44+4*4062]);
+        assert_ne!(complete[44+4..],full[44..]);
+    }
+
+    #[test]
+    fn assigned_one_shot_overdubs_a_stem_without_destroying_it(){
+        use base64::{Engine,engine::general_purpose::STANDARD};
+        let mut score=project();
+        let t=model::source_clock(&score).unwrap();
+        let mut mix=Mix::new(&score,&t,None).unwrap();
+        mix.imported=Some((0..t.beats*4).map(|s|Mix::cells(&score,&t,s)).collect());
+        mix.parts[0].fill([0.125,-0.125]);
+        let stem=mix.parts[0].clone();
+        let mut wav=Mix::header(1);
+        wav.extend(16384i16.to_le_bytes());
+        wav.extend((-8192i16).to_le_bytes());
+        score["bank"]=json!([{"id":"test","label":"Impulse","wav":STANDARD.encode(wav)}]);
+        score["kit"]=json!({"kick":"test"});
+        mix.change_kit(&score,&t).unwrap();
+        assert_eq!(mix.parts[0],stem);
+        assert_eq!(mix.detail(&score,&t,0,0,2,2),vec![[-0.375,0.625],[-0.125,0.125]]);
+        let previous=mix.track(&score,&t,0,0,20);
+        score["kit"]["kick"]=json!("missing");
+        assert!(mix.change_kit(&score,&t).is_err());
+        assert_eq!(mix.track(&score,&t,0,0,20),previous);
+        score["kit"]=json!({});
+        mix.change_kit(&score,&t).unwrap();
+        assert!(mix.kit.iter().all(Option::is_none));
+        assert_eq!(mix.detail(&score,&t,0,0,2,2),vec![[-0.125,0.125];2]);
+        score["performance"]["program"]=json!({"kick":"every(1)"});
+        mix.remix(&score,&t,true);
+        assert_eq!(mix.parts[0],stem);
+        assert!(mix.overdub[6000..7000].iter().any(|pair|pair[0]!=0.));
+    }
+}

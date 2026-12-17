@@ -4,6 +4,10 @@ use super::{Action,Studio,Shot,CHANNELS,TRACKS,deck::{Canvas,mount,Op},sound::BI
 use uzor::{Rect,ui::widgets::universal::performance::{Ink,dial,envelope}};
 #[path="timeline.rs"]
 pub(super) mod timeline;
+#[path="gallery.rs"]
+mod gallery;
+#[path="sample.rs"]
+mod sample;
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -80,6 +84,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         9=>{card(d);pads(d,s,shot);}
         10=>bank(d,s,shot),
         11=>timeline::draw(d,s,shot),
+        12..=17|20|21=>gallery::draw(d,s,shot,id),
+        18=>sample::draw(d,s,shot),
+        19=>sample::kit(d,s),
         _=>{}
     }
 }

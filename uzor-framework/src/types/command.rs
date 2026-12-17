@@ -917,6 +917,10 @@ impl<A> Binding<A> {
 /// through these, never by a per-frame rebuild.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeymapCmd<O, A> {
+    /// Replace the app's local shortcuts. Outside a text field they pass
+    /// straight to overlays and key bindings, bypassing default widget
+    /// behavior such as an OS paste request. Tab retains focus navigation.
+    Reserve(Vec<KeyboardShortcut>),
     /// Add a binding; within a scope the last registered wins.
     Bind {
         /// Scope of the binding.

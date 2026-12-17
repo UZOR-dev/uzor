@@ -39,7 +39,7 @@ fn inspect(path:&Path)->Result<Input,String>{
         let receipt=read(&path.join("take.json"))?;
         let media=&receipt["media"];
         let fps=media["fps"].as_u64().filter(|f|(1..=60).contains(f)&&48000%*f==0).ok_or("bad take rate")?;
-        let frames=media["frames"].as_u64().filter(|n|*n>0 && *n<=fps*180).ok_or("bad take duration")?;
+        let frames=media["frames"].as_u64().filter(|n|*n>0 && *n<=216000).ok_or("bad take duration")?;
         if media["end"]!="complete" || media["width"]!=width || media["height"]!=height ||
             stream["r_frame_rate"]!=format!("{fps}/1") {
             return Err(format!("recording does not match {}",path.display()));
@@ -61,7 +61,7 @@ fn decode(input:&Input,file:&Path,fps:u32,remaining:u32)->Result<u32,String>{
     let frames=size/stride;
     if !status.success()||size%stride!=0||frames==0||frames>remaining as u64||
         input.take.is_some_and(|(_,n)|n as u64!=frames){
-        return Err(format!("invalid length, incomplete decode or over three minutes at {}",input.path.display()));
+        return Err(format!("invalid length or incomplete decode at {}",input.path.display()));
     }
     Ok(frames as u32)
 }
@@ -109,7 +109,7 @@ pub(super) fn assemble(out:&Path,paths:&[PathBuf])->Result<(),String>{
         return Err("use a common take rate, or pass source.mov for rate conversion".into());
     }
     fs::create_dir(out).map_err(err)?;
-    let mut remaining=fps*180;
+    let mut remaining=216000;
     let mut sources=vec![];
     for (i,input) in inputs.iter().enumerate(){
         let file=out.join(format!("take_{:02}.rgba",i+1));
@@ -138,6 +138,7 @@ mod tests{
         }
         let full=rough_cut(24,&[(1920,1080,180*24)]).unwrap();
         assert_eq!(full["film"]["clips"].as_array().unwrap().len(),1);
-        assert!(rough_cut(24,&[(1920,1080,180*24+1)]).is_err());
+        let longer=rough_cut(24,&[(1920,1080,210*24)]).unwrap();
+        assert_eq!(model::clock(&longer).unwrap().frames,210*24);
     }
 }

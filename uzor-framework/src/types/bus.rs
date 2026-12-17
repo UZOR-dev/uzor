@@ -194,6 +194,17 @@ pub struct KeyInput {
     pub mods: ModifierKeys,
 }
 
+impl KeyInput {
+    /// Resolve a typed accelerator on the shared native, web and headless bus.
+    /// Auto-repeat is opt-in so a held key cannot duplicate destructive edits.
+    pub fn invokes(&self,shortcut:&uzor::input::keyboard::KeyboardShortcut,repeat:bool)->bool{
+        if self.state==KeyState::Up||(!repeat&&self.state==KeyState::Repeat){return false;}
+        let mut mods=self.mods;
+        if mods.meta&&!mods.ctrl&&shortcut.modifiers.ctrl{mods.ctrl=true;mods.meta=false;}
+        shortcut.matches(&mods,&self.code)
+    }
+}
+
 /// Input-method composition events.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImeInput {

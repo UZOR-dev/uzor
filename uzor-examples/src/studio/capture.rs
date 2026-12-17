@@ -99,7 +99,7 @@ impl Studio{
     }
 
     fn write_archive(&self,name:&str,entries:&[(Value,Vec<u8>)])->Result<(),String>{
-        let bytes=archive(entries,&self.score,&self.mix.wave(0,self.time.samples() as usize))?;
+        let bytes=archive(entries,&self.score,&self.mix.wave(0,self.length() as usize))?;
         self.deliver(name,&bytes)
     }
 
@@ -125,14 +125,14 @@ impl Studio{
     pub(super) fn capture_action(&mut self,action:Action,rolling:bool)->Result<(),String>{
         if action==Action::Range(super::Tool::Sample){
             let p=self.edit.pick.ok_or("no sample range")?;
-            let hop=self.time.hop() as usize;
-            let (a,b)=(p.a as usize*hop,p.b as usize*hop);
+            let [a,b]=p.samples(self.time.hop());
+            let (a,b)=(a as usize,b.min(self.length()) as usize);
             let wav=match p.lane{
-                super::Lane::Audio(k)=>std::mem::take(&mut self.mix.tracks(&self.score,&self.time,a,b)[k]),
+                super::Lane::Audio(k)=>self.mix.track(&self.score,&self.time,k,a,b),
                 super::Lane::All=>self.mix.wave(a,b),
                 _=>return Err("no audio lane".into()),
             };
-            let name=format!("sample-{:05}-{}-{}-{}.wav",self.revision,p.lane.name(),p.a,p.b);
+            let name=format!("sample-{:05}-{}-{}{}-{}.wav",self.revision,p.lane.name(),if p.fine{"s"}else{""},p.a,p.b);
             self.deliver(&name,&wav)?;
             self.status=format!("Saved {name}");
         }

@@ -308,7 +308,7 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
         d.dot(if active{LITE}else{WARM},611.,36.,3.);
     }
     button(d,Action::Deck(super::Op::Focus(11)),"Timeline",676.,17.,92.,38.,studio.deck.focus==Some(11));
-    d.label(&format!("{:02}.{:02}",step/16+1,step%16+1),778.,36.,14,MINT);
+    button(d,Action::Deck(super::Op::Focus(18)),"Wave",776.,17.,63.,38.,studio.deck.focus==Some(18));
     if let Some(job)=&studio.exporter {
         if job.active(){d.mid("Rendering…",907.,36.,15,MINT);}
         else {button(d,Action::Movie,"Render MP4",848.,17.,117.,38.,false);}
@@ -318,7 +318,8 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     button(d,Action::Prev,"− 1",975.,17.,62.,38.,false);
     button(d,Action::Play,if studio.playing{"Pause"}else{"Play"},1046.,17.,97.,38.,true);
     button(d,Action::Next,"+ 1",1152.,17.,62.,38.,false);
-    if studio.can_save(){button(d,Action::Save,"Export take",1226.,17.,190.,38.,false);}
+    button(d,Action::Deck(super::Op::Focus(12)),"Gallery",1223.,17.,84.,38.,matches!(studio.deck.focus,Some(12..=17|20|21)));
+    if studio.can_save(){button(d,Action::Save,"Export",1316.,17.,100.,38.,false);}
     if let Some(id)=studio.deck.focus{
         super::deck::mount(d,studio,shot,Rect::new(18.,68.,1404.,720.),id);
         d.rect("#272e39",18.,59.,1404.,3.,1.);

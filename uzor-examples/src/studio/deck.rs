@@ -6,10 +6,14 @@ use uzor::{Rect,render::RenderContext,ui::widgets::universal::performance::{Moun
 use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;12]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
-    "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline"];
-pub(super) const SIZES:[(u32,u32);12]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
-    (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720)];
+pub(super) const NAMES:[&str;22]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+    "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
+    "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
+    "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art"];
+pub(super) const SIZES:[(u32,u32);22]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
+    (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
+    (1404,720),(522,248),(788,408),(788,408)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -239,19 +243,48 @@ impl Studio {
 }
 
 impl Studio {
+    /// One accelerator list drives Framework input, discovery and remote replay.
+    pub(super) fn shortcuts(&self)->Vec<(uzor::input::keyboard::KeyboardShortcut,Action,bool)>{
+        use uzor::input::{KeyCode::*,ModifierKeys,keyboard::KeyboardShortcut};
+        use super::Tool;
+        let command=|k,shift|KeyboardShortcut::new(ModifierKeys{ctrl:true,shift,..Default::default()},k);
+        let plain=KeyboardShortcut::key;
+        let range=|tool|Action::Range(self.edit.mapped(tool));
+        let sample=self.deck.focus==Some(18);
+        let mut keys=vec![
+            (command(X,false),range(Tool::Cut),false),(command(C,false),range(Tool::Copy),false),
+            (command(V,false),range(Tool::Paste),false),(command(X,true),Action::Range(Tool::RippleCut),false),
+            (command(V,true),Action::Range(Tool::Insert),false),
+            (command(Z,false),range(Tool::Undo),false),(command(Z,true),range(Tool::Redo),false),
+            (command(Y,false),range(Tool::Redo),false),(plain(Space),Action::Play,false),
+            (plain(ArrowLeft),if sample{range(Tool::Left)}else{Action::Prev},true),
+            (plain(ArrowRight),if sample{range(Tool::Right)}else{Action::Next},true),
+            (plain(End),range(Tool::End),false),(plain(Home),Action::Deck(Op::Page(0)),false),
+            (plain(R),range(Tool::Ripple),false),(plain(T),Action::Deck(Op::Focus(11)),false),
+            (plain(W),Action::Deck(Op::Focus(18)),false),(plain(G),Action::Deck(Op::Focus(12)),false),
+        ];
+        if self.edit.pick.is_some(){
+            keys.extend([(plain(Escape),range(Tool::Clear),false),(plain(Delete),range(Tool::Delete),false),
+                (KeyboardShortcut::shift(Delete),range(Tool::RippleDelete),false),
+                (plain(L),range(Tool::Loop),false),(plain(D),range(Tool::Repeat),false)]);
+        }else if self.deck.focus.is_some(){keys.push((plain(Escape),Action::Deck(Op::Desk),false));}
+        if sample{
+            keys.extend([(plain(Enter),range(Tool::One),false),(plain(PageUp),range(Tool::Prev),true),
+                (plain(PageDown),range(Tool::Next),true),(plain(Z),range(Tool::Zoom),false)]);
+        }
+        keys
+    }
+    pub(super) fn hotkeys(&self)->Value{
+        if self.deck.editor.is_some(){return json!([]);}
+        Value::Array(self.shortcuts().into_iter().map(|(key,a,repeat)|json!({
+            "key":key.format(),"id":a.id(&self.score),"repeat":repeat
+        })).collect())
+    }
+
     pub(super) fn keyboard(&mut self,key:&uzor_framework::KeyInput)->bool{
         use uzor::input::KeyCode::*;
-        use super::Tool;
-        if key.state==uzor_framework::KeyState::Up||key.mods.alt||self.edit.drag.is_some(){return false;}
-        if key.mods.ctrl||key.mods.meta{
-            if self.deck.editor.is_some(){return false;}
-            let tool=match key.code{
-                X=>Tool::Cut,C=>Tool::Copy,V=>Tool::Paste,Z if key.mods.shift=>Tool::Redo,
-                Z=>Tool::Undo,Y=>Tool::Redo,_=>return false,
-            };
-            if let Err(why)=self.commit(Action::Range(tool),None,None,None){self.status=why;}
-            return true;
-        }
+        if key.state==uzor_framework::KeyState::Up||key.mods.alt||self.edit.drag.is_some()||self.drag.is_some()||self.moving.is_some(){return false;}
+        if self.deck.editor.is_some()&&(key.mods.ctrl||key.mods.meta){return false;}
         if let Some((k,text,replace))=&mut self.deck.editor{
             let k=*k;
             match key.code {
@@ -271,14 +304,7 @@ impl Studio {
             }
             return true;
         }
-        let action=match key.code{
-            Space=>Action::Play,ArrowLeft=>Action::Prev,ArrowRight=>Action::Next,
-            Escape if self.edit.pick.is_some()=>Action::Range(Tool::Clear),
-            Delete if self.edit.pick.is_some()=>Action::Range(Tool::Delete),
-            L if self.edit.pick.is_some()=>Action::Range(Tool::Loop),
-            Escape if self.deck.focus.is_some()=>Action::Deck(Op::Desk),
-            _=>return false,
-        };
+        let Some((_,action,_))=self.shortcuts().into_iter().find(|(k,_,repeat)|key.invokes(k,*repeat)) else{return false;};
         if let Err(why)=self.commit(action,None,None,None){self.status=why;}
         true
     }
