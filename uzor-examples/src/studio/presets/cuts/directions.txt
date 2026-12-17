@@ -1,0 +1,111 @@
+# Style · source · treatment · palette · shots · next authoring test
+S001 tide petal pearl sand tide,keys,tide Pen motion must stop on the last written note.
+S002 tide bow ink leaf form,tide,keys Follow a hand across two work surfaces.
+S003 tide orbit pearl rose tide,chrome,tide Vary near and distant points of light separately.
+S004 tide knot facets leaf tide,pads,facets Match a found object to a playable pad by shape.
+S005 tide petal satin leaf tide Test parallax on a continuous depth change.
+S006 tide orbit satin ice tide Keep drifting flakes independent from piano attacks.
+S007 rally petal pearl leaf tide,shaded,keys Let solar intensity control opening petals.
+S008 phase54 bow facets surf tide,terrain,road Cut two horizons with a shared vanishing point.
+S009 rally orbit pearl sand shaded,keys,tide Test a delayed caption against the harmony.
+S010 tide knot satin slate scan,tide,code Align three otherwise unrelated clips by movement.
+S011 tide bow ink sand keys,tide,form Match paper edges across two page turns.
+S012 tide prism ink coal keys,scan,tide Carry one lamp shadow through the edit.
+S013 tide orbit pearl sand tide,keys,tach Verify slow camera motion with a foreground occluder.
+S014 tide petal satin rose form,tide,morph Transfer a dance accent from a pose to a ribbon.
+S015 tide bow satin rose tide,keys,tide Preserve the bow silhouette at small size.
+S016 rally bow ink pop tide,morph,keys Link a message reply to a chord change.
+S017 tide prism satin coal scan,tide,keys Match two monochrome exposures at a face cut.
+S018 tide knot satin dusk scan,glyph,tide Hold the empty field after the subject exits.
+S019 rally prism facets pop pads,steps,glyph Separate flash exposure from editorial cuts.
+S020 phase54 petal ink dusk field,tide,orbit Animate a radial mask independently of tempo.
+S021 stamp petal pearl pop echo,pads,echo Pair different expressions with strong and weak hits.
+S022 stamp bow ink toy pads,echo,pixel Check a toy motion arc against the grid.
+S023 stamp orbit satin pop morph,pads,echo Track mirrored wrist arcs at two tempi.
+S024 rally prism pearl pop tide,chrome,keys Attach highlights to rotating bevels.
+S025 rally petal pearl pop steps,morph,pads Preserve foot contact through the camera switch.
+S026 relay bow ink surf code,scan,morph Test vowel timing against the synthesizer roll.
+S027 relay orbit facets dusk facets,shaded,chrome Transfer a pose to a second rig at the same beat.
+S028 stamp knot pixel toy echo,pixel,echo Reuse the dance phase across a palette change.
+S029 stamp petal pearl rose morph,tide,echo Keep the pose stable through a transformation.
+S030 tide bow ink leaf tide,form,tide Test overlap and secondary motion on a soft rig.
+S031 relay knot pixel surf signal,code,glyph Test cursor drag through a nested display.
+S032 stamp prism pixel toy code,echo,pads Use deliberate downsampling only in the inset.
+S033 rally petal pearl surf tide,shaded,signal Move a lens over a scene with two depth layers.
+S034 rally bow ink surf morph,tide,pads Carry one line from hardware into a flat ornament.
+S035 relay knot pearl surf signal,tide,chrome Transfer a reflection into the next object.
+S036 rally prism pearl sand pads,keys,tach Measure needle response against gain changes.
+S037 rally orbit ink sky form,tide,steps Verify palette contrast across all three panels.
+S038 stamp bow pixel toy pixel,tide,echo Lock sprite motion to an integer grid.
+S039 tide prism facets slate road,scan,field Add separate luma and chroma time offsets.
+S040 volta16 knot facets acid code,glyph,morph Corrupt one layer while its hit test stays stable.
+S041 tide prism pearl dusk tide,keys,tide Reprise a facade at an altered crop.
+S042 relay petal pearl surf tide,field,chrome Move a refractive shell over a horizon.
+S043 rally bow satin pop road,morph,keys Test a repeated gesture over a reharmonized phrase.
+S044 rally orbit pearl dusk road,tide,keys Match a passing light to a room reflection.
+S045 phase54 knot pearl dusk road,laser,chrome Keep grid lines fixed during a change of focus.
+S046 tide prism facets slate signal,keys,tide Compare industrial hardware to a quiet wide shot.
+S047 relay orbit pearl ice signal,tide,shaded Keep camera drift slower than the breakbeat.
+S048 phase54 prism facets acid scan,code,road Lock type to a tracked plane.
+S049 tide bow satin coal road,tide,keys Test streetlight spill over a face silhouette.
+S050 tide knot ink coal scan,field,tide Cut on an offbeat after the source breath.
+S051 tide bow ink coal keys,morph,scan Compare a saxophone phrase to an original reaction pose.
+S052 volta16 prism facets acid scan,code,facets Test a mechanical warning followed by silence.
+S053 tide knot pixel slate signal,scan,code Match static to display changes without impersonation.
+S054 stamp bow ink toy echo,glyph,echo Stretch an original expression into a freeze.
+S055 tide prism pearl coal tide,scan,orbit Preserve eyelight across a backlit reveal.
+S056 volta16 petal ink coal scan,morph,facets Use a single hard shadow through two angles.
+S057 relay orbit facets coal road,scan,signal Contrast foreground action with a held response.
+S058 phase54 knot ink coal tide,glyph,scan Apply depth to separate printed line layers.
+S059 volta16 prism pearl acid morph,chrome,pads Keep impact legible without a camera flash.
+S060 relay bow facets pop road,morph,facets Cut within a swing and finish the motion.
+S061 tide bow pearl rose tide,field,tide Offset the apparent scale of a distant object.
+S062 tide knot ink acid glyph,tide,scan Hold an impossible loop for one extra beat.
+S063 tide prism satin slate tide Change light without changing the lens.
+S064 tide prism facets sand terrain,field,terrain Reproject a repeated corridor from a new eye point.
+S065 tide orbit pixel coal signal,scan,glyph Localize time-base distortion to the source tape.
+S066 tide prism ink slate form,tide,orbit Test repeated arch spacing through camera travel.
+S067 phase54 knot pearl coal tide,facets,orbit Keep atmospheric perspective in a complex silhouette.
+S068 phase54 orbit facets dusk glyph,scan,field Compare half-time text with double-time motion.
+S069 rally prism ink slate keys,road,scan Cut a sparse band arrangement to a bass pickup.
+S070 tide petal satin dusk field,tide,keys Keep diffusion separate from the dry transient.
+S071 stamp knot pixel pop glyph,echo,pixel Cut a sticker into a live code surface.
+S072 tide bow ink coal scan,keys,glyph Time a handwritten line to a breath.
+S073 relay prism facets slate road,pads,field Separate paper grain from camera shake.
+S074 relay orbit pixel toy road,morph,pads Check a landing contact from two shot sizes.
+S075 phase54 petal pearl dusk scan,tide,morph Repeat the last pose with a new lighting rig.
+S076 tide orbit ink coal tide,scan,keys Preserve blacks in a moving rim light.
+S077 volta16 prism facets slate pads,code,facets Couple motor rate to a measured pulse envelope.
+S078 volta16 knot satin coal pads,scan,laser Compare dry and crushed drum transients.
+S079 volta16 bow facets acid morph,facets,pads Test physical recoil against a breakdown.
+S080 stamp petal ink pop echo,pads,laser Alternate dense guitars and a pitched response.
+S081 stamp orbit pixel pop echo,morph,echo Change loop duration while preserving a pose.
+S082 stamp bow pearl pop code,echo,glyph Bend a glyph in time with a vowel envelope.
+S083 relay knot facets acid code,morph,pads Keep short sliced breaks on the source sample grid.
+S084 relay orbit pearl surf signal,field,pads Compare the bass phrase with the high-rate hats.
+S085 volta16 prism facets acid pads,laser,code Compare a driven kick to a clipped kick under level match.
+S086 stamp bow facets acid echo,pads,morph Check a pitched tail and a delayed colour inversion.
+S087 phase54 knot pearl dusk field,scan,chrome Link formant motion to one independently addressable part.
+S088 relay prism ink toy pads,road,morph Compare two shuffled break layers.
+S089 phase54 orbit pearl surf shaded,tide,laser Place a long filter rise beneath a camera hold.
+S090 rally bow facets dusk road,tach,road Use entry and exit across a hairpin as cut anchors.
+S091 rally orbit pearl sand road,tach,road Introduce natural engine sound before the car.
+S092 rally prism pixel slate road,terrain,tach Match archive aspect and frame cadence.
+S093 rally bow facets surf tach,road,morph Track a wheel centre and its direction.
+S094 rally knot pearl dusk road,tach,chrome Keep neon trails aligned to road curvature.
+S095 phase54 prism ink coal pads,code,scan Separate a vocal chop from the kick gate.
+S096 stamp orbit facets slate pads,code,glyph Map independent pitch and release for a sampled bell.
+S097 volta16 knot pearl dusk road,pads,tach Check the drift angle against a cowbell pickup.
+S098 stamp petal ink toy pads,morph,steps Stage a call and reply over a syncopated drum grid.
+S099 stamp prism facets acid steps,pads,morph Repeat one phrase with three camera entrances.
+S100 stamp orbit ink toy echo,pads,echo Cut a repeated noun at its stressed vowel.
+S101 relay prism ink slate echo,facets,echo Drive a separate articulated rig with the same beat.
+S102 stamp bow facets acid echo,pads,facets Test pose retargeting at a pitch drop.
+S103 stamp bow ink pop echo,pads,echo Bind alternating hands to two different pad hits.
+S104 stamp knot pearl toy echo,tide,echo Preserve a composite character through the reveal.
+S105 stamp prism pixel toy code,echo,pads Cut speech without discarding consonant attacks.
+S106 relay bow ink surf scan,keys,code Map syllables to pitches and preserve spoken timing.
+S107 stamp bow ink toy echo,code,echo Hold the reaction beyond the expected cut.
+S108 volta16 knot facets acid scan,code,laser Compare the action marker with the actual frame.
+S109 tide orbit ink sand tide,glyph,tide Check whole-line shaping and right-to-left cursor motion.
+S110 relay orbit pearl leaf road,steps,morph Carry momentum across two camera sizes.

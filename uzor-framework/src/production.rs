@@ -3,6 +3,7 @@
 //! derived independently from the absolute beat to prevent cumulative drift.
 
 pub mod edit;
+pub mod geometry;
 pub mod instrument;
 pub mod splice;
 pub mod transcribe;

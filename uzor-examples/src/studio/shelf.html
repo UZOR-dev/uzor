@@ -1,0 +1,132 @@
+<style>
+#shelf{background:#101112;color:#edf0ec;font:15px Inter,Arial,sans-serif;line-height:1.35;min-height:100vh}
+#shelf *{box-sizing:border-box}
+#shelf main{max-width:1760px;margin:auto;padding:0 clamp(16px,4vw,82px) 60px}
+#shelf a{color:inherit;text-decoration:none}
+#shelf header,#shelf nav,#shelf section,#shelf .info,#shelf .bar,#shelf .mark{display:flex;align-items:center;gap:14px}
+#shelf header{height:80px;border-bottom:1px solid #3c3e40;justify-content:space-between}
+#shelf .mark{font-size:23px;letter-spacing:-.7px;font-weight:600}
+#shelf i{width:7px;display:inline-block;height:24px;transform:skewX(-19deg);background:#ff7745;box-shadow:11px 0 #ff7745,22px 0 #ff7745;margin:0 21px 0 4px}
+#shelf nav{gap:20px;flex-wrap:wrap}
+#shelf nav a:hover,#shelf .open:hover{color:#ff8050}
+#shelf .tag,#shelf .code,#shelf .type{font:13px Consolas,monospace;text-transform:uppercase;letter-spacing:1.1px}
+#shelf section{margin:34px 0 16px;justify-content:space-between;align-items:baseline;flex-wrap:wrap}
+#shelf h1,#shelf h2{margin:0;font-size:clamp(25px,2.4vw,41px);font-weight:550;letter-spacing:-1.3px}
+#shelf h2{font-size:27px}
+#shelf .tag{color:#adb3b1}
+#shelf .code{color:#aecfbe}
+#shelf .type{color:#ff905e}
+#shelf .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px 18px}
+#shelf article{min-width:0}
+#shelf .cover{display:block;position:relative;background:#181a1e;border-radius:8px;overflow:hidden}
+#shelf img{width:100%;height:auto;aspect-ratio:16/9;display:block;transition:transform .28s}
+#shelf .cover:hover img{transform:scale(1.035)}
+#shelf .cover:focus-visible{outline:2px solid #ffa977}
+#shelf .info{justify-content:space-between;align-items:baseline;gap:8px;margin:12px 0 5px}
+#shelf .title{letter-spacing:-.45px;font-size:19px;line-height:1.2}
+#shelf .open{color:#ff9568;white-space:nowrap;font-size:14px}
+#shelf .bar{flex-wrap:wrap;margin:15px 0 19px}
+#shelf input,#shelf select{border:1px solid #4b4d50;border-radius:5px;background:#1a1b1d;color:#eef1ee;padding:10px 12px;font:inherit}
+#shelf input{flex:1;min-width:180px}
+#shelf .bar a{color:#aecfbe}
+#shelf #line{height:1px;background:#3c3e40;margin:34px 0 0}
+#shelf .sub{color:#a6acaf;font-size:14px;max-width:68ch}
+#shelf p{margin:0}
+#shelf .foot{margin-top:7px;font-size:13px;color:#a6acaf}
+#shelf .grid .type{font-size:12px}
+#shelf #studies .title{font-size:17px}
+#shelf .colour{display:flex;align-items:center;gap:4px}
+#shelf .colour b{border-radius:1px;width:10px;height:10px;display:block}
+#shelf .empty{color:#b4bec5;padding:30px 0}
+@media(max-width:1100px){#shelf .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){#shelf .grid{grid-template-columns:1fr}#shelf header{height:auto;align-items:start;gap:12px;padding:20px 0;flex-direction:column}#shelf nav{gap:14px}#shelf .bar{gap:8px}#shelf input{flex:1 0 100%}}
+@media(prefers-reduced-motion:reduce){#shelf img{transition:none}}
+</style>
+<div id="shelf" hidden>
+<main>
+<header><div class="mark"><i></i> Uzor Studio</div>
+<nav><a href="?study=relay&amp;feed=desk/director">Director</a><a href="?study=shape&amp;feed=desk/form">Form</a><a href="?study=stamp&amp;feed=desk/atelier/pads">Pads</a><a href="?study=tide&amp;feed=desk/atelier/synth">FM Keys</a></nav></header>
+<section><h1>Short cuts</h1><span class="tag">10 seconds each &nbsp; / &nbsp; Space to play</span></section>
+<div class="grid" id="cuts"></div><div id="line"></div>
+<section><h2>Style studies &nbsp; <span class="code" id="count" aria-live="polite"></span></h2>
+<p class="sub">Each study uses a shared score template. Open a cover for the stage or select Edit to change the shots.</p></section>
+<div class="bar"><input id="query" type="search" aria-label="Find a study" placeholder="Search title, style, scene or instrument"><select id="song" aria-label="Composition"><option value="">All scores</option></select><select id="material" aria-label="Material"><option value="">All materials</option></select></div>
+<div class="grid" id="studies"></div>
+<p class="empty" hidden>No matches. Try another score, material or search term.</p>
+</main></div>
+<script>
+globalThis.studioShelf=function(items){
+    const params=new URLSearchParams(location.search);
+    if(params.has('study')){
+        const item=items.find(x=>x.id===params.get('study'));
+        if(!item) throw new Error('Unknown study');
+        document.title=item.name+' · Uzor Studio';
+        return JSON.stringify(item.score);
+    }
+    const root=document.getElementById('shelf'), $=q=>root.querySelector(q);
+    document.title='Short cuts · Uzor Studio';
+    document.getElementById('studio').hidden=true;
+    document.getElementById('studio').style.display='none';
+    for(const n of [document.body,document.documentElement]){
+        n.style.overflow='visible';
+        n.style.height='auto';
+        n.style.touchAction='auto';
+    }
+    root.hidden=false;
+    const add=(parent,tag,cls,label)=>{
+        const el=document.createElement(tag);
+        el.className=cls;
+        if(label) el.textContent=label;
+        parent.append(el);
+        return el;
+    };
+    const subset=items.filter(x=>x.probe);
+    const filters=[['#song',x=>x.score.composer.song],['#material',x=>x.score.form.finish]];
+    for(const [id,pick] of filters){
+        for(const v of [...new Set(subset.map(pick))].sort()){
+            $(id).add(new Option(v.toUpperCase(),v));
+        }
+    }
+    const cards=[];
+    for(const item of items){
+        const {id,score,name,genre,probe,feed}=item;
+        const node=add(probe?$('#studies'):$('#cuts'),'article','');
+        const view=add(node,'a','cover');
+        view.href='?study='+id+'&feed=stage';
+        const img=add(view,'img','');
+        img.alt='Play '+name;
+        img.loading=probe?'lazy':'eager';
+        img.src='data:image/jpeg;base64,'+item.jpg;
+        const row=add(node,'div','info');
+        const title=add(row,'a','title',name);
+        title.href=view.href;
+        const edit=add(row,'a','open',probe?'Edit ↗':({shape:'Form',stamp:'Pads',relay:'Director',tide:'FM Keys'})[id]+' ↗');
+        edit.href='?study='+id+'&feed='+feed;
+        const meta=add(node,'div','info');
+        const caption=probe?id+'  /  '+score.composer.song+'  /  '+score.form.finish:genre;
+        add(meta,'span',probe?'code':'type',caption);
+        if(probe){
+            const palette=add(meta,'span','colour');
+            for(const hex of score.director.palette) add(palette,'b','').style.backgroundColor=hex;
+            node.title=probe;
+            const key=[name,id,genre,item.group,probe,score.composer.song,score.form.finish,score.form.shape,
+                ...score.stage.children.map(x=>x.feed)].join(' ').toLowerCase();
+            cards.push({node,item,key});
+        }else add(meta,'span','tag',score.bpm+' BPM');
+    }
+    const update=()=>{
+        let count=0;
+        const terms=$('#query').value.toLowerCase().trim().split(/\s+/);
+        for(const {node,item,key} of cards){
+            node.hidden=!(terms.every(t=>key.includes(t))&&filters.every(([q,f])=>!$(q).value||$(q).value===f(item)));
+            if(!node.hidden) count++;
+        }
+        $('#count').textContent=count+' / '+cards.length;
+        $('.empty').hidden=count>0;
+    };
+    root.addEventListener('input',update);
+    window.addEventListener('pageshow',update);
+    update();
+    return null;
+};
+</script>

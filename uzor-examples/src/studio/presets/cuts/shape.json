@@ -1,0 +1,624 @@
+{
+  "version": 1,
+  "bars": 16,
+  "bpm": 160,
+  "fps": 30,
+  "performance": {
+    "events": [
+      {
+        "action": "pattern",
+        "beat": 4,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 4,
+        "key": "clap",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 4,
+        "key": "hat",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 4,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxxxX)"
+      },
+      {
+        "action": "pattern",
+        "beat": 8,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 8,
+        "key": "clap",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 8,
+        "key": "hat",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 8,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxxxX)"
+      },
+      {
+        "action": "pattern",
+        "beat": 12,
+        "key": "kick",
+        "value": "mask(X...X...X...X..x)"
+      },
+      {
+        "action": "pattern",
+        "beat": 12,
+        "key": "clap",
+        "value": "mask(............x...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 12,
+        "key": "hat",
+        "value": "mask(..x...x...x...x.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 12,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxxXx)"
+      },
+      {
+        "action": "pattern",
+        "beat": 16,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 16,
+        "key": "clap",
+        "value": "mask(....x.......x...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 16,
+        "key": "hat",
+        "value": "mask(..X...X...X...X.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 16,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxXxxX)"
+      },
+      {
+        "action": "pattern",
+        "beat": 20,
+        "key": "kick",
+        "value": "mask(X...X...X..x....)"
+      },
+      {
+        "action": "pattern",
+        "beat": 20,
+        "key": "clap",
+        "value": "mask(....x.......X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 20,
+        "key": "hat",
+        "value": "mask(..X...X...X.....)"
+      },
+      {
+        "action": "pattern",
+        "beat": 20,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXx....)"
+      },
+      {
+        "action": "pattern",
+        "beat": 24,
+        "key": "kick",
+        "value": "mask(X...............)"
+      },
+      {
+        "action": "pattern",
+        "beat": 24,
+        "key": "clap",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 24,
+        "key": "hat",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 24,
+        "key": "bell",
+        "value": "mask(x.X....X..X....X)"
+      },
+      {
+        "action": "pattern",
+        "beat": 28,
+        "key": "kick",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 28,
+        "key": "clap",
+        "value": "mask(x.x.x.x.x.x.XX..)"
+      },
+      {
+        "action": "pattern",
+        "beat": 28,
+        "key": "hat",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 28,
+        "key": "bell",
+        "value": "mask(Xx.xxx.xX.Xxx...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 32,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 32,
+        "key": "clap",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 32,
+        "key": "hat",
+        "value": "mask(..X...X...X...X.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 32,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxxxX)"
+      },
+      {
+        "action": "pattern",
+        "beat": 36,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 36,
+        "key": "clap",
+        "value": "mask(................)"
+      },
+      {
+        "action": "pattern",
+        "beat": 36,
+        "key": "hat",
+        "value": "mask(..X...X...X...X.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 36,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxxxX)"
+      },
+      {
+        "action": "pattern",
+        "beat": 40,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 40,
+        "key": "clap",
+        "value": "mask(............x...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 40,
+        "key": "hat",
+        "value": "mask(..X...X...X...X.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 40,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxxxX)"
+      },
+      {
+        "action": "pattern",
+        "beat": 44,
+        "key": "kick",
+        "value": "mask(X...X...X..x.X..)"
+      },
+      {
+        "action": "pattern",
+        "beat": 44,
+        "key": "clap",
+        "value": "mask(....x.......x...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 44,
+        "key": "hat",
+        "value": "mask(..X...X...X..xx.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 44,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxXx.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 48,
+        "key": "kick",
+        "value": "mask(X...X...X...X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 48,
+        "key": "clap",
+        "value": "mask(....x.......X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 48,
+        "key": "hat",
+        "value": "mask(.xX...X..xX...X.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 48,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxXxx)"
+      },
+      {
+        "action": "pattern",
+        "beat": 52,
+        "key": "kick",
+        "value": "mask(X...X...X...X..x)"
+      },
+      {
+        "action": "pattern",
+        "beat": 52,
+        "key": "clap",
+        "value": "mask(....x.......X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 52,
+        "key": "hat",
+        "value": "mask(..X..xX...X..xX.)"
+      },
+      {
+        "action": "pattern",
+        "beat": 52,
+        "key": "bell",
+        "value": "mask(xxXxxxxXxxXxxXxx)"
+      },
+      {
+        "action": "pattern",
+        "beat": 56,
+        "key": "kick",
+        "value": "mask(X...X..xX.x.X...)"
+      },
+      {
+        "action": "pattern",
+        "beat": 56,
+        "key": "clap",
+        "value": "mask(....X.......X.xx)"
+      },
+      {
+        "action": "pattern",
+        "beat": 56,
+        "key": "hat",
+        "value": "mask(.xX..xX...X.x.xx)"
+      },
+      {
+        "action": "pattern",
+        "beat": 56,
+        "key": "bell",
+        "value": "mask(xxXxxxXxxXxX....)"
+      },
+      {
+        "action": "pattern",
+        "beat": 60,
+        "key": "kick",
+        "value": "mask(X...............)"
+      },
+      {
+        "action": "pattern",
+        "beat": 60,
+        "key": "clap",
+        "value": "mask(X...............)"
+      },
+      {
+        "action": "pattern",
+        "beat": 60,
+        "key": "hat",
+        "value": "mask(X...............)"
+      },
+      {
+        "action": "pattern",
+        "beat": 60,
+        "key": "bell",
+        "value": "mask(Xx..............)"
+      }
+    ],
+    "objects": [],
+    "program": {
+      "bell": "mask(xxXxxxxXxxXxxxxX)",
+      "clap": "mask(................)",
+      "hat": "mask(................)",
+      "kick": "mask(X...X...X...X...)"
+    }
+  },
+  "rowLabels": [
+    "KICK",
+    "CLAP",
+    "HAT",
+    "ACID"
+  ],
+  "durationSamples": 480000,
+  "desk": {
+    "start": "desk/form",
+    "voice": 1,
+    "channel": 3,
+    "ripple": true
+  },
+  "title": "SOFT HARDWARE",
+  "director": {
+    "batch": "B11",
+    "styles": [
+      "S035",
+      "S041",
+      "S086"
+    ],
+    "route": "hard",
+    "palette": [
+      "#361836",
+      "#fda9d1",
+      "#ff90e6",
+      "#69dce2",
+      "#fff4f5"
+    ]
+  },
+  "form": {
+    "shape": "curve",
+    "finish": "ink",
+    "light": "violet",
+    "size": "hero",
+    "path": [
+      [
+        0,
+        -0.43,
+        0.2,
+        0.137
+      ],
+      [
+        0.45,
+        -0.813,
+        0.26,
+        0.162
+      ],
+      [
+        0.9,
+        -0.59,
+        0.05,
+        0.22
+      ],
+      [
+        0.939,
+        -0.09,
+        -0.18,
+        0.172
+      ],
+      [
+        0.566,
+        0.415,
+        -0.22,
+        0.13
+      ],
+      [
+        0,
+        0.917,
+        0.108,
+        0.107
+      ],
+      [
+        -0.566,
+        0.415,
+        0.24,
+        0.14
+      ],
+      [
+        -0.939,
+        -0.09,
+        0.29,
+        0.159
+      ],
+      [
+        -0.9,
+        -0.59,
+        -0.025,
+        0.185
+      ],
+      [
+        -0.45,
+        -0.813,
+        -0.21,
+        0.171
+      ]
+    ]
+  },
+  "live": {
+    "orbit": 0.47,
+    "energy": 0.68,
+    "comp": "vca",
+    "threshold": 0.69,
+    "ratio": 0.3,
+    "attack": 0.55,
+    "release": 0.42
+  },
+  "composer": {
+    "song": "volta16",
+    "drive": 1.074,
+    "engine": 1,
+    "seed": 260113,
+    "tone": 1.227
+  },
+  "stage": {
+    "paper": "#281435",
+    "children": [
+      {
+        "id": "draw",
+        "caption": "Draw in space",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          0,
+          4
+        ],
+        "feed": "desk/form",
+        "form": {
+          "finish": "ink"
+        }
+      },
+      {
+        "id": "print",
+        "caption": "Print",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          4,
+          8
+        ],
+        "feed": "desk/story/tide",
+        "form": {
+          "finish": "ink"
+        }
+      },
+      {
+        "id": "dither",
+        "caption": "Dither",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          8,
+          12
+        ],
+        "feed": "desk/story/tide",
+        "form": {
+          "finish": "pixel"
+        }
+      },
+      {
+        "id": "fold",
+        "caption": "Fold",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          12,
+          16
+        ],
+        "feed": "desk/story/tide",
+        "form": {
+          "finish": "facets"
+        }
+      },
+      {
+        "id": "smooth",
+        "caption": "Polish",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          16,
+          20
+        ],
+        "feed": "desk/story/tide",
+        "form": {
+          "finish": "satin"
+        }
+      },
+      {
+        "id": "light",
+        "caption": "Catch light",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          20,
+          24
+        ],
+        "feed": "desk/story/tide",
+        "form": {
+          "finish": "pearl"
+        }
+      },
+      {
+        "id": "pulse",
+        "caption": "Hold",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "beats": [
+          24,
+          26.666666666666668
+        ],
+        "feed": "desk/story/tide",
+        "form": {
+          "finish": "pearl",
+          "size": "close",
+          "light": "oxide"
+        }
+      }
+    ]
+  }
+}

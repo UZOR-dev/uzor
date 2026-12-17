@@ -104,6 +104,17 @@ impl Studio {
                 Op::Rescore=>(K::Toggle,C::PointingHand,json!(self.score["rescore"]==true),"toggle | bool"),
                 Op::Redrum=>(K::Toggle,C::PointingHand,json!(self.score["redrum"]==true),"toggle | bool"),
                 Op::Engine(k)=>(K::Slider,C::ResizeVertical,json!(self.engine(k)),"multiplier:0.5..1.6"),
+                Op::Cue(i,k)=>{
+                    let row=&self.score["stage"]["children"][i];
+                    let v=match k{0=>row["beats"].clone(),1=>row["feed"].clone(),
+                        2=>row.get("fx").cloned().unwrap_or(json!("clean")),5=>json!(row["form"].is_object()),_=>row["beats"][0].clone()};
+                    (K::Button,C::PointingHand,v,["jump","cycle | feed","cycle | clean, crush, glitch, ascii","earlier | beat","later | beat","toggle | bool | local form"][k])
+                }
+                Op::Point(i)=>(K::Radio,C::PointingHand,json!(super::direction::cursor(self)==i),"select anchor"),
+                Op::Path=>(K::Button,C::PointingHand,json!(super::direction::points(self)),"reset | [[x,y,z,radius], ...]"),
+                Op::Axis(k)=>(K::Slider,C::ResizeVertical,json!(super::direction::axis(self,k)),"normalized:0..1"),
+                Op::Shape(i)=>(K::Radio,C::PointingHand,json!(super::direction::setting(self,0)==super::direction::OPTIONS[0][i]),"select"),
+                Op::Form(k)=>(K::Button,C::PointingHand,json!(super::direction::setting(self,k)),"cycle | named option"),
                 Op::Live(k)=>(K::Slider,C::ResizeVertical,json!(self.live_param(k)),"normalized:0..1"),
                 Op::KitMode(k)=>(K::Radio,C::PointingHand,json!(self.live_kit()==k),"select"),
                 Op::CompMode(k)=>(K::Radio,C::PointingHand,json!(self.live_comp()==k),"select"),

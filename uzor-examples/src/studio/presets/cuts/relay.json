@@ -1,0 +1,10 @@
+{
+  "paper": "#0c182b",
+  "brief": {"batch":"B01","styles":["S035","S047","S084"],"route":"breaks","palette":["#0c182b","#cffde9","#f6be69","#73eac2","#f6fbf7"]},
+  "children": [
+    {"id":"drift","box":[0,0,1,1],"beats":[0,8],"feed":"desk/story/signal","caption":"Carrier lost"},
+    {"id":"ring","box":[0,0,1,1],"beats":[8,16],"feed":"desk/story/signal","caption":"Call from orbit"},
+    {"id":"lock","box":[0,0,1,1],"beats":[16,20],"feed":"desk/story/signal","caption":"Locate the source"},
+    {"id":"reply","box":[0,0,1,1],"beats":[20,28],"feed":"desk/story/signal","caption":"Signal returned"}
+  ]
+}

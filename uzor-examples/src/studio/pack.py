@@ -43,7 +43,7 @@ def encode(blob):
     return base64.b64encode(gzip.compress(blob, compresslevel=5, mtime=0)).decode("ascii")
 
 
-def pack(bindings, score_file, output, reel=None, feed="desk", stems=None):
+def pack(bindings, score_file, output, reel=None, feed="desk", stems=None, atlas=None):
     if not re.fullmatch(r"[a-zA-Z0-9_/-]+", feed):
         raise ValueError("Invalid feed")
     glue = (bindings / "studio.js").read_text(encoding="utf-8")
@@ -68,13 +68,20 @@ def pack(bindings, score_file, output, reel=None, feed="desk", stems=None):
                        "events": [e for e in saved.get("events", []) if e.get("action") == "pattern"]}
             tracks.extend(json.dumps({"performance": pattern}, separators=(",", ":")).encode())
         packed = b"UZS1" + struct.pack("<I", len(tracks)) + tracks + packed
+    gallery = ""
+    if atlas:
+        if stems or reel:
+            raise ValueError("The study shelf uses local compositions only")
+        from shelf import collection
+        score = collection(*atlas)
+        gallery = Path(__file__).with_name("shelf.html").read_text(encoding="utf-8")
     fonts = Path(__file__).resolve().parents[3] / "uzor-fonts/fonts"
     body = Path(__file__).with_name("studio.html").read_text(encoding="utf-8")
     for name, value in {
         "FONT": base64.b64encode((fonts/"Inter-400.ttf").read_bytes()).decode("ascii"),
         "LICENSE": html.escape((fonts/"Inter-OFL.txt").read_text(encoding="utf-8")),
         "WASM": encode(wasm), "FEED": feed, "SCORE": encode(score),
-        "REEL": encode(packed), "BINDINGS": glue,
+        "REEL": encode(packed), "BINDINGS": glue, "INDEX": gallery,
     }.items():
         body = body.replace("__" + name + "__", value)
     with output.open("x", encoding="utf-8") as file:
@@ -89,4 +96,5 @@ if __name__ == "__main__":
     cli.add_argument("--reel", type=Path)
     cli.add_argument("--stems", type=Path)
     cli.add_argument("--feed", default="desk")
+    cli.add_argument("--atlas", nargs=3, type=Path, metavar=("EXE", "MASTERS", "SCREENED"))
     pack(**vars(cli.parse_args()))

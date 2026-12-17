@@ -8,22 +8,25 @@ use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 mod motion;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;40]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+pub(super) const NAMES:[&str;47]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
     "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
     "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
     "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art",
     "desk/art/chrome","desk/art/laser","desk/art/orbit","desk/art/terrain","desk/art/steps","desk/analysis",
     "desk/composer","desk/art/road","desk/art/tach",
     "desk/live/drums","desk/live/code","desk/live/dynamics","desk/art/scan",
-    "desk/art/pixel","desk/art/facets","desk/art/shaded","desk/art/chrome3d","desk/art/morph"];
-pub(super) const SIZES:[(u32,u32);40]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    "desk/art/pixel","desk/art/facets","desk/art/shaded","desk/art/chrome3d","desk/art/morph",
+    "desk/story/signal","desk/story/echo","desk/atelier/pads","desk/atelier/synth",
+    "desk/story/tide","desk/form","desk/director"];
+pub(super) const SIZES:[(u32,u32);47]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
     (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
     (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
     (1404,720),(522,248),(788,408),(788,408),
     (810,810),(1440,810),(810,810),(810,810),(1440,810),(1404,720),
     (1404,720),(1440,810),(810,810),
     (1404,720),(1404,720),(1404,720),(1404,720),
-    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810)];
+    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
+    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -34,6 +37,7 @@ pub(super) enum Op{
     Rescore, Redrum, Pitch(i8), Revert,
     Engine(usize), Seed, Generate,
     Live(usize), KitMode(usize), CompMode(usize),
+    Cue(usize,usize), Form(usize), Shape(usize), Path, Point(usize), Axis(usize),
 }
 impl Op{
     pub fn name(self)->String{
@@ -55,6 +59,12 @@ impl Op{
             Self::Engine(k)=>format!("composer/{}",super::composer::PARAMS[k]),
             Self::Seed=>"composer/seed".into(),
             Self::Generate=>"composer/apply".into(),
+            Self::Cue(i,k)=>format!("director/{}/{i}",super::direction::EDITS[k]),
+            Self::Shape(i)=>format!("form/select/{}",super::direction::OPTIONS[0][i]),
+            Self::Path=>"form/path".to_string(),
+            Self::Point(i)=>format!("form/point/{i}"),
+            Self::Axis(k)=>format!("form/axis/{}",super::direction::AXES[k]),
+            Self::Form(k)=>format!("form/{}",super::direction::FIELDS[k]),
             Self::Live(i)=>format!("live/{}",super::live::NAMES[i]),
             Self::KitMode(i)=>format!("live/kit/{}",super::live::KITS[i]),
             Self::CompMode(i)=>format!("live/comp/{}",super::live::COMPS[i]),
@@ -83,6 +93,7 @@ pub(super) struct Deck {
     pub zoom:usize,
     pub channel:usize,
     pub voice:usize,
+    pub point:usize,
     pub editor:Option<(usize,String,bool)>,
     nodes:Vec<Node>,
     pub origin:(f64,f64,f64),
@@ -143,6 +154,7 @@ impl Deck{
     /// Resolve existing connections by path before replacing the stage.
     /// A client consuming raw frames must never see a silent resize.
     pub fn replace_stage(&mut self,score:&Value)->Result<(),String>{
+        super::direction::validate(score)?;
         let next=Self::load(score)?;
         let remap=|old:usize|next.resolve(self.name(old));
         let focus=self.focus.map(remap).transpose()?;
@@ -318,6 +330,9 @@ impl Studio {
             (plain(B),Action::Deck(Op::Focus(31)),false),(plain(K),Action::Deck(Op::Focus(32)),false),
             (plain(M),Action::Deck(Op::Focus(33)),false),(plain(F),Action::Deck(Op::Focus(34)),false),
             (plain(J),Action::Deck(Op::Focus(39)),false),
+            (plain(I),Action::Deck(Op::Focus(46)),false),(plain(O),Action::Deck(Op::Focus(45)),false),
+            (plain(U),Action::Deck(Op::Focus(42)),false),(plain(Y),Action::Deck(Op::Focus(43)),false),
+            (plain(H),Action::Deck(Op::Form(1)),false),(plain(V),Action::Deck(Op::Form(0)),false),
             (plain(P),Action::Deck(Op::Focus(match self.deck.focus{Some(i @ 35..=37)=>i+1,_=>35})),false),
         ];
         if self.edit.pick.is_some(){

@@ -9,6 +9,7 @@ mod dsp;
 mod phase;
 mod volta;
 mod rally;
+mod cuts;
 
 pub(super) const PARAMS: [&str; 2] = ["tone", "drive"];
 pub(super) type Parts = [Vec<[f32;2]>;5];
@@ -48,22 +49,29 @@ struct Song {
     title: &'static str,
     bpm: u32,
     bars: u32,
+    samples: usize,
     seed: u32,
     stage: &'static str,
     synth: fn(u64,f64,f64,Grid)->(Parts,Value),
 }
 
-const SONGS: [Song;3] = [
-    Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,seed:540135,
+const SONGS: [Song;6] = [
+    Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,samples:dsp::N,seed:540135,
         stage:include_str!("presets/acid/phase54.stage.json"),synth:phase::compose},
-    Song{id:"volta16",title:"VOLTA 16",bpm:160,bars:16,seed:126160,
+    Song{id:"volta16",title:"VOLTA 16",bpm:160,bars:16,samples:dsp::N,seed:126160,
         stage:include_str!("presets/acid/volta16.stage.json"),synth:volta::compose},
-    Song{id:"rally",title:"APEX 50",bpm:125,bars:13,seed:125050,
+    Song{id:"rally",title:"APEX 50",bpm:125,bars:13,samples:dsp::N,seed:125050,
         stage:include_str!("presets/acid/rally.stage.json"),synth:rally::compose},
+    Song{id:"relay",title:"ORBITAL CALL",bpm:168,bars:7,samples:cuts::N,seed:7250168,
+        stage:include_str!("presets/cuts/relay.json"),synth:cuts::relay},
+    Song{id:"stamp",title:"JUST ONE CLAP",bpm:144,bars:6,samples:cuts::N,seed:240144,
+        stage:include_str!("presets/cuts/stamp.json"),synth:cuts::stamp},
+    Song{id:"tide",title:"LOW WATER",bpm:96,bars:4,samples:cuts::N,seed:160096,
+        stage:include_str!("presets/cuts/tide.json"),synth:cuts::tide},
 ];
 
 fn song(name:&str)->Result<Song,String>{
-    SONGS.iter().find(|s|s.id==name).copied().ok_or_else(||"choose phase54, volta16 or rally".into())
+    SONGS.iter().find(|s|s.id==name).copied().ok_or_else(||"choose phase54, volta16, rally, relay, stamp or tide".into())
 }
 
 fn defaults(s:Song)->Value{
@@ -102,7 +110,7 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
     let (seed,tone,drive)=settings(s,recipe)?;
     let (mut parts,mut pattern)=(s.synth)(seed as u64,tone,drive,grid);
     let time=Timeline::new(30,s.bpm,s.bars,&[])?;
-    let end=dsp::N;
+    let end=s.samples;
     if (time.samples() as usize)<end{return Err("short composition clock".into());}
     for lane in &mut parts{
         if lane.len()!=end || lane.iter().flatten().any(|v|!v.is_finite()||v.abs()>32.){
@@ -150,15 +158,21 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
     }
     let stage:Value=serde_json::from_str(s.stage).map_err(err)?;
     let mut source=json!({"version":1,"title":s.title,"composer":recipe,"bpm":s.bpm,"bars":s.bars,"fps":30,
-        "rowLabels":["KICK","CLAP","HAT",if s.id=="rally"{"HOOK"}else{"ACID"}],
+        "rowLabels":["KICK","CLAP","HAT",if matches!(s.id,"phase54"|"volta16"){"ACID"}else{"HOOK"}],
         "desk":{"ripple":true,"start":"desk/composer","channel":3,"voice":3},
         "performance":{"program":program,"events":events,"objects":[]},
         "transcription":{"method":"authored","rate":RATE,"sourceSamples":end,"steps":steps,"attacks":attacks},
         "stage":stage});
+    if let Some(brief)=source["stage"].get("brief").cloned(){
+        source["director"]=brief;
+        source["desk"]["start"]=json!("desk/director");
+        source["desk"]["voice"]=json!(1);
+        source["live"]=json!({"orbit":0.44,"energy":0.61,"comp":"bypass"});
+    }
     if end!=time.samples() as usize{source["durationSamples"]=json!(end);}
     let meta=json!({"seed":seed,"title":s.title,"bpm":s.bpm,"fps":30,"signature":[4,4],
-        "rate":RATE,"samples":time.samples(),"durationSamples":end,"seconds":24,
-        "frames":time.frames,"durationFrames":720,"stems":CHANNELS,"composer":recipe});
+        "rate":RATE,"samples":time.samples(),"durationSamples":end,"seconds":end/RATE as usize,
+        "frames":time.frames,"durationFrames":end.div_ceil(time.hop() as usize),"stems":CHANNELS,"composer":recipe});
     pattern.as_object_mut().ok_or("invalid event log")?.extend(meta.as_object().unwrap().clone());
     Ok(Program{parts,source,pattern})
 }
@@ -218,9 +232,9 @@ impl Studio {
         write(&frozen,"score.json",&dry)?;
         write(out,"pattern.json",&program.pattern)?;
         let mix=sound::Mix::from_parts(&score,&clock,None,Some(program))?;
-        save(out.join("preview.wav"),&mix.wave(0,dsp::N))?;
+        save(out.join("preview.wav"),&mix.wave(0,s.samples))?;
         write(out,"score.json",&score)?;
-        println!("{}",json!({"composer":spec,"title":s.title,"samples":dsp::N,"frames":clock.frames,
+        println!("{}",json!({"composer":spec,"title":s.title,"samples":s.samples,"frames":clock.frames,
             "bpm":s.bpm,"steps":model::list(&score["transcription"]["steps"]).len()}));
         Ok(())
     }
@@ -272,8 +286,8 @@ mod tests{
     fn all_authored_clocks_cover_the_end_and_stage_names_resolve(){
         for s in SONGS{
             let t=Timeline::new(30,s.bpm,s.bars,&[]).unwrap();
-            assert!(t.samples()>=dsp::N as u32);
-            assert_eq!(t.sample(s.bpm as f64*0.4),dsp::N as u32);
+            assert!(t.samples()>=s.samples as u32);
+            assert_eq!(t.sample(s.bpm as f64*s.samples as f64/(60.*dsp::SR)),s.samples as u32);
             let stage:Value=serde_json::from_str(s.stage).unwrap();
             super::super::deck::Deck::load(&json!({"stage":stage})).unwrap();
         }

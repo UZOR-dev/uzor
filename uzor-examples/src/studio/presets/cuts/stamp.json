@@ -1,0 +1,14 @@
+{
+  "paper": "#25143c",
+  "brief": {"batch":"B06","styles":["S081","S086","S103"],"route":"hard","palette":["#25143c","#fff29f","#f7006c","#b6f724","#ffffff"]},
+  "children": [
+    {"id":"wish","box":[0,0,1,1],"beats":[0,4],"feed":"desk/story/echo","caption":"Just one clap"},
+    {"id":"echo","box":[0,0,1,1],"beats":[4,8],"feed":"desk/story/echo","caption":"Play it back"},
+    {"id":"jam","box":[0,0,1,1],"beats":[8,10],"feed":"desk/story/echo","caption":"Stuck switch"},
+    {"id":"stamp","box":[0,0,1,1],"beats":[10,12],"feed":"desk/story/echo","caption":"The copies multiply"},
+    {"id":"drop","box":[0,0,1,1],"beats":[12,19.5],"feed":"desk/story/echo","caption":"Everyone dances"},
+    {"id":"buffer","box":[0,0,1,1],"beats":[19.5,20],"feed":"desk/story/echo","caption":"Buffer full","fx":"crush"},
+    {"id":"punchline","box":[0,0,1,1],"beats":[20,23],"feed":"desk/story/echo","caption":"Freeze"},
+    {"id":"reset","box":[0,0,1,1],"beats":[23,24],"feed":"desk/story/echo","caption":"Try again"}
+  ]
+}

@@ -18,6 +18,16 @@ mod booth;
 mod dimension;
 #[path="transducer.rs"]
 mod transducer;
+#[path="orbit_call.rs"]
+mod orbit_call;
+#[path="misprint.rs"]
+mod misprint;
+#[path="atelier.rs"]
+mod atelier;
+#[path="tide.rs"]
+mod tide;
+#[path="director.rs"]
+mod director;
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -103,6 +113,13 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         31..=34=>booth::draw(d,s,shot,id),
         35..=38=>dimension::draw(d,s,shot,id),
         39=>transducer::draw(d,s,shot),
+        40=>orbit_call::draw(d,s,shot),
+        41=>misprint::draw(d,s,shot),
+        42=>atelier::pads(d,s,shot),
+        43=>atelier::synth(d,s,shot),
+        44=>tide::draw(d,s,shot),
+        45=>director::form(d,s,shot),
+        46=>director::draw(d,s,shot),
         _=>{}
     }
 }

@@ -10,6 +10,7 @@ const PAGE:usize=2048;
 #[derive(Default)]
 pub(super) struct Rack{
     sounds:[Vec<Pair>;8],
+    shaped:super::Kit,
     bank:Option<(usize,u32,[u32;4])>,
     grid:Vec<[u8;4]>,
     current:bool,
@@ -41,6 +42,36 @@ pub(super) fn grid(score:&Value,t:&Timeline)->Vec<[u8;4]>{
     }).collect()
 }
 
+// Resample from the decoded source on every new patch. Never compound
+// pitch shifts or apply a second transform to exported source data.
+fn shape(dry:&[Pair],p:Patch)->Vec<Pair>{
+    if p.kit>=3||p.p[..4]==[0.5;4]{return dry.to_vec();}
+    let speed=(2f64).powf(2.*p.p[0] as f64-1.);
+    let len=(dry.len() as f64/speed).ceil() as usize;
+    let pole=1.-(-std::f32::consts::TAU*2400./48000.).exp();
+    let mut low=[0.;2];
+    let color=(p.p[2]-0.5)*1.8;
+    let drive=(2.*p.p[3]).powi(2);
+    let release=(0.5-p.p[1])*10.;
+    let mut out=Vec::with_capacity(len);
+    for i in 0..len{
+        let at=i as f64*speed;
+        let j=at.floor() as usize;
+        let read=|k:usize|dry[k.min(dry.len()-1)];
+        let (a,b)=(read(j),read(j+1));
+        let amp=(-release*i as f32/48000.).clamp(-12.,0.52).exp();
+        let fade=((len-1-i) as f32/56.).min(1.);
+        out.push(std::array::from_fn(|ch|{
+            let x=a[ch]+(b[ch]-a[ch])*at.fract() as f32;
+            low[ch]+=pole*(x-low[ch]);
+            let y=(x+color*(x-low[ch]))*amp;
+            let v=if drive<0.001{y}else{(y*drive).tanh()/drive.min(1.3)};
+            v*fade
+        }));
+    }
+    out
+}
+
 impl Rack{
     fn select(&mut self,patch:Patch)->bool{
         let key=(patch.kit,patch.seed,std::array::from_fn(|i|patch.p[i].to_bits()));
@@ -57,7 +88,13 @@ impl Rack{
         }
         &self.sounds[index]
     }
-    pub fn invalidate(&mut self){self.current=false;self.dirty.clear();}
+    pub(super) fn sample(&self,k:usize)->Option<&[Pair]>{self.shaped[k].as_deref()}
+    pub fn invalidate(&mut self){
+        self.current=false;
+        self.dirty.clear();
+        self.bank=None;
+        self.shaped=Default::default();
+    }
 }
 
 impl Mix{
@@ -73,6 +110,9 @@ impl Mix{
         let mut cells=grid(score,t);
         let machine=patch.kit<3;
         let fresh=self.rack.select(patch)||!self.rack.current||self.overdub.len()!=n;
+        if fresh{
+            self.rack.shaped=std::array::from_fn(|i|self.kit[i].as_deref().map(|dry|shape(dry,patch)));
+        }
         self.rack.current=machine;
         self.redrum=machine;
         self.overdub.resize(n,[0.;2]);
@@ -95,7 +135,8 @@ impl Mix{
                     if old[k]==row[k]{continue;}
                     for velocity in [row[k],old[k]]{
                         if velocity==0{continue;}
-                        let voice=self.kit[k].as_deref().unwrap_or_else(||self.rack.get(patch,k,velocity));
+                        let voice=if self.kit[k].is_some(){self.rack.shaped[k].as_deref().unwrap()}
+                            else{self.rack.get(patch,k,velocity)};
                         width=width.max(voice.len());
                     }
                 }
@@ -128,7 +169,7 @@ impl Mix{
         let n=self.overdub.len();
         if self.rack.dirty.is_empty() || start>=end || start>=n{return;}
         let mut tails=machines::tails(patch.kit%3,patch.p);
-        for (i,sample) in self.kit.iter().enumerate(){
+        for (i,sample) in self.rack.shaped.iter().enumerate(){
             if let Some(data)=sample{tails[i]=data.len();}
         }
         let tail=tails.into_iter().max().unwrap_or(0);
@@ -156,7 +197,7 @@ impl Mix{
                     let custom=self.kit[k].is_some();
                     let len=tails[k];
                     if onset+len<=left{continue;}
-                    let voice=self.kit[k].as_deref().unwrap_or_else(||self.rack.get(patch,k,v));
+                    let voice=if custom{self.rack.shaped[k].as_deref().unwrap()}else{self.rack.get(patch,k,v)};
                     let gain=if custom&&v==2{1.25}else{1.};
                     let right=b.min(onset+voice.len());
                     if left>=right{continue;}
@@ -218,7 +259,7 @@ impl Mix{
         }else{
             if muted{return;}
             self.rack.select(patch);
-            self.kit[k].as_deref().unwrap_or_else(||self.rack.get(patch,k,v))
+            if self.kit[k].is_some(){self.assigned(k).unwrap()}else{self.rack.get(patch,k,v)}
         };
         let n=data.len().min(12000);
         let frames:Vec<_>=data[..n].iter().enumerate().map(|(j,p)|{

@@ -5,6 +5,7 @@ mod sound;
 mod music;
 mod composer;
 mod live;
+mod direction;
 mod machines;
 #[cfg(windows)]
 mod speaker;
@@ -440,6 +441,18 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Stage=>self.deck.focus=Some(self.deck.resolve("stage")?),
+                Op::Cue(i,k)=>{
+                    seek=direction::edit(&mut next,&self.time,i,k,patch)?;
+                    if seek.is_none(){self.deck.replace_stage(&next)?;}
+                }
+                Op::Point(i)=>self.deck.point=i,
+                Op::Path=>{
+                    direction::set_path(&mut next,direction::local(self),patch.unwrap_or(&json!(direction::DEFAULT)))?;
+                    self.deck.point=0;
+                }
+                Op::Axis(k)=>direction::set_axis(self,&mut next,k,param)?,
+                Op::Form(k)=>direction::change_form(&mut next,direction::local(self),k,patch)?,
+                Op::Shape(i)=>direction::change_form(&mut next,direction::local(self),0,Some(&json!(direction::OPTIONS[0][i])))?,
                 Op::Live(i)=>{
                     let v=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected live value 0..1")?;
                     next["live"][live::NAMES[i]]=json!(v);
@@ -772,7 +785,11 @@ impl Studio{
         if !film_changed{
             if let (Some(r),Some(f))=(&mut self.reel,seek){r.seek(f)?;}
         }
-        if kit_changed{self.mix.change_kit(&next,&time)?;}
+        if kit_changed{
+            self.mix.load_kit(&next)?;
+            drums=true;
+            sound=true;
+        }
         if film_changed||samples_changed||kit_changed||next["laneSamples"]!=self.score["laneSamples"]{
             Edits::remember(self,change.as_ref());
         }
@@ -791,7 +808,7 @@ impl Studio{
         if action==Action::Workspace{self.editing=!self.editing;self.deck.focus=None;}
         if !matches!(action,Action::Deck(Op::Code(_)|Op::Run(_))){self.deck.editor=None;}
         let running=play.unwrap_or(self.playing);
-        let continuous=self.playing&&running&&seek.is_none()&&!samples_changed&&!kit_changed
+        let continuous=self.playing&&running&&seek.is_none()&&!samples_changed
             &&new_mix.is_none()&&!matches!(action,Action::Range(_)|Action::Play);
         if !continuous{self.mix.stop();self.started=None;}
         if let Some(mix)=new_mix.take(){self.mix=mix;}
@@ -880,6 +897,15 @@ impl Studio{
         if let Some(tool)=Tool::from_id(id){
             return self.edit_action(Action::Range(tool),None,None,None,v.get("value").filter(|p|!p.is_null()));
         }
+        // A whole shot list can exceed the monitor viewport. Address any
+        // row through the director feed even while its page is off screen.
+        if feed==Some(46)&&!id.contains('@'){
+            if let Some((op,row))=id.strip_prefix("studio/director/").and_then(|x|x.split_once('/')){
+                let k=direction::EDITS.iter().position(|name|*name==op).ok_or("unknown shot operation")?;
+                let i=row.parse::<usize>().map_err(|_|"invalid shot index")?;
+                return self.edit_action(Action::Deck(Op::Cue(i,k)),None,None,None,v.get("value").filter(|p|!p.is_null()));
+            }
+        }
         if id=="studio/layout"&&feed.is_none(){
             return self.edit_action(Action::Layout,None,None,None,v.get("value"));
         }
@@ -889,7 +915,7 @@ impl Studio{
         let (action,r)=hits[i];
         let at=|x,y|if feed.is_some(){None}else{Some(self.logical(x,y))};
         let value=v["value"].as_f64();
-        if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_)
+        if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_)|Op::Cue(..)|Op::Form(_)|Op::Path
             |Op::Mute(_)|Op::Solo(_)|Op::Rescore|Op::Redrum|Op::Pitch(0)|Op::Note(..)|Op::Seed|Op::Generate)|Action::Cell(..)|Action::Pad(..)|Action::Play|Action::Record){
             return self.edit_action(action,None,at(r.center_x(),r.center_y()),None,v.get("value").filter(|p|!p.is_null()));
         }
@@ -915,13 +941,14 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
             "studio-frame"=>Some(self.frame_query(p)),
             "studio-analysis"=>Some(self.analysis_query(p)),
             "studio-live"=>Some(Ok(self.live_state())),
+            "studio-director"=>Some(Ok(direction::report(self))),
             _=>None,
         }
     }
@@ -1015,11 +1042,11 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
-                        Action::Deck(Op::Dial(_)|Op::Live(_))=>fraction(r,x,y,true),
+                        Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_))=>fraction(r,x,y,true),
                         Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
                         Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
                         _=>(fraction(r,x,y,true)*200.).round()/100.,
@@ -1058,7 +1085,7 @@ impl Page for Studio{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
-                    Action::Deck(Op::Dial(_)|Op::Live(_))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_))=>Some(fraction(r,x,y,true)),
                     Action::Deck(Op::Engine(_))=>Some(0.5+1.1*fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,

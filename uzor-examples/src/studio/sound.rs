@@ -245,9 +245,19 @@ impl Mix {
         Ok(mix)
     }
     /// Decode replacements first so a bad sample cannot partially update a kit.
-    pub fn change_kit(&mut self,score:&Value,t:&Timeline)->Result<(),String>{
+    pub fn load_kit(&mut self,score:&Value)->Result<(),String>{
         self.kit=super::bank::voices(score)?;
         self.rack.invalidate();
+        Ok(())
+    }
+
+    pub(super) fn assigned(&self,k:usize)->Option<&[[f32;2]]>{
+        self.rack.sample(k).or(self.kit[k].as_deref())
+    }
+
+    #[cfg(test)]
+    fn change_kit(&mut self,score:&Value,t:&Timeline)->Result<(),String>{
+        self.load_kit(score)?;
         self.remix(score,t,true);
         Ok(())
     }
@@ -320,6 +330,12 @@ impl Mix {
 
     /// Play the actual printed step, including the swing and filter state.
     pub fn audition_step(&mut self,frame:u32,voice:usize,step:usize){
+        if let Some(sample)=self.assigned(voice){
+            let mut part=sample.to_vec();
+            for pair in &mut part{*pair=pair.map(|x|x*0.68);}
+            self.audition_part(frame,part);
+            return;
+        }
         if step>=self.source.beats as usize*4{return;}
         let a=self.source.sample(step as f64/4.) as usize;
         let b=(self.source.sample((step+1) as f64/4.) as usize).min(self.parts[0].len());
@@ -343,7 +359,7 @@ impl Mix {
         let p=self.knobs[frame as usize];
         if let Some((k,v))=voice{
             if v==0{return;}
-            let sample=self.kit[k].as_deref();
+            let sample=self.assigned(k);
             part.resize(sample.map_or(16000,|s|s.len()),[0.;2]);
             Self::drum_hit(&mut part,0,0,k,v,0.65,sample);
         }else if pitch>0{

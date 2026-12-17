@@ -1,0 +1,10 @@
+{
+  "paper": "#112333",
+  "brief": {"batch":"B15","styles":["S001","S006","S041"],"route":"slow","palette":["#112333","#fff1d8","#ffc28d","#73c3b9","#faf4ea"]},
+  "children": [
+    {"id":"surface","box":[0,0,1,1],"beats":[0,4],"feed":"desk/story/tide","caption":"Surface"},
+    {"id":"in","box":[0,0,1,1],"beats":[4,8],"feed":"desk/story/tide","caption":"Inhale"},
+    {"id":"out","box":[0,0,1,1],"beats":[8,12],"feed":"desk/story/tide","caption":"Exhale"},
+    {"id":"still","box":[0,0,1,1],"beats":[12,16],"feed":"desk/story/tide","caption":"Ebb"}
+  ]
+}
