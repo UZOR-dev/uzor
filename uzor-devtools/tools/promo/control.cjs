@@ -6,6 +6,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const {compose,controls,settings,processMix,RATE,names,buses} = require('./sound.cjs');
 const {plan,analyse,lanes} = require('./clock.cjs');
+const performanceEngine = require('../../../uzor-framework/js/performance.cjs');
 
 function edit(object, key, value) {
   const keys = key.split('.');
@@ -50,11 +51,57 @@ function session(score, root) {
     fs.writeFileSync(path.join(dir,'score.json'),JSON.stringify(p.score,null,2)+'\n',{flag:'wx'});
     return dir;
   }
+  function surface(frame) {
+    const pos=position(frame);
+    if(!p.performance)throw Error('Use a performance score');
+    const state=p.performance.at(frame);
+    const data=state.objects.some(o=>o.pulse)?mix():null;
+    const paint=require('./stage.cjs').stage(p,data?.signals??Array(p.frames).fill(lanes.map(()=>0)),
+      data?.levels??Array(p.frames).fill(buses.map(()=>0)));
+    paint(frame,null,{...state,paused:true,pull:false,entrance:false});
+    return {...pos,state:paint.state,targets:paint.targets};
+  }
+  function replace(next) {
+    const updated=plan(next);
+    p=updated;cached=undefined;revision++;
+    return {frames:p.frames,cues:p.cues};
+  }
   function apply(req) {
     switch (req.op) {
       case 'describe': return {version:1,controls,signals:lanes,buses,
         widgets:['coil','weave','lattice','meter','fader','dial','pads'],
-        ops:['describe','get','notes','inspect','snap','pin','set','preview','save']};
+        performance:performanceEngine.catalogue,
+        ops:['describe','get','notes','inspect','snap','pin','set','surface','arrange','perform','press','swipe','preview','save']};
+      case 'arrange':
+        if(req.revision!==revision)throw Error('Stale revision');
+        return replace(performanceEngine.arrange(p.score,req.objects));
+      case 'surface': return surface(req.frame);
+      case 'perform':
+        if(req.revision!==revision)throw Error('Stale revision');
+        return replace(performanceEngine.record(p.score,req.events));
+      case 'press': case 'swipe': {
+        if(req.revision!==revision)throw Error('Stale revision');
+        const {targets,state}=surface(req.frame);
+        const hit=targets.findLast(t=>t.id===req.id);
+        if(req.op==='press' && !hit)throw Error('Target not visible');
+        if(hit && /(^|\.)transport\./.test(hit.id)){
+          const cue=p.cues.findLastIndex(c=>c.frame<=req.frame);
+          const op=hit.id.split('.').at(-1);
+          const f=op==='seek'?position(req.value).frame:op==='play'?req.frame:
+            p.cues[cue+(op==='prev'?-1:1)]?.frame??0;
+          return {transport:op,...position(f)};
+        }
+        const event=req.op==='swipe'?performanceEngine.gesture(state,req.direction):
+          performanceEngine.intent(state,req.id,req.value);
+        let next=performanceEngine.atFrame(p,req.frame,event);
+        if(req.cursor && hit){
+          const [x,y,w,h]=hit.rect;
+          const unit=n=>Math.min(1,Math.max(0,n));
+          next=performanceEngine.record(next,[{action:'pointer',beat:state.beat,
+            value:[unit((x+w/2)/p.score.width),unit((y+h/2)/p.score.height),true]}]);
+        }
+        return replace(next);
+      }
       case 'get': return {score:p.score, cues:p.cues, samples:p.samples, frames:p.frames};
       case 'notes': return mix().notes;
       case 'snap': {
@@ -69,6 +116,7 @@ function session(score, root) {
         const hop = RATE/p.score.fps;
         const gain = settings(p.score,'mix');
         for (const [channel,ride] of Object.entries(p.automation)) gain[channel] *= ride(pos.sample);
+        if(p.performance)for(const [k,v] of Object.entries(p.performance.at(req.frame).faders))gain[k]*=v;
         return {...pos, signals:data.signals[pos.frame],levels:data.levels[pos.frame],peak:data.peak,gain,
           reductionDb:data.reduction[pos.frame],layers:p.score.cues[pos.cue].layers,
           notes:data.notes.filter(n=>p.at(n[0]) >= pos.sample && p.at(n[0]) < pos.sample+hop)};
@@ -97,10 +145,7 @@ function session(score, root) {
             } else edit(next,k,v);
           }
         }
-        p = plan(next);
-        cached = undefined;
-        revision++;
-        return {frames:p.frames,cues:p.cues};
+        return replace(next);
       }
       case 'save': return {dir:output('project')};
       case 'preview': {
@@ -135,13 +180,19 @@ function session(score, root) {
   };
 }
 module.exports = {session};
-if (require.main === module) {
-  const [, , file,root] = process.argv;
+async function serve() {
+  const [, , file,root,...args] = process.argv;
   const call = session(JSON.parse(fs.readFileSync(file,'utf8')),root);
+  const {connect,dispatch}=require('./live.cjs');
+  const link=args.length?connect(args):null;
   const input = readline.createInterface({input:process.stdin,crlfDelay:Infinity});
-  input.on('line',line=>{
-    let request;
-    try { request = JSON.parse(line); } catch { request={}; }
-    process.stdout.write(JSON.stringify(call(request))+'\n');
-  });
+  try{
+    for await(const line of input){
+      let request;
+      try { request = JSON.parse(line); } catch { request={}; }
+      const reply=await dispatch(call,link,request);
+      process.stdout.write(JSON.stringify(reply)+'\n');
+    }
+  }finally{link?.close();}
 }
+if (require.main === module)serve().catch(e=>{console.error(e.message);process.exitCode=1;});

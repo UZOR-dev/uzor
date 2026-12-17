@@ -7,7 +7,7 @@ self.onmessage=({data:{score,solo}})=>{
   try {
     const p=plan(score);
     const {seed,bars,bpm,fps,anchors,notes,transpose,tone}=score;
-    const next=JSON.stringify([seed,bars,bpm,fps,anchors,notes,transpose,tone]);
+    const next=JSON.stringify([seed,bars,bpm,fps,anchors,notes,transpose,tone,p.performance?.hits]);
     if(key!==next){
       result=sequence(p);
       key=next;

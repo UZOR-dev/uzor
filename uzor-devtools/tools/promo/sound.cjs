@@ -26,6 +26,45 @@ function generator(seed) {
   };
 }
 
+// Stereo colour stage. Split into complementary bands, shape saturation,
+// process mid/side width, then rejoin the ordinary master compressor. Gain
+// interpolation follows sample positions, including between video frames.
+function amplifier(performance,pcm) {
+  const low=[0,0], top=[0,0];
+  const l=1-Math.exp(-TAU*200/RATE),h=1-Math.exp(-TAU*3400/RATE);
+  const db=v=>10**(v/20);
+  let wet=Number(performance.stateAt(0).power);
+  const keys=Object.keys(performance.ramps);
+  const stops=new Set(performance.states.map(s=>s.sample));
+  for(const k of keys)for(const [x] of performance.ramps[k])stops.add(x);
+  stops.add(pcm.length/2);
+  const sorted=[...stops].sort((a,b)=>a-b);
+  for(let j=1;j<sorted.length;j++){
+    const from=sorted[j-1],until=sorted[j];
+    const a=performance.amp(from),b=performance.amp(until);
+    const enabled=Number(performance.stateAt(from).power);
+    for(let i=from;i<until;i++){
+      const u=(i-from)/(until-from);
+      const input=db(a.input+(b.input-a.input)*u);
+      const bass=db(a.bass+(b.bass-a.bass)*u),mid=db(a.mid+(b.mid-a.mid)*u);
+      const treble=db(a.treble+(b.treble-a.treble)*u);
+      const drive=a.drive+(b.drive-a.drive)*u,width=a.width+(b.width-a.width)*u;
+      const output=db(a.output+(b.output-a.output)*u);
+      const left=pcm[2*i], right=pcm[2*i+1];
+      for(let ch=0;ch<2;ch++){
+        const x=pcm[2*i+ch]*input;
+        low[ch]+=l*(x-low[ch]);top[ch]+=h*(x-top[ch]);
+        const y=bass*low[ch]+mid*(top[ch]-low[ch])+treble*(x-top[ch]);
+        pcm[2*i+ch]=(1-drive)*y+drive*Math.tanh(y*(1+4*drive))/(1+1.6*drive);
+      }
+      const centre=(pcm[2*i]+pcm[2*i+1])/2,side=(pcm[2*i]-pcm[2*i+1])*width/2;
+      wet+=(enabled-wet)*0.007;
+      pcm[2*i]=left+wet*((centre+side)*output-left);
+      pcm[2*i+1]=right+wet*((centre-side)*output-right);
+    }
+  }
+}
+
 // Peak detector and gain are shared by both channels. Reduction is metered
 // before makeup gain and the output soft clipper, in positive dB per frame.
 function processMix(p, stems, solo) {
@@ -38,14 +77,19 @@ function processMix(p, stems, solo) {
     if (solo && solo !== k) continue;
     const channel = stems[k];
     const ride = p.automation[k];
+    const line = p.performance?.faders[k];
+    let a=line?.[0], b=line?.[1], point=1;
     for (let i=0; i<samples; i++) {
-      const g = gain[k] * (ride ? ride(i) : 1);
+      if(b && i>=b[0]){a=b;b=line[++point];}
+      const trim=b?a[1]+(b[1]-a[1])*(i-a[0])/(b[0]-a[0]):a?.[1]??1;
+      const g = gain[k] * (ride ? ride(i) : 1) * trim;
       const l = channel[2*i]*g, r = channel[2*i+1]*g;
       master[2*i] += l;
       master[2*i+1] += r;
       levels[Math.floor(i/hop)][index] += (l*l+r*r)/(2*hop);
     }
   }
+  if(p.performance)amplifier(p.performance,master);
   const reduction = new Float32Array(frames);
   const attack = 1-Math.exp(-1000/(RATE*comp.attack));
   const release = 1-Math.exp(-1000/(RATE*comp.release));
@@ -76,7 +120,7 @@ function sequence(p) {
   const transpose = (score.transpose ?? 0) + tone.tuning / 100;
   const notes = [];
   const span = (beat,beats) => (at(beat+beats)-at(beat))/RATE;
-  const rand = generator(seed);
+  let rand = generator(seed);
   const stems = Object.fromEntries(names.map(k => [k, new Float32Array(samples * 2)]));
   const {drums, bass, chords, lead, fx} = stems;
   function play(bus, beat, seconds, gain, pan, voice) {
@@ -182,7 +226,7 @@ function sequence(p) {
     const full = !quiet && !build && !pickup;
     if ([1,4,8,11,14].includes(part) || ending) lift(b, build || ending ? 1 : 1.75);
     if (ending) {
-      kick(b, 0.83);
+      if(!p.performance)kick(b, 0.83);
       keys(b, chord, 4, 0.11);
       sub(b, root, 2.25, 0.39);
       [73,80,85].forEach((n, i) => pluck(b+i*0.25, n, 0.19, (i-1)*0.32));
@@ -190,7 +234,7 @@ function sequence(p) {
     }
     keys(b, chord, quiet ? 4.65 : 3.8, quiet ? 0.102 : 0.078);
     if (full || build) keys(b+2.5, chord, 1.7, 0.05);
-    for (let i = 0; i < 4; i++) {
+    if(!p.performance)for (let i = 0; i < 4; i++) {
       if ((full && !(part === 7 && i === 3)) || (pickup && i%2 === 0) || (build && i < 3)) {
         kick(b+i, pickup ? 0.59 : 0.82);
       }
@@ -201,7 +245,7 @@ function sequence(p) {
         if (rand() > 0.22) hat(b+i+0.765, 0.09, false);
       }
     }
-    if (build || part === 3 || part === 14) {
+    if (!p.performance && (build || part === 3 || part === 14)) {
       for (let j = 0; j < 4; j++) clap(b+3+j/4, 0.085 + j*0.035);
     }
     if (quiet) sub(b, root, 3.35, 0.29);
@@ -227,6 +271,24 @@ function sequence(p) {
     }
   }
 
+  // Independent random stream per pad. Muting a hit must not change the
+  // texture of later hits or the other instruments.
+  if(p.performance) p.performance.hits.forEach((row,i)=>{
+    const beat=i/4;
+    row.forEach((v,k)=>{
+      if(!v)return;
+      const accent=v===2?1.22:1;
+      rand=generator(seed ^ Math.imul(i*4+k+1,0x9e3779b1));
+      if(k===0)kick(beat,0.70*accent);
+      if(k===1)clap(beat,0.29*accent);
+      if(k===2)hat(beat,0.13*accent,v===2);
+      if(k===3){
+        const f=hz(harmony[Math.floor(beat/4)%4][1][i%4]+12+transpose);
+        play(drums,beat,0.39,0.13*accent,i%2?0.46:-0.46,
+          t=>wave(f*t+0.20*wave(f*2.7*t)*Math.exp(-34*t))*Math.exp(-12*t));
+      }
+    });
+  });
   const melody = score.notes ?? notes.sort((a,b) => a[0]-b[0]);
   melody.forEach(voice);
   // Place each echo on the beat grid without resampling the pitched voices.

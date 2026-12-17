@@ -19,6 +19,12 @@ const source = name => {
 const engine = [
   'const modules = Object.create(null);',
   'function getModule(id){return modules[id];}',
+  source('../../../uzor/js/performance'),
+  "modules['../../uzor/js/performance.cjs']=modules['./../../../uzor/js/performance.cjs'];",
+  source('../../../uzor-framework/js/scenery'),
+  "modules['./scenery.cjs']=modules['./../../../uzor-framework/js/scenery.cjs'];",
+  source('../../../uzor-framework/js/performance'),
+  "modules['../../../uzor-framework/js/performance.cjs']=modules['./../../../uzor-framework/js/performance.cjs'];",
   ...['sound','clock'].map(source),
 ].join('\n');
 const program = [
@@ -26,8 +32,14 @@ const program = [
   'const synthWorker='+JSON.stringify(engine+'\n'+load('desk-worker.js')).replaceAll('<','\\u003c')+';',
   "modules['@napi-rs/canvas']={createCanvas:(width,height)=>Object.assign(document.createElement('canvas'),{width,height})};",
   load('../../../uzor-anim-js/js/instruments.js'),
+  source('../../../uzor/js/scenery-paint'),
+  "modules['./scenery-paint.cjs']=modules['./../../../uzor/js/scenery-paint.cjs'];",
+  source('../../../uzor/js/performance-paint'),
+  "modules['../../../uzor/js/performance-paint.cjs']=modules['./../../../uzor/js/performance-paint.cjs'];",
   source('stage'),
   'const project=JSON.parse('+JSON.stringify(JSON.stringify(score)).replaceAll('<','\\u003c')+');',
   'const footage="'+(preview ? fs.readFileSync(preview).toString('base64') : '')+'";',
 ].join('\n');
-fs.writeFileSync(dest, load('desk.html').replace('/* BUNDLE */',()=>program), {flag:'wx'});
+fs.writeFileSync(dest,load('desk.html').replace('/* BUNDLE */',()=>program)
+  .replace('/* PERFORMANCE */',()=>load('desk-performance.js'))
+  .replace('/* SCENERY */',()=>load('desk-scene.js')),{flag:'wx'});

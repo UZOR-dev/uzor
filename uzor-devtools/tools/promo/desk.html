@@ -58,6 +58,30 @@ nav button.active{border-bottom-color:var(--accent);color:var(--ink)}
 @media(min-width:1200px){main{max-width:min(1500px,calc(176vh - 120px))}}
 @media(max-width:890px){main{grid-template-columns:1fr;max-width:760px;margin-top:14px}header{height:58px}.hide{display:none}#panel{min-height:0}}
 @media(max-width:550px){#number,header .mono,h1 span{display:none}.bar{flex-wrap:wrap}.bar button{padding:0 8px}header button{padding:7px 9px}time{font-size:12px;margin:0}.transport{padding:10px}.bar .space{display:none}}
+.performance video{opacity:0}
+.performance #art{touch-action:none}
+#performance{padding:10px 0 0}
+#views,#program,#tools{align-items:center;flex-wrap:wrap;gap:6px}
+#views,#program,#tools:not([hidden]){display:flex}
+#views button,#tools button,#program button,#program select{padding:7px 10px;font-size:12px}
+#views button{flex:1;background:transparent}
+#views button[aria-pressed=true]{color:#ffe8ee;background:#472838;border-color:#a9617d}
+#views button:hover{border-color:#e4b7c6}
+#program,#tools{margin-top:8px}
+#formula{flex:1;min-width:100px;border-radius:6px;background:#14181e;border:1px solid #424754;padding:7px 9px;color:#90ebc1;font:13px Consolas,monospace}
+#tip,#message{font-size:12px;color:#b9bdc8;margin:8px 0 2px}
+#message{color:#f18aab}
+#step{color:#95ecd4}
+#arrange{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px}
+#arrange button,#arrange select{font-size:12px;padding:6px 9px}
+#arrange label{font-size:12px;color:#c5c6cb}
+#arrange #record[aria-pressed=true]{color:#ffafbf;background:#422128;border-color:#cf6782}
+#panel .wide{grid-column:1/-1}
+#panel .edit label{font-size:12px;display:grid;gap:6px;color:#cacdd3}
+#panel .edit select{max-width:100%}
+#screen.performance #toggle{top:9px;right:9px;padding:5px 8px;opacity:.62}
+#screen.performance #toggle:hover{opacity:1}
+@media(max-width:550px){#views button{flex-basis:22%}#program{row-gap:10px}}
 </style></head>
 <body>
 <header>
@@ -66,6 +90,16 @@ nav button.active{border-bottom-color:var(--accent);color:var(--ink)}
 <button id="reset">Сбросить</button><button class="primary" id="save">Сохранить JSON ↓</button></header>
 <main><section>
 <div id="screen"><canvas id="art"></canvas><video playsinline muted id="clip"></video><button id="toggle">Скрыть окно</button></div>
+<div id="performance" hidden>
+  <div id="views"></div>
+  <div id="arrange"><button id="composition">Монтаж +</button><label for="wall">Фон</label><select id="wall"></select>
+    <button id="region">Вырезать панель</button><button id="record" aria-pressed="false">● Курсор</button></div>
+  <div id="tools" hidden><button id="startHome">Домой</button><button id="recent">Обзор</button><button id="turn">Повернуть</button><button id="shade">Шторка</button></div>
+  <div id="program"><span class="mono" id="step"></span><select id="voice" aria-label="Голос ритма"></select>
+    <input id="formula" spellcheck="false" aria-label="Формула ритма" maxlength="96">
+    <button id="apply" class="primary">Записать</button><button id="revert">Отменить</button></div>
+  <div id="tip"></div><div id="message" role="status"></div>
+</div>
 <div class="transport">
 <div class="bar"><button id="play" class="primary" disabled>▶ Старт</button><button title="На кадр назад" id="prev">◀</button><button title="На кадр вперёд" id="next">▶</button>
 <time id="clock">00:00.000</time><span id="number" class="mono"></span><div class="space"></div><button id="repeat" aria-pressed="false">↻ Сцена</button></div>
@@ -73,7 +107,7 @@ nav button.active{border-bottom-color:var(--accent);color:var(--ink)}
 <div id="cues"></div></div><div id="state" role="status">Синтез музыки…</div>
 </section>
 <aside><div class="row"><h2 id="heading">Микшер</h2><div class="space"></div><span class="live"></span><span id="beat" class="mono"></span></div>
-<nav id="tabs"><button class="active">Микс</button><button>Тембр</button><button>Сжатие</button><button>Ноты</button><button>Слои</button><button>Ритм</button></nav>
+<nav id="tabs"><button class="active">Микс</button><button>Тембр</button><button>Сжатие</button><button>Ноты</button><button>Слои</button><button>Ритм</button><button id="mount" hidden>Монтаж</button></nav>
 <div id="panel"><p>Синтез пяти партий и анализ сигнала…</p></div><div id="meters"><div class="row"><b>Сигнал</b><div class="space"></div><span class="mono" id="gain"></span></div></div>
 </aside></main>
 <script>
@@ -95,6 +129,8 @@ const meters=bands.map(b=>{const r=make('div',el('meters'),'','lane');make('div'
 const pad=x=>String(x).padStart(2,'0');
 let p,score,notes,signals,reduction,levels,master,paint,scene=-1,tab=0,layer=0,solo=null;
 const strips=new Map();
+/* PERFORMANCE */
+/* SCENERY */
 let frame=0,device,source,started=0,offset=0,loop=false,bounds,raf=0;
 function restore(){
   score=structuredClone(project);
@@ -154,8 +190,8 @@ function display(n,force=false){
     if(tab===3 || tab===4) showPanel();
   }
   const time=frame/score.fps;
-  screenCtx.drawImage(paint(frame),0,0);
-  if(!clip.hidden && (!source || Math.abs(clip.currentTime-time)>0.085))clip.currentTime=time;
+  if(p.performance)drawPerformance();else screenCtx.drawImage(paint(frame),0,0);
+  if(!clip.hidden && Math.abs(clip.currentTime-time)>(source?.buffer?0.085:0.0001))clip.currentTime=time;
   el('clock').textContent=pad(Math.floor(time/60))+':'+(time%60).toFixed(3).padStart(6,'0');
   el('number').textContent='Кадр '+frame+' / '+(p.frames-1);
   el('cursor').value=frame;el('pos').style.left=100*frame/p.frames+'%';
@@ -172,6 +208,7 @@ function stop(){
   cancelAnimationFrame(raf);
   if(source){source.stop();source.disconnect();source=null;}
   clip.pause();el('play').textContent='▶ Старт';
+  if(p.performance && master){flushPointer();drawPerformance();}
 }
 function limits(){
   return loop?[p.cues[scene].frame/score.fps,(p.cues[scene+1]?.frame??p.frames)/score.fps]:[0,p.frames/score.fps];
@@ -306,9 +343,10 @@ function showPanel(){
   strips.clear();
   panel.replaceChildren();
   const group=groups[tab];
-  el('heading').textContent=['Микшер','Синтезатор','Компрессор','Мелодия','Сцена '+pad(scene+1),'Синхронизация'][tab];
+  el('heading').textContent=['Микшер','Синтезатор','Компрессор','Мелодия','Сцена '+pad(scene+1),'Синхронизация','Объекты в кадре'][tab];
   [...el('tabs').children].forEach((a,i)=>a.classList.toggle('active',tab===i));
   if(tab===5){syncPanel();return;}
+  if(tab===6){scenePanel();return;}
   if(tab===0){
     const rack=make('div',panel,'','rack');
     for(const [index,k] of names.entries()){
@@ -318,7 +356,7 @@ function showPanel(){
       const ctx=f.getContext('2d');
       const out=make('output',row);
       const draw=()=>{
-        const ride=p.automation[k]?.(frame*RATE/score.fps)??1;
+        const ride=(p.automation[k]?.(frame*RATE/score.fps)??1)*(paint.state?.faders[k]??1);
         const gain=score.mix[k]*ride, peak=levels[frame][index];
         ctx.clearRect(0,0,f.width,f.height);
         ctx.save();ctx.translate((f.width-f.height)/2,0);
@@ -418,6 +456,7 @@ function showPanel(){
   }
 }
 function enableDesk(){
+  wirePerformance();
   showPanel();
   [...el('tabs').children].forEach((b,i)=>b.onclick=()=>{tab=i;showPanel();plot();});
   el('play').onclick=()=>source?stop():start();
@@ -427,11 +466,15 @@ function enableDesk(){
   el('toggle').onclick=()=>{
     clip.hidden=!clip.hidden;el('toggle').textContent=clip.hidden?'Показать окно':'Скрыть окно';
     if(clip.hidden)clip.pause();else{clip.currentTime=frame/score.fps;if(source)clip.play().catch(()=>{});}
+    if(p.performance)drawPerformance();
   };
   let resume=false;
   el('cursor').oninput=e=>{resume=resume||!!source;seek(+e.target.value,false);};
   el('cursor').onchange=()=>{if(resume)start();resume=false;};
-  el('reset').onclick=()=>{stop();restore();display(frame,true);remix();showPanel();};
+  el('reset').onclick=()=>{
+    stop();restore();historyKeys.length=0;resetScene();el('message').textContent='';
+    paint=stage(p,signals,levels);display(frame,true);remix();showPanel();
+  };
   el('save').onclick=()=>{
     const a=document.createElement('a');a.download='score.json';
     a.href=URL.createObjectURL(new Blob([JSON.stringify(score,null,2)],{type:'application/json'}));
@@ -439,12 +482,14 @@ function enableDesk(){
   };
   document.onkeydown=e=>{
     if(/INPUT|SELECT/.test(e.target.tagName))return;
+    if(e.key==='Escape' && cropping){endCrop();return;}
     if(e.code==='Space'){e.preventDefault();el('play').click();}
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();seek(frame+(e.key==='ArrowLeft'?-1:1),false);}
   };
 }
 window.onerror=(msg)=>{el('state').textContent=String(msg);};
 restore();
+if(p.performance)el('screen').classList.add('performance');
 paint=stage(p,Array(p.frames).fill(bands.map(()=>0)),Array(p.frames).fill(buses.map(()=>0)));
 screenCtx.drawImage(paint(0),0,0);
 remix();

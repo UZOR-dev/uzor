@@ -1,5 +1,6 @@
 'use strict';
 const {RATE, controls, buses} = require('./sound.cjs');
+const {compile} = require('../../../uzor-framework/js/performance.cjs');
 const lanes = ['low','mid','high','hit','level'];
 
 function range(value, lo, hi, name, integer = true) {
@@ -120,7 +121,9 @@ function plan(score) {
     }
     return {beat, frame:frame(beat), sample:at(beat)};
   });
-  return {score, frames, samples, cues:cuts, at, frame, beatAt, exact, automation};
+  const result={score,frames,samples,cues:cuts,at,frame,beatAt,exact,automation};
+  result.performance=compile(result);
+  return result;
 }
 
 // Analyse the actual stereo master, including imported music. Independent

@@ -140,3 +140,160 @@ test('protocol validates a batch atomically, rejects stale writes and accepts sc
   assert.equal(call({op:'pin',revision:2,beat:2,frame:null}).revision,3);
   assert.equal(call({op:'snap',beat:2}).result.frame,30);
 });
+
+const engine=require('../../../uzor-framework/js/performance.cjs');
+const {dispatch,connect}=require('./live.cjs');
+const action=(beat,action,value,key)=>({beat,action,value,...(key?{key}:{})});
+const setup=(events=[],objects=[])=>score({performance:{events,objects}});
+const silent=p=>stage(p,Array(p.frames).fill([0,0,0,0,0]),Array(p.frames).fill([0,0,0,0,0,0]));
+
+test('rhythm functions rotate, accept accents and cannot run arbitrary code',()=>{
+  const {pattern}=engine;
+  assert.equal(pattern('euclid(5,2)').reduce((a,b)=>a+b),5);
+  assert.equal(pattern('euclid(5,2)')[2],1);
+  assert.equal(pattern('euclid(0)').join(''),'0000000000000000');
+  assert.equal(pattern('mask(..X.....x.......)').join(''),'0020000010000000');
+  assert.equal(pattern(' every(4, 1) ').join(''),'0100010001000100');
+  for(const expr of ['every(0)','euclid(17)','mask(x)','euclid(1,16)','every(2);process.exit()'])
+    assert.throws(()=>pattern(expr));
+  assert.throws(()=>plan(setup([action(.12,'pattern','euclid(0)','clap')])),/sixteenth/);
+});
+
+test('audio follows drum cells, bypass, stereo width, automation and gesture onset',()=>{
+  const silentDrums=engine.catalogue.tracks.map(key=>action(0,'pattern','euclid(0)',key));
+  const p=plan(setup(silentDrums)),{stems}=sequence(p);
+  assert.equal(power(stems.drums),0);
+  const a=plan(setup([...silentDrums,action(1,'pattern','every(4)','kick')]));
+  const hit=sequence(a);
+  assert.equal(power(hit.stems.drums.subarray(0,48000)),0);
+  assert.ok(power(hit.stems.drums.subarray(48000,53000))>0);
+  assert.ok(samples(stems.lead).equals(samples(hit.stems.lead)));
+  const plain=processMix(p,stems);
+  const wide=plan(setup([action(0,'knob',0,'width')]));
+  const mono=processMix(wide,stems);
+  assert.ok(mono.master.every((x,i)=>i%2===0||x===mono.master[i-1]));
+  const off=plan(setup([action(0,'knob',8,'bass'),action(0,'power',false)]));
+  assert.ok(samples(plain.master).equals(samples(processMix(off,stems).master)));
+  const shifted=plan(engine.atFrame(p,32,{action:'fader',key:'bass',value:0}));
+  const muted=processMix(shifted,stems,'bass').master;
+  const before=processMix(p,stems,'bass').master;
+  assert.ok(samples(muted.subarray(0,31*3200)).equals(samples(before.subarray(0,31*3200))));
+  assert.ok(power(before.subarray(32*3200))>0);
+  assert.equal(power(muted.subarray(32*3200)),0);
+  assert.equal(shifted.performance.at(32).faders.bass,0);
+});
+
+test('same-frame device cuts, modal shade, swipe and cells share the controller',()=>{
+  const call=session(setup([action(0,'view','phone'),action(0,'open','window')]));
+  const at=()=>call({op:'surface',frame:0}).result;
+  assert.ok(at().targets.some(t=>t.id==='surface.window'));
+  const swipe=(direction,revision)=>call({op:'swipe',direction,frame:0,revision});
+  const press=(id,revision,value)=>call({op:'press',id,revision,frame:0,value});
+  assert.equal(swipe('down',0).revision,1);
+  assert.ok(!at().targets.some(t=>t.id==='surface.window'));
+  assert.ok(!press('open.drums',1).ok);
+  assert.ok(press('rotate',1).ok);
+  assert.ok(press('airplane',2).ok);
+  assert.ok(at().state.rotate && !at().state.wireless);
+  assert.ok(swipe('up',3).ok);
+  assert.ok(swipe('left',4).ok);
+  assert.equal(at().state.open,'amp');
+  assert.ok(press('knob.bass',5,4).ok);
+  assert.equal(at().state.amp.bass,4);
+  assert.ok(swipe('left',6).ok);
+  assert.equal(at().targets.filter(t=>t.id.startsWith('cell.')).length,64);
+  assert.ok(press('cell.hat.3',7,2).ok);
+  assert.equal(at().state.cells[2][3],2);
+  assert.ok(!swipe('up',7).ok);
+  assert.ok(swipe('up',8).ok);
+  assert.equal(at().state.open,'recent');
+  const q=plan({...setup([action(1,'view','code')]),bpm:128});
+  const edited=engine.atFrame(q,q.frame(1),{action:'view',value:'art'});
+  assert.equal(edited.performance.events.length,1);
+  assert.equal(plan(edited).performance.at(q.frame(1)).view,'art');
+});
+
+test('scene cues reproduce conversation, transport, cropped media, position, pointer and a timer after seeking',()=>{
+  const p=plan(setup([action(0,'view','empty'),action(0,'background','mesh'),
+    action(0,'pointer',[.2,.3,false]),action(.25,'receive','Here','chat'),
+    action(1,'pointer',[.8,.7,true]),action(1,'running',false,'time'),action(1,'heart',true,'post'),
+    action(1.5,'send','Yes','chat'),action(2,'place',[.8,.5,.5],'chat'),action(2,'running',true,'time')],
+    [{id:'chat',kind:'chat',pos:[.2,.5,1]},{id:'time',kind:'timer',seconds:10},
+     {id:'post',kind:'post',text:'Hi',end:3},{id:'crop',kind:'panel',crop:[.5,0,.5,1]}]));
+  const draw=silent(p),{createCanvas}=require('@napi-rs/canvas');
+  const frame=createCanvas(384,216),ctx=frame.getContext('2d');
+  ctx.fillStyle='#3366cc';ctx.fillRect(192,0,192,216);
+  const snap=draw(15,frame).toBuffer('image/png');
+  const at=draw.state;
+  assert.equal(at.objects[0].messages.length,1);
+  assert.equal(at.objects[0].typing,'send');
+  assert.deepEqual(at.objects[0].pos,[.5,.5,.75]);
+  assert.equal(at.objects[1].left,9.5);
+  assert.ok(at.objects[2].heart && at.pointer.click);
+  assert.ok(!snap.equals(draw(15).toBuffer('image/png')));
+  draw(45,frame);
+  assert.equal(draw.state.objects.length,3);
+  assert.equal(draw.state.objects[0].messages[1].text,'Yes');
+  assert.equal(draw.state.objects[1].left,9);
+  draw(0);assert.ok(snap.equals(draw(15,frame).toBuffer('image/png')));
+});
+
+test('object routing is transactional and captures the actual hit location',()=>{
+  const call=session(score());
+  const objects=[{id:'dm',kind:'chat',pulse:0,pos:[.2,.5,.75]},
+    {id:'line',kind:'timeline',pulse:0,pos:[.55,.82,.8]},
+    {id:'desk',kind:'mixer',pulse:0,pos:[.84,.34,.8]}];
+  assert.ok(call({op:'arrange',objects,revision:0}).ok);
+  const edit=(events,revision=1)=>call({op:'perform',events,revision});
+  for(const entry of [action(0,'send','test','missing'),action(0,'share',true,'dm'),
+     action(0,'pointer',[0,-2,true]),action(0,'place',[0,.2,0],'dm'),action(0,'background','bad')]){
+    assert.ok(!edit([action(0,'view','empty'),entry]).ok);
+    assert.equal(call({op:'get'}).revision,1);
+  }
+  assert.ok(edit([action(0,'view','empty'),action(0,'background','rack')]).ok);
+  const press=(id,value,revision)=>call({op:'press',frame:10,revision,id,value,cursor:true});
+  assert.ok(press('object.dm.send','Local only',2).ok);
+  const surface=call({op:'surface',frame:10}).result;
+  assert.equal(surface.state.objects[0].messages[0].text,'Local only');
+  const [x,y,w,h]=surface.targets.find(t=>t.id==='object.dm.send').rect;
+  assert.equal(surface.state.pointer.x,(x+w/2)/384);
+  assert.equal(surface.state.pointer.y,(y+h/2)/216);
+  assert.equal(press('object.line.transport.seek',42,3).result.frame,42);
+  assert.ok(press('object.desk.fader.lead',.3,3).ok);
+  assert.ok(press('object.line.view.drums',undefined,4).ok);
+  assert.equal(call({op:'surface',frame:10}).result.state.view,'drums');
+  assert.ok(!call({op:'arrange',revision:5,objects:[{id:'p',kind:'panel',crop:[.5,0,.7,1]}]}).ok);
+  assert.ok(call({op:'arrange',revision:5,objects:objects.slice(1)}).ok);
+  assert.equal(call({op:'get'}).result.score.performance.events.some(e=>e.key==='dm'),false);
+});
+
+test('directed live requests use named app widgets and two revisions, recording only screen points',async()=>{
+  assert.throws(()=>connect(['--live','../unbound','1','1']));
+  const call=session(setup([action(0,'view','art'),action(2,'view','amp')]));
+  const sent=[];
+  const link={request:async body=>{
+    sent.push(body);
+    return {ok:true,result:{revision:7,map:{viewport:[10,20,400,200],items:[['menu',200,110,20,20]]}}};
+  }};
+  const request={op:'live',frame:0,revision:0,action:'click',id:'menu',layout:7,move_ms:80,cursor:true};
+  assert.ok(!(await dispatch(call,null,request)).ok);
+  for(const field of [{revision:3},{id:''},{action:'unsupported'},{frame:45},{layout:0}]){
+    assert.ok(!(await dispatch(call,link,{...request,...field})).ok);
+  }
+  assert.equal(sent.length,0);
+  assert.ok(!(await dispatch(call,link,{...request,layout:6})).ok);
+  assert.equal((await dispatch(call,link,request)).revision,1);
+  assert.deepEqual(sent,[{op:'observe'},{op:'observe'},{op:'click',id:'menu',revision:7,move_ms:80}]);
+  const pointer=call({op:'get'}).result.score.performance.events.find(e=>e.action==='pointer');
+  assert.deepEqual(pointer.value,[.5,.5,true]);
+  assert.ok(call({op:'arrange',revision:1,objects:[{id:'cover',kind:'caption',pulse:0}]}).ok);
+  assert.ok(!(await dispatch(call,link,{...request,revision:2})).ok);
+  assert.equal(sent.at(-1).op,'observe');
+});
+
+test('the starter replays every cut in both directions',()=>{
+  const p=plan(require('./session.json')),draw=silent(p);
+  const frames=[...new Set(p.score.performance.events.map(e=>p.frame(e.beat)))];
+  const buffers=frames.map(f=>draw(f).toBuffer('image/png'));
+  while(frames.length)assert.ok(buffers.pop().equals(draw(frames.pop()).toBuffer('image/png')));
+});

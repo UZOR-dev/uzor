@@ -1,9 +1,10 @@
-//! Optional local postproduction commands. Never resolve an application's
-//! endpoint or execute a script selected by the score, capture or current dir.
+//! Local postproduction. Explicit live sessions re-enter this same binary.
+//! Scores, footage and stdin cannot select an executable or app endpoint.
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 pub const USAGE: &str = "uzor-dev promo control SCORE.json [EXISTING_ROOT]
+uzor-dev promo control SCORE.json EXISTING_ROOT --live APP PID WINDOW
 uzor-dev promo desk SCORE.json NEW.html [ALPHA.webm]
 uzor-dev promo render --score SCORE.json --out NEW_DIR [--capture MOV] [--stems | --audio FILE] [--still FRAME]
 Set UZOR_PROMO_TOOLS to the absolute path of the trusted uzor-devtools/tools/promo directory. Requires Node.js.";
@@ -20,6 +21,10 @@ fn command(dir: &Path, args: &[String]) -> Result<Command, &'static str> {
     }
     let mut cmd = Command::new("node");
     cmd.arg(dir.join(script)).args(&args[1..]);
+    cmd.env_remove("UZOR_PROMO_CLI");
+    if script == "control.cjs" && args.get(3).is_some_and(|s| s == "--live") {
+        cmd.env("UZOR_PROMO_CLI", std::env::current_exe().map_err(|_| "cannot locate uzor-dev")?);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

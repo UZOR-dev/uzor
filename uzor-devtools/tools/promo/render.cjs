@@ -72,13 +72,52 @@ function importMix(file,p) {
   if (data.length !== p.samples*8) throw Error('Imported music must exactly fit the score');
   return new Float32Array(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength));
 }
+// Decode one original frame per output frame. The simulator needs the
+// capture as an input texture before it draws chrome or a modal shade.
+async function* decoded(file,p) {
+  const {createCanvas,ImageData}=require('@napi-rs/canvas');
+  const {width:w,height:h}=p.score;
+  const canvas=createCanvas(w,h),ctx=canvas.getContext('2d');
+  const bytes=new Uint8ClampedArray(w*h*4);
+  const ff=spawn('ffmpeg',['-v','error','-nostdin',...local,'-noautorotate','-i',file,
+    '-map','0:v:0','-fps_mode','passthrough','-pix_fmt','rgba','-f','rawvideo','pipe:1'],
+    {windowsHide:true,stdio:['ignore','pipe','pipe']});
+  let error='',offset=0,count=0;
+  ff.stderr.on('data',chunk=>{error=(error+chunk).slice(-4096);});
+  const finished=new Promise(resolve=>{
+    ff.on('error',e=>{error=e.message;resolve(false);});
+    ff.on('close',code=>resolve(code===0));
+  });
+  try {
+    for await(const chunk of ff.stdout) {
+      for(let pos=0;pos<chunk.length;){
+        const n=Math.min(bytes.length-offset,chunk.length-pos);
+        bytes.set(chunk.subarray(pos,pos+n),offset);
+        pos+=n;offset+=n;
+        if(offset===bytes.length){
+          ctx.putImageData(new ImageData(bytes,w,h),0,0);
+          yield canvas;
+          count++;offset=0;
+        }
+      }
+    }
+    if(!await finished || count!==p.frames || offset)throw Error(error||'Incomplete window decode');
+  } finally {
+    ff.stdout.destroy();
+    await finished;
+  }
+}
+
 async function encode(dir, capture, p, paint) {
   const {width,height,fps} = p.score;
-  const files = ['backdrop.mp4'];
+  const embedded=!!(p.performance && capture);
+  const files = [embedded?'promo.mp4':'backdrop.mp4'];
   const args = ['-v','error','-n','-nostdin','-f','rawvideo','-pix_fmt','rgba',
     '-video_size',width+'x'+height,'-framerate',String(fps),'-i','pipe:0',
     '-i',path.join(dir,'mix.wav')];
-  if (capture) {
+  if(embedded){
+    args.push(...local,'-noautorotate','-i',capture);
+  }else if (capture) {
     files.push('promo.mp4');
     args.push(...local,'-noautorotate','-i',capture,'-filter_complex_threads','2','-filter_complex',
       '[0:v]split=2[art][base];[2:v:0]split=2[window][mask];' +
@@ -87,8 +126,8 @@ async function encode(dir, capture, p, paint) {
       '[lit][window]overlay=alpha=straight:format=rgb:shortest=1[composite]');
   }
   for (const [i,name] of files.entries()) {
-    args.push('-map',capture ? (i ? '[composite]' : '[art]') : '0:v:0','-map','1:a:0',
-      '-map_chapters',i ? '2' : '-1','-c:v','libx264','-threads','3',
+    args.push('-map',capture && !embedded ? (i ? '[composite]' : '[art]') : '0:v:0','-map','1:a:0',
+      '-map_chapters',i || embedded ? '2' : '-1','-c:v','libx264','-threads','3',
       '-crf','15','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-b:a','384k',
       '-movie_timescale',String(RATE),'-movflags','+faststart',path.join(dir,name));
   }
@@ -101,6 +140,11 @@ async function encode(dir, capture, p, paint) {
   });
   async function* frames() {
     // The canvas backing buffer is reused. Each write owns one stable frame.
+    if(embedded){
+      let frame=0;
+      for await(const image of decoded(capture,p))yield Buffer.from(paint(frame++,image).data());
+      return;
+    }
     for (let i=0;i<p.frames;i++) yield Buffer.from(paint(i).data());
   }
   const [encoded, written] = await Promise.allSettled([done,pipeline(frames(),ff.stdin)]);
@@ -129,6 +173,7 @@ async function main() {
   if (!values.score || !values.out) throw Error('Use --score FILE --out NEW_DIR [--capture MOV] [--audio WAV | --stems] [--still FRAME]');
   if (values.audio && values.stems) throw Error('Imported music has no synth stems');
   const p = plan(JSON.parse(fs.readFileSync(media(values.score),'utf8')));
+  if(values.audio && p.performance)throw Error('Interactive instruments need a synthesized score');
   const capture = values.capture ? media(values.capture) : null;
   if (capture) checkCapture(capture,p);
   const dir = path.resolve(values.out);
@@ -143,7 +188,12 @@ async function main() {
   const write = (name,data) => fs.writeFileSync(path.join(dir,name),data,{flag:'wx'});
   write('score.json',JSON.stringify(p.score,null,2)+'\n');
   if (values.still !== undefined) {
-    write('frame.png',paint(Number(values.still)).toBuffer('image/png'));
+    if(capture && p.performance){
+      const {loadImage}=require('@napi-rs/canvas');
+      const png=readMedia('ffmpeg',['-nostdin',...local,'-noautorotate','-i',capture,
+        '-vf','select=eq(n\\,'+Number(values.still)+')','-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'],p.score.width*p.score.height*5);
+      write('frame.png',paint(Number(values.still),await loadImage(png)).toBuffer('image/png'));
+    }else write('frame.png',paint(Number(values.still)).toBuffer('image/png'));
     return;
   }
   writeWav(path.join(dir,'mix.wav'),master);

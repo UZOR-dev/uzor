@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "bpm": 120,
+  "bars": 8,
+  "seed": 2718,
+  "compressor": {
+    "threshold": -18,
+    "ratio": 2,
+    "attack": 12,
+    "release": 116
+  },
+  "cues": [
+    {
+      "beat": 0,
+      "palette": [
+        "#211623",
+        "#4A2C44",
+        "#FFA27C",
+        "#F2D5A1"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 4,
+      "palette": [
+        "#121427",
+        "#304B71",
+        "#8CE5D3",
+        "#B3A1F0"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 8,
+      "palette": [
+        "#211623",
+        "#4A2C44",
+        "#FFA27C",
+        "#F2D5A1"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 12,
+      "palette": [
+        "#121427",
+        "#304B71",
+        "#8CE5D3",
+        "#B3A1F0"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 16,
+      "palette": [
+        "#211623",
+        "#4A2C44",
+        "#FFA27C",
+        "#F2D5A1"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 20,
+      "palette": [
+        "#121427",
+        "#304B71",
+        "#8CE5D3",
+        "#B3A1F0"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 24,
+      "palette": [
+        "#211623",
+        "#4A2C44",
+        "#FFA27C",
+        "#F2D5A1"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    },
+    {
+      "beat": 28,
+      "palette": [
+        "#121427",
+        "#304B71",
+        "#8CE5D3",
+        "#B3A1F0"
+      ],
+      "layers": [
+        {
+          "kind": "coil",
+          "x": 0.18,
+          "scale": 1.04
+        },
+        {
+          "kind": "meter",
+          "x": 0.83,
+          "y": 0.52,
+          "scale": 0.32
+        }
+      ]
+    }
+  ],
+  "performance": {
+    "objects": [
+      {
+        "id": "console",
+        "kind": "mixer",
+        "end": 4,
+        "pos": [0.83, 0.395, 0.96],
+        "pulse": 0
+      },
+      {
+        "id": "cuts",
+        "kind": "timeline",
+        "end": 4,
+        "pos": [0.5, 0.85, 1.05],
+        "pulse": 0
+      },
+      {
+        "id": "player",
+        "kind": "player",
+        "start": 12,
+        "end": 20,
+        "pos": [0.177, 0.6, 0.999],
+        "title": "Sequence",
+        "subtitle": "120 BPM"
+      },
+      {
+        "id": "count",
+        "kind": "timer",
+        "start": 12,
+        "end": 20,
+        "pos": [0.177, 0.35, 1],
+        "seconds": 4
+      },
+      {
+        "id": "phrase",
+        "kind": "phrase",
+        "start": 12,
+        "end": 20,
+        "pos": [0.823, 0.5, 0.94],
+        "title": "Pattern"
+      },
+      {
+        "id": "thread",
+        "kind": "chat",
+        "start": 20,
+        "end": 24,
+        "pos": [0.808, 0.5, 1.08],
+        "title": "Studio",
+        "subtitle": "Online"
+      },
+      {
+        "id": "post",
+        "kind": "post",
+        "start": 24,
+        "end": 28,
+        "pos": [0.815, 0.49, 1.06],
+        "title": "Studio",
+        "subtitle": "Mix",
+        "text": "Four voices, one rhythm."
+      },
+      {
+        "id": "caption",
+        "kind": "caption",
+        "start": 28,
+        "end": 32,
+        "pos": [0.5, 0.854, 1],
+        "text": "Stereo  /  Take 01"
+      }
+    ],
+    "events": [
+      {"beat":0, "action":"view", "value":"amp"},
+      {"beat":0, "action":"background", "value":"mesh"},
+      {"beat":0, "action":"place", "key":"stage", "value":[0.35, 0.393, 0.69]},
+      {"beat":0, "action":"knob", "key":"drive", "value":0.09},
+      {"beat":0.5, "action":"pointer", "value":[0.747, 0.377, true]},
+      {"beat":0.5, "action":"fader", "key":"bass", "value":1},
+      {"beat":1.75, "action":"pointer", "value":[0.747, 0.456, false]},
+      {"beat":1.75, "action":"fader", "key":"bass", "value":0.24},
+      {"beat":2, "action":"knob", "key":"drive", "value":0.41},
+      {"beat":2.85, "action":"fader", "key":"bass", "value":1},
+      {"beat":3.9, "action":"place", "key":"stage", "value":[0.35, 0.393, 0.69]},
+      {"beat":4, "action":"place", "key":"stage", "value":[0.5, 0.5, 0.95]},
+      {"beat":4, "action":"background", "value":"rack"},
+      {"beat":4, "action":"view", "value":"drums"},
+      {"beat":6, "action":"pattern", "key":"kick", "value":"euclid(5,2)"},
+      {"beat":8, "action":"view", "value":"code"},
+      {"beat":8, "action":"background", "value":"tape"},
+      {"beat":10, "action":"pattern", "key":"kick", "value":"every(4,0)"},
+      {"beat":11.9, "action":"place", "key":"stage", "value":[0.5, 0.5, 0.95]},
+      {"beat":12, "action":"place", "key":"stage", "value":[0.5, 0.5, 1]},
+      {"beat":12, "action":"background", "value":"clear"},
+      {"beat":12, "action":"view", "value":"phone"},
+      {"beat":12, "action":"open", "value":"drums"},
+      {"beat":13, "action":"shade", "value":true},
+      {"beat":14, "action":"focus", "value":true},
+      {"beat":15, "action":"shade", "value":false},
+      {"beat":16, "action":"open", "value":"recent"},
+      {"beat":17, "action":"open", "value":"amp"},
+      {"beat":18.5, "action":"open", "value":"code"},
+      {"beat":19.9, "action":"place", "key":"stage", "value":[0.5, 0.5, 1]},
+      {"beat":20, "action":"place", "key":"stage", "value":[0.327, 0.5, 0.9]},
+      {"beat":20, "action":"background", "value":"notation"},
+      {"beat":20, "action":"view", "value":"tablet"},
+      {"beat":20, "action":"open", "value":"drums"},
+      {"beat":20.3, "action":"receive", "key":"thread", "value":"One more take?"},
+      {"beat":21.7, "action":"send", "key":"thread", "value":"Start on four."},
+      {"beat":24, "action":"view", "value":"desktop"},
+      {"beat":24, "action":"open", "value":"code"},
+      {"beat":24, "action":"background", "value":"mesh"},
+      {"beat":25.5, "action":"heart", "key":"post", "value":true},
+      {"beat":27.9, "action":"place", "key":"stage", "value":[0.327, 0.5, 0.9]},
+      {"beat":28, "action":"place", "key":"stage", "value":[0.5, 0.42, 0.81]},
+      {"beat":28, "action":"view", "value":"amp"},
+      {"beat":28, "action":"background", "value":"rack"},
+      {"beat":30, "action":"knob", "key":"drive", "value":0.15}
+    ]
+  }
+}

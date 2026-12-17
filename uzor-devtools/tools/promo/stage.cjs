@@ -2,6 +2,7 @@
 const {createCanvas} = require('@napi-rs/canvas');
 const {controls, RATE, buses} = require('./sound.cjs');
 const {lanes} = require('./clock.cjs');
+const {draw} = require('../../../uzor/js/performance-paint.cjs');
 require('../../../uzor-anim-js/js/instruments.js');
 
 const rgb = str => parseInt(str.slice(1),16);
@@ -45,6 +46,7 @@ function stage(plan, signals, levels) {
         const [lo,hi,initial] = controls[group][key];
         inputs[0] = ((score[group]?.[key] ?? initial)-lo)/(hi-lo);
         if (group === 'mix' && plan.automation[key]) inputs[0] *= plan.automation[key](frame*RATE/fps);
+        if (group === 'mix' && plan.performance)inputs[0]*=plan.performance.at(frame).faders[key];
       }
       inputs.push(rgb(palette[2]), rgb(palette[3]), opacity, t*spin);
       c.save();
@@ -53,7 +55,7 @@ function stage(plan, signals, levels) {
       c.restore();
     }
   }
-  return frame => {
+  function render(frame,media,liveState) {
     if (!Number.isInteger(frame) || frame < 0 || frame >= plan.frames) throw Error('Frame outside score');
     const index = cues.findLastIndex(cue => cue.frame <= frame);
     const age = frame-cues[index].frame;
@@ -68,7 +70,15 @@ function stage(plan, signals, levels) {
     } else {
       paint(target,index,frame);
     }
+    if(plan.performance){
+      render.state=liveState || plan.performance.at(frame);
+      render.state.sideMeters=render.state.background==='clear' && !render.state.objects.length &&
+        !score.cues[index].layers.some(l=>['meter','pads','fader','dial'].includes(l.kind));
+      render.targets=draw(target,w,h,render.state,levels?.[frame]??buses.map(()=>0),signals[frame],media,
+        {cues,frames:plan.frames,levels,signals});
+    }
     return out;
-  };
+  }
+  return render;
 }
 module.exports = {stage};
