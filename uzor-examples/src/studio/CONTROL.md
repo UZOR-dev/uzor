@@ -48,7 +48,13 @@ In addition to the controls in [the widget table](LIVE.md), an explicit boolean 
 The [editing guide](EDITING.md) covers `studio/range/*` commands, clip and
 audio span inspection, linked moves, history, audition loops and sample
 export. Query `studio-controls` with `feed=desk/timeline` for the geometry
-of each layer. A pointer drag commits once on release.
+of each layer. A pointer drag commits once on release. The `hotkeys` list
+contains the current Framework shortcuts, action IDs and repeat policy.
+It follows the active keyboard context even when inspecting another feed.
+Inspect `timeline.durationSamples`, `timeline.windowSamples` and the top-level
+`sample` in state for placement below picture resolution. Use
+`feed=desk/sample` to operate the detailed waveform. The `sampler` property
+exposes the voice map and bank IDs without the WAV payloads.
 
 ## Capture
 

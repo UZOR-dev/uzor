@@ -27,12 +27,23 @@ the master signal. The following examples assume a PowerShell session with
 With `--feed`, the chosen output stays connected while the monitor changes.
 Without that switch, opening Desk changes only the interactive view. Recording
 receipts keep the full editor. The corner marks expand a panel. **Desk** and
-Escape return to the parent desk. Space toggles playback and arrows step a frame.
+Escape return to the parent desk after clearing a selection. Space toggles
+playback. Arrows step one frame or one sample in Wave.
 
 | Address | Logical size | Content |
 | --- | --- | --- |
 | `desk` | 1404 × 720 | Both groups |
 | `desk/timeline` | 1404 × 720 | [Multitrack editor](EDITING.md), monitor, filmstrip and audio lanes |
+| `desk/sample` | 1404 × 720 | Wave editor, kit and five channel overview |
+| `desk/kit` | 522 × 248 | Four voice previews and sample selectors |
+| `desk/gallery` | 1404 × 720 | Live art, steps, console and tone controls |
+| `desk/gallery/field` | 788 × 408 | Signal ribbons, waveform and EQ |
+| `desk/gallery/glyph` | 788 × 408 | Glyph animation, waveform and EQ |
+| `desk/gallery/field/art` | 788 × 408 | Clean ribbon surface with three EQ regions |
+| `desk/gallery/glyph/art` | 788 × 408 | Clean glyph surface with three EQ regions |
+| `desk/gallery/steps` | 788 × 300 | Pattern editor, voice selection and step pads |
+| `desk/gallery/mix` | 604 × 420 | Analogue meters, vertical faders, mutes and solos |
+| `desk/gallery/tone` | 604 × 288 | FM and EQ dials, oscilloscope and bands |
 | `desk/cut` | 864 × 720 | Picture and track editors |
 | `desk/cut/monitor` | 544 × 306 | Programme monitor |
 | `desk/cut/tools` | 308 × 306 | Selected clip, cuts and transport |
@@ -119,6 +130,42 @@ their pixel sizes, current window, channel, control values and notes.
 | `dial/index`, `dial/release`, `dial/level`, `dial/low`, `dial/mid`, `dial/high` | Normalized 0–1 |
 | `voice/hat`, `page/1`, `page/-1` | Select the bank voice or navigate by one page |
 | `note/69/4` | Toggle MIDI 69 in column 4 |
+
+## Wave bank and performance views
+
+The [bank tool](bank.py) indexes a local directory without storing its audio
+in the index. It can also add specific sounds to a new project or generate
+[eight original WAVs](voices.py). Run from the Studio source directory with
+an existing score and unused output names.
+
+```powershell
+python -B bank.py originals score.json performance.json
+python -B bank.py index MySounds index.json
+python -B bank.py add performance.json custom.json --sample dry=MySounds/rim.wav --assign clap=dry
+```
+
+Only embed material suitable for the intended distribution. Embedded files go
+into every score, packaged page and recorded take. Bank IDs name the sounds
+in the project. Rust decodes mono and stereo WAV at 8–192 kHz, integer
+PCM8/16/24/32 and float32/64, and resamples to 48 kHz. A bank fits 64 items,
+eight seconds per item and 6 MiB of base64 combined. The project limit is
+8 MiB for this tool. An index entry describes the file header. The decoder
+validates the actual sound when loading a project.
+
+Click a voice on the left of the kit to audition it. Click its sound on the
+right to cycle through the bank and return to synthesized percussion.
+`studio/kit/kick`, `studio/kit/clap`, `studio/kit/hat` and `studio/kit/bell`
+accept the exact ID or `"synth"`. Omit the value to cycle. Changing a voice
+updates the rendered part and can be undone. The mappings also work from
+hidden feeds. A direct command never loads a path.
+
+In the gallery drag a third of the image vertically to change the corresponding
+master band. Each clean art feed retains these regions without a visible panel.
+The faders, pads and dials use the same commands as their Desk counterparts.
+The stage presets [Signal](presets/signal.json), [Director](presets/director.json)
+and [Pulse](presets/pulse.json) illustrate a performance monitor, editors
+within an editor, and a musical workstation. Use the JSON object as the
+score's `stage` or the value of `studio/layout`. Open **Scene** to operate it.
 
 ## Nest and stream
 

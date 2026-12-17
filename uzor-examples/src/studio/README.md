@@ -1,7 +1,9 @@
 # Uzor Studio
 
-Open **Timeline** to cut or rearrange a score on individual audio and video
-tracks, loop a range or extract a WAV. The [editing guide](EDITING.md)
+Open **Timeline** to insert, overwrite or ripple cut individual audio and
+video tracks. Use **Wave** for sample-accurate editing, audition and kit
+assignment. **Gallery** opens the console, step sequencer, FM instrument
+and interactive art. The [editing guide](EDITING.md)
 describes the mouse gestures, keyboard shortcuts and Uzor Dev commands.
 
 Open **Desk** to edit real programme thumbnails, audio regions, FM notes,
@@ -66,7 +68,9 @@ edit. The importer uses coded orientation and ignores embedded audio. Normalize
 rotation and variable image sizes before import. The default score generates music.
 The first cut fits each complete take into 1920 × 1080 in input order. A separate
 hold extends the last image to a full bar. Imported projects start at 120 BPM or
-80 BPM for pieces over 128 seconds. Maximum duration is three minutes.
+80 BPM for pieces over 128 seconds. Insert and ripple edits change the output
+length independently of this score. See [current capacity](EDITING.md#current-capacity)
+for the offline renderer and importer budgets.
 
 Allow disk space for `width × height × 4 × frames` bytes per video.
 Each file is tightly packed straight-alpha RGBA, named `<source>.rgba`.
