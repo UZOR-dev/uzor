@@ -34,6 +34,8 @@ impl Mix {
         let mut parts:[Vec<[f32;2]>;5]=std::array::from_fn(|_|vec![[0.;2];n]);
         if let Some(dir)=stems{
             for (i,k) in CHANNELS.iter().enumerate(){parts[i]=read_part(&dir.join(format!("{k}.wav")),n)?;}
+        }else if let Some(style)=score.get("music"){
+            super::music::compose(&mut parts,t,style.as_str().ok_or("invalid music")?)?;
         }else{
             // A small playable four-bar phrase for the standalone instrument.
             for i in 0..t.beats*2 {
@@ -55,6 +57,7 @@ impl Mix {
                 }
             }
         }
+        super::music::effects(&mut parts[4],score,t)?;
         let mut mix=Self{parts,pcm:vec![[0;2];n],peaks:vec![0.;t.frames as usize],
             levels:vec![[0.;5];t.frames as usize],listening:false,buffer:vec![]};
         // A saved pad edit must still be audible after reopening an imported
@@ -78,6 +81,14 @@ impl Mix {
             let beat=step as f64/4.;
             let start=t.sample(beat) as usize;
             let shot=Shot::at(score,t,t.frame(beat));
+            let dynamics=match score["music"].as_str(){
+                Some(_) if t.beats>8 && step>=t.beats*4-15=>0.,
+                Some(_) if t.beats>20 && step/16==t.beats/8=>0.,
+                Some("Felt")=>0.24,
+                Some("Glass") if step<16=>0.48,
+                Some("Pulse")=>1.07,
+                _=>1.,
+            };
             for k in 0..4{
                 let v=shot.cells[k][(step%16) as usize];
                 if v==0 {continue;}
@@ -94,6 +105,7 @@ impl Mix {
                         2=>noise*(-78.*u).exp()*0.13,
                         _=>(TAU*880.*u+1.5*(TAU*1730.*u).sin()).sin()*(-19.*u).exp()*0.12,
                     }*(if v==2 {1.25} else {1.})*((n-j) as f32/190.).min(1.);
+                    let sample=sample*dynamics;
                     pair[0]+=sample;pair[1]+=if k==3 {sample*0.68}else{sample};
                 }
             }

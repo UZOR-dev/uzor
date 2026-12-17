@@ -4,27 +4,39 @@ use uzor_examples::{page_app::PageApp,studio::Studio};
 use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 
 fn main()->Result<(),String>{
-    let mut args=std::env::args_os().skip(1);
+    let mut args=std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|s|s=="--assemble"){
+        args.next();
+        let out=PathBuf::from(args.next().ok_or("uzor-studio --assemble NEW_DIR TAKE_OR_FILE...")?);
+        let movies=args.map(PathBuf::from).collect::<Vec<_>>();
+        return Studio::assemble(&out,&movies);
+    }
     let (mut score,mut stems,mut proxy,mut take,mut board,mut movie)=(None,None,None,None,None,None);
     let mut quiet=false;
+    let mut reel=None;
+    let mut workspace=false;
     let mut library=None;
     while let Some(flag)=args.next(){
         let mut path=||args.next().map(PathBuf::from).ok_or("missing path");
-        match flag.to_str(){
+        let option=flag.to_str();
+        match option{
+            Some("--reel")=>reel=Some(path()?),
+            Some("--workspace")=>workspace=true,
             Some("--score")=>score=Some(path()?),
             Some("--stems")=>stems=Some(path()?),
             Some("--proxy")=>proxy=Some(path()?),
             Some("--take")=>take=Some(path()?),
             Some("--library")=>library=Some(path()?),
             Some("--board")=>board=Some((path()?,path()?)),
-            Some("--movie")=>{
+            Some("--movie"|"--frames"|"--audio")=>{
+                if movie.is_some(){return Err("only one output range allowed".into());}
                 let out=path()?;
                 let mut n=||args.next().and_then(|v|v.to_str()?.parse::<u32>().ok()).ok_or("expected frame number");
-                movie=Some((out,n()?,n()?));
+                movie=Some((out,n()?,n()?,option.unwrap().to_string()));
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio [--score SCORE] [--stems DIR] [--proxy RGBA] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --movie NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | (--movie|--frames|--audio) NEW_DIR START COUNT]".into()),
         }
     }
     if board.is_some()&&movie.is_some(){return Err("choose board or movie".into());}
@@ -34,8 +46,12 @@ fn main()->Result<(),String>{
         take=Some(dir.join(format!("take-{}-{}",stamp.as_millis(),std::process::id())));
     }
     let mut page=Studio::load(score.as_deref(),stems.as_deref(),proxy.as_deref(),take,quiet)?;
+    page.bind_reel(reel.as_deref(),workspace)?;
     if let Some((story,out))=board{return page.board(&story,&out);}
-    if let Some((out,start,count))=movie{return page.movie(&out,start,count);}
+    if let Some((out,start,count,kind))=movie{
+        if kind=="--movie"{return page.movie(&out,start,count);}
+        return page.frames(&out,start,count,kind=="--frames");
+    }
     page.enable_movie_export(stems,proxy)?;
     let app=PageApp::new(page);
     let config=app.runtime_config();

@@ -212,6 +212,70 @@ fn stage(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     }
     d.c.restore();
 }
+fn edit(d:&mut Canvas<'_>,s:&Studio,r:&super::reel::Reel){
+    let f=s.frame;
+    let film=&r.film;
+    let c=&film.clips[r.selected];
+    let monitor=Rect::new(22.,71.,848.,477.);
+    let ids=r.draw(d.c,f,s.time.fps,monitor);
+    d.geometry=Some(ids);
+    d.rect(CARD,885.,71.,532.,477.,12.);
+    d.label("Picture",910.,102.,23,LITE);
+    button(d,Action::Insert,"Copy",1018.,85.,83.,34.,false);
+    button(d,Action::Split,"Split",1109.,85.,83.,34.,false);
+    button(d,Action::Join,"Join",1200.,85.,79.,34.,false);
+    if film.clips.len()>1{button(d,Action::Remove,"Remove",1287.,85.,104.,34.,false);}
+    d.label(&short(&c.id,28),910.,149.,22,PALETTE[c.track as usize%5]);
+    d.end(&format!("{}  –  {}",c.span[0],c.span[1]-1),1390.,149.,16,MUTED);
+    if let Some(id)=&c.source{
+        let current=c.at(f).map_or("—".into(),|p|p.source_frame.to_string());
+        d.label(&format!("{}    /    {} → {}    /    {}",short(id,12),c.range[0],c.range[1],current),910.,189.,17,LITE);
+        button(d,Action::Earlier,"Slip −1",910.,213.,140.,38.,false);
+        button(d,Action::Later,"Slip +1",1060.,213.,140.,38.,false);
+        button(d,Action::Freeze,"Hold frame",1210.,213.,181.,38.,c.range[0]==c.range[1]);
+    }else{
+        d.label(&short(c.text.as_deref().unwrap_or_default(),35),910.,202.,19,LITE);
+    }
+    d.rect("#303746",910.,273.,480.,1.,0.);
+    d.label("Soundtrack",910.,310.,21,LITE);
+    let music=if s.imported{"Stems"}else{s.score["music"].as_str().unwrap_or("Starter")};
+    if s.imported {d.end(music,1390.,311.,17,MINT);}
+    else {button(d,Action::Music,&format!("{music}    ›"),1190.,292.,201.,35.,false);}
+    for (i,key) in CHANNELS.iter().enumerate(){
+        let x=908.+i as f64*98.;
+        let hit=Rect::new(x+6.,376.,76.,114.);
+        d.mid(&key.to_uppercase(),x+44.,354.,14,PALETTE[i]);
+        d.hit(Action::Fader(i),hit.x,hit.y,hit.width,hit.height);
+        let volume=match s.drag{Some((Action::Fader(k),v)) if i==k=>v,_=>super::model::value(
+            &super::model::lines(&s.score,&s.time,key),s.sample() as u32)};
+        fader(d.c,hit,ink(PALETTE[i]),volume/2.,s.mix.levels[f as usize][i] as f64);
+        d.mid(&format!("{}%",(volume*100.).round() as u32),x+44.,514.,16,LITE);
+    }
+    d.rect(CARD,22.,561.,1395.,102.,12.);
+    let tracks=film.clips.iter().map(|c|c.track).max().unwrap_or(0) as usize+1;
+    let row=88./tracks as f64;
+    let scale=1211./s.time.frames as f64;
+    for n in 0..tracks{
+        let y=568.+(tracks-1-n) as f64*row;
+        d.rect(DARK,180.,y,1211.,row-2.,3.);
+        d.label(&format!("V{}     /",n+1),42.,y+row/2.,(row*0.68).min(15.) as i32,PALETTE[n%5]);
+    }
+    for (i,clip) in film.clips.iter().enumerate(){
+        let n=clip.track as usize;
+        let x=180.+clip.span[0] as f64*scale;
+        let y=568.+(tracks-1-n) as f64*row;
+        let w=((clip.span[1]-clip.span[0]) as f64*scale-2.).max(1.);
+        let over=d.hit(Action::Clip(i),x,y,w,row-2.);
+        let selected=i==r.selected;
+        let color=PALETTE[n%5];
+        d.rect(if selected{color}else if over{"#435263"}else{"#303847"},x,y,w,row-2.,3.);
+        if w>40.&&row>13.{
+            d.label(&short(&clip.id,((w-16.)/9.) as usize),x+8.,y+row/2.-1.,(row-4.).min(14.) as i32,if selected{DARK}else{color});
+        }
+    }
+    d.rect(LITE,180.+f as f64*scale,564.,2.,94.,0.);
+}
+
 pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     let t=&studio.time;
     let f=studio.frame;
@@ -222,7 +286,9 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     d.rect(DARK,0.,0.,W,H,0.);
     for (i,h) in [12.,27.,18.,35.,21.].iter().enumerate(){d.rect(WARM,26.+i as f64*7.,36.-h/2.,4.,*h,2.);}
     d.label("Uzor Studio",78.,35.,26,LITE);
-    d.label(" /   DIRECTOR",230.,37.,15,MUTED);
+    if studio.reel.is_some(){
+        button(d,Action::Workspace,if studio.editing{"Mixer"}else{"Video"},239.,17.,134.,38.,false);
+    }else{d.label(" /   DIRECTOR",230.,37.,15,MUTED);}
     d.dot(if studio.take.is_some(){WARM}else{MUTED},451.,36.,4.);
     d.label(&format!("TAKE  {:03}",studio.revision),465.,36.,16,LITE);
     if let Some(job)=&studio.exporter {
@@ -236,6 +302,9 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     button(d,Action::Play,if studio.playing{"Pause"}else{"Play"},1046.,17.,97.,38.,true);
     button(d,Action::Next,"+ 1",1152.,17.,62.,38.,false);
     button(d,Action::Save,"Export take",1226.,17.,190.,38.,false);
+    if let Some(r)=studio.reel.as_ref().filter(|_|studio.editing){
+        edit(d,studio,r);
+    }else{
     stage(d,studio,shot);
     for (i,v) in VIEWS.iter().enumerate(){
         button(d,Action::View(i),if i==0{"app"}else{v},22.+i as f64*97.,455.,90.,36.,shot.view==*v);
@@ -282,6 +351,7 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
             d.rect(if *sent{"#4d3637"}else{"#2b303e"},x,y-13.,346.,35.,10.);
             d.label(&short(msg,34),x+13.,y+4.,16,if *sent{"#ffcfad"}else{LITE});y+=44.;
         }
+    }
     }
     d.rect(CARD,22.,675.,1395.,115.,12.);
     d.label("Timeline",40.,703.,18,LITE);

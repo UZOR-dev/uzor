@@ -8,16 +8,18 @@ pub(super) struct Exporter {
     binary: PathBuf,
     stems: Option<PathBuf>,
     proxy: Option<PathBuf>,
+    reel: Option<PathBuf>,
+    workspace: bool,
     child: Option<Child>,
     revision: u32,
     result: &'static str,
 }
 
 impl Exporter {
-    pub fn new(stems: Option<PathBuf>, proxy: Option<PathBuf>) -> Result<Self,String> {
+    pub fn new(stems: Option<PathBuf>, proxy: Option<PathBuf>,reel: Option<PathBuf>,workspace:bool) -> Result<Self,String> {
         Ok(Self {
             binary: std::env::current_exe().map_err(err)?, stems, proxy,
-            child: None, revision: 0, result: "idle",
+            child: None, revision: 0, result: "idle", reel, workspace,
         })
     }
 
@@ -35,6 +37,8 @@ impl Exporter {
         cmd.arg("--score").arg(root.join(format!("{rev:05}.score.json")));
         if let Some(dir)=&self.stems { cmd.arg("--stems").arg(dir); }
         if let Some(path)=&self.proxy { cmd.arg("--proxy").arg(path); }
+        if let Some(path)=&self.reel { cmd.arg("--reel").arg(path); }
+        if self.workspace { cmd.arg("--workspace"); }
         let log=File::create_new(root.join(format!("film-{rev:05}.log"))).map_err(err)?;
         #[cfg(windows)]
         {
