@@ -1,0 +1,219 @@
+use serde_json::{json,Value};
+use uzor_framework::production::{Timeline,pattern};
+
+pub const CHANNELS: [&str;5]=["drums","bass","chords","lead","fx"];
+pub const TRACKS: [&str;4]=["kick","clap","hat","bell"];
+pub const VIEWS: [&str;8]=["art","desktop","phone","tablet","drums","code","amp","empty"];
+pub const WALLS: [&str;5]=["clear","mesh","tape","notation","rack"];
+const DEFAULTS:[&str;4]=["every(4,0)","every(8,4)","euclid(7,2)","mask(..x...x....x..x.)"];
+
+pub fn list(value:&Value)->&[Value] { value.as_array().map(Vec::as_slice).unwrap_or_default() }
+pub fn events(score:&Value)->&[Value] { list(&score["performance"]["events"]) }
+fn integer(v:&Value)->Result<u32,String> {
+    v.as_u64().and_then(|n|n.try_into().ok()).ok_or_else(||"expected a nonnegative integer".into())
+}
+pub fn unit(v:&Value,limit:f64)->Result<f64,String> {
+    v.as_f64().filter(|x|(0.0..=limit).contains(x)).ok_or_else(||"value out of range".into())
+}
+pub fn position(v: &Value) -> Result<[f64;3],String> {
+    let pos = serde_json::from_value::<[f64;3]>(v.clone()).map_err(|_| "expected [x,y,scale]")?;
+    if !(-1.0..=2.0).contains(&pos[0]) || !(-1.0..=2.0).contains(&pos[1])
+        || !(0.1..=4.0).contains(&pos[2]) { return Err("invalid panel position".into()); }
+    Ok(pos)
+}
+pub fn objects(score: &Value) -> &[Value] { list(&score["performance"]["objects"]) }
+pub fn clock(score:&Value)->Result<Timeline,String>{
+    if score["version"]!=1 || !score["performance"].is_object(){return Err("expected performance score v1".into());}
+    let mut anchors=vec![];
+    for a in list(&score["anchors"]){anchors.push((integer(&a["beat"])?,integer(&a["frame"])?));}
+    let t=Timeline::new(integer(&score["fps"])?,integer(&score["bpm"])?,integer(&score["bars"])?,&anchors)?;
+    let spec=&score["performance"];
+    if events(score).len()>4096 || list(&spec["objects"]).len()>48 {return Err("score too large".into());}
+    let mut ids = std::collections::BTreeSet::new();
+    for obj in objects(score) {
+        let id = obj["id"].as_str().ok_or("missing object id")?;
+        if id.len()>40 || !id.starts_with(|c:char| c.is_ascii_lowercase()) || id=="stage"
+            || !id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'_' || c==b'-')
+            || !ids.insert(id) { return Err("invalid or duplicate object id".into()); }
+        if let Some(pos) = obj.get("pos") { position(pos)?; }
+    }
+    for (i,key) in TRACKS.iter().enumerate(){
+        pattern(spec["program"][key].as_str().unwrap_or(DEFAULTS[i]))?;
+    }
+    let mut prev=0.0;
+    for e in events(score) {
+        let b=unit(&e["beat"],t.beats as f64)?;
+        if b<prev || t.sample(b)>=t.samples() {return Err("invalid cue order".into());}
+        prev=b;
+        match e["action"].as_str(){
+            Some("pattern")=>{pattern(e["value"].as_str().ok_or("missing pattern")?)?;}
+            Some("fader")=>{unit(&e["value"],2.0)?;}
+            Some("place")=>{position(&e["value"])?;}
+            Some("view") if !VIEWS.contains(&e["value"].as_str().unwrap_or(""))=>return Err("unknown view".into()),
+            Some("pointer")=>{unit(&e["value"][0],1.0)?;unit(&e["value"][1],1.0)?;}
+            None=>return Err("missing cue action".into()),
+            _=>{}
+        }
+    }
+    Ok(t)
+}
+
+#[derive(Clone)]
+pub struct Shot {
+    pub view:String,
+    pub wall:String,
+    pub open:String,
+    pub shade:bool,
+    pub pattern:[String;4],
+    pub cells:[[u8;16];4],
+    pub trims:[f64;5],
+    pub active:Vec<String>,
+    pub messages:Vec<(String,bool)>,
+    pub pointer:Option<(f64,f64,bool)>,
+    pub panels:Vec<(String,[f64;4],[f64;3])>,
+    pub timer:Option<u32>,
+    pub player:Option<String>,
+    pub caption:String,
+}
+pub fn lines(score:&Value,t:&Timeline,key:&str)->Vec<(u32,f64)>{
+    let mut points=vec![(0,1.0)];
+    for e in events(score).iter().filter(|e|e["action"]=="fader" && e["key"]==key){
+        let s=t.sample(e["beat"].as_f64().unwrap());
+        if points.last().is_some_and(|p|p.0==s){points.pop();}
+        points.push((s,e["value"].as_f64().unwrap()));
+    }
+    points
+}
+pub fn value(points:&[(u32,f64)],s:u32)->f64{
+    let i=points.partition_point(|p|p.0<=s).saturating_sub(1);
+    let (a,u)=points[i];
+    if let Some(&(b,v))=points.get(i+1) {
+        if s<=a {return u;}
+        u+(v-u)*(s-a) as f64/(b-a) as f64
+    }else{u}
+}
+
+impl Shot {
+    pub fn at(score:&Value,t:&Timeline,frame:u32)->Self{
+        let spec=&score["performance"];
+        let mut voices=std::array::from_fn(|i|spec["program"][TRACKS[i]].as_str().unwrap_or(DEFAULTS[i]).to_owned());
+        let trims=std::array::from_fn(|i|value(&lines(score,t,CHANNELS[i]),frame*t.hop()));
+        let mut view="amp";
+        let mut wall="clear";
+        let mut open="window";
+        let mut shade=false;
+        let mut active=vec![];
+        let mut messages=vec![];
+        let mut caption=String::new();
+        let mut pointer=None;
+        let mut panels=vec![];
+        let mut timer=None;
+        let mut player=None;
+        for obj in list(&spec["objects"]){
+            let start=t.frame(obj["start"].as_f64().unwrap_or(0.));
+            let end=t.frame(obj["end"].as_f64().unwrap_or(t.beats as f64));
+            if frame<start||frame>=end||obj["opacity"].as_f64()==Some(0.){continue;}
+            if let Some(id)=obj["id"].as_str(){active.push(id.to_owned());}
+            match obj["kind"].as_str().unwrap_or(""){
+                "caption"=>caption=obj["text"].as_str().unwrap_or_default().into(),
+                "post"=>messages.push((obj["text"].as_str().unwrap_or_default().into(),false)),
+                "player"=>player=Some(obj["title"].as_str().unwrap_or("Master").to_owned()),
+                "timer"=>{
+                    let mut running=true;
+                    let mut cursor=start;
+                    let mut elapsed=0;
+                    for e in events(score).iter().filter(|e|e["action"]=="running"&&e["key"]==obj["id"]){
+                        let at=t.frame(e["beat"].as_f64().unwrap());
+                        if at<cursor||at>frame{continue;}
+                        if running{elapsed+=at-cursor;}
+                        cursor=at;running=e["value"]==true;
+                    }
+                    if running{elapsed+=frame-cursor;}
+                    let duration=obj["seconds"].as_u64().unwrap_or(60).min(5999) as u32;
+                    timer=Some(duration.saturating_sub(elapsed/t.fps));
+                }
+                "panel"=>{
+                    let crop=serde_json::from_value::<[f64;4]>(obj["crop"].clone()).unwrap_or([0.,0.,1.,1.]);
+                    let mut pos=serde_json::from_value::<[f64;3]>(obj["pos"].clone()).unwrap_or([0.5,0.5,1.]);
+                    let mut prev=start;
+                    for e in events(score).iter().filter(|e|e["action"]=="place"&&e["key"]==obj["id"]){
+                        let at=t.frame(e["beat"].as_f64().unwrap());
+                        let Ok(next)=serde_json::from_value::<[f64;3]>(e["value"].clone()) else {continue};
+                        if at>frame{
+                            let u=(frame-prev) as f64/(at-prev) as f64;
+                            pos=std::array::from_fn(|i|pos[i]+(next[i]-pos[i])*u*u*(3.-2.*u));
+                            break;
+                        }
+                        prev=at;pos=next;
+                    }
+                    panels.push((obj["id"].as_str().unwrap_or_default().into(),crop,pos));
+                }
+                _=>{}
+            }
+        }
+        let mut last_cursor=0;
+        let mut approaching=false;
+        for e in events(score){
+            let at=t.frame(e["beat"].as_f64().unwrap());
+            let k=e["key"].as_str().unwrap_or_default();
+            let v=&e["value"];
+            let name=v.as_str().unwrap_or_default();
+            if at>frame {
+                if e["action"]=="pointer"{
+                    if let Some((x,y,_))=pointer {
+                        let span=((at-last_cursor) as f64).min(t.fps as f64/2.);
+                        let u=(1.-(at-frame) as f64/span).clamp(0.,1.);
+                        let w=u*u*(3.-2.*u);
+                        if u>0. {approaching=true;pointer=Some((x+(v[0].as_f64().unwrap()-x)*w,y+(v[1].as_f64().unwrap()-y)*w,false));}
+                        else if frame-last_cursor>t.fps {pointer=None;}
+                    }
+                    break;
+                }
+                continue;
+            }
+            match e["action"].as_str().unwrap_or_default(){
+                "view"=>{view=name;shade=false;}
+                "open"=>{open=name;shade=false;}
+                "shade"=>shade=v.as_bool().unwrap_or(false),
+                "background"=>wall=name,
+                "pattern"=>if let Some(i)=TRACKS.iter().position(|&id|k==id){voices[i]=name.to_owned();},
+                "send"|"receive"|"publish" if active.iter().any(|id|id==k)=>{
+                    messages.push((name.to_owned(),e["action"]=="send"));
+                }
+                "pointer"=>{
+                    last_cursor=at;
+                    pointer=Some((v[0].as_f64().unwrap(),v[1].as_f64().unwrap(),v[2]==true&&frame-at<t.fps/3));
+                }
+                _=>{}
+            }
+        }
+        if !approaching && frame-last_cursor>t.fps{pointer=None;}
+        let cells=std::array::from_fn(|i|pattern(&voices[i]).unwrap_or_default());
+        Self {view:view.into(),wall:wall.into(),open:open.into(),shade,pattern:voices,cells,trims,
+            active,messages,pointer,panels,caption,player,timer}
+    }
+}
+
+/// Write one semantic slot. An earlier key on the same display frame is
+/// replaced. Gesture edits never ramp back to the start of the entire song.
+pub fn write(score:&mut Value,t:&Timeline,frame:u32,op:&str,key:Option<&str>,v:Value){
+    let mut e=json!({"action":op,"value":v,"beat":t.beat(frame)});
+    if let Some(k)=key{e["key"]=json!(k);}
+    let slot=|x:&Value| x["action"]==op && x["key"].as_str()==key;
+    let mut items=events(score).to_vec();
+    if op=="pattern"{
+        e["beat"]=json!(t.step(frame) as f64/4.);
+        items.retain(|x|!slot(x)||x["beat"].as_f64()!=e["beat"].as_f64());
+    }else{
+        items.retain(|x|!slot(x)||t.frame(x["beat"].as_f64().unwrap())!=frame);
+    }
+    if op=="fader" && frame>0 && !items.iter().any(|x|slot(x)&&t.frame(x["beat"].as_f64().unwrap())==frame-1){
+        let mut anchor=e.clone();
+        anchor["beat"]=json!(t.beat(frame-1));
+        anchor["value"]=json!(value(&lines(score,t,key.unwrap()),(frame-1)*t.hop()));
+        items.push(anchor);
+    }
+    items.push(e);
+    items.sort_by(|a,b|a["beat"].as_f64().unwrap().total_cmp(&b["beat"].as_f64().unwrap()));
+    score["performance"]["events"]=Value::Array(items);
+}

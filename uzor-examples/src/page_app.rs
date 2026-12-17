@@ -17,6 +17,12 @@ use uzor_framework::{
 pub trait Page: 'static {
     /// Window title and dock header.
     fn title(&self) -> &str;
+    /// Optional JSON state and a page-specific edit command for the native development host.
+    #[cfg(feature = "studio")]
+    fn report(&self) -> Option<String> { None }
+    /// Accept an edit on the UI thread. A page must opt in explicitly.
+    #[cfg(feature = "studio")]
+    fn edit(&mut self, _value: &serde_json::Value) -> Option<Result<serde_json::Value, String>> { None }
     /// Browser-only pages can leave window controls to the browser.
     fn show_chrome(&self) -> bool { true }
     /// Initial window size.
@@ -97,6 +103,19 @@ impl<P: Page> PageApp<P> {
 
 impl<P: Page> App for PageApp<P> {
     type Spec = PageSpec;
+
+    #[cfg(feature = "studio")]
+    fn automation_state(&self) -> Option<String> { self.page.report() }
+
+    #[cfg(feature = "studio")]
+    fn dev_methods(&self) -> Vec<(String, bool)> {
+        if self.page.report().is_some() { vec![("app-command".into(), false)] } else { Vec::new() }
+    }
+
+    #[cfg(feature = "studio")]
+    fn automation_command(&mut self, cmd: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+        self.page.edit(cmd)
+    }
 
     fn chrome_model(&self, _win: WindowId) -> ChromeModel {
         ChromeModel { tabs: vec![ChromeTab { label: self.page.title().into(), closable: false }], ..ChromeModel::default() }

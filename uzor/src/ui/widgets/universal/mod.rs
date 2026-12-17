@@ -17,6 +17,7 @@ pub mod dialog;
 pub mod frame_view;
 pub mod image_viewer;
 pub mod mobile;
+pub mod performance;
 pub mod select;
 pub mod shimmer_text;
 pub mod terminal;

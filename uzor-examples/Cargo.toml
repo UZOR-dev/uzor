@@ -36,8 +36,14 @@ office-web = ["office", "uzor-framework/web", "dep:wasm-bindgen"]
 native = ["uzor-framework/native", "dep:env_logger"]
 # The `dom-gallery-frames` bin: renders the DOM gallery to PNG frames on the CPU.
 png = ["dep:uzor-render-tiny-skia"]
+studio = ["png", "dep:serde_json", "uzor-framework/dev-control"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
+
+[[bin]]
+name = "uzor-studio"
+path = "src/bin/uzor_studio.rs"
+required-features = ["native", "studio"]
 
 [[bin]]
 name = "l4-dashboard"

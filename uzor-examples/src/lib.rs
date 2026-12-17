@@ -26,5 +26,7 @@ pub mod atelier;
 pub mod line_show;
 #[cfg(feature = "office")]
 pub mod pocket;
-#[cfg(feature = "office")]
+#[cfg(feature = "studio")]
+pub mod studio;
+#[cfg(any(feature = "office", feature = "studio"))]
 mod surface;
