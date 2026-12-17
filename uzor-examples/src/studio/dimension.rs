@@ -730,7 +730,7 @@ pub(super) fn draw(d: &mut Canvas<'_>, s: &Studio, shot: &Shot, id: usize) {
     // Null render contexts discover the controls without spending a frame
     // on rasterization, spectrum evaluation or image transfer.
     if d.c.image_painter().is_none() { return; }
-    let mut film = Film::new(era.width(d.scale), era);
+    let mut film = Film::new(era.width(if s.playing { d.scale.min(0.6) } else { d.scale }), era);
     scene.paint(&mut film, &s.mix.spectrum(s.frame, s.time.hop()));
     film.blit(d);
 }

@@ -1,0 +1,198 @@
+<style>
+#library{--bg:#151619;--line:#33353a;--fg:#f3f2ea;--fade:#aaacb2;--hi:#d4fc79;background:var(--bg);color:var(--fg);font:15px/1.48 Inter,Arial,sans-serif;min-height:100vh}
+#library *{box-sizing:border-box}
+#library [hidden]{display:none}
+#library header{display:flex;align-items:center;gap:14px;padding:17px 3.2vw;border-bottom:1px solid var(--line)}
+#library header strong{font-size:21px;letter-spacing:-.7px;margin-right:auto}
+#library #mark{height:28px;width:28px;background:repeating-linear-gradient(90deg,var(--hi),var(--hi) 4px,transparent 4px,transparent 8px);transform:skew(-16deg)}
+#library main{margin:auto;max-width:1800px;padding:22px 3.2vw 80px}
+#library button,#library input,#library select,#library a{font:inherit;color:inherit;cursor:pointer;background:transparent;text-decoration:none}
+#library :focus-visible{outline:2px solid var(--hi);outline-offset:3px}
+#library button,#library input,#library select,#library .action{border:1px solid #494b52;border-radius:6px;padding:9px 14px}
+#library input,#library select{background:#1e2024}
+#library input{cursor:text;min-width:145px;width:280px;margin-left:auto}
+#library nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#library .primary,#library button[aria-pressed=true]{background:var(--hi);border-color:var(--hi);color:#171a14}
+#library a:hover,#library button:hover{border-color:var(--hi);text-decoration:underline;text-underline-offset:4px}
+#library .cards{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:0 0 24px}
+#library .cards button{padding:0;overflow:hidden;text-align:left;background:#1a1b1f;border-color:#393c42;line-height:1.25}
+#library .cards button[aria-current=true]{border-color:var(--hi);color:var(--hi);box-shadow:0 0 0 1px var(--hi)}
+#library .cards span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:10px;font-size:14px}
+#library img{display:block;width:100%;height:auto}
+#library .cards img{aspect-ratio:16/9;object-fit:cover}
+#library .columns{display:grid;grid-template-columns:minmax(0,1.53fr) minmax(325px,1fr);gap:30px}
+#library #lead{background:#101114;border-radius:8px;overflow:hidden;align-self:start}
+#library #lead img{object-fit:contain}
+#library #lead nav{padding:14px}
+#library #lead .tag{margin-left:auto;padding:5px}
+#library .tag{color:var(--hi);font:13px/1.4 Consolas,monospace;letter-spacing:1px}
+#library h1{font-size:clamp(28px,3.8vw,60px);font-weight:500;line-height:1.03;letter-spacing:-.05em;margin:12px 0}
+#library h2{font-size:23px;margin:4px 0 14px;letter-spacing:-.04em}
+#library p{margin:8px 0 14px}
+#library #brief{font-size:clamp(16px,1.3vw,23px)}
+#library .muted,#library #about,#library #evidence{color:var(--fade);font-size:14px}
+#library #review{border-left:2px solid var(--hi);padding-left:15px;margin-top:18px}
+#library #plates{margin:30px 0 22px;padding:26px 0;border-block:1px solid var(--line)}
+#library .plate img{max-height:520px;object-fit:contain;background:#0d0e10}
+#library .plate a,#library #proof{color:var(--hi);display:inline-block;margin-top:12px}
+#library #notes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;margin:14px 0 28px}
+#library #refbox{display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+#library #refbox[hidden]{display:none}
+#library #refbox.wide img{width:200%;max-width:none;object-fit:fill;display:block}
+#library #refbox.wide img+img{transform:translateX(-50%);margin-top:5px}
+#library #analysis{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0 30px}
+#library #analysis p{width:100%;margin-bottom:3px}
+#library #analysis a{font-size:14px}
+#library #analysis[hidden]{display:none}
+#library #notes div{background:#202226;padding:15px;border-radius:5px}
+#library #notes span{display:block;color:var(--fade);font-size:13px;margin-bottom:8px}
+#library #index{border-top:1px solid #494b52;margin-top:15px}
+#library #index button{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:13px 0;display:grid;grid-template-columns:58px 2fr 2fr 1fr 135px;align-items:center;text-align:left;width:100%;gap:10px}
+#library #index button:hover{background:#1c1e21}
+#library #index button b{font-weight:400;font-size:17px}
+#library #index button span:last-child{text-align:right}
+#library .line{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-top:40px}
+@media(max-width:980px){
+ #library .cards{grid-template-columns:repeat(3,1fr)}
+ #library .columns{grid-template-columns:1fr}
+ #library #notes{grid-template-columns:1fr 1fr}
+ #library #index button{grid-template-columns:50px 1fr 112px}
+ #library #index button span:nth-child(3),#library #index button span:nth-child(4),#library header small{display:none}
+ #library input{margin:0;width:100%}
+}
+</style>
+<section hidden id="library" lang="ru">
+<header><div id="mark"></div><strong>Uzor Studio</strong><small class="muted" id="totals"></small><a class="action" href="#catalog">Все направления ↓</a></header>
+<main>
+<div class="cards"></div>
+<section class="columns" id="focus">
+<div id="lead"><img alt="" id="cover"><nav id="launch"></nav></div>
+<div>
+<span class="tag" id="number"></span>
+<h1></h1><p id="about"></p><p id="brief"></p><p id="music"></p>
+<div id="review"></div>
+</div></section>
+<div class="columns" id="plates">
+<div class="plate" id="original"><h2>Разбор референса</h2><div id="refbox"><img id="reference" alt="Кадры референса"></div><a id="origin" rel="noopener noreferrer" target="_blank"></a><p id="cut"></p><p id="evidence"></p></div>
+<div class="plate" id="result"><h2>Раскадровка Studio</h2><img id="sheet" alt="Девять проверочных кадров"><a id="proof">Открыть данные кадров ↗</a><p id="samples" class="muted"></p></div>
+</div>
+<div id="analysis" hidden></div>
+<h2 id="plan">Замысел</h2><div id="notes"></div><p class="muted" id="links"></p>
+<div class="line" id="catalog"><h2>Каталог <span class="tag" id="count"></span></h2>
+<nav><select id="state" aria-label="Готовность"><option value="">Любой статус</option><option value="live">Снято</option><option value="idea">Замысел</option></select>
+<select id="family" aria-label="Семейство"><option value="">Все семейства</option></select><input id="find" placeholder="Поиск по стилю и технике" type="search" aria-label="Поиск по карточкам"></nav></div>
+<div id="index"></div>
+</main></section>
+<script>
+globalThis.studioShelf=function(items){
+ const root=document.getElementById('library'), $=q=>root.querySelector(q);
+ const params=new URLSearchParams(location.search);
+ const byId=id=>items.find(x=>x.id===id||x.name===id);
+ const study=byId(params.get('study'));
+ const write=(id,t)=>{$(id).textContent=t||''};
+ const el=(parent,tag,t,cl)=>{const a=document.createElement(tag);parent.append(a);if(t)a.textContent=t;if(cl)a.className=cl;return a};
+ if(study?.score){
+    document.title=study.title+' · Uzor Studio';
+    return JSON.stringify(study.score)
+ }
+ document.getElementById('studio').style.display='none';
+ for(const n of [document.body,document.documentElement]){
+    n.style.overflow='visible';n.style.height='auto';n.style.touchAction='auto'
+ }
+ root.hidden=false;
+ const live=items.filter(x=>x.score).sort((a,b)=>a.review.order-b.review.order);
+ write('#totals',live.length+' сцен со звуком    /    '+(items.length-live.length)+' замысла');
+ const cards=live.map(x=>{
+    const a=el($('.cards'),'button');
+    el(a,'img').src=x.cover;
+    el(a,'span',x.review.title);
+    a.onclick=()=>select(x,true);
+    return a
+ });
+ const options=[...new Set(items.map(x=>x.data.family))];
+ for(const family of options.sort())el($('#family'),'option',family).value=family;
+ function select(item,jump=false){
+    const d=item.data,r=item.review,ok=!!r,e=item.evidence;
+    document.title=item.title+' · Uzor Studio';
+    if(jump){history.replaceState(null,'','?card='+item.id);window.scrollTo(0,0)}
+    cards.forEach((card,i)=>card.setAttribute('aria-current',String(live[i]===item)));
+    write('#number',item.id+'   /   '+(ok?'СНЯТО В STUDIO':'ЗАМЫСЕЛ   /   ЕЩЁ НЕ СНЯТО'));
+    write('h1',ok?r.title:item.title);
+    write('#about', (ok?item.title+'   ·   ':'')+d.family+'   ·   '+d.mood);
+    write('#brief',item.note);
+    const music=d.choice+(d.context_bpm?' · ориентир '+d.context_bpm+' BPM':'');
+    write('#music',ok?r.music+'  В карточке — '+music+'.':'Музыкальный ориентир — '+music+'.');
+    $('#review').replaceChildren();
+    if(ok){
+      el($('#review'),'div',r.hit);
+      el($('#review'),'p',r.gap,'muted');
+    }
+    $('#review').hidden=!ok;
+    $('#cover').src=ok?item.cover:item.ref;
+    $('#cover').alt=ok?'Кадр из сцены':'Только референс';
+    $('#launch').replaceChildren();
+    if(ok){
+      for(const [name,feed] of [['Сцена','stage'],['Камера','desk/camera'],['Монтаж','desk/director'],['Музыка','desk']]){
+        const a=el($('#launch'),'a',name,'action'+(feed==='stage'?' primary':''));
+        a.href='?study='+item.id+'&feed='+feed+(params.get('dev')==='1'?'&dev=1':'')
+      }
+      el($('#launch'),'a','MP4 ↗','action').href=item.film;
+      el($('#launch'),'span','10 с   ·   '+item.score.bpm+' BPM','tag');
+      $('#sheet').src=item.sheet;
+      $('#proof').href=item.proof;
+      write('#samples','Кадры '+item.frames.join(' · ')+' при 30 кадрах/с');
+    }else{
+      el($('#launch'),'span','КАДРЫ РЕФЕРЕНСА','tag');
+    }
+    $('#result').hidden=!ok;
+    const box=$('#refbox'),ref=$('#reference');
+    box.replaceChildren(ref);box.classList.remove('wide');box.hidden=!ok;
+    ref.onload=()=>{
+      if(ref.naturalWidth>10*ref.naturalHeight&&box.childElementCount===1){
+        box.classList.add('wide');
+        const tail=ref.cloneNode();tail.removeAttribute('id');tail.alt='';box.append(tail)
+      }
+    };
+    ref.src=item.ref;
+    $('#origin').hidden=!/^https?:\/\//.test(item.source);
+    $('#origin').href=$('#origin').hidden?'#':item.source;
+    write('#origin',item.clip+' ↗');
+    write('#cut',item.edit);
+    write('#evidence',[item.trace==='direct'?'Прямой пример':'Связанный пример',
+      e.in_s!=null?e.in_s+'–'+e.out_s+' с':'',
+      e.candidates!=null?'кандидатов на смену плана '+e.candidates:'',
+      e.audio_usable===false?'у фрагмента нет пригодного аудио':''].filter(Boolean).join('   ·   '));
+    const analysis=$('#analysis'),m=item.analysis;
+    analysis.replaceChildren();analysis.hidden=!m;
+    if(m){
+      el(analysis,'p','Анализ MP4   ·   Пар кадров '+m.changes+'   ·   Кандидатов на склейку '+m.shots+'   ·   Атак '+m.hits+'   ·   '+(m.tempo?m.tempo+' BPM по записи':'Пульс не определён')+'   ·   '+item.score.bpm+' BPM в проекте','muted');
+      for(const [key,text] of Object.entries({board:'Кадры и атаки',heat:'Области изменений',changes:'Данные по кадрам',song:'Партитура по записи',events:'Весь отчёт'})){
+        if(m.links[key]) el(analysis,'a',text+' ↗','action').href=m.links[key];
+      }
+    }
+    write('#plan',ok?'Исходный замысел и критерии проверки':'Задача на постановку');
+    $('#notes').replaceChildren();
+    for(const [k,v] of Object.entries({prop:'Объекты',instrument:'Инструмент',motion:'Движение',montage:'Монтаж',sound:'Звук',test:'Что проверить'})){
+      const n=el($('#notes'),'div');el(n,'span',v);el(n,'div',item.brief[k]).style.padding='0'
+    }
+    write('#links',item.connections.map(c=>c.id+'  '+c.title).join('    ·    '));
+ }
+ function list(){
+    const query=$('#find').value.toLowerCase(),family=$('#family').value,status=$('#state').value;
+    $('#index').replaceChildren();
+    let count=0;
+    for(const x of items){
+      if(family&&family!==x.data.family||status&&status!==(x.score?'live':'idea'))continue;
+      if(query&&!JSON.stringify([x.id,x.title,x.data,x.note,x.brief,x.review,x.edit,x.connections]).toLowerCase().includes(query))continue;
+      count++;
+      const a=el($('#index'),'button');
+      el(a,'span',x.id,'muted');el(a,'b',x.title);el(a,'span',x.data.family,'muted');
+      el(a,'span',x.data.choice,'muted');el(a,'span',x.score?'Снято ↗':'Замысел',x.score?'tag':'muted');
+      a.onclick=()=>select(x,true);
+    }
+    write('#count',count+' / '+items.length);
+ }
+ for(const input of [$('#find'),$('#family'),$('#state')]) input.addEventListener('input',list);
+ select(study||byId(params.get('card'))||live[0]);list();return null;
+}
+</script>

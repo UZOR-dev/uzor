@@ -27,6 +27,11 @@ zip = { version = "2.6", default-features = false, optional = true }
 # The hatchery monitor (`monitor_web` example) reads observe frames as JSON.
 serde_json = { version = "1", optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+uzor-urx-3d = { workspace = true, optional = true }
+wgpu = { version = "29", optional = true }
+pollster = { version = "0.4", optional = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The hatchery monitor's web entry (`monitor_web` example).
 wasm-bindgen = { version = "0.2", optional = true }
@@ -42,6 +47,7 @@ native = ["uzor-framework/native", "dep:env_logger"]
 # The `dom-gallery-frames` bin: renders the DOM gallery to PNG frames on the CPU.
 png = ["dep:uzor-render-tiny-skia"]
 studio = ["png", "dep:serde_json", "uzor-framework/dev-control", "uzor/testing", "dep:uzor-render-svg", "dep:base64", "dep:zip"]
+studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]

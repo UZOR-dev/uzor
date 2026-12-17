@@ -1,5 +1,5 @@
 //! Native performance surfaces. All state belongs to Studio. Every frame,
-//! including the rotating portrait, can be rendered by seeking straight to it.
+//! including the spectral display, can be rendered by seeking straight to it.
 use super::*;
 use super::super::machines::units;
 use std::f64::consts::{PI, TAU};
@@ -18,7 +18,7 @@ pub(super) fn draw(d: &mut Canvas<'_>, s: &Studio, shot: &Shot, id: usize) {
         31 => machine(d, s, shot),
         32 => tracker(d, s, shot),
         33 => compressor(d, s),
-        34 => portrait(d, s),
+        34 => spectrum(d, s),
         _ => {}
     }
 }
@@ -465,110 +465,6 @@ fn compressor(d: &mut Canvas<'_>, s: &Studio) {
     }
 }
 
-// A front surface of revolution with a tapered jaw, paired eye sockets,
-// cheekbones, lips and a projecting nose. Rotate in 3D before perspective
-// projection. Mouth and eyelids share that surface with the wire grid.
-struct Face {
-    yaw: f64,
-    pitch: f64,
-    roll: f64,
-    open: f64,
-    lift: f64,
-}
-
-fn gauss(x: f64, y: f64) -> f64 { (-(x*x + y*y)).exp() }
-
-impl Face {
-    fn project(&self, u: f64, v: f64, depth: f64) -> (f64, f64) {
-        let q = u.abs();
-        let brow = gauss((q - 0.39) / 0.28, (v + 0.23 + self.lift) / 0.079);
-        let socket = gauss((q - 0.39) / 0.24, (v + 0.115) / 0.115);
-        let cheek = gauss((q - 0.52) / 0.28, (v - 0.095) / 0.19);
-        let bridge = gauss(u / 0.122, (v - 0.01) / 0.262);
-        let nose = gauss(u / 0.136, (v - 0.143) / 0.088);
-        let mouth = gauss(u / 0.285, (v - 0.38) / 0.12);
-        let lip = gauss(u / 0.215, (v - 0.393) / 0.042);
-        let chin = gauss(u / 0.36, (v - 0.675) / 0.18);
-        let face = (depth * 4.).clamp(0., 1.);
-        let z = 187. * depth + face * (15. * brow - 30. * socket + 24. * cheek
-            + 41. * bridge + 48. * nose + 22. * mouth - 18. * lip + 31. * chin);
-        let x = 201. * u * (1. - 0.32 * v.max(0.));
-        let y = 257. * v + 80. * self.open * v.max(0.);
-        let (sy, cy) = self.yaw.sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
-        let (sr, cr) = self.roll.sin_cos();
-        let horizontal = x * cy + z * sy;
-        let forward = z * cy - x * sy;
-        let vertical = y * cp - forward * sp;
-        let lens = 1320. / (1320. - (y * sp + forward * cp));
-        (702. + lens * (horizontal * cr - vertical * sr), 345. + lens * (horizontal * sr + vertical * cr))
-    }
-
-    fn ring(&self, angle: f64, height: f64) -> (f64, f64) {
-        let (sn, cs) = (angle - self.yaw).sin_cos();
-        let r = (1. - height * height).max(0.).sqrt();
-        self.project(r * sn, height, r * cs)
-    }
-
-    fn front(&self, u: f64, v: f64) -> (f64, f64) {
-        self.project(u, v, (1. - u * u - v * v).max(0.).sqrt())
-    }
-
-    fn paint(&self, d: &mut Canvas<'_>) {
-        let mut outline = Vec::with_capacity(164);
-        for i in 0..=80 { outline.push(self.ring(-PI / 2., (i as f64 * PI / 80. - PI / 2.).sin())); }
-        for i in (0..=80).rev() { outline.push(self.ring(PI / 2., (i as f64 * PI / 80. - PI / 2.).sin())); }
-        d.path("#071725", &outline, 0.);
-        d.path("#276b92", &outline, 3.);
-        // Longitude lines stay anchored to the rotating mesh.
-        for i in -28..=28 {
-            let a = i as f64 * PI / 36. + self.yaw;
-            if a.abs() >= PI / 2. { continue; }
-            let points: [_; 65] = std::array::from_fn(|j| self.ring(a, (j as f64 * PI / 64. - PI / 2.).sin()));
-            let c = if i == 0 { "#8ddadc" } else if a < -0.87 { "#734db6" } else { "#236382" };
-            d.path(c, &points, if i % 4 == 0 { 1.55 } else { 0.95 });
-        }
-        for i in 1..50 {
-            let v = (i as f64 * PI / 50. - PI / 2.).sin();
-            let points: [_; 65] = std::array::from_fn(|j| self.ring(j as f64 * PI / 64. - PI / 2., v));
-            d.path(if i % 3 == 0 { "#ba82ff" } else { "#845bd6" }, &points[..23], 1.6);
-            d.path(if i % 3 == 0 { "#8af6f3" } else { "#3ba6c8" }, &points[22..], 1.45);
-        }
-        for side in [-1., 1.] {
-            let lids = |j: usize| {
-                let t = j as f64 * TAU / 48.;
-                let u = 0.39 + 0.203 * t.cos();
-                self.front(side * u, -0.11 - 0.014 * t.cos() + (0.046 + self.lift) * t.sin())
-            };
-            let eye: [_; 49] = std::array::from_fn(lids);
-            d.path("#080e1a", &eye, 0.);
-            d.path("#246c8e", &eye, 6.);
-            d.path("#b8fef2", &eye, 2.);
-            let (x, y) = self.front(side * 0.39, -0.11);
-            d.dot(AQUA, x, y, 5. + self.lift * 90.);
-            d.dot(IVORY, x, y - 1., 2.4);
-            let brow: [_; 21] = std::array::from_fn(|j| {
-                let t = j as f64 / 20.;
-                self.front(side * (0.155 + 0.493 * t), -0.216 - 0.056 * (PI * t).sin() - self.lift)
-            });
-            d.path(AQUA, &brow, 2.);
-            let nostril: [_; 17] = std::array::from_fn(|j| {
-                let t = PI * j as f64 / 16.;
-                self.front(side * (0.105 + 0.066 * t.cos()), 0.206 - 0.022 * t.sin())
-            });
-            d.path("#64c2cd", &nostril, 1.6);
-        }
-        let lips: [_; 65] = std::array::from_fn(|j| {
-            let a = TAU * j as f64 / 64.;
-            let u = a.cos();
-            self.front(0.284 * u, 0.391 + a.sin() * self.open - 0.017 * u * u)
-        });
-        d.path("#090b16", &lips, 0.);
-        d.path("#9a57dc", &lips, 4.);
-        d.path("#edccff", &lips, 1.4);
-    }
-}
-
 fn rail(d: &mut Canvas<'_>, s: &Studio, k: usize, x: f64, name: &str, color: &str) {
     let v = s.live_param(k);
     let hot = d.hit(Action::Deck(Op::Live(k)), x - 49., 171., 98., 355.);
@@ -584,84 +480,84 @@ fn rail(d: &mut Canvas<'_>, s: &Studio, k: usize, x: f64, name: &str, color: &st
     d.mid(&format!("{:.0}%", v * 100.), x, 557., 18, color);
 }
 
-fn portrait(d: &mut Canvas<'_>, s: &Studio) {
-    let beat = s.time.beat(s.frame);
-    let sec = s.frame as f64 / s.time.fps as f64;
-    let orbit = s.live_param(8);
-    let energy = s.live_param(9);
+// Log-frequency cross sections of the actual master. Sampling is stateless
+// so a seek, a poster and the live desk see the same history.
+fn spectrum(d: &mut Canvas<'_>, s: &Studio) {
+    let pan = s.live_param(8);
+    let lift = s.live_param(9);
     let wave = s.mix.scope(s.frame, s.time.hop());
-    let bins = s.mix.spectrum(s.frame, s.time.hop());
     let rms = (wave.iter().map(|x| x * x).sum::<f64>() / wave.len() as f64).sqrt();
-    let pulse = (rms * (0.8 + 4.1 * energy)).clamp(0., 1.);
-    let violet = "#bb85ff";
-    d.rect("#050914", 0., 0., 1404., 720., 0.);
-    d.c.begin_path();
-    d.c.rect(0., 0., 1404., 720.);
-    d.c.fill_radial_gradient(698., 340., 606., &[
-        (0., "#173759"), (0.34, "#112746"), (0.7, "#0b1125"), (1., "#050914"),
-    ], 0., 0., 1404., 720.);
-    for j in -8..=8 {
-        let x = 702. + j as f64 * 68.;
-        for i in -4..=4 {
-            let y = 345. + i as f64 * 68.;
-            d.rect("#233049", x - 3., y, 6., 1., 0.);
-            d.rect("#233049", x, y - 3., 1., 6., 0.);
+    enamel(d, Rect::new(0.,0.,1404.,720.), 0., &[(0., "#232323"),(0.24, "#121312"),(1., "#090908")]);
+    enamel(d, Rect::new(141.,94.,1122.,462.), 14., &[(0.,"#070907"), (0.62,"#231a0d"),(1.,"#110d0b")]);
+    for i in 0..=8 {
+        let x=178.+131.*i as f64;
+        d.rect("#3a301f",x,114.,1.,394.,0.);
+        d.mid(["48","96","192","384","768","1k5","3k1","6k1","12k"][i],x,531.,14,"#d4a36a");
+    }
+    for i in 0..=10 {
+        d.rect("#352a1b",163.,116.+i as f64*38.,1079.,1.,0.);
+    }
+    {
+        let mut last = u32::MAX;
+        let mut bins = [0.;30];
+        for j in (0..40).rev(){
+            let age=j as f64/39.;
+            let f=s.frame.saturating_sub((age * s.time.fps as f64 * 1.5).round() as u32);
+            if f != last { bins = s.mix.spectrum(f,s.time.hop()); last = f; }
+            let y=493.-age*226.;
+            let x=180.+age*(151.+(pan-0.5)*216.);
+            let mut line = Vec::with_capacity(178);
+            for k in 0..=174 {
+                let t = k as f64/6.;
+                let i = t as usize;
+                let frac = t.fract();
+                let a = frac*frac*(3.-2.*frac);
+                let peak = (1.-a)*bins[i]+a*bins[(i+1).min(29)];
+                let h = peak*peak*(118.+208.*lift)*(1.-age*0.49);
+                line.push((x + t*36.*(1.-0.29*age), (y-h).max(108.)));
+            }
+            d.c.begin_path();
+            d.c.move_to(x,y);
+            for &(u,v) in &line {d.c.line_to(u,v);}
+            d.c.line_to(line[174].0,y);
+            d.c.close_path();
+            d.c.fill_linear_gradient(&[(0.,"#7f3614"),(0.6,"#29190c"),(1.,"#120e0b")],x,y-180.,x,y);
+            let hue=format!("#ff{:02x}{:02x}",(202.-112.*age) as u8,(108.-86.*age) as u8);
+            d.path(if j==0 {IVORY} else {&hue},&line,if j==0 {2.8} else {1.38});
         }
     }
-    // A real spectrum mirrored around the head, behind a stack of PCM traces.
-    for i in 0..120 {
-        let a = TAU * i as f64 / 120.;
-        let u = i % 60;
-        let mag = bins[if u < 30 { u } else { 59 - u }];
-        let tick = |r: f64| (702. + a.cos() * r, 345. + a.sin() * r);
-        let len = 4. + mag * (8. + 24. * energy);
-        let c = if a.cos() > 0. { "#387f93" } else { "#744cb7" };
-        d.path(if i % 10 == 0 { AQUA } else { c }, &[tick(293.), tick(293. + len)], 2.3);
-    }
-    d.c.save();
-    for j in -9_i32..=9 {
-        let dr = j as f64;
-        let points: [_; 144] = std::array::from_fn(|i| {
-            let u = i as f64 / 143.;
-            let env = (PI * u).sin().max(0.).sqrt();
-            let lift = wave[i] * (89. + 195. * energy) * (1. - dr.abs() * 0.045);
-            let y = 345. + env * (lift + dr * (14. + 5. * (u * 20. + sec).sin()));
-            (131. + u * 1142., y)
-        });
-        d.c.set_global_alpha(1. - dr.abs() * 0.088);
-        let width = if j == 0 { 3. } else { 1.45 };
-        d.path(if j == 0 { "#eefffc" } else if j < 0 { violet } else { AQUA }, &points, width);
-    }
-    d.c.restore();
-    Face {
-        yaw: (orbit - 0.5) * 1.47 + 0.16 * (beat * 0.43).sin(),
-        pitch: 0.005 + 0.084 * (beat * PI).cos() * (0.3 + pulse),
-        roll: 0.048 * (beat * 0.96).sin(),
-        open: 0.014 + 0.09 * pulse,
-        lift: 0.023 * bins[19] * (0.2 + energy),
-    }.paint(d);
-    for sign in [-1., 1.] {
-        let x = 702. + sign * 242.;
-        for vertical in [-1., 1.] {
-            let y = 345. + vertical * 270.;
-            d.path(if sign < 0. { violet } else { AQUA },
-                &[(x - 23. * sign, y), (x, y), (x, y - vertical * 23.)], 2.);
-        }
-    }
-    rail(d, s, 8, 77., "ORBIT", violet);
-    rail(d, s, 9, 1327., "ENERGY", AQUA);
-    mono(d, "AUDIO PORTRAIT", 40., 51., 25, TEXT);
-    mono(d, &format!("F {:05}   /   {} BPM", s.frame, s.score["bpm"]), 41., 86., 15, violet);
-    command(d, Action::Deck(Op::Focus(33)), "DYNAMICS", Rect::new(1090., 37., 141., 43.), AQUA, false);
+    rail(d, s, 8, 77., "SKEW", AMBER);
+    rail(d, s, 9, 1327., "DEPTH", HOT);
+    mono(d, "SPECTRAL MEMORY", 40., 57., 25, IVORY);
+    mono(d, &format!("1.50 S    /    {} BPM", s.score["bpm"]), 344., 55., 15, AMBER);
+    let trace: Vec<_> = wave.iter().enumerate().map(|(i,a)|(615.+i as f64*2.9,54.-a*37.)).collect();
+    d.path(AMBER,&trace,1.8);
+    command(d, Action::Deck(Op::Focus(33)), "DYNAMICS", Rect::new(1090., 31., 141., 43.), AMBER, false);
     command(d, Action::Play, if s.playing { "PAUSE" } else { "PLAY" },
-        Rect::new(1245., 37., 118., 43.), AQUA, true);
+        Rect::new(1245., 31., 118., 43.), AMBER, true);
+    for i in 0..3 {
+        let x = 270.+331.*i as f64;
+        let op=Action::Deck(Op::Dial(i+3));
+        let v=match s.drag{Some((action,v)) if action==op=>v,_=>s.mix.knobs[s.frame as usize][i+3]};
+        let hot=d.hit(op,x-56.,563.,258.,100.);
+        mono(d,["LOW","MID","HIGH"][i],x+50.,603.,15,STEEL);
+        mono(d,&format!("{:+.1} dB",(v-0.5)*24.),x+50.,630.,20,AMBER);
+        for j in 0..=24 {
+            let t= j as f64/24.;
+            let a=PI*(0.78+t*1.44);
+            d.dot(if t<=v {AMBER} else {"#524b43"}, x+41.*a.cos(),614.+41.*a.sin(),1.7);
+        }
+        disc(d,x,614.,33.,&[(0.,"#6b6b63"),(0.8,"#3d3d37"),(0.94,"#100e0b"),(1.,"#736c5c")]);
+        let a=PI*(0.78+v*1.44);
+        d.path(if hot {IVORY} else {AMBER}, &[(x+14.*a.cos(),614.+14.*a.sin()),(x+31.*a.cos(),614.+31.*a.sin())],3.);
+    }
     let db = if rms > 0.00001 { format!("{:.1}", 20. * rms.log10()) } else { "—".into() };
-    mono(d, &format!("RMS  {db} dBFS"), 40., 669., 18, AQUA);
+    mono(d, &format!("RMS  {db} dBFS"), 40., 689., 17, AMBER);
     mono(d, &format!("BAR {:02}   /   {:02}", s.time.step(s.frame) / 16 + 1,
-        s.time.step(s.frame) % 16 + 1), 1180., 669., 18, violet);
+        s.time.step(s.frame) % 16 + 1), 1180., 689., 17, AMBER);
     let over = d.hit(Action::Seek, 251., 677., 902., 34.);
     let pos = 902. * s.frame as f64 / s.time.frames.saturating_sub(1).max(1) as f64;
-    d.rect("#2a3657", 251., 691., 902., 3., 1.);
-    d.rect(AQUA, 251., 691., pos, 3., 1.);
-    d.dot(if over { IVORY } else { AQUA }, 251. + pos, 692., 6.);
+    d.rect("#534632", 251., 691., 902., 3., 1.);
+    d.rect(AMBER, 251., 691., pos, 3., 1.);
+    d.dot(if over { IVORY } else { AMBER }, 251. + pos, 692., 6.);
 }

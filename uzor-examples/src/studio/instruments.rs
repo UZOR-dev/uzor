@@ -28,6 +28,25 @@ mod atelier;
 mod tide;
 #[path="director.rs"]
 mod director;
+#[path="blue.rs"]
+mod blue;
+#[path="dust.rs"]
+mod dust;
+#[path="spring.rs"]
+mod spring;
+#[path="cinder.rs"]
+mod cinder;
+#[path="nod.rs"]
+mod nod;
+#[path="glass.rs"]
+mod glass;
+#[path="camera_desk.rs"]
+mod camera_desk;
+#[cfg(all(feature="studio-urx",not(target_arch="wasm32")))]
+#[path="venue_gpu.rs"]
+mod venue_gpu;
+
+pub(super) fn mechanism(s:&Studio)->serde_json::Value{cinder::report(s)}
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -120,6 +139,8 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         44=>tide::draw(d,s,shot),
         45=>director::form(d,s,shot),
         46=>director::draw(d,s,shot),
+        47..=52=>camera_desk::view(d,s,shot,id),
+        53=>camera_desk::panel(d,s,shot),
         _=>{}
     }
 }

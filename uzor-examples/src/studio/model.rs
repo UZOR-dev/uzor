@@ -68,6 +68,7 @@ pub fn source_clock(score:&Value)->Result<Timeline,String>{
 pub fn clock(score:&Value)->Result<Timeline,String>{
     super::live::validate(score)?;
     super::direction::validate(score)?;
+    super::stagecraft::validate(score)?;
     let source=source_clock(score)?;
     let length=score.get("durationSamples").map(integer).transpose()?.unwrap_or(source.samples());
     let t=source.for_samples(length)?;

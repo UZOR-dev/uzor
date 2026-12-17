@@ -1,0 +1,72 @@
+{
+ "paper": "#101013",
+ "brief": {
+  "batch": "S001",
+  "styles": [
+   "S001"
+  ],
+  "route": "lo-fi"
+ },
+ "children": [
+  {
+   "id": "dust0",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    0,
+    6
+   ],
+   "feed": "desk/venue/dust",
+   "caption": "Write"
+  },
+  {
+   "id": "dust1",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    6,
+    8
+   ],
+   "feed": "desk/venue/dust",
+   "caption": "Answer"
+  },
+  {
+   "id": "dust2",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    8,
+    14
+   ],
+   "feed": "desk/venue/dust",
+   "caption": "Next line"
+  },
+  {
+   "id": "dust3",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    14,
+    16
+   ],
+   "feed": "desk/venue/dust",
+   "caption": "Last word"
+  }
+ ]
+}

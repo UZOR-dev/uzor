@@ -110,6 +110,9 @@ impl Studio {
                         2=>row.get("fx").cloned().unwrap_or(json!("clean")),5=>json!(row["form"].is_object()),_=>row["beats"][0].clone()};
                     (K::Button,C::PointingHand,v,["jump","cycle | feed","cycle | clean, crush, glitch, ascii","earlier | beat","later | beat","toggle | bool | local form"][k])
                 }
+                Op::Scene(k)=>(K::Slider,C::ResizeHorizontal,json!(super::stagecraft::params(self)[k]),"normalized:0..1"),
+                Op::Mark=>(K::Toggle,C::PointingHand,json!(super::stagecraft::marked(self)),"toggle keyframe"),
+                Op::Sticker=>(K::Slider,C::Move,json!(super::stagecraft::placement(&self.score)),"drag | {position:[x,y,height]}"),
                 Op::Point(i)=>(K::Radio,C::PointingHand,json!(super::direction::cursor(self)==i),"select anchor"),
                 Op::Path=>(K::Button,C::PointingHand,json!(super::direction::points(self)),"reset | [[x,y,z,radius], ...]"),
                 Op::Axis(k)=>(K::Slider,C::ResizeVertical,json!(super::direction::axis(self,k)),"normalized:0..1"),

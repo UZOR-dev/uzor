@@ -10,6 +10,7 @@ mod phase;
 mod volta;
 mod rally;
 mod cuts;
+mod venues;
 
 pub(super) const PARAMS: [&str; 2] = ["tone", "drive"];
 pub(super) type Parts = [Vec<[f32;2]>;5];
@@ -55,7 +56,19 @@ struct Song {
     synth: fn(u64,f64,f64,Grid)->(Parts,Value),
 }
 
-const SONGS: [Song;6] = [
+const SONGS: [Song;12] = [
+    Song{id:"blue",title:"AFTER FIVE",bpm:144,bars:6,samples:cuts::N,seed:1051144,
+        stage:include_str!("presets/venues/blue.json"),synth:venues::blue},
+    Song{id:"dust",title:"NIGHT SHIFT",bpm:96,bars:4,samples:cuts::N,seed:100196,
+        stage:include_str!("presets/venues/dust.json"),synth:venues::dust},
+    Song{id:"spring",title:"SPIN CYCLE",bpm:144,bars:6,samples:cuts::N,seed:1101144,
+        stage:include_str!("presets/venues/spring.json"),synth:venues::spring},
+    Song{id:"cinder",title:"HOT FORGE",bpm:168,bars:7,samples:cuts::N,seed:1077168,
+        stage:include_str!("presets/venues/cinder.json"),synth:venues::cinder},
+    Song{id:"nod",title:"SOUND CHECK",bpm:120,bars:5,samples:cuts::N,seed:1103120,
+        stage:include_str!("presets/venues/nod.json"),synth:venues::nod},
+    Song{id:"glass",title:"DEEP CLICK",bpm:120,bars:5,samples:cuts::N,seed:1033120,
+        stage:include_str!("presets/venues/glass.json"),synth:venues::glass},
     Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,samples:dsp::N,seed:540135,
         stage:include_str!("presets/acid/phase54.stage.json"),synth:phase::compose},
     Song{id:"volta16",title:"VOLTA 16",bpm:160,bars:16,samples:dsp::N,seed:126160,
@@ -71,7 +84,7 @@ const SONGS: [Song;6] = [
 ];
 
 fn song(name:&str)->Result<Song,String>{
-    SONGS.iter().find(|s|s.id==name).copied().ok_or_else(||"choose phase54, volta16, rally, relay, stamp or tide".into())
+    SONGS.iter().find(|s|s.id==name).copied().ok_or_else(||"choose blue, dust, spring, cinder, nod, glass, phase54, volta16, rally, relay, stamp or tide".into())
 }
 
 fn defaults(s:Song)->Value{

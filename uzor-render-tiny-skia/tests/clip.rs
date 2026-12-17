@@ -42,3 +42,24 @@ fn nested_clips_intersect_and_restore_pops() {
     assert_eq!(ink(&ctx), 50 * 100);
     ctx.restore();
 }
+
+#[test]
+fn full_frame_picture_keeps_saved_clips_and_alpha() {
+    let mut ctx=TinySkiaCpuRenderContext::new(8,8,1.);
+    let flat=[50,150,225,255].repeat(64);
+    ctx.draw_image_rgba(&flat,8,8,0.,0.,8.,8.);
+    assert_eq!(ctx.pixmap().data(),flat.as_slice());
+    ctx.save();
+    ctx.begin_path();
+    ctx.rect(0.,0.,4.,8.);
+    ctx.clip();
+    ctx.begin_path();
+    ctx.rect(0.,0.,8.,8.);
+    ctx.clip();
+    ctx.draw_image_rgba(&[255,0,0,255].repeat(64),8,8,0.,0.,8.,8.);
+    ctx.restore();
+    assert_eq!(&ctx.pixmap().data()[..4],&[255,0,0,255]);
+    assert_eq!(&ctx.pixmap().data()[16..20],&flat[..4]);
+    ctx.draw_image_rgba(&[20,120,190,0].repeat(64),8,8,0.,0.,8.,8.);
+    assert_eq!(&ctx.pixmap().data()[..4],&[255,0,0,255]);
+}

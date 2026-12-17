@@ -1,0 +1,117 @@
+{
+ "paper": "#101013",
+ "brief": {
+  "batch": "S103",
+  "styles": [
+   "S103"
+  ],
+  "route": "funk"
+ },
+ "children": [
+  {
+   "id": "nod0",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    0,
+    4
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "Bass"
+  },
+  {
+   "id": "nod1",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    4,
+    8
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "Answer"
+  },
+  {
+   "id": "nod2",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    8,
+    10.25
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "Only paws"
+  },
+  {
+   "id": "nod3",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    10.25,
+    11.5
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "Freeze"
+  },
+  {
+   "id": "nod4",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    11.5,
+    12
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "Mic check"
+  },
+  {
+   "id": "nod5",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    12,
+    18
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "Together"
+  },
+  {
+   "id": "nod6",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    18,
+    20
+   ],
+   "feed": "desk/venue/nod",
+   "caption": "False end"
+  }
+ ]
+}

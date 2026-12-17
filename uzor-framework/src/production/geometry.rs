@@ -11,29 +11,36 @@ pub struct V3(pub f32,pub f32,pub f32);
 
 impl Add for V3{
     type Output=Self;
+    #[inline]
     fn add(self,b:Self)->Self{Self(self.0+b.0,self.1+b.1,self.2+b.2)}
 }
 impl Sub for V3{
     type Output=Self;
+    #[inline]
     fn sub(self,b:Self)->Self{Self(self.0-b.0,self.1-b.1,self.2-b.2)}
 }
 impl Mul<f32> for V3{
     type Output=Self;
+    #[inline]
     fn mul(self,t:f32)->Self{Self(self.0*t,self.1*t,self.2*t)}
 }
 impl V3{
     /// Scalar product.
+    #[inline]
     pub fn dot(self,b:Self)->f32{self.0*b.0+self.1*b.1+self.2*b.2}
     /// Oriented area.
+    #[inline]
     pub fn cross(self,b:Self)->Self{
         Self(self.1*b.2-self.2*b.1,self.2*b.0-self.0*b.2,self.0*b.1-self.1*b.0)
     }
     /// Normalize, returning zero for a degenerate input vector.
+    #[inline]
     pub fn unit(self)->Self{
         let d=self.dot(self);
         if d>1e-16 && d.is_finite(){self*(1./d.sqrt())}else{Self::default()}
     }
     /// Linear interpolation, also useful for RGB values.
+    #[inline]
     pub fn mix(self,b:Self,t:f32)->Self{self+(b-self)*t}
 }
 

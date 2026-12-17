@@ -43,7 +43,7 @@ def encode(blob):
     return base64.b64encode(gzip.compress(blob, compresslevel=5, mtime=0)).decode("ascii")
 
 
-def pack(bindings, score_file, output, reel=None, feed="desk", stems=None, atlas=None):
+def pack(bindings, score_file, output, reel=None, feed="desk", stems=None, atlas=None, venues=None):
     if not re.fullmatch(r"[a-zA-Z0-9_/-]+", feed):
         raise ValueError("Invalid feed")
     glue = (bindings / "studio.js").read_text(encoding="utf-8")
@@ -69,6 +69,11 @@ def pack(bindings, score_file, output, reel=None, feed="desk", stems=None, atlas
             tracks.extend(json.dumps({"performance": pattern}, separators=(",", ":")).encode())
         packed = b"UZS1" + struct.pack("<I", len(tracks)) + tracks + packed
     gallery = ""
+    if venues:
+        if atlas or stems or reel:
+            raise ValueError("The directed studies include their own scores and media")
+        score = venues.read_bytes()
+        gallery = Path(__file__).with_name("venues.html").read_text(encoding="utf-8")
     if atlas:
         if stems or reel:
             raise ValueError("The study shelf uses local compositions only")
@@ -97,4 +102,5 @@ if __name__ == "__main__":
     cli.add_argument("--stems", type=Path)
     cli.add_argument("--feed", default="desk")
     cli.add_argument("--atlas", nargs=3, type=Path, metavar=("EXE", "MASTERS", "SCREENED"))
+    cli.add_argument("--venues", type=Path, help="local directed study index")
     pack(**vars(cli.parse_args()))

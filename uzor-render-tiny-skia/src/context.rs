@@ -758,7 +758,7 @@ struct SavedState {
     text_align:    TextAlign,
     text_baseline: TextBaseline,
     transform:     Transform,
-    clip:          Option<Mask>,
+    clip:          Option<std::sync::Arc<Mask>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -790,7 +790,7 @@ pub struct TinySkiaCpuRenderContext {
     path_has_point: bool,
     // Save/restore
     state_stack:   Vec<SavedState>,
-    current_clip:  Option<Mask>,
+    current_clip:  Option<std::sync::Arc<Mask>>,
     // M6-P1: Drop shadow
     shadow:        Option<ShadowState>,
     // M6-P3: Blend mode
@@ -820,7 +820,7 @@ struct OffscreenRecording {
     id:             OffscreenTargetId,
     pixmap:         Pixmap,
     transform:      Transform,
-    current_clip:   Option<Mask>,
+    current_clip:   Option<std::sync::Arc<Mask>>,
     state_stack:    Vec<SavedState>,
     path_builder:   Option<PathBuilder>,
     path_has_point: bool,
@@ -1089,8 +1089,8 @@ impl TinySkiaCpuRenderContext {
         }
         let paint = self.fill_paint();
         let transform = self.transform;
-        let clip = self.current_clip.clone();
-        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+        let clip = self.current_clip.as_deref();
+        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip);
     }
 }
 
@@ -1304,8 +1304,8 @@ impl Painter for TinySkiaCpuRenderContext {
         let paint     = self.stroke_paint();
         let stroke    = self.current_stroke();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip);
     }
 
     fn fill(&mut self) {
@@ -1315,8 +1315,8 @@ impl Painter for TinySkiaCpuRenderContext {
         }
         let paint     = self.fill_paint();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip);
     }
 }
 
@@ -1543,14 +1543,23 @@ impl Masking for TinySkiaCpuRenderContext {
         let Some(path) = self.take_path() else { return };
         let w = self.pixmap.width();
         let h = self.pixmap.height();
+        // An exact viewport clip cannot trim a pixel, even under a saved
+        // smaller clip. Compare paths, not just bounds (e.g. circles or holes).
+        if self.transform.is_identity() && path.verbs().len()==5 {
+            if let Some(full)=Rect::from_xywh(0.,0.,w as f32,h as f32) {
+                if path==PathBuilder::from_rect(full){return;}
+            }
+        }
         // Canvas semantics: a clip intersects the current one (restore pops it).
         if let Some(m) = self.current_clip.as_mut() {
-            m.intersect_path(&path, FillRule::Winding, true, self.transform);
+            // A saved state shares the coverage bitmap. Only a nested
+            // intersection needs a private copy, never an ordinary paint.
+            std::sync::Arc::make_mut(m).intersect_path(&path, FillRule::Winding, true, self.transform);
             return;
         }
         if let Some(mut mask) = Mask::new(w, h) {
             mask.fill_path(&path, FillRule::Winding, true, self.transform);
-            self.current_clip = Some(mask);
+            self.current_clip = Some(std::sync::Arc::new(mask));
         }
     }
     // push_mask / pop_mask / clip_rect: use default impls (save+clip / restore)
@@ -1566,7 +1575,7 @@ impl Masking for TinySkiaCpuRenderContext {
         if let Some(mut mask) = Mask::new(w, h) {
             mask.fill_path(&path, FillRule::EvenOdd, true, self.transform);
             self.save();
-            self.current_clip = Some(mask);
+            self.current_clip = Some(std::sync::Arc::new(mask));
         }
     }
 }
@@ -1628,7 +1637,7 @@ impl ShapeHelpers for TinySkiaCpuRenderContext {
         }
         let paint     = self.fill_paint();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
+        let clip      = self.current_clip.as_deref();
         // tiny-skia 0.11 assumes a non-empty inner span when a rectangle
         // covers two partial pixel columns. Fractional worksheet dividers and
         // resize handles can have two edges and zero whole columns.
@@ -1636,9 +1645,9 @@ impl ShapeHelpers for TinySkiaCpuRenderContext {
             && rect.left().fract() != 0.0 && rect.right().fract() != 0.0
         {
             let path = PathBuilder::from_rect(rect);
-            self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+            self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip);
         } else {
-            self.pixmap.fill_rect(rect, &paint, transform, clip.as_ref());
+            self.pixmap.fill_rect(rect, &paint, transform, clip);
         }
     }
 
@@ -1652,8 +1661,8 @@ impl ShapeHelpers for TinySkiaCpuRenderContext {
         let paint     = self.stroke_paint();
         let stroke    = self.current_stroke();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip);
     }
 
     fn rounded_rect_corners(
@@ -1729,8 +1738,8 @@ impl BatchPainter for TinySkiaCpuRenderContext {
         let paint     = self.stroke_paint();
         let stroke    = self.current_stroke();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip);
     }
 
     fn draw_circle_batch(&mut self, circles: &[CircleBatch], color: &str) {
@@ -1756,8 +1765,8 @@ impl BatchPainter for TinySkiaCpuRenderContext {
         }
         let paint     = self.fill_paint();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip);
     }
 
     fn stroke_polyline(&mut self, pts: &[(f64, f64)], color: &str, width: f64) {
@@ -1778,8 +1787,8 @@ impl BatchPainter for TinySkiaCpuRenderContext {
         let paint     = self.stroke_paint();
         let stroke    = self.current_stroke();
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.stroke_path(&path, &paint, &stroke, transform, clip);
     }
 }
 
@@ -1841,8 +1850,8 @@ impl GradientPainter for TinySkiaCpuRenderContext {
             ..Paint::default()
         };
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip);
     }
 
     fn fill_radial_gradient(
@@ -1902,8 +1911,8 @@ impl GradientPainter for TinySkiaCpuRenderContext {
             ..Paint::default()
         };
         let transform = self.transform;
-        let clip      = self.current_clip.clone();
-        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip.as_ref());
+        let clip      = self.current_clip.as_deref();
+        self.pixmap.fill_path(&path, &paint, FillRule::Winding, transform, clip);
     }
 }
 
@@ -2063,17 +2072,33 @@ impl ImagePainter for TinySkiaCpuRenderContext {
         // `ImagePainter::draw_image_rgba`'s own contract (see its doc
         // comment) is straight alpha, row-major, top-to-bottom — premultiply
         // once into a scratch buffer before handing it to the Pattern shader.
-        let mut premultiplied = vec![0u8; expected_len];
-        for (src, dst) in data.chunks_exact(4).zip(premultiplied.chunks_exact_mut(4)) {
-            let a = src[3] as u32;
-            dst[0] = ((src[0] as u32 * a + 127) / 255) as u8;
-            dst[1] = ((src[1] as u32 * a + 127) / 255) as u8;
-            dst[2] = ((src[2] as u32 * a + 127) / 255) as u8;
-            dst[3] = src[3];
+        // Opaque camera frames already satisfy premultiplied RGBA. Avoid a
+        // full-frame allocation and use a direct transfer on an exact fit.
+        let opaque = data.chunks_exact(4).all(|p| p[3] == 255);
+        if opaque && self.current_clip.is_none() && self.global_alpha == 1.
+            && self.blend_mode == tiny_skia::BlendMode::SourceOver
+            && self.transform == tiny_skia::Transform::identity()
+            && x == 0. && y == 0. && width == img_width as f64 && height == img_height as f64
+            && self.pixmap.width() == img_width && self.pixmap.height() == img_height
+        {
+            self.pixmap.data_mut().copy_from_slice(data);
+            return;
         }
-
-        let Some(src_pixmap) =
-            tiny_skia::PixmapRef::from_bytes(&premultiplied, img_width, img_height)
+        let mut scratch;
+        let pixels = if opaque {
+            data
+        } else {
+            scratch = vec![0u8; expected_len];
+            for (src, dst) in data.chunks_exact(4).zip(scratch.chunks_exact_mut(4)) {
+                let a = src[3] as u32;
+                dst[0] = ((src[0] as u32 * a + 127) / 255) as u8;
+                dst[1] = ((src[1] as u32 * a + 127) / 255) as u8;
+                dst[2] = ((src[2] as u32 * a + 127) / 255) as u8;
+                dst[3] = src[3];
+            }
+            &scratch
+        };
+        let Some(src_pixmap) = tiny_skia::PixmapRef::from_bytes(pixels, img_width, img_height)
         else {
             return;
         };
@@ -2098,9 +2123,9 @@ impl ImagePainter for TinySkiaCpuRenderContext {
             ..tiny_skia::PixmapPaint::default()
         };
 
-        let clip = self.current_clip.clone();
+        let clip = self.current_clip.as_deref();
         self.pixmap
-            .draw_pixmap(0, 0, src_pixmap, &paint, transform, clip.as_ref());
+            .draw_pixmap(0, 0, src_pixmap, &paint, transform, clip);
     }
 }
 
@@ -2192,9 +2217,9 @@ impl UzorRenderContext for TinySkiaCpuRenderContext {
             ..tiny_skia::PixmapPaint::default()
         };
 
-        let clip = self.current_clip.clone();
+        let clip = self.current_clip.as_deref();
         self.pixmap
-            .draw_pixmap(0, 0, pixmap.as_ref(), &paint, transform, clip.as_ref());
+            .draw_pixmap(0, 0, pixmap.as_ref(), &paint, transform, clip);
         true
     }
 

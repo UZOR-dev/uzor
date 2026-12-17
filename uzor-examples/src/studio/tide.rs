@@ -358,8 +358,8 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,_shot:&Shot){
     d.hit(Action::Deck(Op::Live(8)),0.,0.,390.,810.);
     d.hit(Action::Deck(Op::Live(9)),1050.,0.,390.,810.);
     if d.c.image_painter().is_none(){return;}
-    let w=if style==Finish::Pixel{288}else if d.scale<0.58{704}
-        else if s.playing{960}else{1440};
+    let w=if style==Finish::Pixel{288}else if d.scale<0.58{576}
+        else if s.playing{704}else{1440};
     let h=w*9/16;
     let mut scene=Scene{w,h,water:h*71/100,sky:vec![V::default();w*h],z:vec![-20.;w*h],
         style,light:Light::scene(s),phase,orbit,energy,scale,

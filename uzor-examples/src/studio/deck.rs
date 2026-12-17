@@ -8,7 +8,7 @@ use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 mod motion;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;47]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+pub(super) const NAMES:[&str;54]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
     "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
     "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
     "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art",
@@ -17,8 +17,9 @@ pub(super) const NAMES:[&str;47]=["desk","desk/cut","desk/cut/monitor","desk/cut
     "desk/live/drums","desk/live/code","desk/live/dynamics","desk/art/scan",
     "desk/art/pixel","desk/art/facets","desk/art/shaded","desk/art/chrome3d","desk/art/morph",
     "desk/story/signal","desk/story/echo","desk/atelier/pads","desk/atelier/synth",
-    "desk/story/tide","desk/form","desk/director"];
-pub(super) const SIZES:[(u32,u32);47]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    "desk/story/tide","desk/form","desk/director",
+    "desk/venue/blue","desk/venue/dust","desk/venue/spring","desk/venue/cinder","desk/venue/nod","desk/venue/glass","desk/camera"];
+pub(super) const SIZES:[(u32,u32);54]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
     (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
     (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
     (1404,720),(522,248),(788,408),(788,408),
@@ -26,6 +27,7 @@ pub(super) const SIZES:[(u32,u32);47]=[(1404,720),(864,720),(544,306),(308,306),
     (1404,720),(1440,810),(810,810),
     (1404,720),(1404,720),(1404,720),(1404,720),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
+    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810)];
 pub(super) const ROOT:usize=NAMES.len();
 
@@ -37,7 +39,7 @@ pub(super) enum Op{
     Rescore, Redrum, Pitch(i8), Revert,
     Engine(usize), Seed, Generate,
     Live(usize), KitMode(usize), CompMode(usize),
-    Cue(usize,usize), Form(usize), Shape(usize), Path, Point(usize), Axis(usize),
+    Cue(usize,usize), Form(usize), Shape(usize), Path, Point(usize), Axis(usize), Scene(usize), Mark, Sticker,
 }
 impl Op{
     pub fn name(self)->String{
@@ -64,6 +66,9 @@ impl Op{
             Self::Path=>"form/path".to_string(),
             Self::Point(i)=>format!("form/point/{i}"),
             Self::Axis(k)=>format!("form/axis/{}",super::direction::AXES[k]),
+            Self::Scene(k)=>format!("scene/{}",super::stagecraft::NAMES[k]),
+            Self::Mark=>"scene/mark".into(),
+            Self::Sticker=>"overlay".into(),
             Self::Form(k)=>format!("form/{}",super::direction::FIELDS[k]),
             Self::Live(i)=>format!("live/{}",super::live::NAMES[i]),
             Self::KitMode(i)=>format!("live/kit/{}",super::live::KITS[i]),
@@ -219,6 +224,7 @@ fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
     }else{
         layer(d,s,shot,id);
     }
+    if id==ROOT{super::stagecraft::overlay(d,s);}
 }
 
 fn layer(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
@@ -330,6 +336,7 @@ impl Studio {
             (plain(B),Action::Deck(Op::Focus(31)),false),(plain(K),Action::Deck(Op::Focus(32)),false),
             (plain(M),Action::Deck(Op::Focus(33)),false),(plain(F),Action::Deck(Op::Focus(34)),false),
             (plain(J),Action::Deck(Op::Focus(39)),false),
+            (plain(Q),Action::Deck(Op::Focus(53)),false),
             (plain(I),Action::Deck(Op::Focus(46)),false),(plain(O),Action::Deck(Op::Focus(45)),false),
             (plain(U),Action::Deck(Op::Focus(42)),false),(plain(Y),Action::Deck(Op::Focus(43)),false),
             (plain(H),Action::Deck(Op::Form(1)),false),(plain(V),Action::Deck(Op::Form(0)),false),

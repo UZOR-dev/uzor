@@ -6,6 +6,7 @@ mod music;
 mod composer;
 mod live;
 mod direction;
+mod stagecraft;
 mod machines;
 #[cfg(windows)]
 mod speaker;
@@ -115,6 +116,9 @@ pub struct Studio {
     exporter:Option<export::Exporter>,
     reel:Option<reel::Reel>, editing:bool, workspace_output:bool, imported:bool,
     deck:deck::Deck,
+    strip:Option<stagecraft::Strip>,decal:Option<[f64;3]>,
+    upload:Option<(u32,String,String)>,
+    backend:std::cell::RefCell<String>,
     edit:Edits,
     capture:capture::Capture,
 }
@@ -161,7 +165,8 @@ impl Studio{
         let imported=stems.is_some()||program.is_some();
         let mix=sound::Mix::from_parts(&score,&time,stems,program)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
-        Ok(Self{time,score,mix,proxy,take,deck,frame:0,sub:0,revision:0,playing:false,started:None,quiet,
+        let strip=stagecraft::Strip::load(&score)?;
+        Ok(Self{time,score,mix,proxy,take,deck,strip,decal:None,upload:None,backend:Default::default(),frame:0,sub:0,revision:0,playing:false,started:None,quiet,
             hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:false,moving:None,exporter:None,
             reel:None,editing:false,workspace_output:false,imported,capture:Default::default(),edit})
     }
@@ -444,6 +449,12 @@ impl Studio{
                 Op::Cue(i,k)=>{
                     seek=direction::edit(&mut next,&self.time,i,k,patch)?;
                     if seek.is_none(){self.deck.replace_stage(&next)?;}
+                }
+                Op::Scene(k)=>stagecraft::write(self,&mut next,Some((k,param.ok_or("expected value")?)))?,
+                Op::Mark=>stagecraft::write(self,&mut next,None)?,
+                Op::Sticker=>{
+                    if let Some(p)=pos{stagecraft::update(&mut next,&json!({"position":p}))?;}
+                    else{stagecraft::update(&mut next,patch.ok_or("expected overlay fields")?)?;}
                 }
                 Op::Point(i)=>self.deck.point=i,
                 Op::Path=>{
@@ -748,6 +759,12 @@ impl Studio{
             if let Some(i)=selected{next["desk"]["clip"]=next["film"]["clips"][i]["id"].clone();}
         }
         let time=model::clock(&next)?;
+        let replacement=if action==Action::Deck(Op::Sticker)&&next["flipbook"]!=self.score["flipbook"]{
+            if serde_json::to_vec_pretty(&next).map_err(err)?.len()>8*1024*1024{
+                return Err("project too large, reduce flipbook side or frame rate".into());
+            }
+            Some(stagecraft::Strip::load(&next)?)
+        }else{None};
         let clock_changed=arrange::duration(&next,&time)!=self.length();
         let kit_changed=next["kit"]!=self.score["kit"];
         let samples_changed=clock_changed||["audioEdits","sampleEdits"].iter().any(|k|next[*k]!=self.score[*k]);
@@ -813,6 +830,7 @@ impl Studio{
         if !continuous{self.mix.stop();self.started=None;}
         if let Some(mix)=new_mix.take(){self.mix=mix;}
         self.playing=running;
+        if let Some(strip)=replacement{self.strip=strip;}
         self.score=next;
         if continuous&&sound{
             let notes=matches!(action,Action::Deck(Op::Pitch(_)|Op::Note(..)|Op::Revert|
@@ -883,7 +901,7 @@ impl Studio{
     fn command(&mut self,v:&Value)->Result<Value,String>{
         if v["revision"].as_u64()!=Some(self.revision as u64){return Err("stale edit".into());}
         let id=v["id"].as_str().ok_or("missing studio ID")?;
-        if self.moving.is_some()||self.drag.is_some()||self.edit.drag.is_some(){return Err("gesture in progress".into());}
+        if self.moving.is_some()||self.decal.is_some()||self.drag.is_some()||self.edit.drag.is_some(){return Err("gesture in progress".into());}
         let feed=self.scope(v)?;
         if let Some(expected)=v.get("sample"){
             if expected.as_u64()!=Some(self.sample() as u64){return Err("stale sample".into());}
@@ -905,6 +923,10 @@ impl Studio{
                 let i=row.parse::<usize>().map_err(|_|"invalid shot index")?;
                 return self.edit_action(Action::Deck(Op::Cue(i,k)),None,None,None,v.get("value").filter(|p|!p.is_null()));
             }
+        }
+        if feed.is_none()||feed==Some(deck::ROOT){
+            if id=="studio/overlay/chunk"{return self.receive_strip(&v["value"]);}
+            if id=="studio/overlay"{return self.bind_strip(&v["value"]);}
         }
         if id=="studio/layout"&&feed.is_none(){
             return self.edit_action(Action::Layout,None,None,None,v.get("value"));
@@ -941,13 +963,15 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
             "studio-frame"=>Some(self.frame_query(p)),
+            "studio-vision"=>Some(self.vision_query(p)),
             "studio-analysis"=>Some(self.analysis_query(p)),
             "studio-live"=>Some(Ok(self.live_state())),
+            "studio-scene"=>Some(Ok(stagecraft::report(self))),
             "studio-director"=>Some(Ok(direction::report(self))),
             _=>None,
         }
@@ -1042,17 +1066,34 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
                         Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_))=>fraction(r,x,y,true),
+                        Action::Deck(Op::Scene(_))=>((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.),
                         Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
                         Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
                         _=>(fraction(r,x,y,true)*200.).round()/100.,
                     }));
                     if drag!=self.drag{self.drag=drag;monitor=drag;cx.out.request_frame();}
                 }
+            }
+            if a==Action::Deck(Op::Sticker){
+                if let (Some((ox,oy)),Some((x,y)))=(cx.view.pressed_at(&id),cx.view.raw_pointer()){
+                    if cx.view.button_down()&&((ox-x).abs()+(oy-y).abs()>1.||self.decal.is_some()){
+                        let mut p=stagecraft::placement(&self.score);
+                        let [u,v,h]=self.decal.unwrap_or(p);
+                        let span=|u:f64,full:f64|(u*full+h*0.5).min(full)-(u*full-h*0.5).max(0.);
+                        let height=(r.width/span(u,16./9.)+r.height/span(v,1.))*0.5;
+                        p[0]=(p[0]+(x-ox)*0.5625/height).clamp(0.,1.);
+                        p[1]=(p[1]+(y-oy)/height).clamp(0.,1.);
+                        self.decal=Some(p);
+                        if self.playing{self.playing=false;self.mix.stop();}
+                        cx.out.request_frame();
+                    }
+                }
+                continue;
             }
             if let Action::Panel(i)=a {
                 if let (Some((ox,oy)),Some((x,y)))=(cx.view.pressed_at(&id),cx.view.raw_pointer()){
@@ -1086,6 +1127,7 @@ impl Page for Studio{
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
                     Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Scene(_))=>Some(((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.)),
                     Action::Deck(Op::Engine(_))=>Some(0.5+1.1*fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,
@@ -1121,6 +1163,11 @@ impl Page for Studio{
             }
         }
         if !cx.view.button_down(){
+            if let Some(p)=self.decal.take(){
+                self.released=true;
+                placement=Some(p);
+                pressed=Some((Action::Deck(Op::Sticker),None,(p[0]*W,p[1]*H)));
+            }
             if let Some((i,p))=self.moving.take(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     pressed=Some((Action::Panel(i),None,self.logical(x,y)));

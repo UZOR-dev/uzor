@@ -1,0 +1,117 @@
+{
+ "paper": "#101013",
+ "brief": {
+  "batch": "S101",
+  "styles": [
+   "S101"
+  ],
+  "route": "rock"
+ },
+ "children": [
+  {
+   "id": "spring0",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    0,
+    4
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Closing shift"
+  },
+  {
+   "id": "spring1",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    4,
+    8
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Overdrive"
+  },
+  {
+   "id": "spring2",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    8,
+    12
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Power chord"
+  },
+  {
+   "id": "spring3",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    12,
+    16
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Solo"
+  },
+  {
+   "id": "spring4",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    16,
+    20
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Lift"
+  },
+  {
+   "id": "spring5",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    20,
+    22
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Crash"
+  },
+  {
+   "id": "spring6",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    22,
+    24
+   ],
+   "feed": "desk/venue/spring",
+   "caption": "Back to work"
+  }
+ ]
+}

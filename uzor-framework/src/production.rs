@@ -4,6 +4,8 @@
 
 pub mod edit;
 pub mod geometry;
+pub mod dynamics;
+pub mod observation;
 pub mod instrument;
 pub mod splice;
 pub mod transcribe;

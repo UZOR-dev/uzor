@@ -1,0 +1,117 @@
+{
+ "paper": "#101013",
+ "brief": {
+  "batch": "S077",
+  "styles": [
+   "S077"
+  ],
+  "route": "industrial"
+ },
+ "children": [
+  {
+   "id": "cinder0",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    0,
+    4
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Ignition"
+  },
+  {
+   "id": "cinder1",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    4,
+    8
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Piston"
+  },
+  {
+   "id": "cinder2",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    8,
+    12
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Housing"
+  },
+  {
+   "id": "cinder3",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    12,
+    16
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Tool change"
+  },
+  {
+   "id": "cinder4",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    16,
+    24
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Strike"
+  },
+  {
+   "id": "cinder5",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    24,
+    26
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Runout"
+  },
+  {
+   "id": "cinder6",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    26,
+    28
+   ],
+   "feed": "desk/venue/cinder",
+   "caption": "Release"
+  }
+ ]
+}

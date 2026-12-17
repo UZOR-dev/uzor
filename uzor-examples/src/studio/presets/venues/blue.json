@@ -1,0 +1,117 @@
+{
+ "paper": "#101013",
+ "brief": {
+  "batch": "S051",
+  "styles": [
+   "S051"
+  ],
+  "route": "swing"
+ },
+ "children": [
+  {
+   "id": "blue0",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    0,
+    2.65
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Upbeat"
+  },
+  {
+   "id": "blue1",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    2.65,
+    8
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Brass"
+  },
+  {
+   "id": "blue2",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    8,
+    9.5
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Hits"
+  },
+  {
+   "id": "blue3",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    9.5,
+    11.65
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Hold the look"
+  },
+  {
+   "id": "blue4",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    11.65,
+    16
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Pickup"
+  },
+  {
+   "id": "blue5",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    16,
+    20
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Reprise"
+  },
+  {
+   "id": "blue6",
+   "box": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "beats": [
+    20,
+    24
+   ],
+   "feed": "desk/venue/blue",
+   "caption": "Section"
+  }
+ ]
+}

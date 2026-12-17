@@ -80,6 +80,49 @@ impl Studio{
         c.pixmap().encode_png().map_err(err)
     }
 
+    pub(super) fn vision_query(&self,p:&Value)->Result<Value,String>{
+        use uzor_framework::production::observation::{Grid,COLS,ROWS};
+        let feed=self.scope(p)?;
+        let (w,h)=feed.map(|k|self.deck.size(k)).unwrap_or((W as u32,H as u32));
+        let threshold=p.get("threshold").map(|v|v.as_u64().filter(|n|(1..=255).contains(n))
+            .ok_or("expected threshold 1..255")).transpose()?.unwrap_or(8) as u8;
+        let previous=p.get("previous").map(|v|->Result<Grid,String>{
+            let encoded=v.as_str().filter(|s|s.len()==COLS*ROWS*4*4/3).ok_or("expected a studio-vision token")?;
+            let data=STANDARD.decode(encoded).map_err(err)?;
+            if data.len()!=COLS*ROWS*4{return Err("invalid grid token".into());}
+            Ok(Grid(std::array::from_fn(|i|std::array::from_fn(|j|data[4*i+j]))))
+        }).transpose()?;
+        let mut c=TinySkiaCpuRenderContext::new(w,h,1.);
+        self.picture(&mut c,feed);
+        let grid=Grid::from_rgba(c.pixmap().data(),w as usize,h as usize).ok_or("invalid bitmap size")?;
+        let token=STANDARD.encode(grid.0.as_flattened());
+        let heat=match &previous{
+            Some(other)=>grid.difference(other),
+            None=>grid.0.map(|v|v[3]),
+        };
+        let regions=Grid::regions(&heat,threshold);
+        let scoped=feed.map(|k|self.feed_hits(k));
+        let hits=scoped.as_ref().unwrap_or(&self.hits);
+        let ids=self.target_ids(hits);
+        let areas=regions.iter().take(16).map(|r|{
+            let [l,t,rr,bb]=r.bounds;
+            let (x,y,x1,y1)=(l*w as usize/COLS,t*h as usize/ROWS,rr*w as usize/COLS,bb*h as usize/ROWS);
+            let peak=[(r.peak%COLS*2+1)*w as usize/(2*COLS),(r.peak/COLS*2+1)*h as usize/(2*ROWS)];
+            let mut ids=hits.iter().zip(ids.iter()).filter(|((_,b),_)|{
+                b.x < x1 as f64 && b.y < y1 as f64 && b.x+b.width > x as f64 && b.y+b.height > y as f64
+            }).map(|((_,b),id)|(b.width*b.height,id)).collect::<Vec<_>>();
+            ids.sort_by(|a,b|a.0.total_cmp(&b.0));
+            json!({"rect":[x,y,x1-x,y1-y],"tiles":r.tiles,"mass":r.mass,"peak":peak,
+                "overlaps":ids.iter().take(12).map(|x|x.1).collect::<Vec<_>>()})
+        }).collect::<Vec<_>>();
+        let peak=heat.iter().max().copied().unwrap_or(0);
+        let mean=heat.iter().map(|&x|x as f64).sum::<f64>()/heat.len() as f64;
+        Ok(json!({"frame":self.frame,"sample":self.sample(),"revision":self.revision,"feed":p["feed"],
+            "size":[w,h],"grid":[COLS,ROWS],"token":token,"threshold":threshold,"mean":mean,"peak":peak,
+            "metric":if previous.is_some(){"rgb-edge-delta"}else{"edge-contrast"},
+            "heat":&heat[..],"count":regions.len(),"areas":areas}))
+    }
+
     pub(super) fn frame_query(&self,p:&Value)->Result<Value,String>{
         let feed=self.scope(p)?;
         let (w,h)=feed.map(|k|self.deck.size(k)).unwrap_or((W as u32,H as u32));
