@@ -2,6 +2,8 @@
 //! The caller owns storage, devices and media. Sample and frame positions are
 //! derived independently from the absolute beat to prevent cumulative drift.
 
+pub mod edit;
+
 /// Clock of the stereo project, in samples per channel per second.
 pub const RATE: u32 = 48_000;
 
