@@ -1,0 +1,28 @@
+{
+  "paper": "#10121a",
+  "children": [
+    {"id":"sleeve","beats":[0,4],"box":[0.019,0.15,0.55,0.7],"card":{"style":"club","title":"APEX","top":"U Z O R     /     S T U D I O","bottom":"50    •    F MINOR","ink":"#ff6738"},"to":[0.037,0.18,0.51,0.64]},
+    {"id":"tune","beats":[0,4],"box":[0.57,0.14,0.399,0.71],"feed":"desk/art/tach","to":[0.56,0.12,0.43,0.76]},
+    {"id":"road","beats":[4,8],"box":[0,0,1,1],"feed":"desk/art/road"},
+    {"id":"house","beats":[4,8],"box":[0.23,0.15,0.54,0.67],"card":{"style":"club","title":"RALLY","top":"A P E X   /   5 0","bottom":"HOUSE   •   125 BPM","ink":"#fff0cc"},"to":[0.185,0.14,0.63,0.69]},
+    {"id":"machine","beats":[8,12],"box":[0.048,0.025,0.904,0.95],"feed":"desk/composer","to":[0,0,1,1]},
+    {"id":"gas","beats":[12,16],"box":[0,0,1,1],"feed":"desk/art/road"},
+    {"id":"rpm","beats":[12,15.5],"box":[0.645,0.36,0.33,0.585],"feed":"desk/art/tach","to":[0.68,0.447,0.27,0.48]},
+    {"id":"grid","beats":[15.5,16],"box":[0,0,1,1],"feed":"desk/art/road","fx":"glitch"},
+    {"id":"launch","beats":[16,20],"box":[0,0,1,1],"feed":"desk/art/road"},
+    {"id":"kick","beats":[20,24],"box":[0,0,1,1],"feed":"desk/art/steps","to":[0.053,0.052,0.894,0.896]},
+    {"id":"synth","beats":[24,28],"box":[0,0,1,1],"feed":"desk/composer"},
+    {"id":"land","beats":[28,32],"box":[0,0,1,1],"feed":"desk/art/road"},
+    {"id":"speed","beats":[28,32],"box":[0.7,0.47,0.23,0.41],"feed":"desk/art/tach"},
+    {"id":"dark","beats":[32,36],"box":[0,0,1,1],"feed":"desk/art/road","fx":"ascii"},
+    {"id":"over","beats":[32,35.65],"box":[0.25,0.04,0.5,0.92],"feed":"desk/art/orbit","to":[0.327,0.2,0.346,0.6]},
+    {"id":"screen","beats":[36,40],"box":[0,0,1,1],"feed":"desk/analysis"},
+    {"id":"punch","beats":[40,42],"box":[0.03,0.095,0.641,0.81],"feed":"desk/gallery/steps","pulse":"drums","depth":0.027},
+    {"id":"level","beats":[40,42],"box":[0.66,0.16,0.34,0.68],"feed":"desk/art/tach"},
+    {"id":"drift","beats":[42,44],"box":[0,0,1,1],"feed":"desk/art/road"},
+    {"id":"chase","beats":[44,45],"box":[0.225,0.015,0.55,0.97],"feed":"desk/art/tach"},
+    {"id":"crunch","beats":[45,46],"box":[0,0,1,1],"feed":"desk/art/steps","fx":"crush"},
+    {"id":"finish","beats":[46,48],"box":[0,0,1,1],"feed":"desk/art/road"},
+    {"id":"out","beats":[48,50],"box":[0.085,0.085,0.83,0.83],"card":{"style":"club","title":"UZOR","top":"S T U D I O","bottom":"APEX   50    /    RALLY HOUSE","ink":"#ff6738"},"to":[0.13,0.13,0.74,0.74]}
+  ]
+}

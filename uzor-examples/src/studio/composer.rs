@@ -1,0 +1,270 @@
+//! Source synthesis is shared by the native launcher, score reload, live
+//! controls and WebAssembly. A recipe owns the dry source clock only.
+//! The arrangement, stage, overrides and automation survive every rebuild.
+use super::{CHANNELS, TRACKS, Studio, model, sound, extract, err, save};
+use serde_json::{Value,json};
+use std::path::Path;
+use uzor_framework::production::{Timeline,RATE};
+mod dsp;
+mod phase;
+mod volta;
+mod rally;
+
+pub(super) const PARAMS: [&str; 2] = ["tone", "drive"];
+pub(super) type Parts = [Vec<[f32;2]>;5];
+
+// An empty grid selects the written arrangement on the initial print.
+// Later renders read the same velocities as the visible step sequencer.
+#[derive(Default)]
+struct Grid(Vec<[u8;4]>);
+
+impl Grid {
+    fn read(score:&Value,time:&Timeline)->Self{
+        let rows=(0..time.beats*4)
+            .take_while(|i|time.sample(*i as f64/4.)<dsp::N as u32)
+            .map(|i|{
+                let shot=model::Shot::at(score,time,time.frame(i as f64/4.));
+                shot.cells.map(|row|b".xX"[row[i as usize%16] as usize])
+            }).collect();
+        Self(rows)
+    }
+
+    fn hit(&self,i:usize,lane:usize,written:u8)->u8{
+        self.0.get(i).map_or(written,|row|row[lane])
+    }
+
+    fn note(&self,i:usize,token:&str)->u8{
+        self.hit(i,3,if token=="."{b'.'}else if token.starts_with('+'){b'X'}else{b'x'})
+    }
+
+    fn row(&self,bar:usize,lane:usize,written:&str)->String{
+        written.bytes().enumerate().map(|(i,b)|self.hit(bar*16+i,lane,b) as char).collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Song {
+    id: &'static str,
+    title: &'static str,
+    bpm: u32,
+    bars: u32,
+    seed: u32,
+    stage: &'static str,
+    synth: fn(u64,f64,f64,Grid)->(Parts,Value),
+}
+
+const SONGS: [Song;3] = [
+    Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,seed:540135,
+        stage:include_str!("presets/acid/phase54.stage.json"),synth:phase::compose},
+    Song{id:"volta16",title:"VOLTA 16",bpm:160,bars:16,seed:126160,
+        stage:include_str!("presets/acid/volta16.stage.json"),synth:volta::compose},
+    Song{id:"rally",title:"APEX 50",bpm:125,bars:13,seed:125050,
+        stage:include_str!("presets/acid/rally.stage.json"),synth:rally::compose},
+];
+
+fn song(name:&str)->Result<Song,String>{
+    SONGS.iter().find(|s|s.id==name).copied().ok_or_else(||"choose phase54, volta16 or rally".into())
+}
+
+fn defaults(s:Song)->Value{
+    json!({"engine":1,"song":s.id,"seed":s.seed,"tone":1.0,"drive":1.0})
+}
+
+fn settings(s:Song,v:&Value)->Result<(u32,f64,f64),String>{
+    if v["engine"]!=1 || v["song"]!=s.id{return Err("unsupported composer recipe".into());}
+    let seed=v["seed"].as_u64().and_then(|n|u32::try_from(n).ok()).ok_or("seed must be an unsigned 32-bit integer")?;
+    let read=|k:&str|v[k].as_f64().filter(|n|(0.5..=1.6).contains(n)).ok_or("expected tone and drive in 0.5..1.6");
+    Ok((seed,read("tone")?,read("drive")?))
+}
+
+pub(super) fn revise(score:&mut Value,update:Option<&Value>)->Result<(),String>{
+    let s=song(score["composer"]["song"].as_str().ok_or("no composition source")?)?;
+    let mut recipe=score["composer"].clone();
+    if let Some(changes)=update{
+        let map=changes.as_object().filter(|m|!m.is_empty()).ok_or("expected composer controls")?;
+        for (k,v) in map{
+            if !matches!(k.as_str(),"seed"|"tone"|"drive"){return Err("unknown composer control".into());}
+            recipe[k]=v.clone();
+        }
+    }else{recipe=defaults(s);}
+    settings(s,&recipe)?;
+    score["composer"]=recipe;
+    Ok(())
+}
+
+pub(super) struct Program {
+    pub parts:Parts,
+    pub source:Value,
+    pattern:Value,
+}
+
+fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
+    let (seed,tone,drive)=settings(s,recipe)?;
+    let (mut parts,mut pattern)=(s.synth)(seed as u64,tone,drive,grid);
+    let time=Timeline::new(30,s.bpm,s.bars,&[])?;
+    let end=dsp::N;
+    if (time.samples() as usize)<end{return Err("short composition clock".into());}
+    for lane in &mut parts{
+        if lane.len()!=end || lane.iter().flatten().any(|v|!v.is_finite()||v.abs()>32.){
+            return Err("invalid generator output".into());
+        }
+        lane.resize(time.samples() as usize,[0.;2]);
+    }
+    let bars=model::list(&pattern["bars"]);
+    if bars.len()!=s.bars as usize{return Err("wrong phrase count".into());}
+    let mut program=json!({});
+    let mut events=vec![];
+    let mut steps=vec![];
+    let mut attacks=vec![];
+    let mut notes=vec![None;s.bars as usize*16];
+    for note in model::list(&pattern["events"]){
+        let Some(at)=note["sample"].as_u64().filter(|x|*x<end as u64) else{continue};
+        if note["type"]=="acid" || note["type"]=="hook"{
+            let bar=note["bar"].as_u64().filter(|b|*b>0&&*b<=s.bars as u64).ok_or("invalid note bar")?;
+            let k=note["step"].as_u64().filter(|i|*i<16).ok_or("invalid note step")?;
+            notes[((bar-1)*16+k) as usize]=note["midi"].as_u64().filter(|m|*m<=127);
+        }
+        if !matches!(note["type"].as_str(),Some("cue"|"fx"|"automation")){attacks.push(at);}
+    }
+    attacks.sort_unstable();
+    attacks.dedup();
+    for (bar,row) in bars.iter().enumerate(){
+        let mut cells=[[0u8;16];4];
+        for (k,key) in TRACKS.iter().enumerate(){
+            let mask=format!("mask({})",row[key].as_str().ok_or("missing generator row")?);
+            cells[k]=uzor_framework::production::pattern(&mask)?;
+            if bar==0{program[*key]=json!(mask);}
+            else{events.push(json!({"beat":4*bar,"action":"pattern","key":key,"value":mask}));}
+        }
+        for j in 0..16{
+            let index=bar*16+j;
+            let a=time.sample(index as f64/4.) as usize;
+            let b=(time.sample((index+1) as f64/4.) as usize).min(end);
+            if b<=a{continue;}
+            let levels=parts.each_ref().map(|lane|{
+                let energy:f64=lane[a..b].iter().flatten().map(|x|(*x as f64).powi(2)).sum();
+                (energy/((b-a)*2) as f64).sqrt() as f32
+            });
+            steps.push(json!({"sample":a,"pitch":notes[index],"levels":levels,"velocity":cells.map(|row|row[j])}));
+        }
+    }
+    let stage:Value=serde_json::from_str(s.stage).map_err(err)?;
+    let mut source=json!({"version":1,"title":s.title,"composer":recipe,"bpm":s.bpm,"bars":s.bars,"fps":30,
+        "rowLabels":["KICK","CLAP","HAT",if s.id=="rally"{"HOOK"}else{"ACID"}],
+        "desk":{"ripple":true,"start":"desk/composer","channel":3,"voice":3},
+        "performance":{"program":program,"events":events,"objects":[]},
+        "transcription":{"method":"authored","rate":RATE,"sourceSamples":end,"steps":steps,"attacks":attacks},
+        "stage":stage});
+    if end!=time.samples() as usize{source["durationSamples"]=json!(end);}
+    let meta=json!({"seed":seed,"title":s.title,"bpm":s.bpm,"fps":30,"signature":[4,4],
+        "rate":RATE,"samples":time.samples(),"durationSamples":end,"seconds":24,
+        "frames":time.frames,"durationFrames":720,"stems":CHANNELS,"composer":recipe});
+    pattern.as_object_mut().ok_or("invalid event log")?.extend(meta.as_object().unwrap().clone());
+    Ok(Program{parts,source,pattern})
+}
+
+pub(super) fn load(score:&mut Value)->Result<Option<Program>,String>{
+    let Some(recipe)=score.get("composer") else{return Ok(None)};
+    let s=song(recipe["song"].as_str().ok_or("missing composition name")?)?;
+    if score["fps"]!=30||score["bars"]!=s.bars||score["bpm"]!=s.bpm||
+        !model::list(&score["anchors"]).is_empty()||score.get("music").is_some(){
+        return Err("recipe requires its authored source clock".into());
+    }
+    let time=model::source_clock(score)?;
+    let grid=Grid::read(score,&time);
+    let mut result=render(s,recipe,grid)?;
+    // The dry parts already contain the edited rhythms. Preserve the exact
+    // performance as their reference for kit assignment and replacement.
+    result.source["performance"]=score["performance"].clone();
+    score["transcription"]=result.source["transcription"].clone();
+    Ok(Some(result))
+}
+
+impl Studio {
+    /// Write a self-contained Rust score and an independently editable frozen take.
+    pub fn compose(out:&Path,id:&str,seed:Option<u32>,tone:f64,drive:f64)->Result<(),String>{
+        if out.exists(){return Err("composition needs a new directory".into());}
+        let s=song(id)?;
+        let mut spec=defaults(s);
+        if let Some(n)=seed{spec["seed"]=json!(n);}
+        spec["tone"]=json!(tone);
+        spec["drive"]=json!(drive);
+        let program=render(s,&spec,Grid::default())?;
+        let score=program.source.clone();
+        let clock=model::clock(&score)?;
+        super::deck::Deck::load(&score)?;
+        let n=model::source_clock(&score)?.samples();
+        let frozen=out.join("Parts");
+        std::fs::create_dir(out).map_err(err)?;
+        std::fs::create_dir(&frozen).map_err(err)?;
+        let write=|p:&Path,file:&str,v:&Value|save(p.join(file),&serde_json::to_vec_pretty(v).map_err(err)?);
+        let mut dry=score.clone();
+        dry.as_object_mut().unwrap().remove("composer");
+        dry["desk"]["start"]=json!("desk/analysis");
+        for (k,lane) in CHANNELS.iter().zip(&program.parts){
+            extract::part(&frozen,k,lane,n)?;
+        }
+        write(&frozen,"score.json",&dry)?;
+        write(out,"pattern.json",&program.pattern)?;
+        let mix=sound::Mix::from_parts(&score,&clock,None,Some(program))?;
+        save(out.join("preview.wav"),&mix.wave(0,dsp::N))?;
+        write(out,"score.json",&score)?;
+        println!("{}",json!({"composer":spec,"title":s.title,"samples":dsp::N,"frames":clock.frames,
+            "bpm":s.bpm,"steps":model::list(&score["transcription"]["steps"]).len()}));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn recipe_controls_reject_unknown_keys_and_invalid_values_atomically(){
+        let mut score=json!({"composer":defaults(SONGS[0])});
+        let before=score.clone();
+        for bad in [json!({"seed":-1}),json!({"tone":1.8}),json!({"drive":false}),
+            json!({"seed":0,"song":"other"}),json!({"seed":4294967296u64})]{
+            assert!(revise(&mut score,Some(&bad)).is_err());
+            assert_eq!(score,before);
+        }
+        revise(&mut score,Some(&json!({"tone":0.83,"seed":0}))).unwrap();
+        assert_eq!(score["composer"]["tone"],0.83);
+        revise(&mut score,None).unwrap();
+        assert_eq!(score,before);
+    }
+
+    #[test]
+    fn changing_an_earlier_column_rewrites_only_the_current_bar(){
+        let mut score=json!({"version":1,"bars":13,"fps":30,"bpm":125,"composer":defaults(SONGS[2]),
+            "performance":{"program":{"kick":"every(4)|accent(4)"},"events":[
+                {"beat":4,"action":"pattern","key":"kick","value":"every(4)|accent(4)"},
+                {"beat":8,"action":"pattern","key":"kick","value":"every(4)|accent(4)"}
+            ]}});
+        let t=model::source_clock(&score).unwrap();
+        let before=Grid::read(&score,&t);
+        assert_eq!(before.0.len(),200);
+        let frame=t.frame(6.5);
+        model::write(&mut score,&t,frame,"pattern",Some("kick"),json!("mask(....X...X...X...)"));
+        model::write(&mut score,&t,frame,"pattern",Some("bell"),json!("mask(.Xx.............)"));
+        let after=Grid::read(&score,&t);
+        assert_eq!(after.row(1,0,"................"),"....X...X...X...");
+        assert_eq!(after.note(16,"+7~"),b'.');
+        assert_eq!(after.note(17,"."),b'X');
+        assert_eq!(after.note(18,"+7"),b'x');
+        for i in 0..200{
+            if i!=16{assert_eq!(before.0[i][0],after.0[i][0]);}
+        }
+        assert_eq!(before.0[16][0],b'X');
+    }
+
+    #[test]
+    fn all_authored_clocks_cover_the_end_and_stage_names_resolve(){
+        for s in SONGS{
+            let t=Timeline::new(30,s.bpm,s.bars,&[]).unwrap();
+            assert!(t.samples()>=dsp::N as u32);
+            assert_eq!(t.sample(s.bpm as f64*0.4),dsp::N as u32);
+            let stage:Value=serde_json::from_str(s.stage).unwrap();
+            super::super::deck::Deck::load(&json!({"stage":stage})).unwrap();
+        }
+    }
+}

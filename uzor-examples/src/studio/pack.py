@@ -53,6 +53,8 @@ def pack(bindings, score_file, output, reel=None, feed="desk", stems=None):
     score = score_file.read_bytes()
     packed = media(json.loads(score), reel)
     if stems:
+        if "composer" in json.loads(score):
+            raise ValueError("A Rust composition generates its own parts. Omit --stems or pack the frozen Parts score.")
         paths = [stems / (name + ".wav") for name in ("drums", "bass", "chords", "lead", "fx")]
         if sum(p.stat().st_size for p in paths) > 184 * 1024**2:
             raise ValueError("Web stem data exceeds 184 MiB")

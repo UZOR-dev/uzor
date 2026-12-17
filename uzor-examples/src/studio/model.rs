@@ -289,7 +289,11 @@ pub fn write(score:&mut Value,t:&Timeline,frame:u32,op:&str,key:Option<&str>,v:V
     let slot=|x:&Value| x["action"]==op && x["key"].as_str()==key;
     let mut items=events(score).to_vec();
     if op=="pattern"||op=="notes"{
-        e["beat"]=json!(t.step(frame) as f64/4.);
+        // The printed arrangements have one pattern per bar. Editing a
+        // column to the left of the playhead updates that bar on replay.
+        let step=t.step(frame);
+        let onset=if op=="pattern" && score["composer"].is_object(){step/16*16}else{step};
+        e["beat"]=json!(onset as f64/4.);
         items.retain(|x|!slot(x)||x["beat"].as_f64()!=e["beat"].as_f64());
     }else{
         items.retain(|x|!slot(x)||t.frame(x["beat"].as_f64().unwrap())!=frame);

@@ -8,16 +8,18 @@ use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 mod motion;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;28]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+pub(super) const NAMES:[&str;31]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
     "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
     "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
     "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art",
-    "desk/art/chrome","desk/art/laser","desk/art/orbit","desk/art/terrain","desk/art/steps","desk/analysis"];
-pub(super) const SIZES:[(u32,u32);28]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    "desk/art/chrome","desk/art/laser","desk/art/orbit","desk/art/terrain","desk/art/steps","desk/analysis",
+    "desk/composer","desk/art/road","desk/art/tach"];
+pub(super) const SIZES:[(u32,u32);31]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
     (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
     (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
     (1404,720),(522,248),(788,408),(788,408),
-    (810,810),(1440,810),(810,810),(810,810),(1440,810),(1404,720)];
+    (810,810),(1440,810),(810,810),(810,810),(1440,810),(1404,720),
+    (1404,720),(1440,810),(810,810)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -26,6 +28,7 @@ pub(super) enum Op{
     Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
     Shift(i8), Step(usize), Voice(usize), Page(i8), Edge(usize,bool),
     Rescore, Redrum, Pitch(i8), Revert,
+    Engine(usize), Seed, Generate,
 }
 impl Op{
     pub fn name(self)->String{
@@ -44,6 +47,9 @@ impl Op{
             Self::Pitch(0)=>"pitch".into(),
             Self::Pitch(i)=>format!("pitch/{i}"),
             Self::Revert=>"pitch/reset".into(),
+            Self::Engine(k)=>format!("composer/{}",super::composer::PARAMS[k]),
+            Self::Seed=>"composer/seed".into(),
+            Self::Generate=>"composer/apply".into(),
             Self::Voice(i)=>format!("voice/{}",TRACKS[i]),
             Self::Page(n)=>format!("page/{n}"),
             Self::Edge(i,b)=>format!("edge/{}/{}",CHANNELS[i],if b{"end"}else{"start"}),
@@ -300,6 +306,7 @@ impl Studio {
             (plain(R),range(Tool::Ripple),false),(plain(T),Action::Deck(Op::Focus(11)),false),
             (plain(W),Action::Deck(Op::Focus(18)),false),(plain(G),Action::Deck(Op::Focus(12)),false),
             (plain(A),Action::Deck(Op::Focus(27)),false),
+            (plain(C),Action::Deck(Op::Focus(28)),false),
         ];
         if self.edit.pick.is_some(){
             keys.extend([(plain(Escape),range(Tool::Clear),false),(plain(Delete),range(Tool::Delete),false),

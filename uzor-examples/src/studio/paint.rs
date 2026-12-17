@@ -238,7 +238,7 @@ fn edit(d:&mut Canvas<'_>,s:&Studio,r:&super::reel::Reel){
     }
     d.rect("#303746",910.,273.,480.,1.,0.);
     d.label("Soundtrack",910.,310.,21,LITE);
-    let music=if s.imported{"Stems"}else{s.score["music"].as_str().unwrap_or("Starter")};
+    let music=if s.score["composer"].is_object(){"Composer"}else if s.imported{"Stems"}else{s.score["music"].as_str().unwrap_or("Starter")};
     if s.imported {d.end(music,1390.,311.,17,MINT);}
     else {button(d,Action::Music,&format!("{music}    ›"),1190.,292.,201.,35.,false);}
     for (i,key) in CHANNELS.iter().enumerate(){

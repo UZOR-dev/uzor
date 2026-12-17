@@ -10,6 +10,8 @@ mod gallery;
 mod sample;
 #[path="performance.rs"]
 mod performance;
+#[path="racing.rs"]
+mod racing;
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -91,6 +93,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         19=>sample::kit(d,s),
         22..=26=>performance::draw(d,s,shot,id),
         27=>performance::analysis(d,s,shot),
+        28..=30=>racing::draw(d,s,shot,id),
         _=>{}
     }
 }
@@ -133,7 +136,9 @@ fn tools(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     if timeline::compact(d,s){return;}
     let g=s.time.step(f);
     d.label(&format!("BAR {:02}   /   {:02}",g/16+1,g%16+1),16.,256.,14,TEXT);
-    if !s.imported{
+    if s.score.get("composer").is_some(){
+        key(d,Op::Focus(28),"Composer",174.,243.,119.,26.,JADE,false);
+    }else if !s.imported{
         let voice=s.score["music"].as_str().unwrap_or("Starter");
         button(d,Action::Music,&format!("{voice}    ›"),174.,243.,119.,26.,JADE,false);
     }

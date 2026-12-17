@@ -103,6 +103,9 @@ impl Studio {
                 Op::Solo(k)=>(K::Toggle,C::PointingHand,json!(self.score["solo"]==CHANNELS[k]),"toggle | bool"),
                 Op::Rescore=>(K::Toggle,C::PointingHand,json!(self.score["rescore"]==true),"toggle | bool"),
                 Op::Redrum=>(K::Toggle,C::PointingHand,json!(self.score["redrum"]==true),"toggle | bool"),
+                Op::Engine(k)=>(K::Slider,C::ResizeVertical,json!(self.engine(k)),"multiplier:0.5..1.6"),
+                Op::Seed=>(K::Button,C::PointingHand,self.score["composer"]["seed"].clone(),"next | seed:0..4294967295"),
+                Op::Generate=>(K::Button,C::PointingHand,self.score["composer"].clone(),"reset | {seed?, tone?, drive?}"),
                 Op::Pitch(0)=>(K::Button,C::Cell,json!(model::pitch(&self.score,self.time.step(self.frame) as usize).unwrap_or(0)),"rest / restore | MIDI:0..127"),
                 Op::Dial(k)=>{
                     let v=match self.drag{Some((Deck(Op::Dial(j)),v)) if j==k=>v,_=>self.mix.knobs[frame][k]};

@@ -139,12 +139,21 @@ impl Lane {
 
 impl Mix {
     pub fn new(score:&Value,t:&Timeline,stems:Option<Stems<'_>>)->Result<Self,String>{
+        Self::from_parts(score,t,stems,None)
+    }
+
+    pub(super) fn from_parts(score:&Value,t:&Timeline,stems:Option<Stems<'_>>,program:Option<super::composer::Program>)->Result<Self,String>{
         let kit=super::bank::voices(score)?;
         let source=super::model::source_clock(score)?;
         let n=source.samples() as usize;
-        let mut parts=std::array::from_fn(|_|if stems.is_some(){Vec::new()}else{vec![[0.;2];n]});
+        let authored=program.is_some()||stems.is_some();
+        let mut parts=std::array::from_fn(|_|if authored{Vec::new()}else{vec![[0.;2];n]});
         let mut original=None;
-        if let Some(input)=stems{
+        if let Some(generated)=program{
+            if generated.parts.iter().any(|lane|lane.len()!=n){return Err("recipe duration mismatch".into());}
+            parts=generated.parts;
+            original=Some(generated.source);
+        }else if let Some(input)=stems{
             match input{
                 Stems::Folder(dir)=>{
                     for (i,k) in CHANNELS.iter().enumerate(){
@@ -192,7 +201,7 @@ impl Mix {
         super::music::effects(&mut parts[4],score,&source)?;
         // A flattened imported kit cannot be separated into individual hits.
         // Only overdub edits to the grid or explicitly assigned sample voices.
-        let imported=if stems.is_some(){
+        let imported=if authored{
             let base=if let Some(saved)=original{
                 let rhythm=super::model::events(&saved).iter().filter(|e|e["action"]=="pattern")
                     .cloned().collect::<Vec<_>>();
@@ -277,6 +286,24 @@ impl Mix {
         }
     }
 
+    /// Play the actual printed step, including the swing and filter state.
+    pub fn audition_step(&mut self,frame:u32,voice:usize,step:usize){
+        if step>=self.source.beats as usize*4{return;}
+        let a=self.source.sample(step as f64/4.) as usize;
+        let b=(self.source.sample((step+1) as f64/4.) as usize).min(self.parts[0].len());
+        if a>=b{return;}
+        let lead=voice==3 && !self.redrum;
+        let (source,extra)=if lead{(&self.parts[3],&self.keys)}else{(&self.parts[0],&self.overdub)};
+        let replace=if lead{self.rescore}else{self.redrum};
+        let part=(a..b).map(|i|{
+            let gain=((i-a) as f32/32.).min((b-1-i) as f32/240.).min(1.);
+            let dry=if replace{[0.;2]}else{source[i]};
+            let add=extra.get(i).copied().unwrap_or_default();
+            [(dry[0]+add[0])*gain,(dry[1]+add[1])*gain]
+        }).collect();
+        self.audition_part(frame,part);
+    }
+
     /// Audition one new note while stopped. The same oscillators are used by
     /// the sequencer. An audition never modifies the mix or score.
     pub fn audition(&mut self,frame:u32,voice:Option<(usize,u8)>,pitch:u8){
@@ -290,6 +317,10 @@ impl Mix {
         }else if pitch>0{
             strike(&mut part,pitch,p[0] as f32,p[1] as f32,p[2] as f32);
         }else{return;}
+        self.audition_part(frame,part);
+    }
+    fn audition_part(&mut self,frame:u32,part:Vec<Pair>){
+        let p=self.knobs[frame as usize];
         let mut eq=Equalizer::default();
         let gains=std::array::from_fn(|k|10f32.powf((p[k+3] as f32-0.5)*1.2));
         let mut bytes=Self::header(part.len());

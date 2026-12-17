@@ -3,7 +3,7 @@
 use super::{assemble::tool,err,fs,json,model,save,Path,Studio,Value,Write,CHANNELS,TRACKS};
 use uzor_framework::production::{RATE,Timeline,transcribe::{self,Analysis}};
 
-fn part(dir:&Path,name:&str,pcm:&[[f32;2]],length:u32)->Result<(),String>{
+pub(super) fn part(dir:&Path,name:&str,pcm:&[[f32;2]],length:u32)->Result<(),String>{
     let f=std::fs::File::create_new(dir.join(format!("{name}.wav"))).map_err(err)?;
     let mut out=std::io::BufWriter::new(f);
     let mut head=Vec::with_capacity(44);

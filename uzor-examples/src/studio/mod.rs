@@ -3,6 +3,7 @@
 mod model;
 mod sound;
 mod music;
+mod composer;
 mod paint;
 mod export;
 mod reel;
@@ -137,7 +138,7 @@ impl Studio{
         Ok(page)
     }
 
-    fn from_score(score:Value,stems:Option<sound::Stems<'_>>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
+    fn from_score(mut score:Value,stems:Option<sound::Stems<'_>>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let time=model::clock(&score)?;
         let deck=deck::Deck::load(&score)?;
         let mut edit=Edits::default();
@@ -145,11 +146,13 @@ impl Studio{
         bank::validate(&score)?;
         let mut proxy=proxy.map(|p|Proxy::new(p,&model::source_clock(&score)?)).transpose()?;
         if let Some(p)=&mut proxy{p.seek(0)?;}
-        let mix=sound::Mix::new(&score,&time,stems)?;
+        let program=composer::load(&mut score)?;
+        let imported=stems.is_some()||program.is_some();
+        let mix=sound::Mix::from_parts(&score,&time,stems,program)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
         Ok(Self{time,score,mix,proxy,take,deck,frame:0,sub:0,revision:0,playing:false,started:None,quiet,
             hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:false,moving:None,exporter:None,
-            reel:None,editing:false,workspace_output:false,imported:stems.is_some(),capture:Default::default(),edit})
+            reel:None,editing:false,workspace_output:false,imported,capture:Default::default(),edit})
     }
     /// A media inventory is always explicitly bound. Never render an empty
     /// placeholder for a missing reel or infer an input path from the score.
@@ -200,6 +203,12 @@ impl Studio{
             name
         }).collect()
     }
+    fn engine(&self,k:usize)->f64{
+        if let Some((Action::Deck(Op::Engine(j)),v))=self.drag{
+            if j==k{return v;}
+        }
+        self.score["composer"][composer::PARAMS[k]].as_f64().unwrap_or(1.)
+    }
     fn state(&self)->Value{
         let s=Shot::at(&self.score,&self.time,self.frame);
         json!({"revision":self.revision,"frame":self.frame,"frames":self.time.frames,"fps":self.time.fps,
@@ -211,6 +220,7 @@ impl Studio{
             "clips":self.reel.as_ref().map(|r|r.state(self.frame)),
             "selected":self.reel.as_ref().map(|r|&r.film.clips[r.selected].id),
             "editing":self.editing,"music":self.score["music"],
+            "composer":self.score["composer"],
             "deck":self.deck.report(self),"program":s.pattern,"capture":self.capture.report(),
             "timeline":self.edit.report(self),"sampler":self.inventory(),
             "controls":"studio-controls","frameQuery":"studio-frame","status":self.status,
@@ -419,6 +429,21 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Stage=>self.deck.focus=Some(self.deck.resolve("stage")?),
+                Op::Engine(k)=>{
+                    let value=param.ok_or("expected tone or drive value")?;
+                    composer::revise(&mut next,Some(&json!({(composer::PARAMS[k]):value})))?;
+                    music_changed=true;
+                }
+                Op::Seed=>{
+                    let n=(self.score["composer"]["seed"].as_u64().unwrap_or(0) as u32).wrapping_add(1);
+                    let value=patch.cloned().unwrap_or(json!(n));
+                    composer::revise(&mut next,Some(&json!({"seed":value})))?;
+                    music_changed=true;
+                }
+                Op::Generate=>{
+                    composer::revise(&mut next,patch)?;
+                    music_changed=true;
+                }
                 Op::Desk=>{
                     self.deck.focus=if let Some(name)=patch{
                         let name=name.as_str().ok_or("expected feed name")?;
@@ -687,7 +712,17 @@ impl Studio{
         let exact=change.as_ref().and_then(|c|c.cursor);
         if let Some(at)=exact{seek=Some((at/time.hop()).min(time.frames-1));}
         if seek.is_some_and(|f|f>=time.frames){return Err("position outside project".into());}
-        let mut new_mix=if music_changed{Some(sound::Mix::new(&next,&time,None)?)}else{None};
+        // A written part is still an instrument. Rebuild the voices, their
+        // ducking and sends together, including when a pad removes an onset.
+        if drums && next["composer"].is_object() && !matches!(action,Action::Deck(Op::Redrum)){
+            music_changed=true;
+            sound=false;
+        }
+        let mut new_mix=if music_changed{
+            if let Some(program)=composer::load(&mut next)?{
+                Some(sound::Mix::from_parts(&next,&time,None,Some(program))?)
+            }else{Some(sound::Mix::new(&next,&time,None)?)}
+        }else{None};
         if let (Some(p),Some(f))=(&mut self.proxy,seek){p.seek(f)?;}
         if film_changed{
             let film=reel::compile(&next,time.frames)?;
@@ -725,7 +760,17 @@ impl Studio{
         self.score=next;
         if sound||samples_changed{self.mix.remix(&self.score,&self.time,drums);}
         if !self.quiet&&!self.playing&&(preview.is_some()||pitch>0){
-            self.mix.audition(self.frame,preview,pitch);
+            if let Some((k,v))=preview.filter(|_|self.score["composer"].is_object()){
+                let bar=self.time.step(self.frame) as usize/16;
+                let col=match action{
+                    Action::Cell(_,i)|Action::Pad(_,i)=>Some(i),
+                    Action::Deck(Op::Voice(_))=>shot.cells[k].iter().position(|&n|n>0),
+                    _=>None,
+                };
+                if let Some(i)=col{
+                    if v>0{self.mix.audition_step(self.frame,k,bar*16+i);}
+                }else{self.mix.audition(self.frame,preview,pitch);}
+            }else{self.mix.audition(self.frame,preview,pitch);}
         }
         self.revision+=1;
         self.cursor=cursor;
@@ -791,7 +836,7 @@ impl Studio{
         let at=|x,y|if feed.is_some(){None}else{Some(self.logical(x,y))};
         let value=v["value"].as_f64();
         if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_)
-            |Op::Mute(_)|Op::Solo(_)|Op::Rescore|Op::Redrum|Op::Pitch(0)|Op::Note(..))|Action::Cell(..)|Action::Pad(..)|Action::Play|Action::Record){
+            |Op::Mute(_)|Op::Solo(_)|Op::Rescore|Op::Redrum|Op::Pitch(0)|Op::Note(..)|Op::Seed|Op::Generate)|Action::Cell(..)|Action::Pad(..)|Action::Play|Action::Record){
             return self.edit_action(action,None,at(r.center_x(),r.center_y()),None,v.get("value").filter(|p|!p.is_null()));
         }
         if let Action::Panel(_)=action{
@@ -907,11 +952,12 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
                         Action::Deck(Op::Dial(_))=>fraction(r,x,y,true),
+                        Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
                         Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
                         _=>(fraction(r,x,y,true)*200.).round()/100.,
                     }));
@@ -950,6 +996,7 @@ impl Page for Studio{
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
                     Action::Deck(Op::Dial(_))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Engine(_))=>Some(0.5+1.1*fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,
                 };
