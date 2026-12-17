@@ -32,6 +32,7 @@ Escape return to the parent desk. Space toggles playback and arrows step a frame
 | Address | Logical size | Content |
 | --- | --- | --- |
 | `desk` | 1404 × 720 | Both groups |
+| `desk/timeline` | 1404 × 720 | [Multitrack editor](EDITING.md), monitor, filmstrip and audio lanes |
 | `desk/cut` | 864 × 720 | Picture and track editors |
 | `desk/cut/monitor` | 544 × 306 | Programme monitor |
 | `desk/cut/tools` | 308 × 306 | Selected clip, cuts and transport |
@@ -47,7 +48,9 @@ The picture strip renders frames through the programme painter on a separate
 reader. It caches up to 96 small images and resets them on picture edits. Cycle
 the zoom control through the entire film, four seconds, one second and eight
 consecutive frames. The strip and audio lanes share the same half-open interval.
-Drag a strip or waveform to seek. A clip bar selects the shot. Use **Slip** to
+Click a strip or waveform to seek. Drag across a row to select a range.
+Drag inside it to move or pull its edges to resize. In the Timeline view,
+drag the time ruler for continuous scrubbing. Click a clip to select the shot. Use **Slip** to
 move the source range, **Move** to shift its timeline span and **Split** or
 **Join** to edit the boundary. The Video view has the full track list.
 
@@ -57,7 +60,7 @@ dims the lane. Click a name to select it, drag its gain vertically or use
 **Set in** and **Set out** at the desired frames. The last visible frame is
 included. Drag the two ends of the selected region for finer trimming. **Restore** restores the whole interval. A short ramp on either
 cut edge prevents a discontinuity. A solo can be muted. Use `--tracks NEW_DIR START COUNT` to write five synchronized 48 kHz stereo PCM16 WAVs following region, automation, mute and solo. These files are pre-EQ and pre-limiter, with values saturated at full scale. The included `mix.wav` is the final master. These channel exports differ from the dry float inputs accepted by `--stems`. Global channel
-switches and the one active range per channel remain in the score.
+switches, each channel's trim bounds and its independent audio edit list remain in the score.
 
 ## Write music
 

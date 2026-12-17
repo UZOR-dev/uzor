@@ -43,6 +43,13 @@ In addition to the controls in [the widget table](LIVE.md), an explicit boolean 
 
 `studio/layout` accepts a complete stage declaration as `value`. It validates the replacement tree and rebinds open views and streams by their paths. It rejects missing connected paths or a change to the live byte dimensions. A scene can reuse one panel more than once. The two visible copies have separate hit rectangles and shared values.
 
+## Timeline
+
+The [editing guide](EDITING.md) covers `studio/range/*` commands, clip and
+audio span inspection, linked moves, history, audition loops and sample
+export. Query `studio-controls` with `feed=desk/timeline` for the geometry
+of each layer. A pointer drag commits once on release.
+
 ## Capture
 
 `studio-frame` accepts the same optional `feed`. Without it the result is the full logical editor at 1440 × 810 including the enabled presentation cursor. With it the result is the clean local panel. Use `format=svg` for SVG paths and text, or `format=png` for a base64-encoded lossless image. The result includes frame, sample and revision. An SVG containing film images embeds them as PNG. The API reports the editor content area without OS chrome. Read values and widget bounds through `studio-controls` for an entirely non-raster workflow.

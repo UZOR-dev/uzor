@@ -1,5 +1,9 @@
 # Uzor Studio
 
+Open **Timeline** to cut or rearrange a score on individual audio and video
+tracks, loop a range or extract a WAV. The [editing guide](EDITING.md)
+describes the mouse gestures, keyboard shortcuts and Uzor Dev commands.
+
 Open **Desk** to edit real programme thumbnails, audio regions, FM notes,
 master EQ and rhythm code. [Live widgets](LIVE.md) covers the desk,
 individual instrument views, nested stages, channel WAVs and raw video feeds.
