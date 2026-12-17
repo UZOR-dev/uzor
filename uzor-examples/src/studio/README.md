@@ -33,7 +33,83 @@ Select **Render MP4** in a recording session to render the full score in the bac
 
 Without a recording directory the session is in memory. An I/O error is surfaced as a status message and a `captureError` on a command reply. A failed write can leave partial files. Reopen a complete score and supply the same external media. The editor stores the transport position in the receipt. Reopening the score begins at frame zero.
 
-## Use a captured application
+## Assemble a film
+
+Record one or more [window takes](../../../uzor-devtools/README.md#scripted-window-takes).
+Supply the take directories in playback order. FFprobe and FFmpeg must be on PATH.
+The importer reads the movie beside each receipt and leaves all input files intact.
+It writes a named source per input, followed by `score.json` in a new directory.
+
+```powershell
+& $studio --assemble "$root/edit" "$root/take-a" "$root/take-b"
+$project = @('--score', "$root/edit/score.json", '--reel', "$root/edit")
+& $studio @project --library $root
+& $studio @project --frames "$root/frames" 12 6
+& $studio @project --audio "$root/audio" 12 6
+& $studio @project --movie "$root/film" 12 6
+& $studio @project --workspace --movie "$root/workspace" 12 6
+```
+
+Each take must have the same rate. Local movie files can also be supplied directly.
+Their first video stream is converted to the take rate, or to 30 fps for a files-only
+edit. The importer uses coded orientation and ignores embedded audio. Normalize
+rotation and variable image sizes before import. The default score generates music.
+The first cut fits each complete take into 1920 × 1080 in input order. A separate
+hold extends the last image to a full bar. Imported projects start at 120 BPM or
+80 BPM for pieces over 128 seconds. Maximum duration is three minutes.
+
+Allow disk space for `width × height × 4 × frames` bytes per video.
+Each file is tightly packed straight-alpha RGBA, named `<source>.rgba`.
+Keep completed movies and scripts for recutting. The film score only stores IDs.
+Existing raw media may be supplied directly with `--reel` and a matching score.
+
+The following is a complete short score for two 30 fps sources.
+
+```json
+{
+  "version":1, "fps":30, "bpm":120, "bars":2, "music":"Glass",
+  "performance":{"objects":[],"events":[]},
+  "sounds":[{"frame":60,"kind":"lock","gain":0.2}],
+  "film":{
+    "paper":"#0a0c12",
+    "sources":{"a":{"width":1280,"height":720,"frames":60},
+               "b":{"width":1280,"height":720,"frames":100}},
+    "clips":[
+      {"id":"opening","track":0,"span":[0,60],"source":"a","range":[0,59],
+       "keys":[[0,960,540,1920,1]]},
+      {"id":"answer","track":0,"span":[60,120],"source":"b","range":[20,79],
+       "keys":[[0,960,540,1920,1],[59,960,540,1660,1]]},
+      {"id":"caption","track":1,"span":[48,92],"text":"Together","bold":true,
+       "keys":[[0,960,900,60,0],[12,960,860,60,1],[43,960,840,60,0]]}
+    ]
+  }
+}
+```
+
+The [edit model](../../../uzor-framework/src/production/edit.rs) supports up to 32 sources,
+256 clips and eight tracks. All frame numbers are zero-based. A `span` includes the
+first frame and excludes the end. A `range` includes both source endpoints. Reverse
+the endpoints for reverse playback or repeat one point for a hold. Choose different
+lengths to retime a shot. The optional `crop` is a source pixel rectangle [x,y,w,h].
+Use two clip IDs for a full shot and an independent detail of the same take.
+
+Each key specifies local frame, x, y, width and opacity. Motion eases between keys.
+The position anchors a picture at its centre. For a title, width becomes font size
+and `align` can be `left`, `center` or `right`. Track 0 is at the back. File order
+breaks ties. Choose `glow` and `lines` for moving backgrounds and `ink` for a title
+or picture outline. Colours use six hexadecimal digits after `#`.
+
+The Video workspace has a clip inspector, trim faders, waveform and track view.
+Click inside a clip to select and seek. **Split** preserves the original source
+mapping and ease across the cut using a shared clock stored as `slice`. Select the
+left side and use **Join** to remove an unchanged boundary. A slip moves the
+source by one frame. **Hold frame** takes the source frame at the playhead.
+Use **Mixer** for the step editor. The arrangement button cycles **Glass** (FM bells),
+**Felt** (electric keys) and **Pulse** (syncopated bass). It replaces the base rhythm
+and voices while retaining automation and cues. A `sounds` entry accepts `tap`,
+`lock` or `sweep` and a gain from zero to one. Each onset is at frame × 48000 / fps.
+
+## Use a single application proxy
 
 Supply a version 1 score with a `performance` object. See [the performance desk](../../../uzor-devtools/tools/promo/README.md) for object and cue authoring. Set `$source` to the prepared movie and `$parts` to its matching render directory. The source must have one frame per score frame at the project rate. Convert it once to tightly packed straight-alpha RGBA. The size is 921,600 bytes per frame. The raw file has no timestamp or colour metadata.
 
@@ -71,6 +147,10 @@ Use a project with at least 256 frames for that sequence. Inspect `state` before
 | --- | --- |
 | `studio/seek`, `studio/cut/2`, `studio/prev`, `studio/next` | Zero-based frame for seek. A cut number is a zero-based cue index. |
 | `studio/play`, `studio/save` | Toggle playback or commit a frame with its full mix. |
+| `studio/clip/answer` | Select a clip by ID and seek to its start. Supply an object such as `{"range":[40,99]}` to patch the clip in place. Allowed fields are `range`, `span`, `keys`, `track`, `source`, `crop`, `radius`, `ink`, `text`, `align` and `bold`. |
+| `studio/insert`, `studio/remove` | Supply a complete video or title clip to insert and select it. With no value, **Copy** duplicates the selected clip on a free upper track. **Remove** drops the selection from the score and keeps its media. |
+| `studio/split`, `studio/join`, `studio/earlier`, `studio/later`, `studio/freeze` | Edit the selected clip. Read `selected` and `clips` from state to check the result. |
+| `studio/workspace`, `studio/music` | Switch Video and Mixer workspaces or change the synthesized arrangement. Imported stems keep their voices. |
 | `studio/movie` | Start an MP4 export in a recording session. Check `movie.status` and `movie.revision` in the state for completion. |
 | `studio/view/amp`, `studio/wall` | Set a view or cycle the background. The view named `art` displays the application proxy when present. |
 | `studio/cell/hat/3`, `studio/scene/pad/hat/3` | Toggle the fourth hi-hat cell from the current sixteenth. |
@@ -88,8 +168,8 @@ The following example works with the embedded starter. Supply `@project` before 
 & $studio --movie "$root/film" 0 360
 ```
 
-A movie range is a first frame and a count. The native CPU painter writes the editor at 1440 × 810. FFmpeg reads its RGBA stream and the matching WAV to create `studio.mp4` with H.264 and AAC. A complete output also has `mix.wav` and `score.json`. This is a deterministic replay of project keys. The per-action images document transport clicks and revisions separately. A movie renders the selected score without reissuing commands.
+A range is a first frame and a count. Film projects render the programme at 1920 × 1080. Use `--workspace` for the 1440 × 810 editor, the default without a film. FFmpeg encodes the RGBA stream and matching WAV as H.264 and AAC in `studio.mp4`. Every range also produces `mix.wav` and `score.json`. Use `--audio` for those two files alone or `--frames` to add one PNG and JSON receipt per absolute frame. Rendering evaluates score keys without reissuing actions.
 
 The [reviewer](../../../../tesserax/tesserax-framework/examples/render_job/story.rs) accepts 1 to 256 ordered shots. Only `frame` is required. Add `view`, `background`, `messages`, `step`, `proxy`, `min_level` or `max_level` for editorial expectations. A level map uses channel names and normalized values. The `active`, `panels` and `targets` lists require subsets of the scheduled objects, drawn proxy crops and available controls. A reference can also include the 144 values from a reviewed shot's `luma` and an optional `max_luma_error` in 8-bit levels. To require exact pixels from two runs on the same machine, use `uzor-dev compare a.png b.png --tol 0 --max-changed 0 --json`.
 
-The current native workspace has a single source clock. Chat and post text appear in the Story area. Panel, player, timer and title views are native. Rich social interactions, additional device gestures, detailed sound design and independent scene decoration are still prototyped in JS. Exact typography depends on the local fonts. A passing review covers the requested facts and image references only.
+For a film, require `size`, `music` or a subset of visible clips, for example `{"frame":60,"sample":96000,"panels":["answer"],"clips":{"answer":{"source":"b","frame":20,"track":0}}}`. Position and opacity may be checked as well. A clip scheduled with nonzero opacity can still lie outside the picture. Use `panels` to require a painted video region. The Story area and rich social and simulator interactions remain separate from the film track list. Exact typography depends on local fonts. A passing review covers the requested facts and image references only.

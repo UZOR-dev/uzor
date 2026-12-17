@@ -70,6 +70,46 @@ optional stop file to finalize early. Closing or minimizing the target also
 ends the take. The command returns frame count, dimensions and start time in
 Unix milliseconds. The encoder repeats idle frames on a monotonic clock.
 
+## Scripted window takes
+
+On Windows, start a disposable local scene with Dev Control enabled. Choose
+the actual PID, its restored HWND and the framework window in that scene.
+The host must accept live input. Use a fresh directory for each take.
+
+```text
+uzor-dev --app my-app --pid 1234 shoot hwnd=5678 window=1 plan=@plan.json -o take-a
+```
+
+In `plan.json`, use the target IDs and state fields exposed by that host.
+
+```json
+{
+  "fps": 30, "frames": 150, "cursor": true,
+  "events": [
+    {"frame": 4, "op": "move", "id": "toolbar:menu", "move_ms": 400},
+    {"frame": 22, "op": "click", "id": "toolbar:menu", "move_ms": 50, "after_ms": 150},
+    {"frame": 96, "op": "mark", "expect": {"/menu/open": true}}
+  ]
+}
+```
+
+Frames are zero-based. The frame rate must divide 48,000 and be in 1–60.
+Allow up to three minutes and 1,024 ordered events. A pointer event uses a
+widget `id` or logical `x` and `y`. A `scroll` also needs `dy`. A `type`
+event inserts single-line `text` into the focused field. These are real
+application actions. A `mark` sends no input. Optional `expect` fields
+compare JSON pointers against the state returned after the event.
+
+The clock starts once capture is ready. Events run serially. Motion, holding,
+dwell and host delays can make a later event start late. A complete take
+contains `source.mov`, `pointer.jsonl` and `take.json`. Its marks record the
+requested frame, actual start, completion and the sample at the beginning
+of the completion frame. For a click onset use the pointer-down timestamp
+relative to `media.started_ms`. A failed assertion, an overrun or an early
+stop can leave partial files without a successful receipt.
+Feed completed takes to [Studio](../uzor-examples/src/studio/README.md#assemble-a-film).
+Editing the score and exporting an interval do not send input.
+
 ## Live agent connection
 
 On Windows, `uzor-dev --app my-app --pid 1234 remember-window hwnd=5678`
