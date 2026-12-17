@@ -6,6 +6,9 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "shoot.rs"]
+pub(super) mod shoot;
+
 pub(super) const USAGE: &str = r#"uzor-dev --app DIR --pid PID live [window=N] [visible=true] [prefix=ID_PREFIX] [paths='["/field"]'] [-o pointer.jsonl]
 Send one JSON object per line. End with EOF. Only move, click and scroll send input.
   {"op":"observe"}
@@ -163,7 +166,12 @@ impl Session {
     }
 }
 
-pub(super) fn run(pid: u32, p: Value, out: Option<&Path>, mut rpc: impl FnMut(&str,Value) -> Result<Value,String>) -> Result<(), String> {
+pub(super) fn run(pid: u32, p: Value, out: Option<&Path>, rpc: impl FnMut(&str,Value) -> Result<Value,String>) -> Result<(), String> {
+    with_window(pid,p,out,rpc,serve)
+}
+
+fn with_window(pid: u32, p: Value, out: Option<&Path>, mut rpc: impl FnMut(&str,Value) -> Result<Value,String>,
+    drive: impl FnOnce(&mut Session, &mut Rpc<'_>) -> Result<(),String>) -> Result<(), String> {
     if rpc("ping",json!({}))?["pid"] != pid { return Err("dev process does not match --pid".into()) }
     let windows = rpc("windows",json!({}))?;
     let list = windows.as_array().ok_or("no window list")?;
@@ -185,7 +193,7 @@ pub(super) fn run(pid: u32, p: Value, out: Option<&Path>, mut rpc: impl FnMut(&s
         rpc("cursor",json!({"window":window,"visible":visible}))?;
         Some(previous)
     } else { None };
-    let result = serve(&mut session, &mut rpc);
+    let result = drive(&mut session, &mut rpc);
     if let Some(previous) = previous {
         let _ = rpc("cursor",json!({"window":window,"visible":previous}));
     }

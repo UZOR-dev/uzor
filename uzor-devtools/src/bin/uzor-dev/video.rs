@@ -31,6 +31,7 @@ fn capture(_: Options) -> Result<Value, String> {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Options {
+    start: Option<std::sync::mpsc::Sender<std::time::Instant>>,
     pid: u32,
     hwnd: Option<usize>,
     out: PathBuf,
@@ -39,6 +40,15 @@ struct Options {
     frames: u32,
     cursor: bool,
     stop: Option<PathBuf>,
+}
+
+/// Notify the director only when both the selected window and the encoder are ready.
+pub(super) fn shoot(pid:u32, params:Value, output:PathBuf, frames:u32,
+    start:std::sync::mpsc::Sender<std::time::Instant>) -> Result<Value,String> {
+    let mut opts=Options::parse(Some(pid),params,Some(output),false)?;
+    opts.frames=frames;
+    opts.start=Some(start);
+    capture(opts)
 }
 
 impl Options {
@@ -86,7 +96,7 @@ impl Options {
         };
         Ok(Self {
             pid, hwnd: (hwnd != 0).then_some(hwnd), out, kind, fps, frames,
-            cursor: boolean("cursor")?, stop,
+            cursor: boolean("cursor")?, stop, start: None,
         })
     }
 }
@@ -288,6 +298,7 @@ mod win {
         let mut pipe = encoder.0.stdin.take().unwrap();
         let start = Instant::now();
         let epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        if let Some(tx)=opts.start {tx.send(start).map_err(|_|"director disconnected")?;}
         eprintln!("window {hwnd}, {w}x{h}, started_ms={epoch}");
         let mut count = 0;
         let mut reason = "complete";

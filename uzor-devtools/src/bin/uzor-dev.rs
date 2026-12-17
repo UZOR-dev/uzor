@@ -16,6 +16,7 @@
 //!   uzor-dev screenshot --out shot.png
 //!   uzor-dev --pid 1234 screenshot source=compositor -o window.png
 //!   uzor-dev --pid 1234 video duration_ms=15000 -o demo.mov
+//!   uzor-dev --app DIR --pid PID shoot hwnd=N plan=@shots.json -o NEW_DIR
 //!   uzor-dev promo control score.json previews
 //!   uzor-dev promo desk score.json studio.html
 //!   uzor-dev promo render --score score.json --out film --capture demo.mov
@@ -71,7 +72,8 @@ the CLI writes the two PNGs beside the JSON report."#;
 
 fn usage() -> ExitCode {
     eprintln!("usage: uzor-dev [--app DIR] [--pid N] [--file PATH] <method> [ARGS...] [--out FILE]");
-    eprintln!("methods: {} events raw compare check-hover video live", uzor_devtools::METHODS.join(" "));
+    eprintln!("methods: {} events raw compare check-hover video live shoot", uzor_devtools::METHODS.join(" "));
+    eprintln!("{}", live::shoot::USAGE);
     eprintln!("{}", live::USAGE);
     #[cfg(windows)]
     eprintln!("uzor-dev --app DIR --pid PID remember-window hwnd=N");
@@ -111,6 +113,10 @@ fn main() -> ExitCode {
             "--out" | "-o" => {
                 let Some(path) = val() else { return usage() };
                 out = Some(PathBuf::from(path));
+            }
+            "-h" | "--help" if rest.first().is_some_and(|s| s == "shoot") => {
+                println!("{}", live::shoot::USAGE);
+                return ExitCode::SUCCESS;
             }
             "-h" | "--help" if rest.first().is_some_and(|s| s == "live") => {
                 println!("{}", live::USAGE);
@@ -164,8 +170,8 @@ fn main() -> ExitCode {
         None
     };
 
-    if method == "live" && pid.unwrap_or(0) == 0 {
-        eprintln!("live needs an explicit --pid PID");
+    if matches!(method.as_str(),"live"|"shoot") && pid.unwrap_or(0) == 0 {
+        eprintln!("{method} needs an explicit --pid PID");
         return ExitCode::from(2);
     }
     #[cfg(windows)]
@@ -185,7 +191,7 @@ fn main() -> ExitCode {
     let host = format!("127.0.0.1:{}", info.port);
     let headers = [("Host", host.as_str()), ("Authorization", auth.as_str()), ("Content-Type", "application/json")];
 
-    if check.is_some() || method == "live" || (cfg!(windows) && method == "remember-window") {
+    if check.is_some() || matches!(method.as_str(),"live"|"shoot") || (cfg!(windows) && method == "remember-window") {
         let rpc = |method: &str, params: Value| {
             let req = json!({"id": 1, "method": method, "params": params}).to_string();
             let (status, body) = http_call(info.port, "POST", "/rpc", &headers, &req).map_err(|e| e.to_string())?;
@@ -214,10 +220,15 @@ fn main() -> ExitCode {
                 Err(e) => { eprintln!("uzor-dev: {e}"); ExitCode::FAILURE }
             }
         }
-        return match live::run(pid.unwrap(), params, out.as_deref(), rpc) {
+        let run = if method == "shoot" {
+            live::shoot::run(pid.unwrap(),params,out.as_deref(),rpc)
+        } else {
+            live::run(pid.unwrap(),params,out.as_deref(),rpc)
+        };
+        return match run {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("uzor-dev live: {e}");
+                eprintln!("uzor-dev {method}: {e}");
                 ExitCode::FAILURE
             }
         };
