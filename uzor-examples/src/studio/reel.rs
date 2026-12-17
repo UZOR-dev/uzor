@@ -19,6 +19,7 @@ pub(super) struct Reel {
     // be used at two different times within one frame.
     images:BTreeMap<(String,u32),Vec<u8>>,
     pub selected:usize,
+    pub hidden:u8,
     thumbnails:RefCell<BTreeMap<u32,Vec<u8>>>,
 }
 
@@ -36,18 +37,18 @@ pub(super) fn splice(score:&mut Value,film:&Film,i:usize,at:u32,join:bool)->Resu
     let [offset,length]=c.slice.unwrap_or([0,b-a]);
     let clips=score["film"]["clips"].as_array_mut().ok_or("missing clips")?;
     if join{
-        let next=film.clips.get(i+1).ok_or("no next slice")?;
         let same=|mut v:Value|{
             for k in ["span","slice","id"] {v.as_object_mut().unwrap().remove(k);}
             v
         };
-        if next.span[0]!=b || next.slice!=Some([offset+b-a,length]) ||
-            same(clips[i].clone())!=same(clips[i+1].clone()){
-            return Err("select the left part of an unchanged split".into());
-        }
+        // Other layers may sit between neighbours in the saved clip list.
+        let (j,next)=film.clips.iter().enumerate().find(|(j,next)|{
+            next.track==c.track&&next.span[0]==b&&next.slice==Some([offset+b-a,length])
+                &&same(clips[i].clone())==same(clips[*j].clone())
+        }).ok_or("select the left part of an unchanged split")?;
         clips[i]["span"]=json!([a,next.span[1]]);
         if offset==0 && next.span[1]-a==length {clips[i].as_object_mut().unwrap().remove("slice");}
-        clips.remove(i+1);
+        clips.remove(j);
     }else{
         if at<=a||at>=b{return Err("move inside the selected clip".into());}
         let name=(1..=257).map(|k|format!("split_{k}"))
@@ -75,6 +76,7 @@ impl Reel {
             files.insert(id.clone(),file);
         }
         let mut reel=Self{film,root:root.into(),files,images:BTreeMap::new(),selected:0,thumbnails:RefCell::default(),
+            hidden:score["hiddenLayers"].as_u64().unwrap_or(0) as u8,
             #[cfg(all(feature="studio-web",target_arch="wasm32"))]
             packed:None};
         reel.seek(0)?;
@@ -89,7 +91,7 @@ impl Reel {
         if c.image_painter().is_none(){return Ok(());}
         let mut cache=self.thumbnails.borrow_mut();
         if !cache.contains_key(&frame){
-            let mut reader=Self{film:self.film.clone(),root:self.root.clone(),files:BTreeMap::new(),
+            let mut reader=Self{film:self.film.clone(),root:self.root.clone(),files:BTreeMap::new(),hidden:self.hidden,
                 #[cfg(all(feature="studio-web",target_arch="wasm32"))]
                 packed:self.packed.clone(),
                 images:BTreeMap::new(),selected:0,thumbnails:RefCell::default()};
@@ -109,6 +111,7 @@ impl Reel {
     pub fn seek(&mut self,frame:u32)->Result<(),String>{
         let mut wanted=BTreeMap::new();
         for (clip,p) in self.film.visible(frame) {
+            if self.hidden&(1<<clip.track)!=0{continue;}
             if let Some(id)=&clip.source {
                 let spec=&self.film.sources[id];
                 wanted.insert((id.clone(),p.source_frame),spec.width as usize*spec.height as usize*4);
@@ -141,7 +144,7 @@ impl Reel {
     }
 
     pub fn state(&self,frame:u32)->Value{
-        Value::Object(self.film.visible(frame).into_iter().map(|(clip,p)|{
+        Value::Object(self.film.visible(frame).into_iter().filter(|(clip,_)|self.hidden&(1<<clip.track)==0).map(|(clip,p)|{
             (clip.id.clone(),json!({"track":clip.track,"source":clip.source,"frame":p.source_frame,
                 "position":[p.x,p.y,p.size],"opacity":p.alpha}))
         }).collect())
@@ -224,6 +227,7 @@ impl Reel {
             c.restore();
         }
         for (clip,p) in self.film.visible(frame){
+            if self.hidden&(1<<clip.track)!=0{continue;}
             c.save();
             if let Some(id)=&clip.source{
                 if self.media(c,clip,id,p){painted.push(clip.id.clone());}
@@ -280,6 +284,7 @@ impl Reel {
         }
         if offset!=bytes.len(){return Err("unexpected trailing media".into());}
         let mut reel=Self{film,root:PathBuf::new(),files:BTreeMap::new(),images:BTreeMap::new(),selected:0,
+            hidden:score["hiddenLayers"].as_u64().unwrap_or(0) as u8,
             thumbnails:RefCell::default(),packed:Some(std::rc::Rc::new(Packed{data:bytes,frames}))};
         reel.seek(0)?;
         Ok(reel)

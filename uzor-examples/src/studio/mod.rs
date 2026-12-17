@@ -11,6 +11,8 @@ mod deck;
 mod instruments;
 mod controls;
 mod capture;
+mod arrange;
+use arrange::{Edits,Lane,Tool};
 use deck::Op;
 use crate::{page_app::{Page,PageSpec},surface::Surface};
 use serde_json::{json,Value};
@@ -28,7 +30,7 @@ const BYTES:usize=640*360*4;
 #[wasm_bindgen::prelude::wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace=globalThis,js_name=uzorPlay)]
-    fn play_web(wav:&[u8])->bool;
+    fn play_web(wav:&[u8],repeat:bool)->bool;
     #[wasm_bindgen(js_namespace=globalThis,js_name=uzorSave)]
     fn save_web(name:&str,data:&[u8]);
 }
@@ -62,6 +64,7 @@ fn save(path:PathBuf,bytes:&[u8])->Result<(),String>{
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 enum Action {
+    Range(Tool),
     Deck(Op),
     View(usize), Wall, Cell(usize,usize), Fader(usize), Seek, Cut(usize), Play, Next, Prev, Save,
     Pad(usize,usize), Knob(usize), Panel(usize), Movie, Frame, Record, Layout,
@@ -70,6 +73,7 @@ enum Action {
 impl Action{
     fn id(self,score:&Value)->String{
         let name=match self{
+            Self::Range(tool)=>tool.name(),
             Self::Deck(op)=>op.name(),
             Self::Cell(k,i)=>format!("cell/{}/{i}",TRACKS[k]),
             Self::Fader(k)=>format!("fader/{}",CHANNELS[k]),
@@ -90,11 +94,12 @@ pub struct Studio {
     frame:u32,revision:u32,playing:bool,started:Option<(u64,u32)>,quiet:bool,
     hot:Option<Action>,hits:Vec<(Action,Rect)>,cursor:Option<(f64,f64)>,
     status:String,last:String,drag:Option<(Action,f64)>,
-    released:Option<(Action,f64,f64)>,
+    released:bool,
     moving:Option<(usize,[f64;3])>,
     exporter:Option<export::Exporter>,
     reel:Option<reel::Reel>, editing:bool, workspace_output:bool, imported:bool,
     deck:deck::Deck,
+    edit:Edits,
     capture:capture::Capture,
 }
 
@@ -130,8 +135,8 @@ impl Studio{
         let mix=sound::Mix::new(&score,&time,stems)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
         Ok(Self{time,score,mix,proxy,take,deck,frame:0,revision:0,playing:false,started:None,quiet,
-            hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:None,moving:None,exporter:None,
-            reel:None,editing:false,workspace_output:false,imported:stems.is_some(),capture:Default::default()})
+            hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:false,moving:None,exporter:None,
+            reel:None,editing:false,workspace_output:false,imported:stems.is_some(),capture:Default::default(),edit:Edits::default()})
     }
     /// A media inventory is always explicitly bound. Never render an empty
     /// placeholder for a missing reel or infer an input path from the score.
@@ -189,6 +194,7 @@ impl Studio{
             "selected":self.reel.as_ref().map(|r|&r.film.clips[r.selected].id),
             "editing":self.editing,"music":self.score["music"],
             "deck":self.deck.report(self),"program":s.pattern,"capture":self.capture.report(),
+            "timeline":self.edit.report(&self.score),
             "controls":"studio-controls","frameQuery":"studio-frame","status":self.status,
             "positions":s.panels.iter().map(|(key,_,pos)|(key.clone(),json!(pos))).collect::<serde_json::Map<_,_>>(),
             "last":self.last,"targets":self.target_ids(&self.hits)})
@@ -345,10 +351,36 @@ impl Studio{
         let mut pitch=0;
         let mut selected=None;
         let mut film_changed=false;
+        let mut change=None;
         let mut music_changed=false;
         let shot=Shot::at(&self.score,&self.time,self.frame);
         let mut key=|op:&str,id:Option<&str>,v:Value|model::write(&mut next,&self.time,self.frame,op,id,v);
         match action{
+            Action::Range(Tool::Ruler|Tool::Video(_))=>{
+                let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected timeline position")?;
+                seek=Some(if self.deck.focus.is_none(){
+                    ((u*self.time.frames as f64) as u32).min(self.time.frames-1)
+                }else{self.deck.window(self).frame(u)});
+            }
+            Action::Range(tool)=>{
+                let plan=self.edit.plan(self,&mut next,tool,patch)?;
+                seek=plan.frame;
+                play=Some(plan.looping);
+                sound=next["audioEdits"]!=self.score["audioEdits"];
+                film_changed=next["film"]["clips"]!=self.score["film"]["clips"]||next["hiddenLayers"]!=self.score["hiddenLayers"];
+                if let Some(clips)=next["film"]["clips"].as_array().filter(|_|self.reel.is_some()){
+                    selected=plan.selected.or_else(||{
+                        let pick=plan.pick?;
+                        if !matches!(pick.lane,Lane::Video(_)|Lane::All|Lane::Picture){return None;}
+                        clips.iter().enumerate().filter(|(_,c)|{
+                            pick.lane.includes(Lane::Video(c["track"].as_u64().unwrap() as u8))
+                                && c["span"][0].as_u64().unwrap()<=pick.a as u64
+                                && c["span"][1].as_u64().unwrap()>pick.a as u64
+                        }).min_by_key(|(_,c)|c["track"].as_u64()).map(|(i,_)|i)
+                    }).or_else(||film_changed.then(||self.reel.as_ref().unwrap().selected.min(clips.len()-1)));
+                }
+                change=Some(plan);
+            }
             Action::Layout=>{
                 next["stage"]=patch.ok_or("expected stage")?.clone();
                 self.deck.replace_stage(&next)?;
@@ -472,8 +504,14 @@ impl Studio{
                     }
                     film_changed=true;
                 }else{
-                    let a=clip["span"][0].as_u64().unwrap() as u32;
-                    let b=clip["span"][1].as_u64().unwrap() as u32;
+                    let mut a=clip["span"][0].as_u64().unwrap() as u32;
+                    let mut b=clip["span"][1].as_u64().unwrap() as u32;
+                    if param.is_some()&&self.deck.focus.is_some(){
+                        let win=self.deck.window(self);
+                        a=a.max(win.first);
+                        b=b.min(win.first+win.count);
+                        if b<=a{return Err("clip outside current page".into());}
+                    }
                     seek=Some(param.map(|f|a+(f*(b-a-1) as f64).round() as u32).unwrap_or(a));
                 }
             }
@@ -507,6 +545,8 @@ impl Studio{
             Action::Split|Action::Join=>{
                 let r=self.reel.as_ref().ok_or("no reel")?;
                 reel::splice(&mut next,&r.film,r.selected,self.frame,action==Action::Join)?;
+                selected=next["film"]["clips"].as_array().unwrap().iter().position(|v|
+                    v["id"].as_str()==Some(r.film.clips[r.selected].id.as_str()));
                 film_changed=true;
             }
             Action::Earlier|Action::Later|Action::Freeze=>{
@@ -577,7 +617,10 @@ impl Studio{
         }
         if self.deck.focus.is_some(){
             next["desk"]["zoom"]=json!(self.deck.zoom);
-            next["desk"]["channel"]=json!(self.deck.channel);
+            let channel=match change.as_ref().and_then(|c|c.pick).map(|p|p.lane){
+                Some(Lane::Audio(k))=>k,_=>self.deck.channel,
+            };
+            next["desk"]["channel"]=json!(channel);
             next["desk"]["voice"]=json!(self.deck.voice);
             if let Some(i)=selected{next["desk"]["clip"]=next["film"]["clips"][i]["id"].clone();}
         }
@@ -587,11 +630,21 @@ impl Studio{
             let film=reel::compile(&next,self.time.frames)?;
             let r=self.reel.as_mut().ok_or("no reel")?;
             let prev=std::mem::replace(&mut r.film,film);
-            if let Err(why)=r.seek(self.frame){r.film=prev;return Err(why);}
+            let mask=std::mem::replace(&mut r.hidden,next["hiddenLayers"].as_u64().unwrap_or(0) as u8);
+            if let Err(why)=r.seek(seek.unwrap_or(self.frame)){r.film=prev;r.hidden=mask;return Err(why);}
             r.invalidate();
         }
-        if let Some(f)=seek{self.seek(f)?;}
+        if film_changed||next["audioEdits"]!=self.score["audioEdits"]{Edits::remember(self,change.as_ref());}
+        if let Some(f)=seek{
+            if film_changed{self.frame=f;}else{self.seek(f)?;}
+        }
         if let Some(i)=selected{self.reel.as_mut().unwrap().selected=i;}
+        if let Some(plan)=change{
+            if let Some(Lane::Audio(k))=plan.pick.map(|p|p.lane){self.deck.channel=k;}
+            self.edit.apply(plan);
+        }else if seek.is_some()||action==Action::Play||film_changed{
+            self.edit.looping=false;
+        }
         if action==Action::Workspace{self.editing=!self.editing;self.deck.focus=None;}
         if !matches!(action,Action::Deck(Op::Code(_)|Op::Run(_))){self.deck.editor=None;}
         self.mix.stop();
@@ -608,6 +661,7 @@ impl Studio{
         self.last=action.id(&self.score);
         self.status.clear();
         let mut reply=json!({"revision":self.revision,"frame":self.frame,"action":self.last});
+        if matches!(action,Action::Range(_)){reply["timeline"]=self.edit.report(&self.score);}
         if self.take.is_some(){
             if let Err(why)=self.record(action==Action::Save){
                 self.status=format!("Capture failed: {why}");
@@ -642,10 +696,13 @@ impl Studio{
     fn command(&mut self,v:&Value)->Result<Value,String>{
         if v["revision"].as_u64()!=Some(self.revision as u64){return Err("stale edit".into());}
         let id=v["id"].as_str().ok_or("missing studio ID")?;
-        if self.moving.is_some()||self.drag.is_some(){return Err("gesture in progress".into());}
+        if self.moving.is_some()||self.drag.is_some()||self.edit.drag.is_some(){return Err("gesture in progress".into());}
         let feed=self.scope(v)?;
         if let Some(expected)=v.get("frame"){
             if expected.as_u64()!=Some(self.frame as u64){return Err("stale frame".into());}
+        }
+        if let Some(tool)=Tool::from_id(id){
+            return self.edit_action(Action::Range(tool),None,None,None,v.get("value").filter(|p|!p.is_null()));
         }
         if id=="studio/layout"&&feed.is_none(){
             return self.edit_action(Action::Layout,None,None,None,v.get("value"));
@@ -703,15 +760,23 @@ impl Page for Studio{
             if job.active(){cx.out.request_frame();}
         }
         if self.playing{
+            let cycle=self.edit.pick.filter(|_|self.edit.looping);
             if self.started.is_none(){
-                if !self.quiet{self.mix.play(self.sample());}
+                if let Some(p)=cycle{
+                    if !self.quiet{
+                        let hop=self.time.hop() as usize;
+                        self.mix.cycle(p.a as usize*hop,p.b as usize*hop);
+                    }
+                    self.frame=p.a;
+                }else if !self.quiet{self.mix.play(self.sample());}
                 self.started=Some((now,self.frame));
             }
             let (origin,first)=self.started.unwrap();
-            let f=first as u64+now.saturating_sub(origin)*self.time.fps as u64/1000;
+            let elapsed=now.saturating_sub(origin)*self.time.fps as u64/1000;
+            let f=first as u64+cycle.map_or(elapsed,|p|elapsed%p.len() as u64);
             let end=self.time.frames-1;
             if let Err(why)=self.seek(f.min(end as u64) as u32){self.status=why;self.playing=false;}
-            if f>end as u64||!self.playing{self.playing=false;self.mix.stop();}else{cx.out.request_frame();}
+            if f>end as u64||!self.playing{self.playing=false;self.edit.looping=false;self.mix.stop();}else{cx.out.request_frame();}
         }
         let z=(cx.rect.width/W).min(cx.rect.height/H);
         self.deck.origin=(cx.rect.center_x()-W*z/2.,cx.rect.center_y()-H*z/2.,z);
@@ -722,7 +787,7 @@ impl Page for Studio{
         let mut pressed=None;
         // The release commits on this paint. Its coordinator click is
         // delivered on the following paint, even for an in-bounds drag.
-        let released=self.released.take();
+        let released=std::mem::take(&mut self.released);
         let shot=Shot::at(&self.score,&self.time,self.frame);
         let notes=model::notes(&self.score,&self.time,self.frame);
         for (&(a,r),name) in self.hits.iter().zip(self.target_ids(&self.hits)){
@@ -730,7 +795,12 @@ impl Page for Studio{
             let id=WidgetId::from(name);
             let coord=&mut cx.widgets.coord;
             coord.register_atomic(id.clone(),control.kind,r,control.sense(),&cx.widgets.layer);
-            coord.set_widget_cursor(&id,control.cursor);
+            let cursor=if self.edit.drag.is_some_and(|g|g.moving())
+                ||(self.edit.pick.is_some()&&cx.view.pointer_over(&id).is_some()
+                    &&cx.view.raw_pointer().and_then(|(x,_)|arrange::Gesture::begin(self,a,r,x)).is_some_and(|g|g.moving())){
+                uzor::CursorIcon::Move
+            }else{control.cursor};
+            coord.set_widget_cursor(&id,cursor);
             let checked=control.checked;
             if let Some(text)=control.text(){
                 coord.set_a11y_value(&id,control.name,checked,text);
@@ -740,12 +810,21 @@ impl Page for Studio{
                 self.hits.iter().find(|(x,b)|*x==Action::Deck(Op::Row(k))&&
                     (b.y-r.y).abs()<0.5&&r.center_x()>=b.x-0.1&&r.center_x()<=b.right()+0.1).map(|(_,b)|*b)
             }else{None};
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Scrub|Op::Row(_)|Op::Edge(..)))
+            if let (Some((ox,_)),Some((x,_)))=(cx.view.pressed_at(&id),cx.view.raw_pointer()){
+                if cx.view.button_down()&&self.edit.drag.is_none()&&(x-ox).abs()>3.{
+                    if let Some(g)=arrange::Gesture::begin(self,a,r,ox){
+                        self.playing=false;self.edit.looping=false;self.mix.stop();
+                        self.edit.drag=Some(g);
+                        cx.out.request_frame();
+                    }
+                }
+            }
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
                         Action::Deck(Op::Dial(_))=>fraction(r,x,y,true),
-                        Action::Deck(_)=>fraction(region.unwrap_or(r),x,y,false),
+                        Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
                         _=>(fraction(r,x,y,true)*200.).round()/100.,
                     }));
                     if drag!=self.drag{self.drag=drag;cx.out.request_frame();}
@@ -773,13 +852,15 @@ impl Page for Studio{
                 }
                 continue;
             }
-            if cx.view.clicked(&id){
+            // A splice can put an entirely different clip below the mouse.
+            // The coordinator dispatches the same release one paint later
+            // to the old target ID, whose index can have changed as well.
+            if !released&&cx.view.clicked(&id){
                 let (x,y)=cx.view.click_position(&id).unwrap_or((r.center_x(),r.center_y()));
-                if released==Some((a,x,y)){continue;}
                 let param=match a{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
-                    Action::Clip(_)=>Some(fraction(r,x,y,false)),
+                    Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_))=>Some(fraction(r,x,y,false)),
                     Action::Deck(Op::Dial(_))=>Some(fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),
                     _=>None,
@@ -788,7 +869,23 @@ impl Page for Studio{
             }
         }
         let mut placement=None;
-        if let Some((Action::Deck(Op::Scrub|Op::Row(_)),u))=self.drag{
+        if let (Some(mut g),Some((x,y)))=(self.edit.drag,cx.view.raw_pointer()){
+            let old=g.preview;
+            g.update(x,self.time.frames);
+            self.edit.drag=Some(g);
+            if old!=g.preview{cx.out.request_frame();}
+            if !cx.view.button_down(){
+                self.edit.drag=None;
+                self.released=true;
+                let (tool,value)=g.command();
+                if let Err(why)=self.edit_action(Action::Range(tool),None,Some(self.logical(x,y)),None,Some(&value)){
+                    self.status=why;
+                }
+                cx.out.request_frame();
+                return;
+            }
+        }
+        if let Some((Action::Range(Tool::Ruler),u))=self.drag{
             let f=self.deck.window(self).frame(u);
             if f!=self.frame{
                 self.playing=false;
@@ -806,7 +903,7 @@ impl Page for Studio{
             }
             if let Some((a,g))=self.drag.take(){
                 if let Some((x,y))=cx.view.raw_pointer(){
-                    self.released=Some((a,x,y));
+                    self.released=true;
                     pressed=Some((a,Some(g),self.logical(x,y)));
                 }
             }
@@ -910,6 +1007,139 @@ mod tests{
         p.commit(Action::Remove,None,None,None).unwrap();
         assert_eq!(p.state()["selected"],"callout");
         assert_eq!(p.score["film"]["clips"].as_array().unwrap().len(),2);
+    }
+
+    fn range(p:&mut Studio,op:&str,value:Value)->Result<Value,String>{
+        p.command(&json!({"revision":p.revision,"id":format!("studio/range/{op}"),"value":value}))
+    }
+
+    #[test]
+    fn waveform_drag_selects_then_moves_once_without_losing_neighbours(){
+        use uzor_framework::{InputEvent,PointerInput,Point};
+        use uzor::input::{MouseButton,ModifierKeys};
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.feed("desk/timeline",false).unwrap();
+        p.deck.zoom=0;
+        let total=p.time.frames;
+        let mut h=open(p);
+        let w=h.snapshot().windows[0].id;
+        let r=h.runtime().app().page.hits.iter().find(|(a,_)|*a==Action::Deck(Op::Row(1))).unwrap().1;
+        let point=|f:f64|Point::new(r.x+r.width*f/total as f64,r.center_y());
+        let mods=ModifierKeys::default();
+        let button=MouseButton::Left;
+        for (i,(a,b)) in [(30.,70.),(50.,110.),(130.,140.)].into_iter().enumerate(){
+            let (start,end)=(point(a),point(b));
+            for event in [PointerInput::Moved{pos:start,mods},PointerInput::Down{pos:start,button,mods},
+                PointerInput::Moved{pos:end,mods},PointerInput::Up{pos:end,button,mods}]{
+                h.input(w,InputEvent::Pointer(event));h.advance(0.02);
+            }
+            for _ in 0..4{h.advance(0.02);}
+            let page=&h.runtime().app().page;
+            assert_eq!(page.revision,i as u32+1);
+            let selection=page.state()["timeline"]["selection"].clone();
+            assert_eq!(selection["lane"],"bass");
+            assert_eq!(selection["span"],json!([[30,70],[90,130],[90,140]][i]));
+        }
+        let page=&h.runtime().app().page;
+        assert_eq!(page.score["audioEdits"]["bass"],json!([[0,30,0],[30,90,70],[90,130,30],[130,total,130]]));
+        assert_eq!(page.state()["timeline"]["undo"],1);
+    }
+
+    #[test]
+    fn dropping_over_a_different_clip_does_not_send_a_second_click(){
+        use uzor_framework::{InputEvent,PointerInput,Point};
+        use uzor::input::{MouseButton,ModifierKeys};
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.score["film"]=json!({"sources":{},"paper":"#212427","clips":[
+            {"id":"left","track":0,"span":[0,80],"text":"A","keys":[[0,960,540,36,1]]},
+            {"id":"right","track":0,"span":[80,200],"text":"B","keys":[[0,960,540,36,1]]}
+        ]});
+        p.score["desk"]=json!({"start":"desk/timeline"});
+        p.deck=deck::Deck::load(&p.score).unwrap();
+        p.bind_reel(Some(Path::new(".")),false).unwrap();
+        assert_eq!(p.dimensions(false),(1920,1080));
+        range(&mut p,"select",json!({"lane":"v1","span":[20,50]})).unwrap();
+        let total=p.time.frames;
+        let mut h=open(p);
+        let w=h.snapshot().windows[0].id;
+        let r=h.runtime().app().page.hits.iter().find(|(a,_)|*a==Action::Range(Tool::Video(0))).unwrap().1;
+        let point=|f:f64|Point::new(r.x+r.width*f/total as f64,r.center_y());
+        let (start,end)=(point(35.),point(145.));
+        let button=MouseButton::Left;
+        let mods=ModifierKeys::default();
+        for event in [PointerInput::Moved{pos:start,mods},PointerInput::Down{pos:start,button,mods},
+            PointerInput::Moved{pos:end,mods},PointerInput::Up{pos:end,button,mods}]{
+            h.input(w,InputEvent::Pointer(event));h.advance(0.02);
+        }
+        for _ in 0..4{h.advance(0.02);}
+        let p=&h.runtime().app().page;
+        assert_eq!(p.revision,2);
+        assert_eq!(p.frame,130);
+        let r=p.reel.as_ref().unwrap();
+        assert_eq!(r.film.clips[r.selected].text.as_deref(),Some("A"));
+    }
+
+    #[test]
+    fn cuts_repeat_and_history_change_pcm_and_validate_before_commit(){
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        let end=60*p.time.hop() as usize;
+        let block=4*p.time.hop() as usize;
+        let original=p.mix.tracks(&p.score,&p.time,0,end);
+        range(&mut p,"select",json!({"lane":"drums","span":[0,15]})).unwrap();
+        range(&mut p,"cut",Value::Null).unwrap();
+        let changed=p.mix.tracks(&p.score,&p.time,0,end);
+        assert!(original[0][44..44+block*15].iter().any(|b|*b!=0));
+        assert!(changed[0][44..44+block*15].iter().all(|b|*b==0));
+        assert_eq!(changed[1],original[1]);
+        let rev=p.revision;
+        let score=p.score.clone();
+        let overrun=p.time.frames-5;
+        assert!(range(&mut p,"paste",json!(overrun)).is_err());
+        assert_eq!((p.revision,&p.score),(rev,&score));
+        range(&mut p,"paste",json!(30)).unwrap();
+        range(&mut p,"repeat",Value::Null).unwrap();
+        let edited=p.mix.tracks(&p.score,&p.time,0,end);
+        assert_eq!(edited[0][44+block*31..44+block*44],edited[0][44+block*46..44+block*59]);
+        assert!(edited[0][44+block*31..44+block*44].iter().any(|b|*b!=0));
+        let result=p.score["audioEdits"].clone();
+        range(&mut p,"undo",Value::Null).unwrap();
+        assert_ne!(p.score["audioEdits"],result);
+        range(&mut p,"redo",Value::Null).unwrap();
+        assert_eq!(p.score["audioEdits"],result);
+        let reload=Studio::from_score(p.score.clone(),None,None,None,true).unwrap();
+        assert_eq!(p.mix.wave(0,end),reload.mix.wave(0,end));
+    }
+
+    #[test]
+    fn picture_fragments_keep_keyframes_and_only_linked_ranges_move_sound(){
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.score["film"]=json!({"sources":{},"paper":"#212427","clips":[
+            {"id":"base","track":0,"span":[0,120],"text":"Base","keys":[[0,960,540,36,1]]},
+            {"id":"card","track":1,"span":[0,60],"text":"Title","keys":[[0,32,200,40,1],[59,600,200,40,0.5]]}
+        ]});
+        p.bind_reel(Some(Path::new(".")),false).unwrap();
+        let pose=p.reel.as_ref().unwrap().film.clips[1].at(13).unwrap();
+        let first=p.score["film"].clone();
+        range(&mut p,"select",json!({"lane":"v2","span":[10,20]})).unwrap();
+        range(&mut p,"cut",Value::Null).unwrap();
+        assert_eq!(p.state()["clips"].as_object().unwrap().len(),1);
+        range(&mut p,"paste",json!(80)).unwrap();
+        assert_eq!(p.reel.as_ref().unwrap().film.visible(83)[1].1,pose);
+        assert!(p.score["audioEdits"].is_null());
+        range(&mut p,"hide/v2",json!(true)).unwrap();
+        assert_eq!(p.state()["clips"].as_object().unwrap().len(),1);
+        for _ in 0..3{range(&mut p,"undo",Value::Null).unwrap();}
+        assert_eq!(p.score["film"],first);
+        range(&mut p,"select",json!({"lane":"all","span":[10,20]})).unwrap();
+        range(&mut p,"move",json!(35)).unwrap();
+        assert_eq!(p.reel.as_ref().unwrap().film.visible(38)[1].1,pose);
+        for k in CHANNELS{
+            assert_eq!(p.score["audioEdits"][k][2],json!([35,45,10]));
+        }
+        assert!(range(&mut p,"redo",Value::Null).is_err());
+        range(&mut p,"undo",Value::Null).unwrap();
+        assert_eq!(p.score["film"],first);
+        assert!(p.score["audioEdits"].is_null());
     }
 
     #[test]

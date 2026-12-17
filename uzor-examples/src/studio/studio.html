@@ -22,7 +22,7 @@ function unlock(){
     if(audioContext.state === "suspended") audioContext.resume();
 }
 for(const event of ["pointerdown","keydown"]) addEventListener(event,unlock,true);
-globalThis.uzorPlay = data => {
+globalThis.uzorPlay = (data,repeat) => {
     if(source){ source.stop(); source.disconnect(); source = null; }
     if(!data.length || !audioContext || audioContext.state !== "running") return false;
     const pcm = new DataView(data.buffer,data.byteOffset+44,data.length-44);
@@ -32,6 +32,7 @@ globalThis.uzorPlay = data => {
         for(let j=0;j<samples.length;j++) samples[j]=pcm.getInt16(4*j+i*2,true)/32768;
     }
     source=audioContext.createBufferSource();
+    source.loop=repeat;
     source.buffer=buffer;
     source.connect(audioContext.destination);
     source.start();

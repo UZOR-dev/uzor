@@ -177,8 +177,8 @@ impl Mix {
         }
         for (k,name) in CHANNELS.iter().enumerate(){
             let [a,b]=super::model::region(score,t,k);
-            let start=a as usize*hop;
-            let end=b as usize*hop;
+            let spans=super::arrange::segments(&score["audioEdits"],k,t.frames);
+            let mut segment=0;
             let silent=score["mute"][name]==true||score["solo"].as_str().is_some_and(|s|s!=*name);
             let trace=&mut self.traces[k];
             trace.fill([0.;2]);
@@ -191,15 +191,21 @@ impl Mix {
             }
             for (frame,chunk) in sum.chunks_mut(hop).enumerate(){
                 let at=(frame*hop) as u32;
-                let volume=|s| (gain*value(&line,s)*if ride.is_empty(){1.}else{value(&ride,s)}) as f32;
-                let first=volume(at);
-                let delta=(volume(at+hop as u32)-first)/hop as f32;
-                let mut power=0.;
-                if frame<a as usize||frame>=b as usize{
+                let f=frame as u32;
+                while segment<spans.len()&&spans[segment][1]<=f{segment+=1;}
+                let active=spans.get(segment).filter(|p|f>=p[0]&&f>=a&&f<b);
+                let Some(&[left,right,source])=active else{
                     self.levels[frame][k]=0.;
                     for j in 0..hop{output(k,frame*hop+j,[0.;2]);}
                     continue;
-                }
+                };
+                let start=left.max(a) as usize*hop;
+                let end=right.min(b) as usize*hop;
+                let from=(source+f-left)*t.hop();
+                let volume=|s| (gain*value(&line,s)*if ride.is_empty(){1.}else{value(&ride,from+(s-at))}) as f32;
+                let first=volume(at);
+                let delta=(volume(at+hop as u32)-first)/hop as f32;
+                let mut power=0.;
                 for (j,pair) in chunk.iter_mut().enumerate(){
                     let ix=frame*hop+j;
                     let mut g=first+delta*j as f32;
@@ -208,7 +214,8 @@ impl Mix {
                     let bin=&mut trace[frame*BINS+j*BINS/hop];
                     let mut side=[0.;2];
                     for ch in 0..2{
-                        let raw=self.parts[k][ix][ch]+if k==3{keys[ix][ch]}else{0.};
+                        let input=from as usize+j;
+                        let raw=self.parts[k][input][ch]+if k==3{keys[input][ch]}else{0.};
                         let v=raw*g;
                         bin[0]=bin[0].min(v);bin[1]=bin[1].max(v);
                         if !silent{side[ch]=v;pair[ch]+=v;power+=v*v;}
@@ -281,7 +288,7 @@ impl Mix {
     pub fn stop(&mut self){
         if !self.listening{return;}
         #[cfg(all(feature="studio-web",target_arch="wasm32"))]
-        super::play_web(&[]);
+        super::play_web(&[],false);
         #[cfg(windows)]
         // SAFETY: null asks the process-local player to finish before the
         // backing allocation is retired. Retain the bytes on a stop failure.
@@ -293,15 +300,34 @@ impl Mix {
     pub fn play(&mut self,start:usize){
         self.play_bytes(self.wave(start,self.pcm.len()));
     }
+    pub fn cycle(&mut self,start:usize,end:usize){
+        let mut wav=self.wave(start,end);
+        // A short taper at the wrap avoids clicks in a non-zero crossing.
+        let taper=120.min((end-start)/2);
+        for i in 0..taper{
+            for f in [i,end-start-1-i]{
+                for ch in [0,2]{
+                    let ix=44+f*4+ch;
+                    let sample=i16::from_le_bytes([wav[ix],wav[ix+1]]) as i32;
+                    let v=(sample*i as i32/taper as i32) as i16;
+                    wav[ix..ix+2].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        self.start_bytes(wav,true);
+    }
     fn play_bytes(&mut self,bytes:Vec<u8>){
+        self.start_bytes(bytes,false);
+    }
+    fn start_bytes(&mut self,bytes:Vec<u8>,_repeat:bool){
         self.stop();
         self.buffer=bytes;
         #[cfg(all(feature="studio-web",target_arch="wasm32"))]
-        {self.listening=super::play_web(&self.buffer);}
+        {self.listening=super::play_web(&self.buffer,_repeat);}
         #[cfg(windows)]
         // SAFETY: SND_MEMORY | SND_ASYNC | SND_NODEFAULT. This is a complete
         // PCM RIFF. The private Vec is stable until stop(), including Drop.
-        {self.listening=unsafe {PlaySoundW(self.buffer.as_ptr(),0,0x0007)}!=0;}
+        {self.listening=unsafe {PlaySoundW(self.buffer.as_ptr(),0,if _repeat{0x000f}else{0x0007})}!=0;}
     }
 }
 impl Drop for Mix {fn drop(&mut self){self.stop();}}

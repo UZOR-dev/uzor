@@ -6,10 +6,10 @@ use uzor::{Rect,render::RenderContext,ui::widgets::universal::performance::{Moun
 use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;11]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
-    "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank"];
-pub(super) const SIZES:[(u32,u32);11]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
-    (864,252),(528,720),(528,228),(528,214),(528,254),(528,528)];
+pub(super) const NAMES:[&str;12]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+    "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline"];
+pub(super) const SIZES:[(u32,u32);12]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -72,6 +72,10 @@ impl Deck{
             d.zoom=index("zoom",4)?;
             d.channel=index("channel",5)?;
             d.voice=index("voice",4)?;
+            // Opening an editor view must not redirect the film encoder.
+            if let Some(start)=set.get("start"){
+                d.focus=Some(NAMES.iter().position(|name|start==*name).ok_or("invalid start view")?);
+            }
         }
         if let Some(tree)=score.get("stage"){d.parse(tree,"stage".into(),0)?;}
         Ok(d)
@@ -169,7 +173,7 @@ fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
 
 struct Live{
     route:usize,
-    last:Option<(u32,u32)>,
+    last:Option<(u32,u32,Option<super::arrange::Range>)>,
     sender:std::sync::mpsc::SyncSender<Vec<u8>>,
 }
 
@@ -195,7 +199,7 @@ impl Studio {
     }
     pub(super) fn broadcast(&mut self){
         let Some(live)=&self.deck.live else{return;};
-        let stamp=(self.revision,self.frame);
+        let stamp=(self.revision,self.frame,self.edit.drag.map(|g|g.preview));
         if live.last==Some(stamp){return;}
         let id=live.route;
         let (w,h)=self.deck.size(id);
@@ -237,7 +241,17 @@ impl Studio {
 impl Studio {
     pub(super) fn keyboard(&mut self,key:&uzor_framework::KeyInput)->bool{
         use uzor::input::KeyCode::*;
-        if key.state==uzor_framework::KeyState::Up||key.mods.ctrl||key.mods.alt||key.mods.meta{return false;}
+        use super::Tool;
+        if key.state==uzor_framework::KeyState::Up||key.mods.alt||self.edit.drag.is_some(){return false;}
+        if key.mods.ctrl||key.mods.meta{
+            if self.deck.editor.is_some(){return false;}
+            let tool=match key.code{
+                X=>Tool::Cut,C=>Tool::Copy,V=>Tool::Paste,Z if key.mods.shift=>Tool::Redo,
+                Z=>Tool::Undo,Y=>Tool::Redo,_=>return false,
+            };
+            if let Err(why)=self.commit(Action::Range(tool),None,None,None){self.status=why;}
+            return true;
+        }
         if let Some((k,text,replace))=&mut self.deck.editor{
             let k=*k;
             match key.code {
@@ -259,6 +273,9 @@ impl Studio {
         }
         let action=match key.code{
             Space=>Action::Play,ArrowLeft=>Action::Prev,ArrowRight=>Action::Next,
+            Escape if self.edit.pick.is_some()=>Action::Range(Tool::Clear),
+            Delete if self.edit.pick.is_some()=>Action::Range(Tool::Delete),
+            L if self.edit.pick.is_some()=>Action::Range(Tool::Loop),
             Escape if self.deck.focus.is_some()=>Action::Deck(Op::Desk),
             _=>return false,
         };

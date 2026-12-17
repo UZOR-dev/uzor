@@ -258,20 +258,26 @@ fn edit(d:&mut Canvas<'_>,s:&Studio,r:&super::reel::Reel){
     for n in 0..tracks{
         let y=568.+(tracks-1-n) as f64*row;
         d.rect(DARK,180.,y,1211.,row-2.,3.);
+        d.hit(Action::Range(super::Tool::Video(n as u8)),180.,y,1211.,row-2.);
         d.label(&format!("V{}     /",n+1),42.,y+row/2.,(row*0.68).min(15.) as i32,PALETTE[n%5]);
     }
     for (i,clip) in film.clips.iter().enumerate(){
         let n=clip.track as usize;
         let x=180.+clip.span[0] as f64*scale;
         let y=568.+(tracks-1-n) as f64*row;
-        let w=((clip.span[1]-clip.span[0]) as f64*scale-2.).max(1.);
-        let over=d.hit(Action::Clip(i),x,y,w,row-2.);
+        let width=(clip.span[1]-clip.span[0]) as f64*scale;
+        let w=(width-2.).max(1.);
+        let over=d.hit(Action::Clip(i),x,y,width,row-2.);
         let selected=i==r.selected;
         let color=PALETTE[n%5];
         d.rect(if selected{color}else if over{"#435263"}else{"#303847"},x,y,w,row-2.,3.);
         if w>40.&&row>13.{
             d.label(&short(&clip.id,((w-16.)/9.) as usize),x+8.,y+row/2.-1.,(row-4.).min(14.) as i32,if selected{DARK}else{color});
         }
+    }
+    for n in 0..tracks{
+        let y=568.+(tracks-1-n) as f64*row;
+        super::instruments::timeline::selection(d,s,super::Lane::Video(n as u8),Rect::new(180.,y,1211.,row-2.));
     }
     d.rect(LITE,180.+f as f64*scale,564.,2.,94.,0.);
 }
@@ -301,7 +307,7 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
         button(d,Action::Record,if active{"Stop"}else{"Rec"},600.,17.,67.,38.,active);
         d.dot(if active{LITE}else{WARM},611.,36.,3.);
     }
-    d.label(&format!("TAKE {:03}",studio.revision),684.,36.,14,LITE);
+    button(d,Action::Deck(super::Op::Focus(11)),"Timeline",676.,17.,92.,38.,studio.deck.focus==Some(11));
     d.label(&format!("{:02}.{:02}",step/16+1,step%16+1),778.,36.,14,MINT);
     if let Some(job)=&studio.exporter {
         if job.active(){d.mid("Rendering…",907.,36.,15,MINT);}

@@ -17,7 +17,7 @@ pub(super) struct Capture{
     frames:Vec<(Value,Vec<u8>)>,
     bytes:usize,
     start:Option<u64>,
-    last:Option<(u32,u32,Option<CursorFrame>,Option<(Action,f64)>,Option<(usize,[f64;3])>)>,
+    last:Option<(u32,u32,Option<CursorFrame>,Option<(Action,f64)>,Option<(usize,[f64;3])>,Option<super::arrange::Range>)>,
     pub saved:Option<(String,usize)>,
 }
 
@@ -100,9 +100,13 @@ impl Studio{
 
     fn write_archive(&self,name:&str,entries:&[(Value,Vec<u8>)])->Result<(),String>{
         let bytes=archive(entries,&self.score,&self.mix.wave(0,self.time.samples() as usize))?;
-        if let Some(dir)=&self.take{return save(dir.join(name),&bytes);}
+        self.deliver(name,&bytes)
+    }
+
+    fn deliver(&self,name:&str,bytes:&[u8])->Result<(),String>{
+        if let Some(dir)=&self.take{return save(dir.join(name),bytes);}
         #[cfg(all(feature="studio-web",target_arch="wasm32"))]
-        {super::save_web(name,&bytes); Ok(())}
+        {super::save_web(name,bytes); Ok(())}
         #[cfg(not(all(feature="studio-web",target_arch="wasm32")))]
         Err("capture requires --library or --take".into())
     }
@@ -119,6 +123,19 @@ impl Studio{
     }
 
     pub(super) fn capture_action(&mut self,action:Action,rolling:bool)->Result<(),String>{
+        if action==Action::Range(super::Tool::Sample){
+            let p=self.edit.pick.ok_or("no sample range")?;
+            let hop=self.time.hop() as usize;
+            let (a,b)=(p.a as usize*hop,p.b as usize*hop);
+            let wav=match p.lane{
+                super::Lane::Audio(k)=>std::mem::take(&mut self.mix.tracks(&self.score,&self.time,a,b)[k]),
+                super::Lane::All=>self.mix.wave(a,b),
+                _=>return Err("no audio lane".into()),
+            };
+            let name=format!("sample-{:05}-{}-{}-{}.wav",self.revision,p.lane.name(),p.a,p.b);
+            self.deliver(&name,&wav)?;
+            self.status=format!("Saved {name}");
+        }
         if action==Action::Record{
             if rolling&&!self.capture.active(){
                 if !self.capture.frames.is_empty(){return Err("retry saving the previous recording first".into());}
@@ -142,7 +159,7 @@ impl Studio{
 
     pub(super) fn record_update(&mut self,now:u64){
         if !self.capture.active(){return;}
-        let key=(self.revision,self.frame,self.capture.pointer.get(),self.drag,self.moving);
+        let key=(self.revision,self.frame,self.capture.pointer.get(),self.drag,self.moving,self.edit.drag.map(|g|g.preview));
         if self.capture.last==Some(key){return;}
         self.capture.last=Some(key);
         let first=*self.capture.start.get_or_insert(now);
@@ -151,7 +168,8 @@ impl Studio{
             Err(why)=>{self.status=why;self.capture.rolling=false;return;}
         };
         let row=json!({"ms":now.saturating_sub(first),"frame":self.frame,"sample":self.sample(),
-            "revision":self.revision,"pointer":self.capture.report()["pointer"],"action":self.last});
+            "revision":self.revision,"pointer":self.capture.report()["pointer"],"action":self.last,
+            "range":self.edit.drag.map(|g|g.preview).or(self.edit.pick).map(|p|p.json())});
         self.capture.bytes+=bytes.len();
         self.capture.frames.push((row,bytes));
         if self.capture.frames.len()>=MAX_FRAMES||self.capture.bytes>=MAX_BYTES{

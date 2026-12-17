@@ -54,6 +54,7 @@ pub fn clock(score:&Value)->Result<Timeline,String>{
     let mut anchors=vec![];
     for a in list(&score["anchors"]){anchors.push((integer(&a["beat"])?,integer(&a["frame"])?));}
     let t=Timeline::new(integer(&score["fps"])?,integer(&score["bpm"])?,integer(&score["bars"])?,&anchors)?;
+    super::arrange::validate(score,t.frames)?;
     let spec=&score["performance"];
     if let Some(v)=score.get("sequence"){sequence(v)?;}
     for (field,allowed) in [("instrument",&PARAMS[..]),("regions",&CHANNELS[..]),("mute",&CHANNELS[..])]{

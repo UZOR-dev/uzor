@@ -48,13 +48,23 @@ impl Studio {
         use CursorIcon as C;
         use WidgetKind as K;
         use Action::*;
+        use super::Tool;
         let frame=self.frame as usize;
         let win=self.deck.window(self);
         let mut label=name.trim_start_matches("studio/").split('@').next().unwrap_or("").replace('/'," ");
         let (kind,cursor,value,input)=match a{
             Fader(i)|Knob(i)=>(K::Slider,C::ResizeVertical,json!(shot.trims[i]),"gain:0..2"),
             Seek=>(K::Slider,C::ResizeHorizontal,json!(frame),"frame"),
-            Clip(i)=>(K::Button,C::PointingHand,json!(self.score["film"]["clips"][i]["span"]),"select | clip patch"),
+            Clip(i)=>(K::Slider,C::ResizeHorizontal,json!(self.score["film"]["clips"][i]["span"]),"select | clip patch"),
+            Range(tool)=>match tool{
+                Tool::Video(_)|Tool::Ruler=>(K::Slider,C::ResizeHorizontal,json!(win.position(self.frame)),"page:0..1"),
+                Tool::Hide(k)=>(K::Toggle,C::PointingHand,json!(self.reel.as_ref().is_some_and(|r|r.hidden&(1<<k)!=0)),"toggle | bool"),
+                Tool::Link=>(K::Toggle,C::PointingHand,json!(self.edit.linked),"toggle | bool"),
+                Tool::Loop=>(K::Toggle,C::PointingHand,json!(self.edit.looping),"toggle | bool"),
+                Tool::Move|Tool::Paste=>(K::Button,C::Move,json!(frame),"playhead | frame"),
+                Tool::Select=>(K::Button,C::PointingHand,Value::Null,"current clip | {lane,span:[first,end)}"),
+                _=>(K::Button,C::PointingHand,Value::Null,"press"),
+            },
             Insert=>(K::Button,C::Copy,Value::Null,"duplicate | clip"),
             Panel(i)=>{
                 let key=&model::objects(&self.score)[i]["id"];
@@ -131,6 +141,7 @@ impl Studio {
             "space":if route.is_some(){"feed"}else{"window"},"feed":route.map(|k|self.deck.name(k)),
             "size":route.map(|k|self.deck.size(k)),"view":self.deck.focus.map(|k|self.deck.name(k)),
             "total":total,"offset":offset,"controls":rows,"stage":self.score["stage"],
+            "timeline":self.edit.report(&self.score),
             "feeds":self.deck.report(self)["feeds"]}))
     }
 }

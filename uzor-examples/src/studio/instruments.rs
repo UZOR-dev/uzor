@@ -2,6 +2,8 @@
 //! alone, on the production desk or inside a moving stage slot.
 use super::{Action,Studio,Shot,CHANNELS,TRACKS,deck::{Canvas,mount,Op},sound::BINS,model};
 use uzor::{Rect,ui::widgets::universal::performance::{Ink,dial,envelope}};
+#[path="timeline.rs"]
+pub(super) mod timeline;
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -77,6 +79,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         8=>{card(d);roll(d,s);}
         9=>{card(d);pads(d,s,shot);}
         10=>bank(d,s,shot),
+        11=>timeline::draw(d,s,shot),
         _=>{}
     }
 }
@@ -116,6 +119,7 @@ fn tools(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
         }
     }
     d.rect(EDGE,15.,233.,278.,1.,0.);
+    if timeline::compact(d,s){return;}
     let g=s.time.step(f);
     d.label(&format!("BAR {:02}   /   {:02}",g/16+1,g%16+1),16.,256.,14,TEXT);
     if !s.imported{
@@ -164,12 +168,13 @@ fn strip(d:&mut Canvas<'_>,s:&Studio){
             if clip.source.is_none()&&i!=reel.selected{continue;}
             let dx=r.width/win.count as f64;
             let x=r.x+(a-win.first) as f64*dx;
-            let w=((b-a) as f64*dx-2.).max(1.);
+            let width=(b-a) as f64*dx;
+            let w=(width-2.).max(1.);
             let row=rows.iter().position(|&end|end<=a).unwrap_or(rows.len());
             if row>=2{continue;}
             if row==rows.len(){rows.push(b);}else{rows[row]=b;}
             let y=99.+row as f64*17.;
-            let over=d.hit(Action::Clip(i),x,y,w,15.);
+            let over=d.hit(Action::Clip(i),x,y,width,15.);
             let selected=reel.selected==i;
             d.rect(if selected{GOLD}else if over{"#647185"}else{"#354154"},x,y,w,15.,3.);
             if w>40.{d.label(&clip_label(&clip.id,w),x+5.,y+7.,11,if selected{BASE}else{TEXT});}
@@ -181,6 +186,7 @@ fn strip(d:&mut Canvas<'_>,s:&Studio){
         d.label("48 kHz stereo",16.,86.,13,DIM);
     }
     d.hit(Action::Deck(Op::Scrub),r.x,r.y,r.width,r.height);
+    timeline::selection(d,s,super::Lane::Picture,r);
     if shown(s.frame){
         let x=r.x+r.width*win.position(s.frame);
         d.rect(RED,x-1.,34.,2.,99.,0.);
@@ -217,6 +223,8 @@ fn tracks(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
         let first=win.first as usize*BINS;
         let peaks=&s.mix.traces[i][first..first+win.count as usize*BINS];
         envelope(d.c,r,ink(if quiet{"#4d586e"}else{color}),peaks,if i==0{1.7}else{3.6});
+        timeline::seams(d,s,i,r);
+        timeline::selection(d,s,super::Lane::Audio(i),r);
         if i==k{
             for (end,at) in [(false,a),(true,b)]{
                 if at<win.first||at>win.first+win.count{continue;}
