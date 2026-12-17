@@ -44,6 +44,54 @@ In addition to the controls in [the widget table](LIVE.md), an explicit boolean 
 
 `studio/layout` accepts a complete stage declaration as `value`. It validates the replacement tree and rebinds open views and streams by their paths. It rejects missing connected paths or a change to the live byte dimensions. A scene can reuse one panel more than once. The two visible copies have separate hit rectangles and shared values.
 
+## Live transport and instruments
+
+Query `studio-live` during playback. `state.live` contains the same report.
+Use the revision in the response for the next command. The sample and frame
+move independently of edits. Read the current geometry again before pointing
+at a moving pad. Use its ID for a direct edit.
+
+~~~powershell
+& $dev @bind studio-live
+& $dev @bind studio-controls feed=desk/live/drums prefix=studio/live/
+& $dev @bind studio-controls feed=desk/art/morph prefix=studio/scene/pad/
+~~~
+
+Example `app-command` request for a running session at revision 7.
+
+~~~json
+{"cmd":{"id":"studio/live/threshold","feed":"desk/live/dynamics","value":0.63,"revision":7}}
+~~~
+
+| Feed | ID under `studio/` | Value |
+| --- | --- | --- |
+| `desk/live/drums` | `live/kit/{analog,hard,fm,original}` | Select by ID |
+| `desk/live/drums` | `live/{tune,decay,color,drive}` | 0…1 |
+| `desk/live/dynamics` | `live/comp/{bypass,fet,optical,vca}` | Select by ID |
+| `desk/live/dynamics` | `live/{threshold,ratio,attack,release}` | 0…1 |
+| `desk/live/code` | `program/{kick,clap,hat,bell}` | Expression such as `euclid(9,1)\|accent(4)` |
+| `desk/live/drums`, `desk/live/code`, `desk/art/morph` | `scene/pad/{kick,clap,hat,bell}/0` … `/15` | 0, 1 or 2 |
+| `desk/art/scan`, `desk/art/morph` and the four 3D views | `live/orbit`, `live/energy` | 0…1 |
+
+`kit`, `comp`, `params` and `reductionDb` describe the rack. `step` is
+zero-based. `cells` and `pattern` follow the row order in `tracks`.
+`loopSamples` is an optional half-open interval. A pinned composition
+keeps the original source transcription available in `studio-analysis`.
+
+The `stream` object distinguishes playback starts, incremental updates,
+full passes and monitor hits. `played` counts stereo frames consumed since
+start including loop wraps. On Windows `submitted` includes queued data.
+A silent host can report null counters and still advance the editor clock.
+`lastEditSamples` is the primary preview range. `firstBlockDrumSamples`
+counts source samples prepared for that edit, including the loop entrance.
+`synthesizedHits` counts new cached voices. Native `editMicros` measures
+processing of the latest audio edit through buffer submission. Input,
+presentation, monitor strikes and physical output latency are outside it.
+`pending` tracks later preview blocks. `dirty` clears on a complete pass.
+
+See the [three scores and a replay](presets/live/README.md) for a
+working session and a native pointer performance.
+
 ## Composer
 
 Open a [live score](presets/acid/README.md) and press **C**. Use
@@ -56,7 +104,7 @@ The value is null on fixed takes. All actions require the current revision.
 | `studio/composer/tone`, `studio/composer/drive` | Multiplier between 0.5 and 1.6 inclusive |
 | `studio/composer/seed` | Unsigned 32-bit seed, omit for the next seed |
 | `studio/composer/apply` | Nonempty subset of seed, tone and drive, omit to restore defaults |
-| `studio/scene/pad/{kick,clap,hat,bell}/0` … `/15` | 0, 1 or 2 for rest, hit or accent. The last row triggers the written lead |
+| `studio/scene/pad/{kick,clap,hat,bell}/0` … `/15` | 0, 1 or 2 for rest, hit or accent. The original composer uses the last row for the written lead. The three live kits use it for the bell |
 
 Send this payload to `app-command` to change three controls in one render.
 
@@ -100,7 +148,7 @@ $wasm = './target\wasm32-unknown-unknown\debug\examples\studio_web.wasm'
 python -B uzor/uzor-examples/src/studio/pack.py "$root/bindings" "$root/score.json" "$root/Studio.html" --reel "$root/Reel" --feed desk
 ~~~
 
-The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio and gzip DecompressionStream. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source.
+The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio with AudioWorklet and gzip DecompressionStream. Click the page or press a key to unlock audio before driving playback through the web bridge. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source.
 
 For a live composer score, omit `--stems`. The WebAssembly host generates
 the five sources from the score. For an [analyzed](ANALYSIS.md) or frozen

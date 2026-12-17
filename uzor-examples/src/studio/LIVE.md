@@ -33,6 +33,15 @@ playback. Arrows step one frame or one sample in Wave.
 | Address | Logical size | Content |
 | --- | --- | --- |
 | `desk` | 1404 × 720 | Both groups |
+| `desk/live/drums` | 1404 × 720 | **B** · four rows of 16 steps, tuning, decay, colour, distortion and kit |
+| `desk/live/code` | 1404 × 720 | **K** · editable pattern expressions, velocities and waveform |
+| `desk/live/dynamics` | 1404 × 720 | **M** · stereo compressor, reduction and peak meters |
+| `desk/art/scan` | 1404 × 720 | **F** · procedural audio portrait, scope, orbit and energy |
+| `desk/art/morph` | 1440 × 810 | **J** · interactive pads, code, waveform and helix |
+| `desk/art/pixel` | 1440 × 810 | **P** · the step ring in a low-resolution palette |
+| `desk/art/facets` | 1440 × 810 | **P** · flat surfaces and stepped shading |
+| `desk/art/shaded` | 1440 × 810 | **P** · shaded metal, sky and reflections |
+| `desk/art/chrome3d` | 1440 × 810 | **P** · specular highlights, glints and glow |
 | `desk/composer` | 1404 × 720 | [Source controls](presets/acid/README.md), 64 pads, scope and peak meter |
 | `desk/art/tach` | 810 × 810 | dBFS dial with six-frame needle smoothing and transport |
 | `desk/art/road` | 1440 × 810 | Mountain pass with transport, spectrum EQ and seek bar |
@@ -85,13 +94,19 @@ and 74. The voice joins the lead channel. Drag **Index**, **Tail** and
 content, release and amplitude. Low, mid and high are master band gains
 from −12 dB to +12 dB, centred at 0 dB. The [processor](../../../uzor-framework/src/production/instrument.rs)
 uses complementary bands at 220 Hz and 3.2 kHz. The scope and 30 spectral
-bins read final PCM. The stereo master is 48 kHz. Editing rebuilds the
-affected mix in memory and restarts audition from the playhead.
+bins read final PCM. The stereo master is 48 kHz.
+
+While playing, adjust a dial, change a step, type a pattern or switch
+compressors. Studio patches the stream in place. Dragging previews values
+and releasing commits a revision. The additional monitor hit heard when
+a pad is turned on stays out of exports. Pause or save to complete the
+full mix. A seek or selection change can start a new playback range.
+See [live synthesis and source behaviour](presets/live/README.md).
 
 Click a code line and type a replacement. Backspace edits the tail, Enter or
 **Run** commits, Escape cancels. **Next** cycles examples. A pad cycles
 rest, hit and accent. Changing pads materializes the current cycle as a
-mask. Changing a program replaces its voice from the current sixteenth.
+mask. Changing a program replaces its voice from the current sixteenth on a regular score. A composer score updates the current bar.
 
 | Expression | Result |
 | --- | --- |
@@ -194,6 +209,15 @@ The [music presets](presets/acid/README.md) compose these views.
 | Feed | Action |
 | --- | --- |
 | `desk/analysis` | [Compare a recording with its performance](ANALYSIS.md) |
+| `desk/live/drums` | 1404 × 720 | **B** · four rows of 16 steps, tuning, decay, colour, distortion and kit |
+| `desk/live/code` | 1404 × 720 | **K** · editable pattern expressions, velocities and waveform |
+| `desk/live/dynamics` | 1404 × 720 | **M** · stereo compressor, reduction and peak meters |
+| `desk/art/scan` | 1404 × 720 | **F** · procedural audio portrait, scope, orbit and energy |
+| `desk/art/morph` | 1440 × 810 | **J** · interactive pads, code, waveform and helix |
+| `desk/art/pixel` | 1440 × 810 | **P** · the step ring in a low-resolution palette |
+| `desk/art/facets` | 1440 × 810 | **P** · flat surfaces and stepped shading |
+| `desk/art/shaded` | 1440 × 810 | **P** · shaded metal, sky and reflections |
+| `desk/art/chrome3d` | 1440 × 810 | **P** · specular highlights, glints and glow |
 | `desk/composer` | Press **C** to open. Change the recipe, play the grid, or jump to notes and the timeline |
 | `desk/art/road` | Click the timer to play, drag on each third of the spectrum for low, mid and high EQ or click the progress bar to seek |
 | `desk/art/tach` | Toggle transport at the centre of the meter. The readout shows the current frame peak |

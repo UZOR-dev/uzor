@@ -51,7 +51,7 @@ peak meter and `desk/art/road` for the mountain pass. The stage in each
 JSON file schedules the same feeds by beat. Changing the editor view
 leaves an explicitly connected output in place.
 
-On a recipe, **Tone** changes the acid filter cutoff or the colour of the
+On a stopped, unpinned recipe, **Tone** changes the acid filter cutoff or the colour of the
 house voices. **Drive** controls saturation in the synthesis chain.
 Both take multipliers from 0.5 to 1.6. Drag vertically and release to commit.
 **Seed** advances a 32-bit unsigned integer. **Reset** restores all three
@@ -64,8 +64,13 @@ Editing it plays the written pitch or fills a rest with the song's default
 pitch for that position. The step display follows the written grid. The
 audio preserves swing, shuffled hats and slides. A change to the grid
 can also change the downstream random sequence, sidechain and effect tails.
-Studio renders the full source synchronously on a committed change. Use
+With the original kit on a stopped, unpinned recipe Studio renders the
+full source on a committed composer or pattern change. Use
 `studio/composer/apply` to batch parameter changes into one render.
+
+During playback or when using a synthesized kit, Studio can retain the
+original print and edit a live layer. See [live editions](../live/README.md)
+for the fourth row, tone and drive behaviour in that mode.
 
 **FM notes** and **Drum kit** are separate playback overrides on the analysis
 page. With a fixed take, pattern edits overdub the existing drums unless

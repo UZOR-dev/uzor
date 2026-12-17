@@ -1,5 +1,12 @@
 # Uzor Studio
 
+For a playable demo open [PRISM-64](presets/live/prism-64.json) with
+`--score`, press **Space**, then turn Drive or tap a pad. **B** opens the
+drum machine, **K** the pattern editor and **M** the stereo compressor.
+**J** turns the 64 pads into an animated score. **P** cycles the four
+interactive 3D treatments. See the [live editions](presets/live/README.md)
+for the other scores, Uzor Dev performance and export commands.
+
 Use [source analysis](ANALYSIS.md) to import audio or video, inspect rhythm
 and pitch, edit a part or replay a transcription through the FM synth and
 drum kit. Press **A** to open that page. Press **C** for the
