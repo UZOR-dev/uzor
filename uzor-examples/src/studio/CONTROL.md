@@ -2,6 +2,53 @@
 
 The native page and the WebAssembly page use the same Rust `Studio`, `PageApp`, widget registrations, score, clock, mixer and receiver for edits. An inspector can read the entire desk without requesting pixels. A mounted instrument stays bound to its original state and input vocabulary. For the individual panels and the stage grammar see [Live widgets](LIVE.md).
 
+## Shot lists and geometry
+
+Use `studio-director` for the project brief, active index, current form, anchor
+selection, available values and each top-level child's bounds in beats, frames
+and samples. Revisions and optional frame guards apply to these commands too.
+A row beyond the seven visible rows still accepts its indexed command via
+`desk/director`. Duplicate controls in mounted views retain their instance IDs.
+
+| Feed | Command after `studio/` | Value |
+|---|---|---|
+| `desk/director` | `director/jump/1` | Seek to the start of the second shot |
+| `desk/director` | `director/cut/1`, `director/later/1` | Absolute beat, or omit to roll by −0.25 or +0.25 beats |
+| `desk/director` | `director/feed/1`, `director/fx/1` | Built-in leaf address or a named effect |
+| `desk/director` | `director/form/1` | Enable with true, set a complete local override object or discard the override with false |
+| `desk/form` | `form/shape`, `form/finish`, `form/light`, `form/size` | An option from `studio-director`, or omit to cycle |
+| `desk/form` | `form/path` | 4–32 ordered [x,y,z,radius] anchors. Omit for the default curve |
+| `desk/form` | `form/point/2` | Select the third point in Curve mode |
+| `desk/form` | `form/axis/x`, `form/axis/y`, `form/axis/z`, `form/axis/radius` | Normalized 0–1, while the point editor is visible |
+
+For example, send this envelope to `app-command` after reading revision 7.
+
+~~~json
+{"cmd":{"id":"studio/director/form/1","feed":"desk/director","revision":7,
+        "value":{"shape":"curve","finish":"satin","light":"ice",
+                 "path":[[0,-0.8,0,0.12],[0.9,0,0.25,0.15],[0,0.8,0,0.2],[-0.9,0,-0.25,0.15]]}}}
+~~~
+
+For a pointer gesture, request `studio-controls` without `feed` and use the
+window rectangles. A query with `feed=desk/form` returns the 1440 × 810
+design coordinates of that feed. Its mounted and scaled instance may have
+different window rectangles. Scoped commands use IDs directly.
+
+Global form fields are inherited per field. A shot with a `form` object receives
+subsequent geometry edits while active. Other shots use the global form.
+With overlapping top-level shots the last active child controls the shared
+object. A local form follows its shot when the boundary moves. The two sides
+of a roll must be contiguous and retain at least one visible frame each.
+`studio/layout` replaces the stage, including any local forms. Read the current
+stage before a round trip. A director mounted inside its own programme uses
+the synth for its monitor to keep the graph finite.
+
+Coordinates use −1 to +1 in object space. Radius uses 0.03 to 0.30. The
+curve closes automatically. Supply the first anchor once. Path validation
+rejects out-of-range values and overlapping adjacent anchors before editing.
+Re-query the controls after changing shape, since Curve replaces the two
+motion sliders with a point selector and four coordinate sliders.
+
 ## Inspect, edit and observe
 
 Launch the installed native development build with `--dev` or `--headless` and an existing capture library. Use that session's PID for `$studioPid` and its output directory for `$root`. An in-page WASM connection uses the same method and parameter objects.

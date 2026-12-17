@@ -10,6 +10,26 @@ provide frame mapping, inline previews, signed envelopes, dials and uniform
 mounts. The [view tree](deck.rs) gives them addresses and routes input.
 The [panels](instruments.rs) supply layout, colours and musical roles.
 
+## Production feeds
+
+All seven use 1440 × 810 design coordinates. See [Short cuts](presets/cuts/README.md)
+for playable scores and [Control](CONTROL.md#shot-lists-and-geometry) for writes.
+
+| Feed | Live binding |
+|---|---|
+| `desk/director` | Programme monitor, shot list, common cut boundaries, effect selection, seek and transport |
+| `desk/form` | Rendered sculpture, contour, lighting, finish, scale, global or shot scope, anchor editor and master seek |
+| `desk/atelier/pads` | Sixteen steps on the active voice, four assignments, tuning, decay, drive and drum waveform |
+| `desk/atelier/synth` | FM index, release and level, step and note selection, dynamics model, threshold, ratio and three EQ bands |
+| `desk/story/signal` | Projected phone keypad, transport and motion controls over a planetary scene |
+| `desk/story/echo` | Animated clap button, two live parameters, play and beat-timed character poses |
+| `desk/story/tide` | Click the object to play, drag the left or right side vertically to change orbit or energy |
+
+Stage names are persistent paths. A connected `--feed stage` continues to
+export the programme after switching the monitor to Form. To record the
+instrument itself, select `--feed desk/form` or mount it in a shot. The
+[example score](presets/cuts/shape.json) does the latter.
+
 ## Start and operate
 
 Use the development build described in [the main guide](README.md).

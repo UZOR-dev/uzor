@@ -1,5 +1,19 @@
 # Uzor Studio
 
+## Directed shorts and the object editor
+
+Press **I** for the shot list, **O** for the shape editor, **U** for the
+sample pad and **Y** for FM Keys. **H** changes the finish and **V** changes
+the contour. Press **Space** to play. The controls work on stage, in a nested
+monitor and through Uzor Dev. [Four ten-second projects](presets/cuts/README.md)
+exercise the cameras, graphic animation, curve tools and music. The fourth
+[score](presets/cuts/shape.json) opens directly with `--score`.
+
+See the [production plan](STUDIO-DIRECTION.md) for the boundary between the
+working examples, the generated style studies and the remaining work.
+
+## Performance desk
+
 For a playable demo open [PRISM-64](presets/live/prism-64.json) with
 `--score`, press **Space**, then turn Drive or tap a pad. **B** opens the
 drum machine, **K** the pattern editor and **M** the stereo compressor.
