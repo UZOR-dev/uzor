@@ -14,7 +14,7 @@ pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Op{
-    Desk, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
+    Desk, Stage, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
     Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
     Shift(i8), Step(usize), Voice(usize), Page(i8), Edge(usize,bool),
 }
@@ -105,6 +105,23 @@ impl Deck{
     }
     pub fn name(&self,k:usize)->&str{
         if k<ROOT{NAMES[k]}else{&self.nodes[k-ROOT].path}
+    }
+    /// Resolve existing connections by path before replacing the stage.
+    /// A client consuming raw frames must never see a silent resize.
+    pub fn replace_stage(&mut self,score:&Value)->Result<(),String>{
+        let next=Self::load(score)?;
+        let remap=|old:usize|next.resolve(self.name(old));
+        let focus=self.focus.map(remap).transpose()?;
+        let output=self.output.map(remap).transpose()?;
+        if let Some(live)=&self.live{
+            let id=remap(live.route)?;
+            if self.size(live.route)!=next.size(id){return Err("live output size must stay fixed".into());}
+            self.live.as_mut().unwrap().route=id;
+        }
+        self.nodes=next.nodes;
+        self.focus=focus;
+        self.output=output;
+        Ok(())
     }
     pub fn size(&self,k:usize)->(u32,u32){
         if k<ROOT{SIZES[k]}else{self.nodes[k-ROOT].widget.map_or((1440,810),|i|SIZES[i])}

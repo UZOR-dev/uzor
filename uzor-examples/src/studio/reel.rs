@@ -13,6 +13,8 @@ pub(super) struct Reel {
     pub film:Film,
     pub root:PathBuf,
     files:BTreeMap<String,File>,
+    #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+    packed:Option<std::rc::Rc<Packed>>,
     // At most the current decoded images are retained. The same source can
     // be used at two different times within one frame.
     images:BTreeMap<(String,u32),Vec<u8>>,
@@ -72,7 +74,9 @@ impl Reel {
             if file.metadata().map_err(err)?.len()!=n {return Err(format!("media length mismatch: {id}"));}
             files.insert(id.clone(),file);
         }
-        let mut reel=Self{film,root:root.into(),files,images:BTreeMap::new(),selected:0,thumbnails:RefCell::default()};
+        let mut reel=Self{film,root:root.into(),files,images:BTreeMap::new(),selected:0,thumbnails:RefCell::default(),
+            #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+            packed:None};
         reel.seek(0)?;
         Ok(reel)
     }
@@ -82,9 +86,12 @@ impl Reel {
     /// Render the actual programme on a separate seek cursor. No preview
     /// operation changes the monitor, playback clock or current image set.
     pub fn thumbnail(&self,c:&mut dyn RenderContext,b:Rect,frame:u32,fps:u32)->Result<(),String>{
+        if c.image_painter().is_none(){return Ok(());}
         let mut cache=self.thumbnails.borrow_mut();
         if !cache.contains_key(&frame){
             let mut reader=Self{film:self.film.clone(),root:self.root.clone(),files:BTreeMap::new(),
+                #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+                packed:self.packed.clone(),
                 images:BTreeMap::new(),selected:0,thumbnails:RefCell::default()};
             for (id,file) in &self.files{reader.files.insert(id.clone(),file.try_clone().map_err(err)?);}
             reader.seek(frame)?;
@@ -112,6 +119,15 @@ impl Reel {
         let mut next=BTreeMap::new();
         for (key,n) in &wanted {
             if !self.images.contains_key(key) {
+                #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+                if let Some(media)=&self.packed{
+                    let chunk=media.frames.get(&key.0).and_then(|v|v.get(key.1 as usize)).ok_or("missing frame")?;
+                    let data=miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&media.data[chunk.clone()],*n)
+                        .map_err(|_|"invalid frame data")?;
+                    if data.len()!=*n{return Err("incorrect frame size".into());}
+                    next.insert(key.clone(),data);
+                    continue;
+                }
                 let file=self.files.get_mut(&key.0).ok_or("media inventory changed")?;
                 file.seek(SeekFrom::Start(*n as u64*key.1 as u64)).map_err(err)?;
                 let mut data=vec![0;*n];
@@ -148,6 +164,8 @@ impl Reel {
             }
             &sub
         }else{data};
+        #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+        uzor_render_canvas2d::Canvas2dRenderContext::invalidate_bitmap(pixels);
         if clip.radius>0. {
             for j in (1..=6).rev(){
                 let grow=j as f64*3.5;
@@ -222,6 +240,49 @@ impl Reel {
         }
         c.restore();
         painted
+    }
+}
+
+#[cfg(all(feature="studio-web",target_arch="wasm32"))]
+struct Packed{
+    data:Vec<u8>,
+    frames:BTreeMap<String,Vec<std::ops::Range<usize>>>,
+}
+
+#[cfg(all(feature="studio-web",target_arch="wasm32"))]
+impl Reel {
+    /// Full-size RGBA frames, independently compressed, indexed in source name order.
+    pub fn from_bytes(score:&Value,count:u32,bytes:Vec<u8>)->Result<Self,String>{
+        let film=compile(score,count)?;
+        if !bytes.starts_with(b"UZR1")||bytes.len()>160*1024*1024{return Err("invalid web reel".into());}
+        let mut offset=4;
+        let mut frames=BTreeMap::new();
+        let word=|i:&mut usize|->Result<usize,String>{
+            let chunk=bytes.get(*i..*i+4).ok_or("short frame header")?;
+            *i+=4;
+            Ok(u32::from_le_bytes(chunk.try_into().unwrap()) as usize)
+        };
+        for (id,spec) in &film.sources{
+            let mut ranges:Vec<std::ops::Range<usize>>=vec![];
+            for _ in 0..spec.frames{
+                let size=word(&mut offset)?;
+                let range=if size==0{
+                    ranges.get(word(&mut offset)?).ok_or("invalid frame reference")?.clone()
+                }else{
+                    let end=offset.checked_add(size).filter(|v|*v<=bytes.len()).ok_or("short frame body")?;
+                    let chunk=offset..end;
+                    offset=end;
+                    chunk
+                };
+                ranges.push(range);
+            }
+            frames.insert(id.clone(),ranges);
+        }
+        if offset!=bytes.len(){return Err("unexpected trailing media".into());}
+        let mut reel=Self{film,root:PathBuf::new(),files:BTreeMap::new(),images:BTreeMap::new(),selected:0,
+            thumbnails:RefCell::default(),packed:Some(std::rc::Rc::new(Packed{data:bytes,frames}))};
+        reel.seek(0)?;
+        Ok(reel)
     }
 }
 

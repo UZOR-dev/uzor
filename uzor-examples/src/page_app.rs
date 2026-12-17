@@ -23,6 +23,12 @@ pub trait Page: 'static {
     /// Accept an edit on the UI thread. A page must opt in explicitly.
     #[cfg(feature = "studio")]
     fn edit(&mut self, _value: &serde_json::Value) -> Option<Result<serde_json::Value, String>> { None }
+    #[cfg(feature = "studio")]
+    fn queries(&self) -> &'static [&'static str] { &[] }
+    #[cfg(feature = "studio")]
+    fn query(&self, _name:&str, _params:&serde_json::Value) -> Option<Result<serde_json::Value,String>> { None }
+    #[cfg(feature = "studio")]
+    fn cursor(&self, _frame:Option<uzor_framework::automation::CursorFrame>) {}
     /// Browser-only pages can leave window controls to the browser.
     fn show_chrome(&self) -> bool { true }
     /// Initial window size.
@@ -109,7 +115,19 @@ impl<P: Page> App for PageApp<P> {
 
     #[cfg(feature = "studio")]
     fn dev_methods(&self) -> Vec<(String, bool)> {
-        if self.page.report().is_some() { vec![("app-command".into(), false)] } else { Vec::new() }
+        let mut methods: Vec<_> = self.page.queries().iter().map(|name| (name.to_string(), true)).collect();
+        if self.page.report().is_some() { methods.push(("app-command".into(), false)); }
+        methods
+    }
+
+    #[cfg(feature = "studio")]
+    fn dev_rpc(&self, method: &str, params: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+        self.page.query(method, params)
+    }
+
+    #[cfg(feature = "studio")]
+    fn automation_cursor(&self, _win: WindowId, frame: Option<uzor_framework::automation::CursorFrame>) {
+        self.page.cursor(frame)
     }
 
     #[cfg(feature = "studio")]

@@ -1,0 +1,136 @@
+//! Typed widget bindings for the coordinator, accessibility and Uzor Dev.
+//! On the visible surface coordinates belong to the host window. When a
+//! feed is explicitly addressed they belong to the chosen local view.
+use super::{Action, Op, Studio, Shot, WidgetKind, Sense, Rect, Value, json, CHANNELS, TRACKS, model};
+use uzor::CursorIcon;
+use uzor::testing::NullRenderContext;
+
+pub(super) struct Control {
+    pub kind:WidgetKind,
+    pub cursor:CursorIcon,
+    pub checked:Option<bool>,
+    pub name:String,
+    value:Value,
+    input:&'static str,
+}
+
+impl Control {
+    pub fn text(&self)->Option<String>{
+        match &self.value {
+            Value::Null=>None,
+            Value::String(s)=>Some(s.clone()),
+            value=>Some(value.to_string()),
+        }
+    }
+
+    pub fn sense(&self)->Sense{
+        match self.kind{
+            WidgetKind::Slider=>Sense::CLICK_AND_DRAG,
+            WidgetKind::Text=>Sense{ text:true,..Sense::CLICK },
+            _=>Sense::CLICK|Sense::HOVER,
+        }
+    }
+}
+
+impl Studio {
+    pub(super) fn scope(&self,p:&Value)->Result<Option<usize>,String>{
+        match p.get("feed"){
+            None=>Ok(None),
+            Some(v)=>self.deck.resolve(v.as_str().ok_or("expected feed name")?).map(Some),
+        }
+    }
+
+    pub(super) fn feed_hits(&self,k:usize)->Vec<(Action,Rect)>{
+        self.feed_draw(&mut NullRenderContext,k).0
+    }
+
+    pub(super) fn describe(&self,a:Action,shot:&Shot,notes:&[i16;16],name:&str)->Control{
+        use CursorIcon as C;
+        use WidgetKind as K;
+        use Action::*;
+        let frame=self.frame as usize;
+        let win=self.deck.window(self);
+        let mut label=name.trim_start_matches("studio/").split('@').next().unwrap_or("").replace('/'," ");
+        let (kind,cursor,value,input)=match a{
+            Fader(i)|Knob(i)=>(K::Slider,C::ResizeVertical,json!(shot.trims[i]),"gain:0..2"),
+            Seek=>(K::Slider,C::ResizeHorizontal,json!(frame),"frame"),
+            Clip(i)=>(K::Button,C::PointingHand,json!(self.score["film"]["clips"][i]["span"]),"select | clip patch"),
+            Insert=>(K::Button,C::Copy,Value::Null,"duplicate | clip"),
+            Panel(i)=>{
+                let key=&model::objects(&self.score)[i]["id"];
+                let pos=shot.panels.iter().find(|p|key==&p.0).map(|p|p.2);
+                (K::Slider,C::Move,json!(pos),"[x,y,scale]")
+            }
+            Pad(k,i)|Cell(k,i)=>{
+                label=format!("{} step {}",TRACKS[k],i+1);
+                (K::Toggle,C::PointingHand,json!(shot.cells[k][i]),"cycle | velocity:0..2")
+            }
+            Play=>(K::Toggle,C::PointingHand,json!(self.playing),"toggle | bool"),
+            Record=>(K::Toggle,C::PointingHand,json!(self.capture.active()),"toggle | bool"),
+            Music=>(K::Button,C::PointingHand,self.score["music"].clone(),"next"),
+            Wall=>(K::Button,C::PointingHand,json!(shot.wall),"next"),
+            View(i)=>(K::Radio,C::PointingHand,json!(shot.view==model::VIEWS[i]),"select"),
+            Workspace=>(K::Toggle,C::PointingHand,json!(self.editing),"toggle"),
+            Deck(op)=>match op {
+                Op::Desk=>(K::Button,C::PointingHand,json!(self.deck.focus.map(|i|self.deck.name(i))),"toggle | feed | off"),
+                Op::Stage=>(K::Button,C::PointingHand,json!(self.deck.focus==Some(super::deck::ROOT)),"open"),
+                Op::Zoom=>(K::Slider,C::ZoomIn,json!(self.deck.zoom),"cycle | index:0..3"),
+                Op::Scrub|Op::Row(_)=>(K::Slider,C::ResizeHorizontal,json!(win.position(self.frame)),"page:0..1"),
+                Op::Edge(k,end)=>{
+                    let f=model::region(&self.score,&self.time,k)[end as usize];
+                    let u=(f as f64-win.first as f64)/win.count as f64;
+                    (K::Slider,C::ResizeHorizontal,json!(u),"page boundary:0..1")
+                }
+                Op::Region(k)=>(K::Button,C::PointingHand,json!(model::region(&self.score,&self.time,k)),"select | [first,end)"),
+                Op::Mute(k)=>(K::Toggle,C::PointingHand,json!(self.score["mute"][CHANNELS[k]]==true),"toggle | bool"),
+                Op::Solo(k)=>(K::Toggle,C::PointingHand,json!(self.score["solo"]==CHANNELS[k]),"toggle | bool"),
+                Op::Dial(k)=>{
+                    let v=match self.drag{Some((Deck(Op::Dial(j)),v)) if j==k=>v,_=>self.mix.knobs[frame][k]};
+                    (K::Slider,C::ResizeVertical,json!(v),"normalized:0..1")
+                }
+                Op::Note(row,col)=>{
+                    label=format!("MIDI {} step {}",model::NOTES[row],col+1);
+                    (K::Toggle,C::Cell,json!(notes[col]==model::NOTES[row]),"toggle | bool")
+                }
+                Op::Voice(k)=>(K::Radio,C::PointingHand,json!(self.deck.voice==k),"select"),
+                Op::Code(k)=>{
+                    let expr=self.deck.editor.as_ref().filter(|v|v.0==k).map_or(&shot.pattern[k],|v|&v.1);
+                    (K::Text,C::Text,json!(expr),"edit | rhythm string")
+                }
+                _=>(K::Button,C::PointingHand,Value::Null,"press"),
+            },
+            _=>(K::Button,C::PointingHand,Value::Null,"press"),
+        };
+        let checked=match a {
+            Pad(..)|Cell(..)=>Some(value!=0),
+            _=>value.as_bool(),
+        };
+        Control{kind,cursor,name:label,value,input,checked}
+    }
+
+    pub(super) fn controls(&self,p:&Value)->Result<Value,String>{
+        let route=self.scope(p)?;
+        let scoped=route.map(|k|self.feed_hits(k));
+        let hits=scoped.as_deref().unwrap_or(&self.hits);
+        let prefix=p.get("prefix").map(|v|v.as_str().ok_or("expected prefix")).transpose()?.unwrap_or("");
+        let offset=p.get("offset").map(|n|n.as_u64().filter(|n|*n<=65536).ok_or("invalid offset")).transpose()?.unwrap_or(0) as usize;
+        let shot=Shot::at(&self.score,&self.time,self.frame);
+        let notes=model::notes(&self.score,&self.time,self.frame);
+        let mut rows=vec![];
+        let mut total=0usize;
+        for ((a,r),id) in hits.iter().zip(self.target_ids(hits)){
+            if !id.starts_with(prefix){continue;}
+            total+=1;
+            if total<=offset||rows.len()>=512{continue;}
+            let c=self.describe(*a,&shot,&notes,&id);
+            rows.push(json!({"id":id,"name":c.name,"role":format!("{:?}",c.kind),"value":c.value,
+                "checked":c.checked,"input":c.input,"cursor":c.cursor.css_name(),
+                "rect":[r.x,r.y,r.width,r.height]}));
+        }
+        Ok(json!({"revision":self.revision,"frame":self.frame,"sample":self.sample(),
+            "space":if route.is_some(){"feed"}else{"window"},"feed":route.map(|k|self.deck.name(k)),
+            "size":route.map(|k|self.deck.size(k)),"view":self.deck.focus.map(|k|self.deck.name(k)),
+            "total":total,"offset":offset,"controls":rows,"stage":self.score["stage"],
+            "feeds":self.deck.report(self)["feeds"]}))
+    }
+}

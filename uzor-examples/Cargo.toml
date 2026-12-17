@@ -21,12 +21,17 @@ uzor = { workspace = true, features = ["flow-flex", "flow-grid", "dom-image"] }
 uzor-framework = { workspace = true }
 env_logger = { version = "0.11", optional = true }
 uzor-render-tiny-skia = { workspace = true, optional = true }
+uzor-render-svg = { workspace = true, optional = true }
+base64 = { version = "0.22", optional = true }
+zip = { version = "2.6", default-features = false, optional = true }
 # The hatchery monitor (`monitor_web` example) reads observe frames as JSON.
 serde_json = { version = "1", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The hatchery monitor's web entry (`monitor_web` example).
 wasm-bindgen = { version = "0.2", optional = true }
+miniz_oxide = { version = "0.8", optional = true }
+uzor-render-canvas2d = { workspace = true, optional = true }
 
 [features]
 office = ["dep:uzor-office", "dep:uzor-typography", "dep:uzor-export", "dep:serde_json"]
@@ -36,7 +41,8 @@ office-web = ["office", "uzor-framework/web", "dep:wasm-bindgen"]
 native = ["uzor-framework/native", "dep:env_logger"]
 # The `dom-gallery-frames` bin: renders the DOM gallery to PNG frames on the CPU.
 png = ["dep:uzor-render-tiny-skia"]
-studio = ["png", "dep:serde_json", "uzor-framework/dev-control"]
+studio = ["png", "dep:serde_json", "uzor-framework/dev-control", "uzor/testing", "dep:uzor-render-svg", "dep:base64", "dep:zip"]
+studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
 
@@ -44,6 +50,12 @@ monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
 name = "uzor-studio"
 path = "src/bin/uzor_studio.rs"
 required-features = ["native", "studio"]
+
+[[example]]
+name = "studio_web"
+path = "src/studio/web.rs"
+required-features = ["studio-web"]
+crate-type = ["cdylib"]
 
 [[bin]]
 name = "l4-dashboard"

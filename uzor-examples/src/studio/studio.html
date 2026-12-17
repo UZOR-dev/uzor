@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Uzor Studio</title>
+<style>
+@font-face{font-family:Inter;src:url(data:font/ttf;base64,__FONT__)}
+html,body,canvas{background:#0c0e14;color:#e8eaf0;margin:0;width:100%;height:100%;display:block;overflow:hidden;touch-action:none;outline:0}
+#progress{position:fixed;inset:42% 12% auto;text-align:center;font:18px Inter,sans-serif}
+#progress b{color:#71ecc9}
+</style></head>
+<body><canvas id="studio" tabindex="0" aria-label="Uzor Studio"></canvas>
+<div id="progress"><b>Uzor Studio</b> &nbsp; Opening the session…</div>
+<template id="license">__LICENSE__</template>
+<script type="module">
+__BINDINGS__
+
+// Host services only. Rust owns the transport, synthesis, painting and input.
+let audioContext, source;
+function unlock(){
+    if(!window.AudioContext) return;
+    audioContext ??= new AudioContext();
+    if(audioContext.state === "suspended") audioContext.resume();
+}
+for(const event of ["pointerdown","keydown"]) addEventListener(event,unlock,true);
+globalThis.uzorPlay = data => {
+    if(source){ source.stop(); source.disconnect(); source = null; }
+    if(!data.length || !audioContext || audioContext.state !== "running") return false;
+    const pcm = new DataView(data.buffer,data.byteOffset+44,data.length-44);
+    const buffer = audioContext.createBuffer(2,pcm.byteLength/4,48000);
+    for(let i=0;i<2;i++){
+        const samples=buffer.getChannelData(i);
+        for(let j=0;j<samples.length;j++) samples[j]=pcm.getInt16(4*j+i*2,true)/32768;
+    }
+    source=audioContext.createBufferSource();
+    source.buffer=buffer;
+    source.connect(audioContext.destination);
+    source.start();
+    return true;
+};
+globalThis.uzorSave = (name,bytes) => {
+    const link=document.createElement("a");
+    link.download=name;
+    link.href=URL.createObjectURL(new Blob([bytes]));
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+};
+async function unpack(data){
+    const bytes=Uint8Array.fromBase64 ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+const statusText=document.getElementById("progress");
+try{
+    const [module,score,media]=await Promise.all([unpack("__WASM__"),unpack("__SCORE__"),unpack("__REEL__"),document.fonts.load('16px Inter')]);
+    await __wbg_init({module_or_path:module});
+    const route=new URLSearchParams(location.search).get("feed") || "__FEED__";
+    open_studio(new TextDecoder().decode(score),media,route);
+    document.getElementById("studio").focus();
+    statusText.remove();
+}catch(error){
+    statusText.textContent="Studio could not open this session. "+String(error);
+    console.error(error);
+}
+</script></body></html>

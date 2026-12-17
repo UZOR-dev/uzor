@@ -280,6 +280,8 @@ impl Mix {
     }
     pub fn stop(&mut self){
         if !self.listening{return;}
+        #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+        super::play_web(&[]);
         #[cfg(windows)]
         // SAFETY: null asks the process-local player to finish before the
         // backing allocation is retired. Retain the bytes on a stop failure.
@@ -294,6 +296,8 @@ impl Mix {
     fn play_bytes(&mut self,bytes:Vec<u8>){
         self.stop();
         self.buffer=bytes;
+        #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+        {self.listening=super::play_web(&self.buffer);}
         #[cfg(windows)]
         // SAFETY: SND_MEMORY | SND_ASYNC | SND_NODEFAULT. This is a complete
         // PCM RIFF. The private Vec is stable until stop(), including Drop.

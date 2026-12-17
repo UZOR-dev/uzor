@@ -1,4 +1,4 @@
-//! A native producer workspace. Editing, automation and frame export share
+//! A producer workspace. Editing, automation and frame export share
 //! one model and painter. Only launch arguments can select files.
 mod model;
 mod sound;
@@ -9,6 +9,8 @@ mod reel;
 mod assemble;
 mod deck;
 mod instruments;
+mod controls;
+mod capture;
 use deck::Op;
 use crate::{page_app::{Page,PageSpec},surface::Surface};
 use serde_json::{json,Value};
@@ -21,6 +23,15 @@ use paint::{W,H};
 
 const STARTER:&str=include_str!("../../../uzor-devtools/tools/promo/session.json");
 const BYTES:usize=640*360*4;
+
+#[cfg(all(feature="studio-web",target_arch="wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=globalThis,js_name=uzorPlay)]
+    fn play_web(wav:&[u8])->bool;
+    #[wasm_bindgen(js_namespace=globalThis,js_name=uzorSave)]
+    fn save_web(name:&str,data:&[u8]);
+}
 
 struct Proxy{file:File,frame:Option<u32>,data:Vec<u8>}
 impl Proxy{
@@ -53,7 +64,7 @@ fn save(path:PathBuf,bytes:&[u8])->Result<(),String>{
 enum Action {
     Deck(Op),
     View(usize), Wall, Cell(usize,usize), Fader(usize), Seek, Cut(usize), Play, Next, Prev, Save,
-    Pad(usize,usize), Knob(usize), Panel(usize), Movie,
+    Pad(usize,usize), Knob(usize), Panel(usize), Movie, Frame, Record, Layout,
     Workspace, Clip(usize), Earlier, Later, Freeze, Music, Split, Join, Insert, Remove,
 }
 impl Action{
@@ -79,10 +90,12 @@ pub struct Studio {
     frame:u32,revision:u32,playing:bool,started:Option<(u64,u32)>,quiet:bool,
     hot:Option<Action>,hits:Vec<(Action,Rect)>,cursor:Option<(f64,f64)>,
     status:String,last:String,drag:Option<(Action,f64)>,
+    released:Option<(Action,f64,f64)>,
     moving:Option<(usize,[f64;3])>,
     exporter:Option<export::Exporter>,
     reel:Option<reel::Reel>, editing:bool, workspace_output:bool, imported:bool,
     deck:deck::Deck,
+    capture:capture::Capture,
 }
 
 impl Studio{
@@ -93,6 +106,23 @@ impl Studio{
 
     pub fn load(score:Option<&Path>,stems:Option<&Path>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let score=if let Some(path)=score{read(path)?}else{serde_json::from_str(STARTER).map_err(err)?};
+        Self::from_score(score,stems,proxy,take,quiet)
+    }
+
+    #[cfg(all(feature="studio-web",target_arch="wasm32"))]
+    pub fn web_project(source:&str,bytes:Vec<u8>,name:&str)->Result<Self,String>{
+        if source.len()>8*1024*1024{return Err("project too large".into());}
+        let score=serde_json::from_str(source).map_err(err)?;
+        let mut page=Self::from_score(score,None,None,None,false)?;
+        if page.score.get("film").is_some(){
+            page.reel=Some(reel::Reel::from_bytes(&page.score,page.time.frames,bytes)?);
+            page.editing=true;
+        }else if bytes!=b"UZR1"{return Err("web reel requires a film score".into());}
+        page.feed(name,false)?;
+        Ok(page)
+    }
+
+    fn from_score(score:Value,stems:Option<&Path>,proxy:Option<&Path>,take:Option<PathBuf>,quiet:bool)->Result<Self,String>{
         let time=model::clock(&score)?;
         let deck=deck::Deck::load(&score)?;
         let mut proxy=proxy.map(|p|Proxy::new(p,&time)).transpose()?;
@@ -100,8 +130,8 @@ impl Studio{
         let mix=sound::Mix::new(&score,&time,stems)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
         Ok(Self{time,score,mix,proxy,take,deck,frame:0,revision:0,playing:false,started:None,quiet,
-            hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,moving:None,exporter:None,
-            reel:None,editing:false,workspace_output:false,imported:stems.is_some()})
+            hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:None,moving:None,exporter:None,
+            reel:None,editing:false,workspace_output:false,imported:stems.is_some(),capture:Default::default()})
     }
     /// A media inventory is always explicitly bound. Never render an empty
     /// placeholder for a missing reel or infer an input path from the score.
@@ -158,7 +188,8 @@ impl Studio{
             "clips":self.reel.as_ref().map(|r|r.state(self.frame)),
             "selected":self.reel.as_ref().map(|r|&r.film.clips[r.selected].id),
             "editing":self.editing,"music":self.score["music"],
-            "deck":self.deck.report(self),"program":s.pattern,
+            "deck":self.deck.report(self),"program":s.pattern,"capture":self.capture.report(),
+            "controls":"studio-controls","frameQuery":"studio-frame","status":self.status,
             "positions":s.panels.iter().map(|(key,_,pos)|(key.clone(),json!(pos))).collect::<serde_json::Map<_,_>>(),
             "last":self.last,"targets":self.target_ids(&self.hits)})
     }
@@ -185,6 +216,7 @@ impl Studio{
         else{(W as u32,H as u32)}
     }
     fn output(&self,ctx:&mut TinySkiaCpuRenderContext,receipt:bool)->(Vec<(Action,Rect)>,Vec<String>){
+        if receipt{return self.editor_capture(ctx);}
         if !receipt{if let Some(id)=self.deck.output{return self.feed_draw(ctx,id);}}
         if let Some(r)=self.reel.as_ref().filter(|_|!self.workspace_output&&!receipt){
             let size=Rect::new(0.,0.,reel::WIDTH as f64,reel::HEIGHT as f64);
@@ -303,6 +335,9 @@ impl Studio{
     }
     fn edit_action(&mut self,action:Action,param:Option<f64>,cursor:Option<(f64,f64)>,pos:Option<[f64;3]>,patch:Option<&Value>)->Result<Value,String>{
         let mut next=self.score.clone();
+        let flag=|was:bool|patch.map(|v|v.as_bool().ok_or("expected true or false")).unwrap_or(Ok(!was));
+        let mut play=None;
+        let mut rolling=self.capture.active();
         let mut seek=None;
         let mut sound=false;
         let mut drums=false;
@@ -314,8 +349,13 @@ impl Studio{
         let shot=Shot::at(&self.score,&self.time,self.frame);
         let mut key=|op:&str,id:Option<&str>,v:Value|model::write(&mut next,&self.time,self.frame,op,id,v);
         match action{
+            Action::Layout=>{
+                next["stage"]=patch.ok_or("expected stage")?.clone();
+                self.deck.replace_stage(&next)?;
+            }
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
+                Op::Stage=>self.deck.focus=Some(self.deck.resolve("stage")?),
                 Op::Desk=>{
                     self.deck.focus=if let Some(name)=patch{
                         let name=name.as_str().ok_or("expected feed name")?;
@@ -363,8 +403,8 @@ impl Studio{
                 Op::Note(row,col)=>{
                     let mut line=model::notes(&self.score,&self.time,self.frame);
                     let note=model::NOTES[row];
-                    line[col]=if line[col]==note{0}else{note};
-                    pitch=line[col] as u8;
+                    if flag(line[col]==note)?{line[col]=note;pitch=note as u8;}
+                    else if line[col]==note{line[col]=0;}
                     key("notes",None,json!(line));sound=true;
                 }
                 Op::Code(k)|Op::Run(k)=>{
@@ -387,10 +427,11 @@ impl Studio{
                     }
                 }
                 Op::Mute(k)=>{
-                    next["mute"][CHANNELS[k]]=json!(self.score["mute"][CHANNELS[k]]!=true);sound=true;
+                    next["mute"][CHANNELS[k]]=json!(flag(self.score["mute"][CHANNELS[k]]==true)?);sound=true;
                 }
                 Op::Solo(k)=>{
-                    next["solo"]=if self.score["solo"]==CHANNELS[k]{Value::Null}else{json!(CHANNELS[k])};
+                    if flag(self.score["solo"]==CHANNELS[k])?{next["solo"]=json!(CHANNELS[k]);}
+                    else if self.score["solo"]==CHANNELS[k]{next["solo"]=Value::Null;}
                     sound=true;
                 }
                 Op::Region(k)=>{
@@ -506,7 +547,9 @@ impl Studio{
             }
             Action::Cell(k,i)|Action::Pad(k,i)=>{
                 let mut row=shot.cells[k];
-                row[i]=if self.deck.focus.is_some(){(row[i]+1)%3}else if row[i]>0 {0}else{1};
+                row[i]=if let Some(v)=patch{
+                    v.as_u64().filter(|n|*n<=2).ok_or("velocity must be 0, 1 or 2")? as u8
+                }else if self.deck.focus.is_some(){(row[i]+1)%3}else if row[i]>0 {0}else{1};
                 if self.deck.focus.is_some(){preview=Some((k,row[i]));}
                 let mask:String=row.iter().map(|&v|['.','x','X'][v as usize]).collect();
                 key("pattern",Some(TRACKS[k]),json!(format!("mask({mask})")));
@@ -516,8 +559,12 @@ impl Studio{
                 let g=param.filter(|v|(0.0..=2.0).contains(v)).ok_or("provide gain 0..2")?;
                 key("fader",Some(CHANNELS[k]),json!(g));sound=true;
             }
-            Action::Play if !self.playing&&self.frame+1==self.time.frames=>seek=Some(0),
-            Action::Save if self.take.is_none()=>return Err("export needs --take NEW_DIR".into()),
+            Action::Play=>{
+                play=Some(flag(self.playing)?);
+                if play==Some(true)&&self.frame+1==self.time.frames{seek=Some(0);}
+            }
+            Action::Save|Action::Frame|Action::Record if !self.can_save()=>return Err("export needs --library".into()),
+            Action::Record=>rolling=flag(rolling)?,
             Action::Movie if !self.exporter.as_ref().is_some_and(|job|!job.active())=>{
                 return Err("movie export unavailable".into());
             }
@@ -549,7 +596,7 @@ impl Studio{
         if !matches!(action,Action::Deck(Op::Code(_)|Op::Run(_))){self.deck.editor=None;}
         self.mix.stop();
         if let Some(mix)=new_mix.take(){self.mix=mix;}
-        self.playing=if action==Action::Play{!self.playing}else{self.playing&&self.deck.focus.is_some()};
+        self.playing=play.unwrap_or(self.playing&&(self.deck.focus.is_some()||matches!(action,Action::Frame|Action::Record)));
         self.started=None;
         self.score=next;
         if sound{self.mix.remix(&self.score,&self.time,drums);}
@@ -580,6 +627,13 @@ impl Studio{
                 }
             }
         }
+        if let Err(why)=self.capture_action(action,rolling){
+            self.status=format!("Capture failed: {why}");
+            reply["captureError"]=json!(why);
+        }
+        if matches!(action,Action::Frame|Action::Record|Action::Save){
+            reply["capture"]=self.capture.report();
+        }
         // A transport click belongs to its receipt. It must not pin the
         // projected cursor over the scripted motion on subsequent frames.
         self.cursor=None;
@@ -589,12 +643,22 @@ impl Studio{
         if v["revision"].as_u64()!=Some(self.revision as u64){return Err("stale edit".into());}
         let id=v["id"].as_str().ok_or("missing studio ID")?;
         if self.moving.is_some()||self.drag.is_some(){return Err("gesture in progress".into());}
-        let i=self.target_ids(&self.hits).iter().position(|name|name==id).ok_or("unknown action")?;
-        let (action,r)=self.hits[i];
+        let feed=self.scope(v)?;
+        if let Some(expected)=v.get("frame"){
+            if expected.as_u64()!=Some(self.frame as u64){return Err("stale frame".into());}
+        }
+        if id=="studio/layout"&&feed.is_none(){
+            return self.edit_action(Action::Layout,None,None,None,v.get("value"));
+        }
+        let scoped=feed.map(|k|self.feed_hits(k));
+        let hits=scoped.as_deref().unwrap_or(&self.hits);
+        let i=self.target_ids(hits).iter().position(|name|name==id).ok_or("unknown action")?;
+        let (action,r)=hits[i];
+        let at=|x,y|if feed.is_some(){None}else{Some(self.logical(x,y))};
         let value=v["value"].as_f64();
-        if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_))){
-            let position=self.logical(r.center_x(),r.center_y());
-            return self.edit_action(action,None,Some(position),None,v.get("value").filter(|p|!p.is_null()));
+        if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_)
+            |Op::Mute(_)|Op::Solo(_)|Op::Note(..))|Action::Cell(..)|Action::Pad(..)|Action::Play|Action::Record){
+            return self.edit_action(action,None,at(r.center_x(),r.center_y()),None,v.get("value").filter(|p|!p.is_null()));
         }
         if let Action::Panel(_)=action{
             let p=model::position(&v["value"])?;
@@ -607,8 +671,8 @@ impl Studio{
             Action::Seek=>(r.x+r.width*value.unwrap_or(0.)/(self.time.frames-1).max(1) as f64,r.center_y()),
             _=>(r.center_x(),r.center_y())
         };
-        let pos=self.logical(point.0,point.1);
-        self.commit(action,value,Some(pos),None)
+        if !v["value"].is_null()&&value.is_none(){return Err("expected a number".into());}
+        self.commit(action,value,at(point.0,point.1),None)
     }
     fn logical(&self,x:f64,y:f64)->(f64,f64){
         let (ox,oy,z)=self.deck.origin;
@@ -617,6 +681,16 @@ impl Studio{
 }
 
 impl Page for Studio{
+    fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame"]}
+    fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
+        match method{
+            "studio-controls"=>Some(self.controls(p)),
+            "studio-frame"=>Some(self.frame_query(p)),
+            _=>None,
+        }
+    }
+    fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.capture.pointer.set(frame);}
     fn on_key(&mut self,key:&uzor_framework::KeyInput)->bool{self.keyboard(key)}
     fn title(&self)->&str{"Studio"}
     fn size(&self)->(u32,u32){(W as u32,H as u32+32)}
@@ -643,17 +717,31 @@ impl Page for Studio{
         self.deck.origin=(cx.rect.center_x()-W*z/2.,cx.rect.center_y()-H*z/2.,z);
         self.hits=self.draw(cx.render,cx.rect).0;
         self.broadcast();
+        self.record_update(now);
         let mut over=None;
         let mut pressed=None;
+        // The release commits on this paint. Its coordinator click is
+        // delivered on the following paint, even for an in-bounds drag.
+        let released=self.released.take();
+        let shot=Shot::at(&self.score,&self.time,self.frame);
+        let notes=model::notes(&self.score,&self.time,self.frame);
         for (&(a,r),name) in self.hits.iter().zip(self.target_ids(&self.hits)){
+            let control=self.describe(a,&shot,&notes,&name);
             let id=WidgetId::from(name);
-            cx.widgets.coord.register_atomic(id.clone(),WidgetKind::Button,r,Sense::CLICK|Sense::HOVER,&cx.widgets.layer);
+            let coord=&mut cx.widgets.coord;
+            coord.register_atomic(id.clone(),control.kind,r,control.sense(),&cx.widgets.layer);
+            coord.set_widget_cursor(&id,control.cursor);
+            let checked=control.checked;
+            if let Some(text)=control.text(){
+                coord.set_a11y_value(&id,control.name,checked,text);
+            }else{coord.set_a11y(&id,control.name,checked);}
             if cx.view.pointer_over(&id).is_some(){over=Some(a);}
             let region=if let Action::Deck(Op::Edge(k,_))=a{
                 self.hits.iter().find(|(x,b)|*x==Action::Deck(Op::Row(k))&&
                     (b.y-r.y).abs()<0.5&&r.center_x()>=b.x-0.1&&r.center_x()<=b.right()+0.1).map(|(_,b)|*b)
             }else{None};
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Scrub|Op::Row(_)|Op::Edge(..))) && cx.view.pressed_at(&id).is_some(){
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Scrub|Op::Row(_)|Op::Edge(..)))
+                && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
                         Action::Deck(Op::Dial(_))=>fraction(r,x,y,true),
@@ -687,6 +775,7 @@ impl Page for Studio{
             }
             if cx.view.clicked(&id){
                 let (x,y)=cx.view.click_position(&id).unwrap_or((r.center_x(),r.center_y()));
+                if released==Some((a,x,y)){continue;}
                 let param=match a{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
@@ -716,7 +805,10 @@ impl Page for Studio{
                 }
             }
             if let Some((a,g))=self.drag.take(){
-                if let Some((x,y))=cx.view.raw_pointer(){pressed=Some((a,Some(g),self.logical(x,y)));}
+                if let Some((x,y))=cx.view.raw_pointer(){
+                    self.released=Some((a,x,y));
+                    pressed=Some((a,Some(g),self.logical(x,y)));
+                }
             }
         }
         if self.hot!=over{self.hot=over;cx.out.request_frame();}
@@ -820,6 +912,91 @@ mod tests{
         assert_eq!(p.score["film"]["clips"].as_array().unwrap().len(),2);
     }
 
+    #[test]
+    fn dial_drag_commits_once_even_if_release_is_inside_its_hit_box(){
+        use uzor_framework::{InputEvent,PointerInput,Point};
+        use uzor::input::{MouseButton,ModifierKeys};
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.feed("desk",false).unwrap();
+        let mut h=open(p);
+        let w=h.snapshot().windows[0].id;
+        let r=h.runtime().app().page.hits.iter().find(|(a,_)|*a==Action::Deck(Op::Dial(5))).unwrap().1;
+        let mods=ModifierKeys::default();
+        let button=MouseButton::Left;
+        let start=Point::new(r.center_x(),r.center_y());
+        let end=Point::new(r.center_x(),r.y+r.height*0.25);
+        for event in [PointerInput::Moved{pos:start,mods},PointerInput::Down{pos:start,button,mods},
+            PointerInput::Moved{pos:end,mods},PointerInput::Up{pos:end,button,mods}]{
+            h.input(w,InputEvent::Pointer(event));
+            h.advance(0.02);
+        }
+        for _ in 0..4{h.advance(0.02);}
+        let page=&h.runtime().app().page;
+        assert_eq!(page.revision,1);
+        assert!((page.mix.knobs[0][5]-0.75).abs()<0.0001);
+        click_at(&mut h,r.center_x(),r.center_y());
+        assert_eq!(h.runtime().app().page.revision,2);
+    }
+
+    #[test]
+    fn hidden_controls_and_native_input_change_one_score_without_navigation(){
+        let mut p=Studio::load(None,None,None,None,true).unwrap();
+        p.feed("desk/cut",false).unwrap();
+        let mut host=open(p);
+        let p=&mut host.runtime_mut().app_mut().page;
+        let spec=json!({"feed":"desk/rack/synth","prefix":"studio/dial/"});
+        let map=p.controls(&spec).unwrap();
+        assert_eq!(map["total"],6);
+        assert_eq!(map["controls"][0]["cursor"],"ns-resize");
+        let note=json!({"id":"studio/note/74/0","feed":"desk/rack/roll","revision":0,"value":true});
+        p.command(&note).unwrap();
+        assert!(p.command(&note).is_err());
+        assert_eq!(p.deck.focus,Some(1));
+        assert_eq!(p.deck.output,Some(1));
+        let active=p.controls(&json!({"feed":"desk/rack/roll","prefix":"studio/note/74/0"})).unwrap();
+        assert_eq!(active["controls"][0]["checked"],true);
+        let v=p.frame_query(&json!({"feed":"desk/rack/synth","format":"svg"})).unwrap();
+        assert!(v["svg"].as_str().unwrap().contains("<svg"));
+        let invalid=json!({"id":"studio/layout","revision":1,"value":{"feed":"missing"}});
+        assert!(p.command(&invalid).is_err());
+        assert_eq!(p.revision,1);
+        assert!(p.score.get("stage").is_none());
+        let layout=json!({"id":"studio/layout","revision":1,"value":{"children":[
+            {"id":"a","box":[0.,0.,0.5,1.],"feed":"desk/rack/synth"},
+            {"id":"b","box":[0.5,0.,0.5,1.],"feed":"desk/rack/synth"}]}});
+        p.command(&layout).unwrap();
+        let v=p.controls(&json!({"feed":"stage","prefix":"studio/dial/mid"})).unwrap();
+        assert_eq!(v["total"],2);
+        assert_eq!(v["controls"][1]["id"],"studio/dial/mid@1");
+        p.command(&json!({"id":"studio/dial/mid@1","revision":2,"feed":"stage","value":0.85})).unwrap();
+        let x=p.controls(&json!({"feed":"stage/a","prefix":"studio/dial/mid"})).unwrap();
+        assert!((x["controls"][0]["value"].as_f64().unwrap()-0.85).abs()<0.0001);
+        assert!(p.command(&json!({"id":"studio/play","revision":3,"frame":24})).is_err());
+        assert_eq!(p.revision,3);
+    }
+
+    #[test]
+    fn recording_tracks_changed_frames_and_saves_the_last_mix(){
+        let path=std::env::temp_dir().join(format!("uzor-rec-{}",std::process::id()));
+        let mut p=Studio::load(None,None,None,Some(path.clone()),true).unwrap();
+        p.feed("desk/rack/bank",false).unwrap();
+        p.capture_action(Action::Record,true).unwrap();
+        p.record_update(250);
+        p.record_update(251);
+        p.seek(10).unwrap();
+        p.record_update(400);
+        p.capture_action(Action::Record,false).unwrap();
+        let file=path.join("studio-00000.zip");
+        let mut zip=zip::ZipArchive::new(File::open(&file).unwrap()).unwrap();
+        let rows:Value=serde_json::from_reader(zip.by_name("frames.json").unwrap()).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(),2);
+        assert_eq!(rows[1]["ms"],150);
+        assert_eq!(rows[1]["sample"],10*p.time.hop());
+        assert_eq!(zip.by_name("mix.wav").unwrap().size(),p.time.samples() as u64*4+44);
+        drop(zip);
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(path).unwrap();
+    }
     #[test]
     fn nested_feed_controls_are_the_actual_instrument_and_do_not_redirect_output(){
         let mut p=Studio::load(None,None,None,None,true).unwrap();

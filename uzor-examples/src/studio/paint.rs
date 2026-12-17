@@ -292,19 +292,27 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     button(d,Action::Deck(super::Op::Desk),match studio.deck.focus{
         None=>"Desk",Some(0)=>"Back",_=>"Desk"
     },333.,17.,87.,38.,studio.deck.focus.is_some());
-    d.dot(if studio.take.is_some(){WARM}else{MUTED},451.,36.,4.);
-    d.label(&format!("TAKE  {:03}",studio.revision),465.,36.,16,LITE);
+    if studio.score.get("stage").is_some(){
+        button(d,Action::Deck(super::Op::Stage),"Scene",429.,17.,75.,38.,studio.deck.focus==Some(super::deck::ROOT));
+    }
+    let active=studio.capture.active();
+    if studio.can_save(){
+        button(d,Action::Frame,"Frame",513.,17.,78.,38.,false);
+        button(d,Action::Record,if active{"Stop"}else{"Rec"},600.,17.,67.,38.,active);
+        d.dot(if active{LITE}else{WARM},611.,36.,3.);
+    }
+    d.label(&format!("TAKE {:03}",studio.revision),684.,36.,14,LITE);
+    d.label(&format!("{:02}.{:02}",step/16+1,step%16+1),778.,36.,14,MINT);
     if let Some(job)=&studio.exporter {
-        d.label(&format!("{} FPS   /   48 kHz   /   {:02}.{:02}",t.fps,step/16+1,step%16+1),587.,36.,15,MUTED);
         if job.active(){d.mid("Rendering…",907.,36.,15,MINT);}
         else {button(d,Action::Movie,"Render MP4",848.,17.,117.,38.,false);}
     }else{
-        d.label(&format!("{} FPS     /     48 kHz     /     {:02}.{:02}",t.fps,step/16+1,step%16+1),620.,36.,16,MUTED);
+        d.label(&format!("{} FPS  /  48 kHz",t.fps),840.,36.,14,MUTED);
     }
     button(d,Action::Prev,"− 1",975.,17.,62.,38.,false);
     button(d,Action::Play,if studio.playing{"Pause"}else{"Play"},1046.,17.,97.,38.,true);
     button(d,Action::Next,"+ 1",1152.,17.,62.,38.,false);
-    button(d,Action::Save,"Export take",1226.,17.,190.,38.,false);
+    if studio.can_save(){button(d,Action::Save,"Export take",1226.,17.,190.,38.,false);}
     if let Some(id)=studio.deck.focus{
         super::deck::mount(d,studio,shot,Rect::new(18.,68.,1404.,720.),id);
         d.rect("#272e39",18.,59.,1404.,3.,1.);
@@ -381,7 +389,7 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
         if w>40.{button(d,Action::Cut(i),&format!("{:02}",i+1),x,749.,w-4.,29.,(start..end).contains(&f));}
     }
     let pointer=studio.cursor.map(|(x,y)|(x,y,true)).or_else(||shot.pointer.map(|(u,v,click)|(u*W,v*H,click)));
-    if let Some((x,y,click))=pointer{
+    if let Some((x,y,click))=pointer.filter(|_|studio.capture.pointer.get().is_none()){
         if click {d.dot(WARM,x,y,10.);}
         d.path(LITE,&[(x,y),(x+9.,y+25.),(x+13.,y+15.),(x+24.,y+11.)],0.);
     }
