@@ -1,6 +1,8 @@
 # Scoring a captured window
 
-Use a prepared transparent movie, a score and a new output directory. The tool builds an animated backing and a soundtrack independently of the application. It has no application endpoint, microphone, system audio capture or network service. The [12-second console](console.json) shows the controls themselves as motion graphics. The [30-second preset](orbit.json) leaves the centre available for a captured window.
+Use a prepared transparent movie, a score and a new output directory. Offline scoring and rendering use local media. Only an explicit live directing session can target a running host. The [12-second console](console.json) shows the controls as motion graphics. The [30-second preset](orbit.json) leaves the centre available for a captured window. The [16-second performance](session.json) includes a sequencer, instruments, animated controls, local conversation and device scenes.
+
+The [native Uzor Studio](../../../uzor-examples/src/studio/README.md) runs on the same performance score format. It records actions, renders the workspace as a movie and generates storyboard receipts without a browser. This directory also contains the JS desk and the more extensive JS effects and object catalogue.
 
 ## Local setup
 
@@ -79,6 +81,35 @@ Version 1 uses four beats per bar. Beats, frame indices, samples per channel, sc
 ```
 
 This sequence uses `orbit.json`. The first partial note edit materializes the generated melody. Set `notes` to null to restore generation. A null pin frame removes a pin. Set a layer's `param` or a channel's ride to null to remove it. Replace a cue's layers array to add or remove instruments. A preview writes a stereo WAV excerpt, the project and up to six PNG backing frames with original indices. The range must fit and cannot exceed 12 seconds. The reply includes its sample boundaries and both meter streams. The output name includes the revision and the take. Reusing an existing directory fails closed.
+
+## Perform inside the shot
+
+Use the [catalogue](../../../uzor/js/performance.cjs), [action reducer](../../../uzor-framework/js/performance.cjs) and [object timeline](../../../uzor-framework/js/scenery.cjs) as the reference for supported names. The desk uses the same scene painters as the renderer. The score carries data only. Function patterns accept `every(n,offset)`, `euclid(hits,offset)` and `mask(...)` with sixteen silence, normal or accent symbols (`.`, `x`, `X`).
+
+```powershell
+node "$p/desk.cjs" "$p/session.json" "$work/performance.html"
+node "$p/render.cjs" --score "$p/session.json" --stems --out "$work/performance"
+node "$p/control.cjs" "$p/session.json" $work
+```
+
+In the line protocol, use `surface` to discover the current targets and their rectangles. Send `perform` to write a batch of beat keys, `arrange` to replace the object list, `press` to operate an exposed target, or `swipe` for gestures in a device scene. Use the revision in the latest successful reply. For example, start a fresh session with the preceding command and send these lines in order.
+
+```jsonl
+{"op":"arrange","revision":0,"objects":[{"id":"chat","kind":"chat","title":"Studio","pos":[0.24,0.5,0.8]},{"id":"strip","kind":"mixer","pos":[0.78,0.5,0.9]}]}
+{"op":"perform","revision":1,"events":[{"beat":0,"action":"view","value":"empty"},{"beat":0,"action":"background","value":"tape"},{"beat":0.5,"action":"receive","key":"chat","value":"Ready?"},{"beat":2,"action":"pattern","key":"hat","value":"euclid(9,2)"}]}
+{"op":"surface","frame":20}
+{"op":"press","frame":20,"revision":2,"id":"object.chat.send","value":"On four.","cursor":true}
+{"op":"preview","frame":0,"frames":60}
+{"op":"save"}
+```
+
+An object has an ID, kind, optional active interval in beats and a centre and scale in `pos`. A `place` cue changes its transform. A panel's `crop` is a normalized source rectangle `[left,top,width,height]`. Multiple panels may sample the same frame. The performance renderer decodes a matching `--capture` before drawing the scene, so device chrome, panels and foreground objects can cover the video. This path produces a single `promo.mp4` when a capture is supplied. Interactive performance scores require synthesized audio. Use a standard score for the imported audio path.
+
+The performance desk includes local posts, messages, playback displays, timers, mixer and timeline objects. `send`, `publish`, `heart` and `share` are timeline actions with no external delivery. A visible player or timeline can reposition the editor. A `pointer` key moves the presentation cursor. Keeping only the key means project playback never reissues a live click.
+
+### Optional live direction
+
+Use `uzor-dev promo control SCORE EXISTING_ROOT --live APP PID WINDOW` to bind a single authorized development host and window at launch. This path needs the native CLI, the trusted tools path and a performance score with `surface.window` visible. Request `{"op":"live","revision":0,"frame":0,"action":"observe"}` first. Choose a unique widget ID from the returned map. For a live `move`, `click` or `scroll`, supply that `id`, the observed layout revision in `layout` and the current score revision. Scrolling needs `dy`. Include `cursor:true` to keep a projected pointer key. A live click or scroll acts on the running host. Each request checks visibility and the layout again. Neither saving nor exporting grants a second live action.
 
 ## Native integration
 
