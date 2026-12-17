@@ -2,9 +2,10 @@
 
 Use [source analysis](ANALYSIS.md) to import audio or video, inspect rhythm
 and pitch, edit a part or replay a transcription through the FM synth and
-drum kit. Press **A** to open that page. The two
-[acid sessions](presets/acid/README.md) include source generators and
-24-second examples with timed instrument feeds.
+drum kit. Press **A** to open that page. Press **C** for the
+[Rust composer](presets/acid/README.md). Generate acid techno, hardtek
+or rally house with `--compose`. Each session includes a 24-second stage,
+an editable score, a stereo mix and five separate channels.
 
 Open **Timeline** to insert, overwrite or ripple cut individual audio and
 video tracks. Use **Wave** for sample-accurate editing, audition and kit

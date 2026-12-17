@@ -33,6 +33,9 @@ playback. Arrows step one frame or one sample in Wave.
 | Address | Logical size | Content |
 | --- | --- | --- |
 | `desk` | 1404 × 720 | Both groups |
+| `desk/composer` | 1404 × 720 | [Source controls](presets/acid/README.md), 64 pads, scope and peak meter |
+| `desk/art/tach` | 810 × 810 | dBFS dial with six-frame needle smoothing and transport |
+| `desk/art/road` | 1440 × 810 | Mountain pass with transport, spectrum EQ and seek bar |
 | `desk/timeline` | 1404 × 720 | [Multitrack editor](EDITING.md), monitor, filmstrip and audio lanes |
 | `desk/sample` | 1404 × 720 | Wave editor, kit and five channel overview |
 | `desk/kit` | 522 × 248 | Four voice previews and sample selectors |
@@ -191,6 +194,9 @@ The [music presets](presets/acid/README.md) compose these views.
 | Feed | Action |
 | --- | --- |
 | `desk/analysis` | [Compare a recording with its performance](ANALYSIS.md) |
+| `desk/composer` | Press **C** to open. Change the recipe, play the grid, or jump to notes and the timeline |
+| `desk/art/road` | Click the timer to play, drag on each third of the spectrum for low, mid and high EQ or click the progress bar to seek |
+| `desk/art/tach` | Toggle transport at the centre of the meter. The readout shows the current frame peak |
 | `desk/art/steps` | Trigger a voice, edit the 4 × 16 grid, seek and adjust the mid band |
 | `desk/art/laser` | Adjust the three EQ bands through the spectrum tunnel |
 | `desk/art/chrome` | Adjust the low band on a depth-tested trefoil |

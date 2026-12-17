@@ -1,45 +1,86 @@
-# Two editable acid sessions
+# Composer in Uzor Studio
 
-The generators synthesize every voice from oscillators, seeded noise and
-filters. They do not sample external media. The generators run offline in
-Python. Playback, editing, effects, note replacement and stage rendering
-run in Studio. The verified environment used Python 3.13, NumPy 2.3.5,
-SciPy 1.17.0 and Numba 0.63.1.
+All three scores use the Rust [composer](../../composer.rs) and [DSP](../../composer/dsp.rs)
+on native and WebAssembly hosts. The instruments use oscillators, seeded noise,
+filters, delays and a feedback delay network. No input recording is needed.
 
-Use an empty output directory per version. The synthesis scripts replace
-their five stereo float32 WAV files, pattern log and preview if present.
-The score writer refuses to overwrite an existing edit. Run the following
-from this directory with an existing scratch directory in `$root` and the
-native development executable in `$studio`.
+| ID | Session | Tempo | Key | Length |
+| --- | --- | --- | --- | --- |
+| `phase54` | PHASE 54 · acid techno | 135 BPM | F♯ minor | 54 beats |
+| `volta16` | VOLTA 16 · hardtek | 160 BPM | G minor | 64 beats |
+| `rally` | APEX 50 · rally house | 125 BPM | F minor | 50 beats |
+
+## Print a project
+
+Set `$studio` to the installed native development executable and `$root`
+to an existing directory. Each print requires a new directory. The tempo,
+harmonic progression, slide pattern and arrangement belong to the selected
+song. The seed varies noise and performance details.
 
 ~~~powershell
-python -B phase54.py --out "$root/Phase"
-python -B make_score.py "$root/Phase"
-python -B compose.py --out "$root/Volta"
-python -B make_score.py "$root/Volta"
-& $studio --project "$root/Phase" --feed stage --library $root --dev
+& $studio --compose "$root/Phase" phase54
+& $studio --compose "$root/Volta" volta16
+& $studio --compose "$root/Apex" rally --seed 125050 --tone 1 --drive 1
+& $studio --project "$root/Apex" --feed stage --library $root --dev
+& $studio --score "$root/Phase/score.json" --feed desk/composer --dev
 & $studio --project "$root/Volta" --feed stage --movie "$root/Film" 0 720
-python -B ../../analysis/listen.py "$root/Film/mix.wav" --bpm 160 --stems "$root/Volta" --fps 30 --out "$root/Meter"
 ~~~
 
-Both outputs last 24 seconds, 1,152,000 stereo positions at 48 kHz or
-720 frames at 30 fps. PHASE 54 plays 54 beats in F-sharp minor at 135 BPM.
-Its 14-bar source covers 747 frames. The score trims the silent tail.
-VOLTA 16 plays 16 bars at 160 BPM in G minor. Both use a slide and accent
-sequence, a resonant filter and a break before the return of the kick.
-The first drop lands at sample 597333 in PHASE and 576000 in VOLTA.
+Each starter session runs for 24 seconds, or 1,152,000 stereo positions at
+48 kHz and 720 frames at 30 fps. PHASE and APEX end on a half bar. Their
+sources have silent padding to the next full bar. The score trims it at
+the exact sample. The timeline can still extend or shorten a project.
 
-`pattern.json` retains authored events, their exact sample positions and
-the patterns by bar. `make_score.py` projects these to source sixteenths,
-per-channel levels and timed stage layers. The fourth rhythm row is the
-acid trigger pattern mapped to the kit's bell slot. The original timbre
-is in the dry lead stem. **FM notes** renders the line with the Studio
-instrument. **Drum kit** replays the rhythm on the current kit. Toggling
-either off restores the corresponding source. Use **A** to compare and
-**Space** to play. The stage can remain the programme output while the
-editor is focused. See [source analysis](../../ANALYSIS.md).
+- `score.json` contains the versioned recipe, grid, stage and analysis.
+  Open this file alone to synthesize the parts. A saved revision from the
+  capture library works in the same way. Keep any added film reel alongside it.
+- `pattern.json` is the event log of the initial print. It includes note
+  positions, velocities, timing cues and per-bar masks. `preview.wav` is its
+  mixed 16-bit stereo output. Neither file changes while editing a revision.
+- `Parts/` holds an independent score and five stereo float32 WAV files.
+  Open it with `--project "$root/Apex/Parts"` to work from a fixed take.
+  To print an edited mix and individual channel WAVs use `--score REVISION
+  --tracks NEW_DIR START COUNT` in frames.
 
-For a blind comparison, import the generated `preview.wav` into a separate
-directory with `--analyze` and compare against the original step log.
-Floating-point libraries may differ slightly. Use sample deltas and
-beat alignment when comparing independent renders.
+## Play and edit
+
+Press **C** for Composer, **A** for the [notes](../../ANALYSIS.md), **T**
+for the timeline and **Space** for transport. The console is a regular
+[feed](../../LIVE.md) called `desk/composer`. Use `desk/art/tach` for the
+peak meter and `desk/art/road` for the mountain pass. The stage in each
+JSON file schedules the same feeds by beat. Changing the editor view
+leaves an explicitly connected output in place.
+
+On a recipe, **Tone** changes the acid filter cutoff or the colour of the
+house voices. **Drive** controls saturation in the synthesis chain.
+Both take multipliers from 0.5 to 1.6. Drag vertically and release to commit.
+**Seed** advances a 32-bit unsigned integer. **Reset** restores all three
+source settings and keeps pattern edits, automation and the arrangement.
+
+A step cycles through rest, normal and accented. A pad or rhythm expression
+changes the source pattern for the current bar, including steps before the
+playhead. The fourth row uses the `bell` slot for the ACID or HOOK trigger.
+Editing it plays the written pitch or fills a rest with the song's default
+pitch for that position. The step display follows the written grid. The
+audio preserves swing, shuffled hats and slides. A change to the grid
+can also change the downstream random sequence, sidechain and effect tails.
+Studio renders the full source synchronously on a committed change. Use
+`studio/composer/apply` to batch parameter changes into one render.
+
+**FM notes** and **Drum kit** are separate playback overrides on the analysis
+page. With a fixed take, pattern edits overdub the existing drums unless
+kit replacement is enabled. The console offers master EQ in place of
+source synthesis controls on those projects.
+
+For portable playback, [pack the live score](../../CONTROL.md) without
+`--stems`. The browser runs the same Rust engine from its WASM module.
+To package a fixed take instead, pass `Parts/score.json` and `--stems Parts`.
+
+## Comparing renders
+
+A recipe is deterministic on a given build and host. The earlier Python
+editions used different noise, humanization and reverb algorithms.
+Compare their rhythms, pitches, slides, accent positions and levels.
+For exact PCM interchange use the frozen channels or the mixed WAV.
+The first drops land at sample 597333 in PHASE, 576000 in VOLTA and
+368640 in APEX. The engine sweep in APEX begins at sample 218880.

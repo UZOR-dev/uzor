@@ -44,6 +44,30 @@ In addition to the controls in [the widget table](LIVE.md), an explicit boolean 
 
 `studio/layout` accepts a complete stage declaration as `value`. It validates the replacement tree and rebinds open views and streams by their paths. It rejects missing connected paths or a change to the live byte dimensions. A scene can reuse one panel more than once. The two visible copies have separate hit rectangles and shared values.
 
+## Composer
+
+Open a [live score](presets/acid/README.md) and press **C**. Use
+`studio-controls` with `feed=desk/composer` to address the console while
+monitoring a different view. The current recipe is in `state.composer`.
+The value is null on fixed takes. All actions require the current revision.
+
+| ID | Input |
+| --- | --- |
+| `studio/composer/tone`, `studio/composer/drive` | Multiplier between 0.5 and 1.6 inclusive |
+| `studio/composer/seed` | Unsigned 32-bit seed, omit for the next seed |
+| `studio/composer/apply` | Nonempty subset of seed, tone and drive, omit to restore defaults |
+| `studio/scene/pad/{kick,clap,hat,bell}/0` … `/15` | 0, 1 or 2 for rest, hit or accent. The last row triggers the written lead |
+
+Send this payload to `app-command` to change three controls in one render.
+
+~~~json
+{"cmd":{"id":"studio/composer/apply","revision":0,"feed":"desk/composer","value":{"tone":1.16,"drive":0.9,"seed":83}}}
+~~~
+
+The same controls are available inside a visible stage instance, for
+example `stage/machine` at frame 124 of APEX. Use `studio-analysis` before
+and after a command to compare the step data and the live waveform.
+
 ## Timeline
 
 The [editing guide](EDITING.md) covers `studio/range/*` commands, clip and
@@ -78,7 +102,9 @@ python -B uzor/uzor-examples/src/studio/pack.py "$root/bindings" "$root/score.js
 
 The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio and gzip DecompressionStream. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source.
 
-For an [analyzed](ANALYSIS.md) or previously synthesized session, add
+For a live composer score, omit `--stems`. The WebAssembly host generates
+the five sources from the score. For an [analyzed](ANALYSIS.md) or frozen
+session, add
 `--stems DIR` to the packer. It embeds five dry WAVs up to 184 MiB
 combined, plus the original source rhythm from the adjacent score. Use
 the original directory even when packing a revised score. Keep `--reel`
