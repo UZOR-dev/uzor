@@ -1,5 +1,10 @@
 # Studio production coverage
 
+The [production map](STUDIO-PRODUCTION.md) covers the directed studies,
+GPU and CPU paths, scene controls, inline media, contact sheets and
+source-time reviews. Only projects with actual takes and proof frames are
+listed as filmed in the directed shelf.
+
 The unit of work is an editable performance. Its parts can appear separately
 on stage, inside a device, inside another editor, or on an independently
 selected output. The same action must work through the native gesture,
