@@ -5,6 +5,10 @@ input, animation clock and general primitives. Rust is the common native and
 WebAssembly state. Python prepares external media and compares exports.
 The HTML shelf opens Rust projects. It never simulates the instrument.
 
+For a playable, scored scene with recorded input, see the
+[VOLT RUN guide and blind comparison](STUDIO-SLALOM.md). It covers the
+slalom feeds, spatial stems, independent replay and inspection checks.
+
 ## Where to look
 
 | Task | Owner |
@@ -17,6 +21,7 @@ The HTML shelf opens Rust projects. It never simulates the instrument.
 | Colour and edge grid, region grouping | `uzor-framework/src/production/observation.rs` |
 | Industrial stage, CPU fallback, native URX rendering | `cinder.rs`, `venue_gpu.rs`, `uzor-urx-3d` |
 | Figure, room, skeleton, glass and visual duet | `blue.rs`, `dust.rs`, `spring.rs`, `glass.rs`, `nod.rs` |
+| Steering, gate contacts, wet road and acid break | `ride.rs`, `velodrome.rs`, `composer/volt.rs`, `presets/venues/volt.json` |
 | Composition, PCM, spectral desk and live signal | `composer/venues.rs`, `sound.rs`, `booth.rs`, `live.rs` |
 | Audio and video edits | `arrange.rs`, `reel.rs`, `timeline.rs`, Framework production edit and splice modules |
 | Image segmentation, SVG and round-trip review | `uzor-vision`, `uzor-vectorize` |
