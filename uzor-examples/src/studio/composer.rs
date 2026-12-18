@@ -8,6 +8,7 @@ use uzor_framework::production::{Timeline,RATE};
 mod dsp;
 mod phase;
 mod volta;
+mod volt;
 mod rally;
 mod cuts;
 mod venues;
@@ -67,7 +68,7 @@ struct Song {
     synth: Option<fn(u64,f64,f64,Grid)->(Parts,Value)>,
 }
 
-const SONGS: [Song;12] = [
+const SONGS: [Song;13] = [
     Song{id:"blue",title:"AFTER FIVE",bpm:144,bars:6,samples:cuts::N,seed:1051144,
         stage:include_str!("presets/venues/blue.json"),synth:Some(venues::blue)},
     Song{id:"dust",title:"NIGHT SHIFT",bpm:96,bars:4,samples:cuts::N,seed:100196,
@@ -80,6 +81,8 @@ const SONGS: [Song;12] = [
         stage:include_str!("presets/venues/nod.json"),synth:Some(venues::nod)},
     Song{id:"glass",title:"DEEP CLICK",bpm:120,bars:5,samples:cuts::N,seed:1033120,
         stage:include_str!("presets/venues/glass.json"),synth:Some(venues::glass)},
+    Song{id:"volt",title:"VOLT RUN",bpm:174,bars:6,samples:volt::N,seed:840174,
+        stage:include_str!("presets/venues/volt.json"),synth:Some(volt::compose)},
     Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,samples:dsp::N,seed:540135,
         stage:include_str!("presets/acid/phase54.stage.json"),synth:Some(phase::compose)},
     Song{id:"volta16",title:"VOLTA 16",bpm:160,bars:16,samples:dsp::N,seed:126160,
@@ -204,7 +207,7 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
         json!({"paper":"#101013","brief":{"batch":s.id,"styles":[s.id],"route":"study"},"children":shots})
     }else{serde_json::from_str(s.stage).map_err(err)?};
     let mut source=json!({"version":1,"title":s.title,"composer":recipe,"bpm":s.bpm,"bars":s.bars,"fps":30,
-        "rowLabels":["KICK","CLAP","HAT",if matches!(s.id,"phase54"|"volta16"){"ACID"}else{"HOOK"}],
+        "rowLabels":["KICK","CLAP","HAT",if matches!(s.id,"phase54"|"volta16"|"volt"){"ACID"}else{"HOOK"}],
         "desk":{"ripple":true,"start":"desk/composer","channel":3,"voice":3},
         "performance":{"program":program,"events":events,"objects":[]},
         "transcription":{"method":"authored","rate":RATE,"sourceSamples":end,"steps":steps,"attacks":attacks},
@@ -214,6 +217,10 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
         source["desk"]["start"]=json!("desk/director");
         source["desk"]["voice"]=json!(1);
         source["live"]=json!({"orbit":0.44,"energy":0.61,"comp":"bypass"});
+    }
+    if s.id=="volt"{
+        source["desk"]["start"]=json!("desk/ride");
+        source["slalom"]=json!(true);
     }
     if end!=time.samples() as usize{source["durationSamples"]=json!(end);}
     let meta=json!({"seed":seed,"title":s.title,"bpm":s.bpm,"fps":30,"signature":[4,4],
@@ -404,6 +411,27 @@ mod tests{
             if i!=16{assert_eq!(before.0[i][0],after.0[i][0]);}
         }
         assert_eq!(before.0[16][0],b'X');
+    }
+
+    #[test]
+    fn slalom_records_real_stage_inputs_and_changes_only_the_spatial_stems(){
+        let song=song("volt").unwrap();
+        let music=render(song,&defaults(song),Grid::default()).unwrap();
+        let mut page=Studio::from_score(music.source,None,None,None,true).unwrap();
+        page.feed("stage",false).unwrap();
+        let track=|p:&Studio,k|p.mix.track(&p.score,&p.time,k,0,p.time.samples() as usize);
+        let before=track(&page,3);
+        let kit=track(&page,0);
+        let cmd=json!({"revision":0,"feed":"stage","id":"studio/ride/right"});
+        page.command(&cmd).unwrap();
+        assert!(page.command(&cmd).is_err());
+        page.seek(60).unwrap();
+        assert_eq!(super::super::ride::telemetry(&page)["gates"][0]["status"],"miss");
+        let lead=track(&page,3);
+        assert!(before!=lead);
+        assert!(kit==track(&page,0));
+        let copy=Studio::from_score(page.score.clone(),None,None,None,true).unwrap();
+        assert!(lead==track(&copy,3));
     }
 
     #[test]

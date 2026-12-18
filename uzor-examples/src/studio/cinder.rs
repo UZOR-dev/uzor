@@ -231,7 +231,8 @@ impl Frame{
         let tint=V(t[0] as f32,t[1] as f32,t[2] as f32);
         let steel=matches!(part.surface,1|9);
         let reflect=if steel{(18.*(n.1+0.23)).cos()*0.16+0.04}else{0.};
-        let light=if part.surface==4{tint*1.35}else{
+        let light=if part.surface>=16{velodrome::light(p,n,eye,tint,part.surface)}
+            else if part.surface==4{tint*1.35}else{
             let warm=(p-V(-0.72,0.48,0.)).dot(p-V(-0.72,0.48,0.));
             tint*(diffuse+reflect)+V(74.,137.,160.)*rim
                 +V(245.,253.,255.)*(spec*if steel{0.94}else{0.35})
@@ -248,9 +249,27 @@ impl Frame{
         let y0=a.y.min(b.y).min(c.y) as usize;
         let y1=(a.y.max(b.y).max(c.y).ceil() as usize).min(self.h);
         let inv=1./det;
+        // A rail or the near-clipped side of a tower can span almost
+        // the whole image. Bound long triangle rows before pixel tests.
+        let spans=x1.saturating_sub(x0)>64&&surface>=16;
         for y in y0..y1{
             let dy=y as f32+0.5-a.y;
-            for x in x0..x1{
+            let (mut begin,mut stop)=(x0,x1);
+            if spans{
+                let (mut lo,mut hi)=(f32::INFINITY,f32::NEG_INFINITY);
+                for (p,q) in [(a,b),(b,c),(c,a)]{
+                    let t=(y as f32+0.5-p.y)/(q.y-p.y);
+                    if (0.0..=1.0).contains(&t){
+                        let x=p.x+(q.x-p.x)*t;
+                        lo=lo.min(x);hi=hi.max(x);
+                    }
+                }
+                if lo<=hi{
+                    begin=begin.max((lo as usize).saturating_sub(1));
+                    stop=stop.min((hi as usize).saturating_add(2));
+                }
+            }
+            for x in begin..stop{
                 let dx=x as f32+0.5-a.x;
                 let b1=(dx*vy-dy*vx)*inv;
                 let c1=(dy*ux-dx*uy)*inv;
@@ -275,11 +294,18 @@ impl Frame{
                     9=>0.86+0.19*scratch,
                     10=>1.+(u*9.+v).cos()*0.06,
                     11=>if ((u*82.) as u32+(v*78.) as u32)%2==0{0.83}else{0.97},
+                    17|20=>1.+(scratch-0.5)*self.grain*0.056,
+                    21=>{light=velodrome::facade(u,v,light);1.},
+                    22=>0.84+0.12*scratch+0.12*(u*10.+v*3.).sin(),
+                    23=>0.81+0.18*scratch,
                     _=>1.,
                 };
                 light=light*material;
                 let haze=(1./z*0.035-0.12).clamp(0.,0.46);
-                let l=light.mix(V(28.,45.,55.),haze);
+                let l=if surface>=16{
+                    let fog=(1./z*0.019-0.085).clamp(0.,0.88);
+                    light.mix(V(49.,55.,116.),if surface==19{fog*0.56}else{fog})
+                }else{light.mix(V(28.,45.,55.),haze)};
                 self.buf[i*4..i*4+4].copy_from_slice(&[l.0 as u8,l.1 as u8,l.2 as u8,255]);
             }
         }
@@ -328,7 +354,7 @@ impl Frame{
             let radius=x.dot(x).max(z.dot(z)).sqrt();
             if dist+radius+y.dot(y).sqrt()<0.08{return;}
             let pixels=radius*self.h as f32/dist.max(0.08);
-            let steps=if pixels<8.{8}else if pixels<24.{14}else{24};
+            let steps=if part.surface>=16&&pixels<3.{5}else if pixels<8.{8}else if pixels<24.{14}else{24};
             let inverse=[x,y,z].map(|v|v*(1./v.dot(v).max(0.0000001)));
             let normal=|p:V|(inverse[0]*p.dot(inverse[0])+inverse[1]*p.dot(inverse[1])+inverse[2]*p.dot(inverse[2])).unit();
             let ring=|j|{let a=j as f32*TAU/steps as f32;x*a.cos()+z*a.sin()};
@@ -368,6 +394,7 @@ fn render(w:&World,width:u32,height:u32)->Vec<u8>{
     f.buf
 }
 
+#[path="velodrome.rs"] pub(super) mod velodrome;
 #[path="cards.rs"] pub(super) mod cards;
 fn screen(d:&mut Canvas<'_>,s:&Studio,world:&World,width:u32){
     let height=width*9/16;

@@ -91,6 +91,7 @@ impl Studio {
             Deck(op)=>match op {
                 Op::Desk=>(K::Button,C::PointingHand,json!(self.deck.focus.map(|i|self.deck.name(i))),"toggle | feed | off"),
                 Op::Stage=>(K::Button,C::PointingHand,json!(self.deck.focus==Some(super::deck::ROOT)),"open"),
+                Op::Steer(k)=>(K::Radio,C::PointingHand,json!(super::ride::pose(self).mode==k),"steer from current sample"),
                 Op::Zoom=>(K::Slider,C::ZoomIn,json!(self.deck.zoom),"cycle | index:0..3"),
                 Op::Scrub|Op::Row(_)=>(K::Slider,C::ResizeHorizontal,json!(win.position(self.frame)),"page:0..1"),
                 Op::Edge(k,end)=>{

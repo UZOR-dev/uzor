@@ -7,6 +7,7 @@ mod composer;
 mod live;
 mod direction;
 mod stagecraft;
+mod ride;
 mod machines;
 #[cfg(windows)]
 mod speaker;
@@ -118,7 +119,7 @@ pub struct Studio {
     deck:deck::Deck,
     strip:Option<stagecraft::Strip>,decal:Option<[f64;3]>,
     upload:Option<(u32,String,String)>,
-    backend:std::cell::RefCell<String>,
+    backend:std::cell::RefCell<String>,ride_cache:ride::Cache,
     edit:Edits,
     capture:capture::Capture,
 }
@@ -166,7 +167,7 @@ impl Studio{
         let mix=sound::Mix::from_parts(&score,&time,stems,program)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
         let strip=stagecraft::Strip::load(&score)?;
-        Ok(Self{time,score,mix,proxy,take,deck,strip,decal:None,upload:None,backend:Default::default(),frame:0,sub:0,revision:0,playing:false,started:None,quiet,
+        Ok(Self{time,score,mix,proxy,take,deck,strip,decal:None,upload:None,backend:Default::default(),ride_cache:Default::default(),frame:0,sub:0,revision:0,playing:false,started:None,quiet,
             hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:false,moving:None,exporter:None,
             reel:None,editing:false,workspace_output:false,imported,capture:Default::default(),edit})
     }
@@ -470,6 +471,10 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Slice(_)|Op::Shot(_)=>unreachable!(),
+                Op::Steer(k)=>{
+                    ride::steer(&mut next,&self.time,self.frame,k)?;
+                    sound=true;
+                }
                 Op::Stem(k)=>self.deck.channel=k,
                 Op::Map(k)=>{
                     instruments::media_desk::map_sample(self,&mut next,k)?;
@@ -1000,7 +1005,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-ride"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -1010,6 +1015,8 @@ impl Page for Studio{
             "studio-live"=>Some(Ok(self.live_state())),
             "studio-media"=>Some(instruments::media_desk::report(self,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
+            "studio-ride"=>Some(if ride::active(&self.score){Ok(ride::telemetry(self))}
+                else{Err("select the VOLT RUN score".into())}),
             "studio-director"=>Some(Ok(direction::report(self))),
             _=>None,
         }

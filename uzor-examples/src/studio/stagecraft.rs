@@ -96,6 +96,7 @@ pub(super) fn write(s:&Studio,score:&mut Value,change:Option<(usize,f64)>)->Resu
 
 pub(super) fn venue(s:&Studio)->usize{
     let id=s.score["composer"]["song"].as_str().unwrap_or("");
+    if super::ride::active(&s.score){return 56;}
     if id=="delivery"||id.starts_with('S'){return 54;}
     ["blue","dust","spring","cinder","nod","glass"].iter().position(|&n|n==id).unwrap_or(3)+47
 }
@@ -105,7 +106,7 @@ pub(super) fn report(s:&Studio)->Value{
     json!({"revision":s.revision,"frame":s.frame,"sample":s.sample(),"params":params,"marked":marked(s),
         "keys":keys(s),"overlay":s.score["overlay"],"projection":animate(s),"source":s.deck.name(venue(s)),"renderer":s.backend.borrow().clone(),
         "flipbook":s.strip.as_ref().map(|v|json!({"frames":v.frames.len(),"side":v.size,"id":v.name})),
-        "mechanism":matches!(venue(s),50|54).then(||super::instruments::mechanism(s))})
+        "mechanism":matches!(venue(s),50|54|56).then(||super::instruments::mechanism(s))})
 }
 
 impl Studio{

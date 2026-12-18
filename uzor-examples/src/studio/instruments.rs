@@ -48,7 +48,7 @@ mod camera_desk;
 #[path="venue_gpu.rs"]
 mod venue_gpu;
 
-pub(super) fn mechanism(s:&Studio)->serde_json::Value{if super::stagecraft::venue(s)==54{cinder::cards::report(s)}else{cinder::report(s)}}
+pub(super) fn mechanism(s:&Studio)->serde_json::Value{if super::stagecraft::venue(s)==56{cinder::velodrome::report(s)}else if super::stagecraft::venue(s)==54{cinder::cards::report(s)}else{cinder::report(s)}}
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -144,6 +144,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         47..=52|54=>camera_desk::view(d,s,shot,id),
         53=>camera_desk::panel(d,s,shot),
         55=>media_desk::draw(d,s),
+        56..=61=>cinder::velodrome::draw(d,s,shot,id),
         _=>{}
     }
 }

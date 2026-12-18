@@ -79,6 +79,7 @@ struct Lane {
     gain:f64,
     line:Vec<(u32,f64)>,
     ride:Vec<(u32,f64)>,
+    spatial:Vec<Pair>,
     hop:usize,
     trim:[u32;2],
     exact:bool,
@@ -107,6 +108,7 @@ impl Lane {
             }
         }
         Self{
+            spatial:super::ride::gains(score,t,k),
             spans,trim,ride,end,hop:t.hop() as usize,line:lines(score,t,name),
             gain:score["mix"][name].as_f64().unwrap_or(1.).clamp(0.,2.),
             silent:score["mute"][name]==true||score["solo"].as_str().is_some_and(|s|s!=name),
@@ -149,6 +151,10 @@ impl Lane {
                     if let Some(add)=extra.get(ix){
                         p[0]+=add[0];
                         p[1]+=add[1];
+                    }
+                    if let Some(ab)=self.spatial.get(frame/self.hop..frame/self.hop+2){
+                        let weight=(i-frame) as f32/self.hop as f32;
+                        for c in 0..2{p[c]*=ab[0][c]+weight*(ab[1][c]-ab[0][c]);}
                     }
                     out[i-first]=[p[0]*g,p[1]*g];
                 }

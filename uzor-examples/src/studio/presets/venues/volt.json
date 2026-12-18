@@ -1,0 +1,15 @@
+{
+  "paper": "#070919",
+  "brief": {"batch":"S084","styles":["S084"],"route":"slalom"},
+  "children": [
+    {"id":"ride0","feed":"desk/ride/profile","caption":"Roll out","box":[0,0,1,1],"beats":[0,3]},
+    {"id":"ride1","feed":"desk/ride/chase","caption":"Entry","box":[0,0,1,1],"beats":[3,6]},
+    {"id":"ride2","feed":"desk/ride/print","caption":"Sampler","box":[0,0,1,1],"beats":[6,8]},
+    {"id":"ride3","feed":"desk/ride/nose","caption":"Countersteer","box":[0,0,1,1],"beats":[8,11]},
+    {"id":"ride4","feed":"desk/ride/chase","caption":"Apex","box":[0,0,1,1],"beats":[11,14]},
+    {"id":"ride5","feed":"desk/ride/profile","caption":"Overtake","box":[0,0,1,1],"beats":[14,17]},
+    {"id":"ride6","feed":"desk/ride/print","caption":"Final call","box":[0,0,1,1],"beats":[17,19]},
+    {"id":"ride7","feed":"desk/ride/chase","caption":"Finish","box":[0,0,1,1],"beats":[19,22]},
+    {"id":"ride8","feed":"desk/ride/nose","caption":"Runout","box":[0,0,1,1],"beats":[22,24]}
+  ]
+}
