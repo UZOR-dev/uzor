@@ -83,6 +83,27 @@ Reserve authored status for an individually staged and reviewed sequence.
 | D0, D1, A4 | Inventory optional devices independently. Test hot unplug, MIDI recording, duplex timing and a sandboxed test plugin. Keep the offline path available. Verify DAW stem and timing exchange before format-specific round trips. |
 | H1, H2 | Join onset, stem features, reported cuts, geometry visibility and motion regions to a common range. Mark confidence and ambiguous interpretations. Evaluate a reversible proposed change against a held-out take. |
 
+## Live production and staged broadcasts · planned
+
+Extend the editor recording in `capture.rs` and the named scene outputs in
+`deck.rs`. Today `--live-feed` emits raw RGBA to a reader. Screen and webcam
+ingest, a preview/programme switcher and encoded network delivery remain
+separate implementation milestones. See **Live production and staged
+broadcasts** in Flint's `docs/plans/uzor-toolkit/STUDIO-PROGRAM.md`.
+
+1. Rehearse offline with `desk/ride/clean` in a simulated desktop, a staged
+   webcam and a voice-driven avatar. Keep a second interactive ride view
+   available to the operator. Switch the live shot between full screen,
+   picture in picture and an outer scene showing the switcher at work.
+2. Replace the desktop and camera slots with a selected window or display
+   and a real webcam. Preserve the layout, scene cues and audio routes.
+   Allow an explicitly delayed video return for a monitor showing its own
+   broadcast. Test that neither rendering nor audio can feed back unbounded.
+3. Perform the same take by hand and through Uzor Dev. Compare preview,
+   programme, isolated tracks, an encoded loopback stream and a local
+   recording. Disconnect an input and the receiver independently. Reopen
+   the take offline, change a cut and verify the decoded result.
+
 ## Independent style controls
 
 Keep source detail independent of output treatment. The current generator
