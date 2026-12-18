@@ -91,6 +91,7 @@ impl Studio {
             Deck(op)=>match op {
                 Op::Desk=>(K::Button,C::PointingHand,json!(self.deck.focus.map(|i|self.deck.name(i))),"toggle | feed | off"),
                 Op::Stage=>(K::Button,C::PointingHand,json!(self.deck.focus==Some(super::deck::ROOT)),"open"),
+                Op::Avatar(k @ 32..=36)=>(K::Toggle,C::PointingHand,json!(super::avatar::value(self,k)>0.5),"toggle | 0 or 1"),
                 Op::Avatar(29|30)=>(K::Button,C::PointingHand,json!(null),"update camera calibration"),
                 Op::Avatar(k) if k<12||(22..=28).contains(&k)=>(K::Slider,C::ResizeVertical,json!(super::avatar::value(self,k)),"normalized:0..1"),
                 Op::Avatar(k)=>(K::Radio,C::PointingHand,json!(super::avatar::value(self,k)>0.5),"direct performer or camera"),

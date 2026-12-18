@@ -154,6 +154,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         67=>radio::scene(d,s),
         68=>radio::pair(d,s),
         69=>radio::tracking(d,s),
+        70=>radio::performance(d,s),
         _=>{}
     }
 }

@@ -191,6 +191,10 @@ def capture(out, opts, report, args, origin, segment, run):
             raise ValueError("invalid eyelid calibration")
         motion["values"]=eyelids.apply(pts,values,profile)
         motion["profile"]=dict(schema=profile["schema"],coefficients=profile["coefficients"])
+    body=None
+    if opts.pose_model:
+        import gesture_capture
+        body=gesture_capture.attach(out,opts,images,motion)
     actor=dict(events=[],model=opts.face_actor,capture=motion)
     # Embed a mono dialogue preview. The review project always plays the
     # actual stereo input without layering another copy on top.
@@ -199,11 +203,13 @@ def capture(out, opts, report, args, origin, segment, run):
     half=np.convolve(mono,taps/taps.sum(),"full")[20:20+len(mono):2]
     actor["pcm24"]=base64.b64encode(np.rint(half).clip(-32768,32767).astype("<i2").tobytes()).decode("ascii")
     speaking=dict(version=1,fps=30,bpm=120,bars=(count+59)//60,master="linear",performance={},
-                  durationSamples=count*HOP,avatar=actor,desk=dict(start="desk/avatar/tracking"))
+                  durationSamples=count*HOP,avatar=actor,desk=dict(start="desk/avatar/performance" if body else "desk/avatar/tracking"))
     write_json(folder/"score.json",speaking)
     analysis=out/"Project"/"score.json"
     score=json.loads(analysis.read_bytes())
     score["avatar"]=actor
+    if body:
+        gesture_capture.camera_reel(out,score,images)
     if len(json.dumps(score).encode())>8*1024**2:
         raise ValueError("project too large for capture, shorten review interval")
     write_json(analysis,score)
@@ -217,7 +223,7 @@ def capture(out, opts, report, args, origin, segment, run):
         sheet.paste(Image.fromarray(images[i]).resize((204,204)),(x,y))
         draw.text((x+4,y+209),f"F{i:03}    {(first+i*HOP)/RATE:.3f}s   {'LOCK' if raw[i] else 'LOST'}",fill="#a9f6dc")
     sheet.save(folder/"board.jpg",quality=95)
-    return dict(status="available", actor=opts.face_actor, frames=count, detected=sum(bool(x) for x in raw),
+    return dict(status="available",body=body,actor=opts.face_actor, frames=count, detected=sum(bool(x) for x in raw),
                 missing=[i for i,x in enumerate(raw) if x is None], source_sample=first,rate=RATE,
                 hop=HOP,box=box,source="recorded camera", calibration="median and eyelid baseline per clip",
                 model_sha256=hashlib.sha256(opts.face_model.read_bytes()).hexdigest(),

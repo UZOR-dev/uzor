@@ -8,7 +8,7 @@ use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 fn inspect(args:Vec<std::ffi::OsString>)->Result<(),String>{
     use std::{io::Write,process::{Command,Stdio}};
     let [source,out,opts @ ..]=args.as_slice() else{
-        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music] [--asr-model DIR] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--start S --duration S] [--open]".into());
+        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music] [--asr-model DIR] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--start S --duration S] [--open]".into());
     };
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let root=PathBuf::from(out);
@@ -31,7 +31,7 @@ for name,body in json.load(sys.stdin.buffer):
             Some("--open")=>open=true,
             Some("--allow-network"|"--allow-loopback")=>{python.arg(k);}
             Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
-                 "--face-model"|"--face-profile"|"--face-box"|"--face-actor"|"--mode"|"--asr-model"|"--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
+                 "--pose-model"|"--hand-model"|"--face-model"|"--face-profile"|"--face-box"|"--face-actor"|"--mode"|"--asr-model"|"--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
                 python.arg(k).arg(extra.next().ok_or("missing inspect argument")?);
             }
             _=>return Err("unknown inspect option".into()),
@@ -43,6 +43,7 @@ for name,body in json.load(sys.stdin.buffer):
     }
     let modules=[("analysis",""),("analysis.listen",include_str!("../studio/analysis/listen.py")),
         ("eyelids",include_str!("../studio/eyelids.py")),
+        ("gesture_capture",include_str!("../studio/gesture_capture.py")),
         ("face_capture",include_str!("../studio/face_capture.py")),
         ("broadcast",include_str!("../studio/broadcast.py")),("speech",include_str!("../studio/speech.py")),
         ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
@@ -147,7 +148,7 @@ fn main()->Result<(),String>{
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--allow-network] [--captions FILE] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass|volt|onair [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--allow-network] [--captions FILE] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass|volt|onair [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
         }
     }
     if [board.is_some(),movie.is_some(),pipe.is_some(),live].iter().filter(|v|**v).count()>1 {

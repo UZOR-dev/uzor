@@ -3,6 +3,7 @@
 use super::*;
 use super::super::super::avatar::{self,Pose as Rig};
 
+#[path="limbs.rs"] mod limbs;
 #[path="rook.rs"] mod rook;
 
 const SKIN:V=V(255.,211.,186.);
@@ -36,7 +37,7 @@ fn face(x:f32,y:f32)->V{
     V(x,y,z+0.114*nose+0.068*(-((y+0.54)/0.25).powi(2)).exp())
 }
 struct Mesh{
-    f:Frame,r:Rig,head:bool,offset:V,
+    f:Frame,r:Rig,head:bool,world:bool,offset:V,
     points:Vec<(V,V)>,vertices:Vec<Vertex>,
 }
 impl Mesh{
@@ -47,7 +48,9 @@ impl Mesh{
             let (mut p,c)=gen(i as f32/n as f32,j as f32/m as f32);
             if self.head{
                 p=rot(p+Y*0.55,r.yaw,r.pitch,r.roll)-Y*0.55+self.offset;
-            }else if r.capture.is_some(){
+            }else if !self.world&&r.body.is_some(){
+                p=limbs::torso(p,r);
+            }else if !self.world&&r.capture.is_some(){
                 let k=(1.+(p.1+0.69)*0.27).clamp(0.28,1.);
                 p=rot(p,r.yaw*0.21,0.,r.roll*0.15)+self.offset*k;
             }
@@ -260,12 +263,14 @@ impl Mesh{
         self.oval(V(0.,-1.166+y,0.),V(0.334,0.036,0.318),PINK,0.103);
         self.oval(V(0.,-1.201+y,0.327),V(0.096,0.105,0.043),GOLD,0.53);
         for f in [-1.,1.]{
+            if self.r.body.is_none(){
             self.oval(V(f*0.886,-2.015+y,-0.012),V(0.468,0.661,0.512),INK,0.11);
             let elbow=V(f*1.109,-2.613+y,0.071);
             self.line([V(f*0.924,-1.976+y,0.),elbow,elbow-Y*0.34,elbow-Y*0.97],0.407,0.312,INK,0.15);
             for j in 0..3{
                 let x=f*(0.942+0.086*j as f32);
                 self.rod(V(x,-1.83+y,0.448),V(x+f*0.149,-2.004+y,0.428),0.019,if j==0{PINK}else{TEAL});
+            }
             }
             let hood=[V(0.18*f,-1.272+y,-0.265),V(1.74*f,-1.08+y,-0.126),V(0.49*f,-1.434+y,0.415),V(0.088*f,-1.899+y,0.432)];
             self.line(hood,0.234,0.16,V(82.,68.,144.),0.165);
@@ -315,13 +320,15 @@ fn portrait(r:Rig,w:usize,h:usize)->Frame{
     let (eye,target,focal)=match r.cam{
         1=>(V(-0.37,0.136,4.52),V(0.,-0.028,0.02),1.625),
         2=>(V(2.42,0.385,4.69),V(0.,-0.276,0.111),1.447),
+        3 if r.body.is_some()=>(V(-0.19,0.03,6.51),V(0.,-0.32,0.07),1.284),
         3=>(V(-1.22,0.47,5.83),V(0.,-0.648,0.037),1.354),
         _=>(V(0.,0.077,5.122),V(0.,-0.277,0.07),1.388),
     };
     let f=Frame{w,h,camera:Camera::look_at(eye,target,focal,w as f32/h as f32).unwrap(),
         forward:(target-eye).unit(),grain:0.,buf:vec![0;4*w*h],depth:vec![0.;w*h]};
-    let mut m=Mesh{f,r,head:true,offset:V(0.038*r.breath+r.offset[0],0.031*r.breath+r.offset[1],r.offset[2]),points:vec![],vertices:vec![]};
-    if r.actor==1{m.rook();}else{m.head();m.hair();m.jacket();m.hand();}
+    let mut m=Mesh{f,r,head:true,world:false,offset:V(0.038*r.breath+r.offset[0],0.031*r.breath+r.offset[1],r.offset[2]),points:vec![],vertices:vec![]};
+    if r.actor==1{m.rook();}else{m.head();m.hair();m.jacket();if r.body.is_none(){m.hand();}}
+    m.limbs();
     m.f
 }
 pub(in super::super) fn draw(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64,actor:usize){
@@ -339,7 +346,7 @@ mod tests{
     use super::*;
     #[test]
     fn four_real_perspectives_render_with_open_and_closed_eyes(){
-        let mut r=Rig{time:0.,actor:0,accent:[0.;3],offset:[0.;3],dials:[0.;7],capture:None,calibrated:false,follow:[0.;2],yaw:0.11,pitch:0.,roll:0.,look:[0.,0.],smile:0.6,brow:0.5,
+        let mut r=Rig{time:0.,body:None,switches:[false;5],actor:0,accent:[0.;3],offset:[0.;3],dials:[0.;7],capture:None,calibrated:false,follow:[0.;2],yaw:0.11,pitch:0.,roll:0.,look:[0.,0.],smile:0.6,brow:0.5,
             blink:[0.,0.],lips:[0.36,0.1,0.2],cam:0,hand:1,lift:1.,age:0.51,breath:0.1};
         let front=portrait(r,280,210);
         for i in 0..4{

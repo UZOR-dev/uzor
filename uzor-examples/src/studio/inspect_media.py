@@ -789,6 +789,8 @@ def main():
     parser.add_argument("--mode", choices=["music","speech"], default="speech",
                         help="speech keeps programme audio intact. Choose music for note and stem estimates")
     parser.add_argument("--face-profile", type=Path, help="Optional fitted eyelid calibration JSON")
+    parser.add_argument("--pose-model",type=Path,help="Local MediaPipe Pose Landmarker task")
+    parser.add_argument("--hand-model",type=Path,help="Local MediaPipe Hand Landmarker task")
     parser.add_argument("--face-model",type=Path, help="Local MediaPipe Face Landmarker task")
     parser.add_argument("--face-box",default="0,0,1,1",help="Normalized x,y,width,height of the virtual camera")
     parser.add_argument("--face-actor",choices=("echo","rook"),default="echo")
@@ -808,6 +810,8 @@ def main():
     parser.add_argument("--trace-at", help="absolute seconds for SVG comparison, defaults to strongest change")
     parser.add_argument("--extract", action="store_true",help="retain native project, MIDI, audio slices and source frames")
     opts = parser.parse_args()
+    if (opts.pose_model or opts.hand_model) and not (opts.pose_model and opts.hand_model and opts.face_model):
+        parser.error("upper body needs --face-model, --pose-model and --hand-model together")
     if opts.face_profile and not opts.face_model:
         parser.error("--face-profile requires --face-model")
     if opts.face_model and (not opts.extract or opts.mode!="speech"):

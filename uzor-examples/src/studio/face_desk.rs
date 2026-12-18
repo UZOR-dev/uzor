@@ -88,6 +88,7 @@ pub(in super::super) fn tracking(d:&mut Canvas<'_>,s:&Studio){
     actors(d,s,376.);
     page(d,"POSE",65,609.);
     page(d,"PAIR",68,758.);
+    if p.body.is_some(){page(d,"BODY",70,907.);}
     d.end(&format!("F {:04}    /    {:06} smp",s.frame,s.sample()),1394.,45.,17,MINT);
     set(d,s,36.,90.,704.,606.,0.,0.,0.,0.);
     d.rect(BASE,765.,90.,636.,304.,10.);

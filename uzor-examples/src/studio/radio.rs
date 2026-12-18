@@ -31,6 +31,8 @@ fn stripes(d:&mut Canvas<'_>,x:f64,y:f64,n:usize,col:&str){
 fn viewport(d:&mut Canvas<'_>,x:f64,y:f64,w:f64,h:f64){
     d.c.save();d.c.begin_path();d.c.rect(x,y,w,h);d.c.clip();
 }
+#[path="performance_desk.rs"] mod booth;
+pub(super) use booth::performance;
 #[path="face_desk.rs"] mod camera;
 use camera::{badge,actors,page};
 pub(super) use camera::{scene,tracking,pair};
@@ -460,6 +462,9 @@ fn pointer(d:&mut Canvas<'_>,s:&Studio,first:usize){
     }
     for e in model::list(&s.score["steering"]){
         if let (Some(t),Some(mode))=(e[0].as_u64(),e[1].as_u64()){add(t,Op::Steer(mode as usize));}
+    }
+    for e in model::list(&s.score["avatar"]["events"]){
+        if let (Some(t),Some(key))=(e[0].as_u64(),e[1].as_u64()){add(t,Op::Avatar(key as usize));}
     }
     let at=s.sample() as u64;
     path.sort_by_key(|p|p.0);

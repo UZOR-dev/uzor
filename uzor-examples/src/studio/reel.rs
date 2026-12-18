@@ -117,6 +117,9 @@ impl Reel {
                 wanted.insert((id.clone(),p.source_frame),spec.width as usize*spec.height as usize*4);
             }
         }
+        if let Some(spec)=self.film.sources.get("actor_camera").filter(|src|frame<src.frames){
+            wanted.insert(("actor_camera".to_string(),frame),spec.width as usize*spec.height as usize*4);
+        }
         if wanted.values().sum::<usize>()>256*1024*1024 {return Err("too many simultaneous images".into());}
         // Keep the previous frame intact if a read fails.
         let mut next=BTreeMap::new();
@@ -141,6 +144,12 @@ impl Reel {
         self.images.retain(|key,_|wanted.contains_key(key));
         self.images.append(&mut next);
         Ok(())
+    }
+
+    pub(super) fn camera_input(&self,frame:u32)->Option<(&[u8],u32,u32)>{
+        let spec=self.film.sources.get("actor_camera")?;
+        let image=self.images.get(&("actor_camera".into(),frame))?;
+        Some((image,spec.width,spec.height))
     }
 
     pub fn state(&self,frame:u32)->Value{
