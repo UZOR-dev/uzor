@@ -20,7 +20,8 @@ The HTML shelf opens Rust projects. It never simulates the instrument.
 | Composition, PCM, spectral desk and live signal | `composer/venues.rs`, `sound.rs`, `booth.rs`, `live.rs` |
 | Audio and video edits | `arrange.rs`, `reel.rs`, `timeline.rs`, Framework production edit and splice modules |
 | Image segmentation, SVG and round-trip review | `uzor-vision`, `uzor-vectorize` |
-| Shot, waveform, captions, change stacks and media review | `inspect_media.py`, `analysis/`, `audit.py` |
+| Shot, waveform, captions, change stacks and media review | `media_desk.rs`, `inspect_media.py`, `media_window.py`, `analysis/`, `audit.py` |
+| Short scores, sets and proof pairs | `composer/miniatures.rs`, `cards.rs`, `daylight.rs`, `midnight.rs`, `delivery.rs`, `proofs.py` |
 | Reference bindings, creation and offline catalogue | `presets/venues/`, `venues.py`, `catalogue.py`, `pack.py`, `venues.html` |
 
 On Flint, use the captain's Cargo runner, lanes and materialized run copy.
@@ -104,11 +105,12 @@ Media, large outputs and review files belong under
   gaps break the stack. The history uses original PTS. The 30 fps story
   slots are review coordinates. `changes.json` uses exclusive right and
   bottom coordinates on the proxy. The in-app region query uses x,y,w,h.
-* A YouTube ID or watch URL is a locator. Supply `--attach FILE --origin SECONDS`
-  if a permitted copy starts at a known offset. Direct HTTP sources require
-  `--allow-network`. HLS support is limited to unencrypted same-origin
-  MPEG-TS media playlists. There is no platform extraction or speech
-  recognition. Missing evidence remains missing.
+* With network access disabled a YouTube ID or watch URL is a locator.
+  Use `--attach FILE --origin SECONDS` for a permitted copy with a known offset.
+  Enable `--allow-network` for a bounded public YouTube section or a direct HTTP
+  source. Direct HLS support is limited to unencrypted same-origin MPEG-TS
+  media playlists. Caption sidecars supply text. There is no automatic speech
+  recognition.
 * Run analysis into each project's `Analysis` directory. Then run
   `audit.py PROJECTS RESEARCH REVIEWS NEW_DIR --font TTF` for the six-study
   encoded frame and audio comparison. Evaluate the frames and listen to
@@ -147,6 +149,78 @@ action so each addition teaches the renderer a reusable operation.
    work in URX. Test occlusion, reach limits, skin deformation and contact
    before adding heavier image processing. Keep a portable path and label
    the selected renderer in every performance comparison.
+
+## Editable source scans
+
+Run the materialized native executable. The import adapters ship inside it.
+They use Python 3.11+ with NumPy and Pillow, ffprobe and FFmpeg on PATH.
+A public YouTube section additionally needs the yt_dlp module and Node.
+No agent plugin or account session is used. Import only authorized sources.
+
+```text
+uzor-studio --inspect SOURCE NEW_DIR --start 0 --duration 12 --allow-network --open
+uzor-studio --project NEW_DIR/Project --library EXISTING_DIR --dev
+```
+
+Omit the network flag for local sources. Omit `--open` for a headless scan.
+The editable project uses the actual first covered audio sample as origin.
+Each scan covers at most 30 seconds and 2048 source proxies. Move the start
+for the next scan. A YouTube section has a local decode clock. The report
+records its requested mapping to the source timeline. Check boundary drift
+against a local original before using any offset as a master timestamp.
+`Frames/index.json` retains source PTS. `changes.json` holds the detailed
+pair history. `board.jpg`, `changes.jpg` and `story.json` support side by side
+review. Estimated stems sum to the decoded mix within floating-point error.
+Do not treat bands or MIDI estimates as original instrument recordings.
+`Samples/index.json` describes contiguous stereo WAV slices of the mix.
+Silent footage uses silent editing buffers. Audio-only sources have no shots.
+
+Use N to return to the source desk. T opens the timeline and W the sample
+editor. Click a shot to select its current picture interval. Choose a stem
+and slice to select a sample range. Edits invalidate source marks on the
+affected lane. Undo or use the timeline for further edits. A selected audible
+interval up to eight seconds can become a bank voice. Assignment is undoable.
+An imported sound remains in the bank. Save WAV needs a writable take.
+All sample and frame intervals use exclusive ends.
+
+Query `studio-media` with an optional original project frame and count from
+1 through 64. The stack stores the highest mean change per project frame,
+its proxy bounds, PTS pair and a hex byte for each cell of a 24 by 14 grid.
+Blank cells in the stack indicate missing pairs. Use `studio-vision` for
+a rendered region, `studio-analysis` for sequence data and `studio-frame`
+for pixels. Scope revision-checked `app-command` calls to `desk/media`.
+Refresh the revision after every call.
+
+```json
+{"cmd":{"id":"studio/media/stem/bass","revision":0,"feed":"desk/media"}}
+{"cmd":{"id":"studio/media/slice/4","revision":1,"feed":"desk/media"}}
+{"cmd":{"id":"studio/media/map/hat","revision":2,"feed":"desk/media"}}
+{"cmd":{"id":"studio/range/select","revision":3,"feed":"desk/media","value":{"lane":"lead","samples":[11111,12555]}}}
+{"cmd":{"id":"studio/range/sample","revision":4,"feed":"desk/media"}}
+```
+
+## Short score shelf
+
+`--studies NEW_DIR` emits the 104 short studies. Append one or more style IDs
+to restrict the run. `delivery` is a separate vehicle study using the S026
+score. The host samples the lens on every frame to suggest editable cuts
+and renders six proof poses per score. Inspect the shot markers, printed WAV,
+event log, projected controls, and render backend before signing off a piece.
+A continuous shot is valid. Six distinct pictures do not certify a genre match.
+
+```text
+uzor-studio --studies STUDIES
+python -B proofs.py STUDIES RESEARCH REVIEW
+python -B catalogue.py RESEARCH EDITIONS presets/venues/reviews.json INDEX.json --studies STUDIES
+python -B pack.py BINDINGS STUDIES/S002/score.json Studio.html --venues INDEX.json
+```
+
+The optional catalogue flag `--notes REVIEW` expects two UTF-8 first-pass
+review maps called daylight.json and midnight.json. Use `--assessment REVIEW`
+for revised observations with the same keys. Place optional `study.mp4` prints
+beside each `preview.wav` for direct loop playback. The HTML embeds playable
+Rust scores and comparison sheets. Original WAV, MP4 and proof links refer to
+local files. Keep the studies and the original six editions accessible.
 
 ## SVG comparison
 
