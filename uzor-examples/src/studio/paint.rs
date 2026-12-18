@@ -283,6 +283,12 @@ fn edit(d:&mut Canvas<'_>,s:&Studio,r:&super::reel::Reel){
 }
 
 pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
+    screen(d,studio,shot,studio.deck.focus);
+}
+
+// A mounted application must select a finite child feed. Following the
+// operator's current focus here would recurse when that focus is the stage.
+pub(super) fn screen(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot,focus:Option<usize>){
     let t=&studio.time;
     let f=studio.frame;
     let step=t.step(f);
@@ -295,11 +301,11 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
     if studio.reel.is_some(){
         button(d,Action::Workspace,if studio.editing{"Mixer"}else{"Video"},239.,17.,86.,38.,false);
     }else{d.label("LIVE",245.,37.,15,MUTED);}
-    button(d,Action::Deck(super::Op::Desk),match studio.deck.focus{
+    button(d,Action::Deck(super::Op::Desk),match focus{
         None=>"Desk",Some(0)=>"Back",_=>"Desk"
-    },333.,17.,87.,38.,studio.deck.focus.is_some());
+    },333.,17.,87.,38.,focus.is_some());
     if studio.score.get("stage").is_some(){
-        button(d,Action::Deck(super::Op::Stage),"Scene",429.,17.,75.,38.,studio.deck.focus==Some(super::deck::ROOT));
+        button(d,Action::Deck(super::Op::Stage),"Scene",429.,17.,75.,38.,focus==Some(super::deck::ROOT));
     }
     let active=studio.capture.active();
     if studio.can_save(){
@@ -307,9 +313,9 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
         button(d,Action::Record,if active{"Stop"}else{"Rec"},583.,17.,56.,38.,active);
         d.dot(if active{LITE}else{WARM},590.,36.,2.5);
     }
-    button(d,Action::Deck(super::Op::Focus(11)),"Timeline",645.,17.,84.,38.,studio.deck.focus==Some(11));
-    button(d,Action::Deck(super::Op::Focus(18)),"Wave",735.,17.,62.,38.,studio.deck.focus==Some(18));
-    button(d,Action::Deck(super::Op::Focus(27)),"Analysis",803.,17.,80.,38.,studio.deck.focus==Some(27));
+    button(d,Action::Deck(super::Op::Focus(11)),"Timeline",645.,17.,84.,38.,focus==Some(11));
+    button(d,Action::Deck(super::Op::Focus(18)),"Wave",735.,17.,62.,38.,focus==Some(18));
+    button(d,Action::Deck(super::Op::Focus(27)),"Analysis",803.,17.,80.,38.,focus==Some(27));
     if let Some(job)=&studio.exporter {
         if job.active(){d.mid("Render…",926.,36.,15,MINT);}
         else {button(d,Action::Movie,"MP4",889.,17.,76.,38.,false);}
@@ -317,11 +323,11 @@ pub(super) fn paint(d:&mut Canvas<'_>,studio:&Studio,shot:&Shot){
         d.mid(&format!("{} FPS",t.fps),927.,36.,14,MUTED);
     }
     button(d,Action::Prev,"− 1",975.,17.,62.,38.,false);
-    button(d,Action::Play,if studio.playing{"Pause"}else{"Play"},1046.,17.,97.,38.,true);
+    button(d,Action::Play,if studio.transport_running(){"Pause"}else{"Play"},1046.,17.,97.,38.,true);
     button(d,Action::Next,"+ 1",1152.,17.,62.,38.,false);
-    button(d,Action::Deck(super::Op::Focus(12)),"Gallery",1223.,17.,84.,38.,matches!(studio.deck.focus,Some(12..=17|20|21)));
+    button(d,Action::Deck(super::Op::Focus(12)),"Gallery",1223.,17.,84.,38.,matches!(focus,Some(12..=17|20|21)));
     if studio.can_save(){button(d,Action::Save,"Export",1316.,17.,100.,38.,false);}
-    if let Some(id)=studio.deck.focus{
+    if let Some(id)=focus{
         super::deck::mount(d,studio,shot,Rect::new(18.,68.,1404.,720.),id);
         d.rect("#272e39",18.,59.,1404.,3.,1.);
         d.rect(MINT,18.,59.,1404.*at,3.,1.);

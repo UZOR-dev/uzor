@@ -38,7 +38,7 @@ fn noise(rng:&mut Rng,seconds:f64,lo:f64,hi:f64)->Vec<f64>{
     x
 }
 
-fn drum(k:usize,accent:bool,open:bool,rng:&mut Rng,tone:f64,drive:f64)->Vec<f64>{
+pub(super) fn drum(k:usize,accent:bool,open:bool,rng:&mut Rng,tone:f64,drive:f64)->Vec<f64>{
     let mut x=match k{
         0=>noise(rng,0.22,1700.,7800.),
         1=>noise(rng,0.28,980.,13300.),
@@ -80,7 +80,7 @@ fn drum(k:usize,accent:bool,open:bool,rng:&mut Rng,tone:f64,drive:f64)->Vec<f64>
 
 // A discontinuity correction on both sides of each ramp wrap keeps the
 // upper harmonics smooth as the bass and the portamento change pitch.
-fn saw(p:f64,d:f64)->f64{
+pub(super) fn saw(p:f64,d:f64)->f64{
     let y=2.*p-1.;
     if p<d{y+(1.-p/d).powi(2)}
     else if p>1.-d{y-(1.-(1.-p)/d).powi(2)}

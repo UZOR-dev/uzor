@@ -582,12 +582,12 @@ fn hud(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,p:Bike,print:bool){
     d.rect("#090b16",30.,684.,1380.,96.,7.);
     let hot=d.hit(Action::Play,44.,700.,58.,64.);
     d.rect(if hot{PAPER}else{A},47.,701.,56.,60.,4.);
-    if s.playing{
+    if s.transport_running(){
         for x in [65.,78.]{d.rect(I,x,720.,6.,22.,1.);}
     }else{d.path(I,&[(68.,718.),(86.,731.),(68.,744.)],0.);}
     let muted=s.score["mute"][CHANNELS[3]]==true;
     let hot=d.hit(Action::Deck(Op::Mute(3)),115.,699.,108.,65.);
-    d.label(if muted{"MUTED"}else{"ACID"},126.,718.,20,if hot||muted{F}else{PAPER});
+    d.label(if muted{"MUTED"}else if super::super::super::air::active(&s.score){"HOOK"}else{"ACID"},126.,718.,20,if hot||muted{F}else{PAPER});
     d.label(&format!("{} BPM",s.score["bpm"]),126.,746.,14,"#a0a9c8");
     let step=s.time.step(s.frame) as usize%16;
     for i in 0..16{

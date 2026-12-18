@@ -36,6 +36,7 @@ mod blue;
 mod dust;
 #[path="spring.rs"]
 mod spring;
+#[path="radio.rs"] mod radio;
 #[path="cinder.rs"]
 mod cinder;
 #[path="nod.rs"]
@@ -145,6 +146,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         53=>camera_desk::panel(d,s,shot),
         55=>media_desk::draw(d,s),
         56..=61=>cinder::velodrome::draw(d,s,shot,id),
+        62=>radio::draw(d,s,shot),
+        63=>super::paint::screen(d,s,shot,Some(64)),
+        64=>radio::input(d,s,shot),
         _=>{}
     }
 }

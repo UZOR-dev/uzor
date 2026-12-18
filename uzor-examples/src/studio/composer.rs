@@ -9,6 +9,7 @@ mod dsp;
 mod phase;
 mod volta;
 mod volt;
+pub(super) mod onair;
 mod rally;
 mod cuts;
 mod venues;
@@ -68,7 +69,7 @@ struct Song {
     synth: Option<fn(u64,f64,f64,Grid)->(Parts,Value)>,
 }
 
-const SONGS: [Song;13] = [
+const SONGS: [Song;14] = [
     Song{id:"blue",title:"AFTER FIVE",bpm:144,bars:6,samples:cuts::N,seed:1051144,
         stage:include_str!("presets/venues/blue.json"),synth:Some(venues::blue)},
     Song{id:"dust",title:"NIGHT SHIFT",bpm:96,bars:4,samples:cuts::N,seed:100196,
@@ -81,6 +82,8 @@ const SONGS: [Song;13] = [
         stage:include_str!("presets/venues/nod.json"),synth:Some(venues::nod)},
     Song{id:"glass",title:"DEEP CLICK",bpm:120,bars:5,samples:cuts::N,seed:1033120,
         stage:include_str!("presets/venues/glass.json"),synth:Some(venues::glass)},
+    Song{id:"onair",title:"PIT RADIO",bpm:174,bars:11,samples:onair::N,seed:840174,
+        stage:include_str!("presets/venues/onair.json"),synth:Some(onair::compose)},
     Song{id:"volt",title:"VOLT RUN",bpm:174,bars:6,samples:volt::N,seed:840174,
         stage:include_str!("presets/venues/volt.json"),synth:Some(volt::compose)},
     Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,samples:dsp::N,seed:540135,
@@ -217,6 +220,11 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
         source["desk"]["start"]=json!("desk/director");
         source["desk"]["voice"]=json!(1);
         source["live"]=json!({"orbit":0.44,"energy":0.61,"comp":"bypass"});
+    }
+    if s.id=="onair"{
+        source["desk"]["start"]=json!("desk/air");
+        source["slalom"]=json!(true);
+        source["air"]=json!({"cuts":[],"notes":[]});
     }
     if s.id=="volt"{
         source["desk"]["start"]=json!("desk/ride");

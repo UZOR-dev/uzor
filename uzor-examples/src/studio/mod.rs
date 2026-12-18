@@ -8,6 +8,7 @@ mod live;
 mod direction;
 mod stagecraft;
 mod ride;
+mod air;
 mod machines;
 #[cfg(windows)]
 mod speaker;
@@ -109,7 +110,7 @@ impl Action{
 
 pub struct Studio {
     time:Timeline,score:Value,mix:sound::Mix,proxy:Option<Proxy>,take:Option<PathBuf>,
-    frame:u32,sub:u32,revision:u32,playing:bool,started:Option<(u64,u32)>,quiet:bool,
+    frame:u32,sub:u32,revision:u32,playing:bool,printing:bool,started:Option<(u64,u32)>,quiet:bool,
     hot:Option<Action>,hits:Vec<(Action,Rect)>,cursor:Option<(f64,f64)>,
     status:String,last:String,drag:Option<(Action,f64)>,
     released:bool,
@@ -160,6 +161,7 @@ impl Studio{
         let mut edit=Edits::default();
         edit.ripple=score["desk"]["ripple"]==true;
         bank::validate(&score)?;
+        air::validate(&score)?;
         let mut proxy=proxy.map(|p|Proxy::new(p,&model::source_clock(&score)?)).transpose()?;
         if let Some(p)=&mut proxy{p.seek(0)?;}
         let program=composer::load(&mut score)?;
@@ -167,7 +169,7 @@ impl Studio{
         let mix=sound::Mix::from_parts(&score,&time,stems,program)?;
         if let Some(root)=&take{fs::create_dir(root).map_err(err)?;}
         let strip=stagecraft::Strip::load(&score)?;
-        Ok(Self{time,score,mix,proxy,take,deck,strip,decal:None,upload:None,backend:Default::default(),ride_cache:Default::default(),frame:0,sub:0,revision:0,playing:false,started:None,quiet,
+        Ok(Self{time,score,mix,proxy,take,deck,strip,decal:None,upload:None,backend:Default::default(),ride_cache:Default::default(),frame:0,sub:0,revision:0,playing:false,printing:false,started:None,quiet,
             hot:None,hits:vec![],cursor:None,status:String::new(),last:String::new(),drag:None,released:false,moving:None,exporter:None,
             reel:None,editing:false,workspace_output:false,imported,capture:Default::default(),edit})
     }
@@ -189,6 +191,10 @@ impl Studio{
         }
         Ok(())
     }
+    // Offline playout advances the transport with an exact frame clock.
+    // Keep device playback off so the renderer retains full resolution.
+    fn transport_running(&self)->bool{self.playing||self.printing}
+    pub fn print_transport(&mut self,rolling:bool){self.printing=rolling&&air::active(&self.score);}
     fn length(&self)->u32{arrange::duration(&self.score,&self.time)}
     fn sample(&self)->usize{(self.time.hop()*self.frame+self.sub).min(self.length()) as usize}
     fn inventory(&self)->Value{
@@ -471,6 +477,16 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Slice(_)|Op::Shot(_)=>unreachable!(),
+                Op::Cut(k)=>air::write(self,&mut next,Some(k),None,None)?,
+                Op::Strike(k)=>{
+                    air::write(self,&mut next,None,Some(k),None)?;
+                    sound=true;
+                    pitch=air::NOTES[k];
+                }
+                Op::Erase(k)=>{
+                    air::write(self,&mut next,None,None,Some(k))?;
+                    sound=true;
+                }
                 Op::Steer(k)=>{
                     ride::steer(&mut next,&self.time,self.frame,k)?;
                     sound=true;
@@ -1005,7 +1021,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-ride"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-ride","studio-air"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -1015,6 +1031,7 @@ impl Page for Studio{
             "studio-live"=>Some(Ok(self.live_state())),
             "studio-media"=>Some(instruments::media_desk::report(self,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
+            "studio-air"=>Some(air::state(self)),
             "studio-ride"=>Some(if ride::active(&self.score){Ok(ride::telemetry(self))}
                 else{Err("select the VOLT RUN score".into())}),
             "studio-director"=>Some(Ok(direction::report(self))),

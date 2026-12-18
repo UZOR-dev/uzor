@@ -50,14 +50,14 @@ fn target(mode:usize,b:f32)->f32{
 }
 
 struct Replay<'a>{
-    time:&'a Timeline,events:&'a [Value],tick:u32,cursor:usize,pose:Pose,
+    time:&'a Timeline,offset:f64,events:&'a [Value],tick:u32,cursor:usize,pose:Pose,
 }
 impl<'a> Replay<'a>{
     fn new(score:&'a Value,time:&'a Timeline)->Self{
-        Self{time,events:super::model::list(&score["steering"]),tick:0,cursor:0,pose:Pose{mode:3,..Pose::default()}}
+        Self{time,offset:super::air::offset(score),events:super::model::list(&score["steering"]),tick:0,cursor:0,pose:Pose{mode:3,..Pose::default()}}
     }
     fn at(&mut self,frame:u32)->Pose{
-        let end=frame.min(12*self.time.fps) as u64*self.time.hop() as u64;
+        let end=frame.min(20*self.time.fps) as u64*self.time.hop() as u64;
         let step=RATE/120;
         let p=&mut self.pose;
         while self.tick as u64*step as u64<=end{
@@ -68,20 +68,20 @@ impl<'a> Replay<'a>{
                 self.cursor+=1;
             }
             for (i,&(beat,x)) in GATES.iter().enumerate(){
-                if p.gates[i].is_none()&&sample>=self.time.sample(beat as f64){p.gates[i]=Some(p.x-x);}
+                if p.gates[i].is_none()&&sample>=self.time.sample(beat as f64+self.offset){p.gates[i]=Some(p.x-x);}
             }
             if self.tick as u64*step as u64+step as u64>end{break;}
             let f=sample/self.time.hop();
             let phase=(sample%self.time.hop()) as f32/self.time.hop() as f32;
             let beat=(self.time.beat(f)*(1.-phase) as f64+self.time.beat(f+1)*phase as f64) as f32;
-            let accel=((target(p.mode,beat)-p.x)*48.-11.4*p.speed).clamp(-22.,22.);
+            let accel=((target(p.mode,beat-self.offset as f32)-p.x)*48.-11.4*p.speed).clamp(-22.,22.);
             p.speed+=accel*DT;
             p.x+=p.speed*DT;
             p.camera+=(p.x-p.camera)*DT*4.2;
             p.lean+=((accel*0.022+0.042*p.speed).clamp(-0.55,0.55)-p.lean)*DT*10.;
             self.tick+=1;
         }
-        p.beat=self.time.beat(frame) as f32;
+        p.beat=(self.time.beat(frame)-self.offset).max(0.) as f32;
         *p
     }
 }
@@ -102,7 +102,7 @@ pub(super) fn steer(score:&mut Value,t:&Timeline,f:u32,mode:usize)->Result<(),St
 pub(super) fn telemetry(s:&Studio)->Value{
     let p=pose(s);
     let gates:Vec<_>=GATES.iter().enumerate().map(|(i,&(b,x))|json!({
-        "beat":b,"x":x,"sample":s.time.sample(b as f64),"offset":p.gates[i],
+        "beat":b,"x":x,"sample":s.time.sample(b as f64+super::air::offset(&s.score)),"offset":p.gates[i],
         "status":if p.hit(i){"hit"}else if p.gates[i].is_some(){"miss"}else{"approach"}
     })).collect();
     json!({"revision":s.revision,"frame":s.frame,"sample":s.sample(),"beat":p.beat,
@@ -113,7 +113,7 @@ pub(super) fn telemetry(s:&Studio)->Value{
 pub(super) fn gains(score:&Value,t:&Timeline,k:usize)->Vec<[f32;2]>{
     if k<3||!active(score){return Vec::new();}
     let mut replay=Replay::new(score,t);
-    (0..=t.frames.min(12*t.fps)).map(|f|replay.at(f).gains(k)).collect()
+    (0..=t.frames.min(20*t.fps)).map(|f|replay.at(f).gains(k)).collect()
 }
 
 #[cfg(test)]

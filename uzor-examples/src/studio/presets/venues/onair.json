@@ -1,0 +1,7 @@
+{
+  "paper": "#100f20",
+  "brief": {"batch":"S084","styles":["S084"],"route":"pit-radio"},
+  "children": [
+    {"id":"broadcast","feed":"desk/air","caption":"Live programme","box":[0,0,1,1],"beats":[0,44]}
+  ]
+}

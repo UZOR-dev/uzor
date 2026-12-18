@@ -91,6 +91,9 @@ impl Studio {
             Deck(op)=>match op {
                 Op::Desk=>(K::Button,C::PointingHand,json!(self.deck.focus.map(|i|self.deck.name(i))),"toggle | feed | off"),
                 Op::Stage=>(K::Button,C::PointingHand,json!(self.deck.focus==Some(super::deck::ROOT)),"open"),
+                Op::Cut(k)=>(K::Radio,C::PointingHand,json!(super::air::scene(self).0==k),"take broadcast scene"),
+                Op::Strike(k)=>(K::Button,C::PointingHand,json!(super::air::NOTES[k]),"record pitch on next grid step"),
+                Op::Erase(k)=>(K::Button,C::PointingHand,json!(super::air::line(&self.score,self.sample() as u32)[k]),"clear loop column"),
                 Op::Steer(k)=>(K::Radio,C::PointingHand,json!(super::ride::pose(self).mode==k),"steer from current sample"),
                 Op::Zoom=>(K::Slider,C::ZoomIn,json!(self.deck.zoom),"cycle | index:0..3"),
                 Op::Scrub|Op::Row(_)=>(K::Slider,C::ResizeHorizontal,json!(win.position(self.frame)),"page:0..1"),

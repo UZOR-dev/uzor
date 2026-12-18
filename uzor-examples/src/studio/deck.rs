@@ -8,7 +8,7 @@ use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 mod motion;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;62]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+pub(super) const NAMES:[&str;65]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
     "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
     "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
     "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art",
@@ -19,8 +19,8 @@ pub(super) const NAMES:[&str;62]=["desk","desk/cut","desk/cut/monitor","desk/cut
     "desk/story/signal","desk/story/echo","desk/atelier/pads","desk/atelier/synth",
     "desk/story/tide","desk/form","desk/director",
     "desk/venue/blue","desk/venue/dust","desk/venue/spring","desk/venue/cinder","desk/venue/nod","desk/venue/glass","desk/camera","desk/studies","desk/media",
-    "desk/ride","desk/ride/profile","desk/ride/chase","desk/ride/nose","desk/ride/print","desk/ride/clean"];
-pub(super) const SIZES:[(u32,u32);62]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    "desk/ride","desk/ride/profile","desk/ride/chase","desk/ride/nose","desk/ride/print","desk/ride/clean","desk/air","desk/air/window","desk/air/input"];
+pub(super) const SIZES:[(u32,u32);65]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
     (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
     (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
     (1404,720),(522,248),(788,408),(788,408),
@@ -30,11 +30,12 @@ pub(super) const SIZES:[(u32,u32);62]=[(1404,720),(864,720),(544,306),(308,306),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1404,720),
-    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810)];
+    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Op{
+    Cut(usize), Strike(usize), Erase(usize),
     Steer(usize), Slice(usize), Shot(usize), Stem(usize), Map(usize),
     Desk, Stage, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
     Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
@@ -47,6 +48,9 @@ pub(super) enum Op{
 impl Op{
     pub fn name(self)->String{
         match self{
+            Self::Cut(i)=>format!("air/take/{}",super::air::SCENES[i]),
+            Self::Strike(i)=>format!("air/pad/{i}"),
+            Self::Erase(i)=>format!("air/erase/{i}"),
             Self::Steer(i)=>format!("ride/{}",super::ride::NAMES[i]),
             Self::Map(i)=>format!("media/map/{}",TRACKS[i]),
             Self::Slice(i)=>format!("media/slice/{i}"),
@@ -350,6 +354,9 @@ impl Studio {
             (plain(H),Action::Deck(Op::Form(1)),false),(plain(V),Action::Deck(Op::Form(0)),false),
             (plain(P),Action::Deck(Op::Focus(match self.deck.focus{Some(i @ 35..=37)=>i+1,_=>35})),false),
         ];
+        if super::air::active(&self.score)&&!sample{
+            for (i,key) in [F1,F2,F3,F4].into_iter().enumerate(){keys.push((plain(key),Action::Deck(Op::Cut(i)),false));}
+        }
         if super::ride::active(&self.score)&&!sample{
             for (i,key) in [Z,S,X,E].into_iter().enumerate(){keys.push((plain(key),Action::Deck(Op::Steer(i)),false));}
         }
