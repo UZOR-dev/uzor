@@ -24,6 +24,29 @@ impl Light {
     }
 }
 
+/// Rasterize an orthographic material pass into a transparent sprite, using
+/// per-vertex lighting and depth. Larger Z is nearer the viewer.
+pub struct Layer {
+    pub image: Image,
+    depth: Vec<f32>,
+}
+
+impl Layer {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self { image:Image::from_fn(width,height,|_,_|[0;4]), depth:vec![f32::NEG_INFINITY;width*height] }
+    }
+
+    pub fn triangle(&mut self, p:[Vec3;3], colors:[Vec3;3]) {
+        cover(p.map(|v|v.truncate()),self.image.width,self.image.height,|i,[a,b,c]| {
+            let z=a*p[0].z+b*p[1].z+c*p[2].z;
+            if z<=self.depth[i] {return;}
+            self.depth[i]=z;
+            let col=colors[0]*a+colors[1]*b+colors[2]*c;
+            self.image.pixels[4*i..4*i+4].copy_from_slice(&[col.x as u8,col.y as u8,col.z as u8,255]);
+        });
+    }
+}
+
 fn cover([a,b,c]: [Vec2;3], width: usize, height: usize, mut f: impl FnMut(usize, [f32;3])) {
     let low = a.min(b).min(c);
     let high = a.max(b).max(c);

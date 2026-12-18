@@ -58,6 +58,14 @@ simulation = ["png", "dep:serde_json", "dep:serde", "uzor-framework/dev-control"
 simulation-urx = ["simulation", "uzor-simulation/urx"]
 
 [[example]]
+name = "uzor-relay"
+required-features = ["simulation"]
+
+[[example]]
+name = "uzor-scene"
+required-features = ["simulation"]
+
+[[example]]
 name = "uzor-grove"
 required-features = ["simulation"]
 
