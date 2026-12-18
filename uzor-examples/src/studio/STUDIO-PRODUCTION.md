@@ -9,6 +9,10 @@ For a playable, scored scene with recorded input, see the
 [VOLT RUN guide and blind comparison](STUDIO-SLALOM.md). It covers the
 slalom feeds, spatial stems, independent replay and inspection checks.
 
+For a headless self-recorded performance with the Studio window mounted
+inside the programme, see [PIT RADIO](STUDIO-AIR.md). Its director uses
+Uzor Dev, the native take recorder, isolated tracks and storyboard export.
+
 ## Where to look
 
 | Task | Owner |
