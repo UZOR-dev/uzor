@@ -23,6 +23,15 @@
 #library .columns{display:grid;grid-template-columns:minmax(0,1.53fr) minmax(325px,1fr);gap:30px}
 #library #lead{background:#101114;border-radius:8px;overflow:hidden;align-self:start}
 #library #lead img{object-fit:contain}
+#library #lead video{display:block;width:100%;aspect-ratio:16/9;background:#08090b}
+#library #lead video[hidden]{display:none}
+#library .mini span{overflow-wrap:anywhere}
+#library #lead audio[hidden]{display:none}
+#library #review summary{cursor:pointer;color:var(--fade);font-size:14px}
+#library #lead audio{margin:0 14px 14px;width:calc(100% - 28px);height:40px;color-scheme:dark}
+#library #index .mini{display:flex;gap:14px;align-items:center}
+#library #index .mini img{width:128px;border-radius:4px;aspect-ratio:16/9;object-fit:cover}
+@media(max-width:700px){#library #index .mini{flex-direction:column;align-items:start}#library #index .mini img{width:96px}}
 #library #lead nav{padding:14px}
 #library #lead .tag{margin-left:auto;padding:5px}
 #library .tag{color:var(--hi);font:13px/1.4 Consolas,monospace;letter-spacing:1px}
@@ -66,7 +75,7 @@
 <main>
 <div class="cards"></div>
 <section class="columns" id="focus">
-<div id="lead"><img alt="" id="cover"><nav id="launch"></nav></div>
+<div id="lead"><img alt="" id="cover"><video id="screen" controls playsinline loop preload="none" hidden></video><nav id="launch"></nav><audio id="clip" controls loop preload="none" hidden></audio></div>
 <div>
 <span class="tag" id="number"></span>
 <h1></h1><p id="about"></p><p id="brief"></p><p id="music"></p>
@@ -74,12 +83,12 @@
 </div></section>
 <div class="columns" id="plates">
 <div class="plate" id="original"><h2>Разбор референса</h2><div id="refbox"><img id="reference" alt="Кадры референса"></div><a id="origin" rel="noopener noreferrer" target="_blank"></a><p id="cut"></p><p id="evidence"></p></div>
-<div class="plate" id="result"><h2>Раскадровка Studio</h2><img id="sheet" alt="Девять проверочных кадров"><a id="proof">Открыть данные кадров ↗</a><p id="samples" class="muted"></p></div>
+<div class="plate" id="result"><h2>Раскадровка Studio</h2><img id="sheet" alt="Контрольные кадры проекта"><a id="proof">Открыть данные кадров ↗</a><p id="samples" class="muted"></p></div>
 </div>
 <div id="analysis" hidden></div>
 <h2 id="plan">Замысел</h2><div id="notes"></div><p class="muted" id="links"></p>
 <div class="line" id="catalog"><h2>Каталог <span class="tag" id="count"></span></h2>
-<nav><select id="state" aria-label="Готовность"><option value="">Любой статус</option><option value="live">Снято</option><option value="idea">Замысел</option></select>
+<nav><select id="state" aria-label="Готовность"><option value="">Любой статус</option><option value="live">Снято</option><option value="study">Этюды</option><option value="idea">Замысел</option></select>
 <select id="family" aria-label="Семейство"><option value="">Все семейства</option></select><input id="find" placeholder="Поиск по стилю и технике" type="search" aria-label="Поиск по карточкам"></nav></div>
 <div id="index"></div>
 </main></section>
@@ -100,8 +109,9 @@ globalThis.studioShelf=function(items){
     n.style.overflow='visible';n.style.height='auto';n.style.touchAction='auto'
  }
  root.hidden=false;
- const live=items.filter(x=>x.score).sort((a,b)=>a.review.order-b.review.order);
- write('#totals',live.length+' сцен со звуком    /    '+(items.length-live.length)+' замысла');
+ const sketches=items.filter(x=>x.study);
+ const live=items.filter(x=>x.score&&!x.study).sort((a,b)=>a.review.order-b.review.order);
+ write('#totals',live.length+' роликов   /   '+sketches.length+' этюда   /   '+items.length+' направлений');
  const cards=live.map(x=>{
     const a=el($('.cards'),'button');
     el(a,'img').src=x.cover;
@@ -116,9 +126,9 @@ globalThis.studioShelf=function(items){
     document.title=item.title+' · Uzor Studio';
     if(jump){history.replaceState(null,'','?card='+item.id);window.scrollTo(0,0)}
     cards.forEach((card,i)=>card.setAttribute('aria-current',String(live[i]===item)));
-    write('#number',item.id+'   /   '+(ok?'СНЯТО В STUDIO':'ЗАМЫСЕЛ   /   ЕЩЁ НЕ СНЯТО'));
+    write('#number',item.id+'   /   '+(item.study?'ЭТЮД   /   '+item.score.bars+' ТАКТ'+(item.score.bars===1?'':'А'):ok?'СНЯТО В STUDIO':'ЗАМЫСЕЛ   /   ЕЩЁ НЕ СНЯТО'));
     write('h1',ok?r.title:item.title);
-    write('#about', (ok?item.title+'   ·   ':'')+d.family+'   ·   '+d.mood);
+    write('#about', (ok&&!item.study?item.title+'   ·   ':'')+d.family+'   ·   '+d.mood);
     write('#brief',item.note);
     const music=d.choice+(d.context_bpm?' · ориентир '+d.context_bpm+' BPM':'');
     write('#music',ok?r.music+'  В карточке — '+music+'.':'Музыкальный ориентир — '+music+'.');
@@ -126,21 +136,38 @@ globalThis.studioShelf=function(items){
     if(ok){
       el($('#review'),'div',r.hit);
       el($('#review'),'p',r.gap,'muted');
+      if(item.assessment)el($('#review'),'p',item.assessment);
+      if(item.firstPass){
+        const note=el($('#review'),'details');
+        el(note,'summary','Первый просмотр до правок');
+        el(note,'p',item.firstPass);
+      }
     }
     $('#review').hidden=!ok;
     $('#cover').src=ok?item.cover:item.ref;
     $('#cover').alt=ok?'Кадр из сцены':'Только референс';
+    const screen=$('#screen');
+    screen.pause();screen.removeAttribute('src');screen.hidden=!item.film;
+    $('#cover').hidden=!!item.film;
+    if(item.film){
+      screen.poster=item.cover;screen.src=item.film;
+      screen.onerror=()=>{screen.hidden=true;$('#cover').hidden=false;$('#clip').hidden=!item.audio};
+    }
+    const player=$('#clip');
+    player.pause();player.removeAttribute('src');player.hidden=!item.audio||!!item.film;
+    if(item.audio)player.src=item.audio;
     $('#launch').replaceChildren();
     if(ok){
       for(const [name,feed] of [['Сцена','stage'],['Камера','desk/camera'],['Монтаж','desk/director'],['Музыка','desk']]){
         const a=el($('#launch'),'a',name,'action'+(feed==='stage'?' primary':''));
         a.href='?study='+item.id+'&feed='+feed+(params.get('dev')==='1'?'&dev=1':'')
       }
-      el($('#launch'),'a','MP4 ↗','action').href=item.film;
-      el($('#launch'),'span','10 с   ·   '+item.score.bpm+' BPM','tag');
+      if(item.film)el($('#launch'),'a','MP4 ↗','action').href=item.film;
+      if(item.audio&&item.film)el($('#launch'),'a','WAV ↗','action').href=item.audio;
+      el($('#launch'),'span',(item.study?item.duration.toFixed(2):'10')+' с   ·   '+item.score.bpm+' BPM','tag');
       $('#sheet').src=item.sheet;
       $('#proof').href=item.proof;
-      write('#samples','Кадры '+item.frames.join(' · ')+' при 30 кадрах/с');
+      write('#samples','Кадры '+item.frames.join(' · ')+' при 30 кадрах/с'+(item.cuts?'   /   Начало планов '+item.cuts.join(' · '):''));
     }else{
       el($('#launch'),'span','КАДРЫ РЕФЕРЕНСА','tag');
     }
@@ -182,17 +209,17 @@ globalThis.studioShelf=function(items){
     $('#index').replaceChildren();
     let count=0;
     for(const x of items){
-      if(family&&family!==x.data.family||status&&status!==(x.score?'live':'idea'))continue;
+      if(family&&family!==x.data.family||status&&status!==(x.study?'study':x.score?'live':'idea'))continue;
       if(query&&!JSON.stringify([x.id,x.title,x.data,x.note,x.brief,x.review,x.edit,x.connections]).toLowerCase().includes(query))continue;
       count++;
       const a=el($('#index'),'button');
-      el(a,'span',x.id,'muted');el(a,'b',x.title);el(a,'span',x.data.family,'muted');
-      el(a,'span',x.data.choice,'muted');el(a,'span',x.score?'Снято ↗':'Замысел',x.score?'tag':'muted');
+      el(a,'span',x.id,'muted');const title=el(a,'b',null,'mini');if(x.cover){const thumb=el(title,'img');thumb.loading='lazy';thumb.src=x.cover;thumb.alt=''}el(title,'span',x.title);el(a,'span',x.data.family,'muted');
+      el(a,'span',x.data.choice,'muted');el(a,'span',x.study?x.duration.toFixed(2)+' с ↗':x.score?'Снято ↗':'Замысел',x.score?'tag':'muted');
       a.onclick=()=>select(x,true);
     }
     write('#count',count+' / '+items.length);
  }
  for(const input of [$('#find'),$('#family'),$('#state')]) input.addEventListener('input',list);
- select(study||byId(params.get('card'))||live[0]);list();return null;
+ select(study||byId(params.get('card'))||sketches[0]||live[0]);list();return null;
 }
 </script>

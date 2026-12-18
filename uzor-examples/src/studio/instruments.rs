@@ -2,6 +2,8 @@
 //! alone, on the production desk or inside a moving stage slot.
 use super::{Action,Studio,Shot,CHANNELS,TRACKS,deck::{Canvas,mount,Op},sound::BINS,model};
 use uzor::{Rect,ui::widgets::universal::performance::{Ink,dial,envelope}};
+#[path="media_desk.rs"]
+pub(super) mod media_desk;
 #[path="timeline.rs"]
 pub(super) mod timeline;
 #[path="gallery.rs"]
@@ -46,7 +48,7 @@ mod camera_desk;
 #[path="venue_gpu.rs"]
 mod venue_gpu;
 
-pub(super) fn mechanism(s:&Studio)->serde_json::Value{cinder::report(s)}
+pub(super) fn mechanism(s:&Studio)->serde_json::Value{if super::stagecraft::venue(s)==54{cinder::cards::report(s)}else{cinder::report(s)}}
 
 const BASE:&str="#0b0e14";
 const CARD:&str="#191e28";
@@ -139,8 +141,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         44=>tide::draw(d,s,shot),
         45=>director::form(d,s,shot),
         46=>director::draw(d,s,shot),
-        47..=52=>camera_desk::view(d,s,shot,id),
+        47..=52|54=>camera_desk::view(d,s,shot,id),
         53=>camera_desk::panel(d,s,shot),
+        55=>media_desk::draw(d,s),
         _=>{}
     }
 }

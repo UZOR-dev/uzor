@@ -3,8 +3,73 @@ use std::path::PathBuf;
 use uzor_examples::{page_app::PageApp,studio::Studio};
 use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 
+// Ship the analysis adapter in the executable. No checkout or agent session
+// is needed at runtime. Only static modules from this build enter stdin.
+fn inspect(args:Vec<std::ffi::OsString>)->Result<(),String>{
+    use std::{io::Write,process::{Command,Stdio}};
+    let [source,out,opts @ ..]=args.as_slice() else{
+        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--start S --duration S] [--open]".into());
+    };
+    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+    let root=PathBuf::from(out);
+    if root.exists(){return Err("expected a new review directory".into());}
+    let mut python=Command::new("python");
+    python.args(["-B","-P","-c",r#"
+import sys,json,types
+for name,body in json.load(sys.stdin.buffer):
+    m=types.ModuleType(name)
+    sys.modules[name]=m
+    if '.' in name:
+        parent,key=name.split('.')
+        setattr(sys.modules[parent],key,m)
+    exec(compile(body,name,'exec'),m.__dict__)
+"#]).arg(source).arg("--out").arg(out).arg("--extract").arg("--studio").arg(&exe);
+    let mut open=false;
+    let mut extra=opts.iter();
+    while let Some(k)=extra.next(){
+        match k.to_str(){
+            Some("--open")=>open=true,
+            Some("--allow-network"|"--allow-loopback")=>{python.arg(k);}
+            Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
+                 "--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
+                python.arg(k).arg(extra.next().ok_or("missing inspect argument")?);
+            }
+            _=>return Err("unknown inspect option".into()),
+        }
+    }
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        python.creation_flags(0x08000000);
+    }
+    let modules=[("analysis",""),("analysis.listen",include_str!("../studio/analysis/listen.py")),
+        ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
+    let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
+    let mut child=python.stdin(Stdio::piped()).spawn().map_err(|e|format!("Python 3.11+ required: {e}"))?;
+    let sent=child.stdin.take().unwrap().write_all(&bytes);
+    let status=child.wait().map_err(|e|e.to_string())?;
+    sent.map_err(|e|e.to_string())?;
+    let project=root.join("Project");
+    if !status.success()||!project.join("score.json").is_file(){
+        return Err("analysis incomplete, check report.json for source and track availability".into());
+    }
+    if open{
+        let library=root.join("Edits");
+        std::fs::create_dir(&library).map_err(|e|e.to_string())?;
+        let result=Command::new(exe).arg("--project").arg(project).args(["--dev","--library"])
+            .arg(library).status().map_err(|e|e.to_string())?;
+        if !result.success(){return Err("could not open media desk".into());}
+    }
+    Ok(())
+}
+
 fn main()->Result<(),String>{
     let mut args=std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|s|s=="--inspect"){return inspect(args.skip(1).collect());}
+    if args.peek().is_some_and(|s|s=="--studies"){
+        let mut words=std::env::args().skip(2);
+        let root=words.next().ok_or("uzor-studio --studies NEW_DIR [S002 ...]")?;
+        return Studio::studies(&PathBuf::from(root),words.collect());
+    }
     if args.peek().is_some_and(|s|s=="--compose"){
         args.next();
         let out=PathBuf::from(args.next().ok_or("uzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass")?);
@@ -79,7 +144,7 @@ fn main()->Result<(),String>{
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--allow-network] [--captions FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
         }
     }
     if [board.is_some(),movie.is_some(),pipe.is_some(),live].iter().filter(|v|**v).count()>1 {

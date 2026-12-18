@@ -63,11 +63,13 @@ fn gradient(d: &mut Canvas<'_>, area: Rect, radius: f64, stops: &[(f32,&str)]) {
 }
 fn halo(d: &mut Canvas<'_>, x: f64, y: f64, r: f64, color: &str, amount: f64) {
     d.c.save();
-    for k in (1..=12).rev() {
-        let q = k as f64/12.;
-        d.c.set_global_alpha(amount*0.12*(1.-q));
-        d.dot(color,x,y,r*q);
-    }
+    // Approximate the transmittance of the old twelve discs with one
+    // continuous falloff. The source colours here are all six-digit RGB.
+    let a=|n:f64|format!("{}{:02x}",color,(255.*(1.-(-amount*n).exp())) as u8);
+    let stops=[a(0.68),a(0.37),a(0.15),a(0.032),a(0.)];
+    d.c.begin_path();
+    d.c.rect(x-r,y-r,2.*r,2.*r);
+    d.c.fill_radial_gradient(x,y,r,&[(0.,&stops[0]),(0.25,&stops[1]),(0.5,&stops[2]),(0.75,&stops[3]),(1.,&stops[4])],x-r,y-r,2.*r,2.*r);
     d.c.restore();
 }
 
@@ -95,8 +97,55 @@ impl Room {
     }
 }
 
+fn roofline(d:&mut Canvas<'_>,layer:usize,shift:f64){
+    for j in 0..21 {
+        let i = 83*layer+j;
+        let x = 11.+59.*j as f64 + shift;
+        let y = 158.+layer as f64*88.+hash(i)*109.;
+        let color = ["#514467","#353557","#242743"][layer];
+        d.rect(color,x,y,68.,290.,0.);
+        if i%4 == 2 {
+            d.rect(color,x+19.,y-13.,26.,15.,0.);
+            d.path(color,&[(x+32.,y),(x+32.,y-39.)],2.);
+            d.dot("#ff8e69",x+32.,y-38.,2.8);
+        }
+        for k in 0..16 {
+            let v = hash(i*128+k+991);
+            if v < 0.67 { continue; }
+            d.rect(if v>0.81 { "#f8b573" } else { BLUE },
+                x+9.+(k%3) as f64*15.,y+11.+(k/3) as f64*19.,8.,8.,1.);
+        }
+    }
+}
+
+fn skyline(d:&mut Canvas<'_>,layer:usize,shift:f64){
+    if d.scale>1.01||d.c.image_painter().is_none(){return roofline(d,layer,shift);}
+    // Each skyline is constant in its own coordinate system. Draw only the
+    // vertical band touched by the roofs. The train moves between bands.
+    thread_local!{
+        static LAYERS:[std::cell::OnceCell<Vec<u8>>;3]=const{[const{std::cell::OnceCell::new()};3]};
+    }
+    let top=112+layer as u32*88;
+    let height=454-top;
+    LAYERS.with(|layers|{
+        let bytes=layers[layer].get_or_init(||{
+            use uzor::render::Painter;
+            let mut ctx=uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(1264,height,1.);
+            ctx.translate(0.,-(top as f64));
+            roofline(&mut Canvas{c:&mut ctx,x:0.,y:0.,scale:1.,hot:None,hits:vec![],geometry:None},layer,0.);
+            let mut rgba=ctx.pixmap().data().to_vec();
+            for px in rgba.chunks_exact_mut(4){
+                let a=px[3] as u32;
+                if a>0 && a<255{for c in &mut px[..3]{*c=((255*(*c as u32)+a/2)/a).min(255) as u8;}}
+            }
+            rgba
+        });
+        if let Some(t)=d.c.image_painter(){t.draw_image_rgba(bytes,1264,height,shift,top as f64,1264.,height as f64);}
+    });
+}
+
 fn window(d: &mut Canvas<'_>, room: &Room) {
-    gradient(d,Rect::new(0.,0.,1440.,810.),0.,&[(0.,"#251d37"),(0.7,"#754045"),(1.,INK)]);
+    background(d);
     d.c.save();
     d.c.begin_path(); d.c.rect(124.,0.,1014.,453.); d.c.clip();
     gradient(d,Rect::new(115.,-6.,1030.,470.),0.,&[
@@ -115,24 +164,7 @@ fn window(d: &mut Canvas<'_>, room: &Room) {
     // The distant roofs, lit viaduct and foreground flats have distinct
     // depths. Their baselines stay put while a late train glides through.
     for layer in 0..3 {
-        for j in 0..21 {
-            let i = 83*layer+j;
-            let x = 11.+59.*j as f64 + drift*(0.21+layer as f64*0.29);
-            let y = 158.+layer as f64*88.+hash(i)*109.;
-            let color = ["#514467","#353557","#242743"][layer];
-            d.rect(color,x,y,68.,290.,0.);
-            if i%4 == 2 {
-                d.rect(color,x+19.,y-13.,26.,15.,0.);
-                d.path(color,&[(x+32.,y),(x+32.,y-39.)],2.);
-                d.dot("#ff8e69",x+32.,y-38.,2.8);
-            }
-            for k in 0..16 {
-                let v = hash(i*128+k+991);
-                if v < 0.67 { continue; }
-                d.rect(if v>0.81 { "#f8b573" } else { BLUE },
-                    x+9.+(k%3) as f64*15.,y+11.+(k/3) as f64*19.,8.,8.,1.);
-            }
-        }
+        skyline(d,layer,drift*(0.21+layer as f64*0.29));
         if layer==1 {
             let train = (room.t*94.+607.).rem_euclid(1504.)-332.;
             d.rect("#333047",106.,345.,1060.,14.,0.);
@@ -206,6 +238,9 @@ fn shelf(d: &mut Canvas<'_>) {
     d.dot(APRICOT,1307.,252.,17.);
     d.dot(VELVET,1307.,252.,4.);
     d.path("#554158",&[(1290.,216.),(1302.,229.),(1288.,198.),(1264.,217.)],0.);
+}
+
+fn vines(d:&mut Canvas<'_>){
     // Trailing pothos over the side of the bookcase.
     for k in 0..3 {
         let x=1096.+k as f64*40.;
@@ -223,7 +258,9 @@ fn shelf(d: &mut Canvas<'_>) {
     }
 }
 
-fn table(d: &mut Canvas<'_>, room: &Room) {
+fn static_plate(d:&mut Canvas<'_>){
+    gradient(d,Rect::new(0.,0.,1440.,810.),0.,&[(0.,"#251d37"),(0.7,"#754045"),(1.,INK)]);
+    shelf(d);
     gradient(d,Rect::new(0.,509.,1440.,306.),0.,&[
         (0.,"#a85541"),(0.52,"#743541"),(1.,"#462539"),
     ]);
@@ -237,6 +274,26 @@ fn table(d: &mut Canvas<'_>, room: &Room) {
         let w=hash(i+17)*130.;
         arc(d,WOOD,1.3,(x,y),[x+w*0.23,y-5.,x+w*0.5,y+4.,x+w,y-2.]);
     }
+}
+
+// Cache only unchanging, opaque artwork. No scene time, UI state or
+// picking lives here. Enlarged shots retain the original vector detail.
+fn background(d:&mut Canvas<'_>){
+    if d.scale>1.01 || d.c.image_painter().is_none(){return static_plate(d);}
+    thread_local!{
+        static PLATE:std::cell::OnceCell<Vec<u8>>=const{std::cell::OnceCell::new()};
+    }
+    PLATE.with(|slot|{
+        let bytes=slot.get_or_init(||{
+            let mut ctx=uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(1440,810,1.);
+            static_plate(&mut Canvas{c:&mut ctx,x:0.,y:0.,scale:1.,hot:None,hits:vec![],geometry:None});
+            ctx.pixmap().data().to_vec()
+        });
+        if let Some(t)=d.c.image_painter(){t.draw_image_rgba(bytes,1440,810,0.,0.,1440.,810.);}
+    });
+}
+
+fn table(d: &mut Canvas<'_>, room: &Room) {
     // Warm cone under a hinged reading lamp. The paper stays registered to
     // the table even when the light or the depth of the room is changed.
     let x = 299.+33.*room.orbit;
@@ -735,7 +792,7 @@ pub(super) fn draw(d: &mut Canvas<'_>, s: &Studio, shot: &Shot) {
     d.c.save();
     d.c.begin_path(); d.c.rect(0.,0.,1440.,810.); d.c.clip();
     window(d,&room);
-    shelf(d);
+    vines(d);
     table(d,&room);
     cat(d,&room);
     sampler(d,s,shot,&room);

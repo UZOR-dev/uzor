@@ -12,7 +12,7 @@ pub(super) struct Part{
     pub kind:Kind,pub center:[f32;3],pub basis:[[f32;3];3],pub tint:Color,pub surface:u8,
 }
 pub(super) struct World{
-    pub eye:[f32;3],pub target:[f32;3],pub focal:f32,pub parts:Vec<Part>,pub grain:f32,
+    pub sky:Option<Color>,pub eye:[f32;3],pub target:[f32;3],pub focal:f32,pub parts:Vec<Part>,pub grain:f32,
 }
 const X:V=V(1.,0.,0.);
 const Y:V=V(0.,1.,0.);
@@ -106,7 +106,7 @@ impl Pose{
         launch.at(age,self.gravity,0.29,self.bounce).position
     }
     fn world(&self)->World{
-        let mut w=World{eye:a(self.eye),target:a(self.target),focal:self.focal,parts:Vec::with_capacity(410),grain:self.finish};
+        let mut w=World{sky:None,eye:a(self.eye),target:a(self.target),focal:self.focal,parts:Vec::with_capacity(410),grain:self.finish};
         w.block(V(0.,-0.8,0.),V(7.,0.15,5.),DARK,5);
         // Steel catwalks and service lights. No baked shadow or camera.
         w.block(V(0.,2.8,-4.9),V(9.,3.7,0.1),DARK,5);
@@ -216,7 +216,7 @@ impl Pose{
 #[derive(Clone,Copy)]
 struct Vertex{x:f32,y:f32,z:f32,uv:[f32;2],light:V}
 struct Frame{
-    w:usize,h:usize,buf:Vec<u8>,depth:Vec<f32>,camera:Camera,grain:f32,
+    w:usize,h:usize,buf:Vec<u8>,depth:Vec<f32>,camera:Camera,forward:V,grain:f32,
 }
 impl Frame{
     fn point(&self,p:V,n:V,u:f32,v:f32,part:&Part)->Option<Vertex>{
@@ -229,7 +229,7 @@ impl Frame{
         let spec=n.dot(half).max(0.).powi(14);
         let t=part.tint;
         let tint=V(t[0] as f32,t[1] as f32,t[2] as f32);
-        let steel=part.surface==1;
+        let steel=matches!(part.surface,1|9);
         let reflect=if steel{(18.*(n.1+0.23)).cos()*0.16+0.04}else{0.};
         let light=if part.surface==4{tint*1.35}else{
             let warm=(p-V(-0.72,0.48,0.)).dot(p-V(-0.72,0.48,0.));
@@ -270,6 +270,11 @@ impl Frame{
                     3=>if (u*9.+v*0.66).fract()<0.5{0.11}else{1.},
                     5=>if (u*54.).fract()<0.084||(v*42.).fract()<0.078{0.35}else{1.},
                     6=>if (v*16.).fract()<0.36{0.79}else{1.},
+                    7=>0.89+0.10*(v*92.+(u*8.).sin()*2.2).sin()+0.04*scratch,
+                    8=>0.99+0.01*scratch,
+                    9=>0.86+0.19*scratch,
+                    10=>1.+(u*9.+v).cos()*0.06,
+                    11=>if ((u*82.) as u32+(v*78.) as u32)%2==0{0.83}else{0.97},
                     _=>1.,
                 };
                 light=light*material;
@@ -284,6 +289,26 @@ impl Frame{
         let vertices:[_;4]=std::array::from_fn(|i|self.point(p[i],normals[i],uv[i][0],uv[i][1],part));
         if let [Some(a),Some(b),Some(c),Some(d)]=vertices{
             self.tri(a,b,c,part.surface);self.tri(a,c,d,part.surface);
+        }else if vertices.iter().any(Option::is_some){
+            // A close lens can put half of a floor or windshield behind
+            // the eye. Interpolate the clipped polygon before projection.
+            let distances=p.map(|q|(q-self.camera.position()).dot(self.forward)-0.0801);
+            let mut fan=[None;6];
+            let mut count=0;
+            for i in 0..4{
+                let j=(i+3)%4;
+                let (a,b)=(distances[j],distances[i]);
+                if (a>=0.)!=(b>=0.){
+                    let u=a/(a-b);
+                    fan[count]=self.point(p[j].mix(p[i],u),normals[j].mix(normals[i],u).unit(),
+                        uv[j][0]+u*(uv[i][0]-uv[j][0]),uv[j][1]+u*(uv[i][1]-uv[j][1]),part);
+                    count+=1;
+                }
+                if b>=0.{fan[count]=vertices[i];count+=1;}
+            }
+            for i in 2..count{
+                if let (Some(a),Some(b),Some(c))=(fan[0],fan[i-1],fan[i]){self.tri(a,b,c,part.surface);}
+            }
         }
     }
     fn part(&mut self,part:&Part){
@@ -299,7 +324,13 @@ impl Frame{
                 }
             }
         }else{
-            let steps=if part.surface==4{8}else{24};
+            let dist=(center-self.camera.position()).dot(self.forward);
+            let radius=x.dot(x).max(z.dot(z)).sqrt();
+            if dist+radius+y.dot(y).sqrt()<0.08{return;}
+            let pixels=radius*self.h as f32/dist.max(0.08);
+            let steps=if pixels<8.{8}else if pixels<24.{14}else{24};
+            let inverse=[x,y,z].map(|v|v*(1./v.dot(v).max(0.0000001)));
+            let normal=|p:V|(inverse[0]*p.dot(inverse[0])+inverse[1]*p.dot(inverse[1])+inverse[2]*p.dot(inverse[2])).unit();
             let ring=|j|{let a=j as f32*TAU/steps as f32;x*a.cos()+z*a.sin()};
             for j in 0..steps{
                 let (r,t)=(ring(j),ring(j+1));
@@ -307,12 +338,18 @@ impl Frame{
                     for i in -3..3{
                         let p=|v:V,k|{let a=k as f32*TAU/12.;v*a.cos()+y*a.sin()};
                         let pts=[p(r,i),p(t,i),p(t,i+1),p(r,i+1)];
-                        self.quad(part,pts.map(|a|center+a),pts.map(|a|a.unit()));
+                        let ns=pts.map(normal);
+                        let eye=self.camera.position()-center;
+                        if (0..4).all(|k|ns[k].dot(eye-pts[k])<0.){continue;}
+                        self.quad(part,pts.map(|a|center+a),ns);
                     }
                     continue;
                 }
                 let (a,b)=(center+r,center+t);
-                self.quad(part,[a-y,b-y,b+y,a+y],[r.unit(),t.unit(),t.unit(),r.unit()]);
+                let (na,nb)=(normal(r),normal(t));
+                if na.dot(self.camera.position()-a)>=0.||nb.dot(self.camera.position()-b)>=0.{
+                    self.quad(part,[a-y,b-y,b+y,a+y],[na,nb,nb,na]);
+                }
                 for d in [y,y*(-1.)]{
                     if d.dot(self.camera.position()-(center+d))>0.{
                         self.quad(part,[center+d,a+d,b+d,center+d],[d.unit();4]);
@@ -324,12 +361,31 @@ impl Frame{
 }
 fn render(w:&World,width:u32,height:u32)->Vec<u8>{
     let (a,b)=(width as usize,height as usize);
-    let mut f=Frame{w:a,h:b,camera:w.lens(),buf:vec![0;a*b*4],depth:vec![0.;a*b],grain:w.grain};
-    for px in f.buf.chunks_exact_mut(4){px.copy_from_slice(&[14,22,32,255]);}
+    let mut f=Frame{w:a,h:b,camera:w.lens(),forward:(v(w.target)-v(w.eye)).unit(),buf:vec![0;a*b*4],depth:vec![0.;a*b],grain:w.grain};
+    let [r,g,b]=w.sky.unwrap_or([14,22,32]);
+    for px in f.buf.chunks_exact_mut(4){px.copy_from_slice(&[r,g,b,255]);}
     for p in &w.parts{f.part(p);}
     f.buf
 }
 
+#[path="cards.rs"] pub(super) mod cards;
+fn screen(d:&mut Canvas<'_>,s:&Studio,world:&World,width:u32){
+    let height=width*9/16;
+    #[cfg(all(feature="studio-urx",not(target_arch="wasm32")))]
+    let gpu=if std::env::var_os("UZOR_STUDIO_CPU").is_some(){Err("CPU requested".to_string())}
+        else{super::venue_gpu::render(world,width,height)};
+    #[cfg(not(all(feature="studio-urx",not(target_arch="wasm32"))))]
+    let gpu:Result<Vec<u8>,String>=Err("portable build".into());
+    let pixels=match gpu{
+        Ok(pixels)=>{*s.backend.borrow_mut()="URX 3D".into();pixels}
+        Err(error)=>{
+            if std::env::var_os("UZOR_STUDIO_GPU_TRACE").is_some() && s.backend.borrow().is_empty(){
+                eprintln!("URX fallback: {error}");
+            }
+            *s.backend.borrow_mut()=format!("CPU / {error}");render(world,width,height)}
+    };
+    if let Some(t)=d.c.image_painter(){t.draw_image_rgba(&pixels,width,height,0.,0.,1440.,810.);}
+}
 pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,_shot:&Shot){
     let pose=Pose::sample(s);
     let world=pose.world();
@@ -345,21 +401,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,_shot:&Shot){
     d.hit(Action::Deck(Op::Live(9)),1347.,0.,93.,810.);
     if d.c.image_painter().is_none(){return;}
     let width=if d.scale<0.58{768}else if s.playing{960}else{1440};
-    let height=width*9/16;
-    #[cfg(all(feature="studio-urx",not(target_arch="wasm32")))]
-    let gpu=if std::env::var_os("UZOR_STUDIO_CPU").is_some(){Err("CPU requested".to_string())}
-        else{super::venue_gpu::render(&world,width,height)};
-    #[cfg(not(all(feature="studio-urx",not(target_arch="wasm32"))))]
-    let gpu:Result<Vec<u8>,String>=Err("portable build".into());
-    let pixels=match gpu{
-        Ok(pixels)=>{*s.backend.borrow_mut()="URX 3D".into();pixels}
-        Err(error)=>{
-            if std::env::var_os("UZOR_STUDIO_GPU_TRACE").is_some() && s.backend.borrow().is_empty(){
-                eprintln!("URX fallback: {error}");
-            }
-            *s.backend.borrow_mut()=format!("CPU / {error}");render(&world,width,height)}
-    };
-    if let Some(t)=d.c.image_painter(){t.draw_image_rgba(&pixels,width,height,0.,0.,1440.,810.);}
+    screen(d,s,&world,width);
     // Optical flare from the die on actual impact.
     if pose.flash>0.01{
         if let Some(q)=lens.project(pose.contact()){

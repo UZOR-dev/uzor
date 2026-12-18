@@ -4,8 +4,9 @@
     python -B inspect_media.py E5h7mluTNh0 --start 1:49:08 --captions notes.vtt --lang ru --out Cues
     python -B inspect_media.py https://example.org/owned.m3u8 --allow-network --duration 8 --out Range
 
-Review only. Use sources you are allowed to inspect. A platform link never
-triggers media acquisition. Attach an authorized local copy with --attach,
+Use sources you are allowed to inspect. --allow-network permits one bounded
+public YouTube section through yt-dlp. By default links stay metadata-only.
+An attached local copy overrides the network path. Supply it with --attach,
 using --origin for a trimmed copy. Sidecar timestamps use source time unless
 --caption-offset is supplied. No inferred text or word-level timing.
 
@@ -13,8 +14,8 @@ Remote input requires explicit consent. Direct files use a short-lived
 loopback range adapter. HLS accepts same-origin, unencrypted MPEG-TS media
 playlists, measured from the first listed segment. No cookies, provider API
 keys, browser state, redirects, page extraction or persisted delivery URLs.
-Only review thumbnails and measurements survive. --studio runs the existing
-local --analyze on temporary window audio and keeps only its musical evidence.
+--studio runs the native --analyze on window audio. --extract also retains
+editable sources, a MIDI estimate, frames and sample-accurate onset slices.
 """
 
 import argparse
@@ -290,7 +291,11 @@ def input_args(opts, source, start, end, work):
     remote = None
     protocols = "file"
     origin = seconds(opts.origin)
-    if opts.attach or mode == "file":
+    if mode == "youtube" and opts.allow_network and not opts.attach:
+        from media_window import youtube
+        path = youtube(source,start,end,work,run)
+        origin,fmt=start,"mov"
+    elif opts.attach or mode == "file":
         path = Path(opts.attach or opts.source).resolve(strict=True)
         if not path.is_file():
             raise ValueError("attachment must be a regular file")
@@ -302,8 +307,6 @@ def input_args(opts, source, start, end, work):
         source.update(bytes=size, head_tail_sha256=digest, access="local")
         fmt = FORMATS.get(path.suffix.lower().lstrip("."))
     else:
-        if mode == "youtube":
-            raise ValueError("link only, supply an authorized local copy with --attach")
         if not opts.allow_network:
             raise ValueError("network disabled, use --allow-network for an authorized direct source")
         remote = Remote(opts.source, opts.allow_loopback)
@@ -540,15 +543,15 @@ def sound(raw, log, track, offset, start, end):
     return report, (groups[0][0], y) if len(groups) == 1 else None
 
 
-def music(studio, segment, work, out):
+def music(studio, segment, work, out, retain=False):
     if segment is None:
         raise ValueError("select continuous sound before estimating music")
     sample, pcm = segment
-    wav, project = work / "mix.wav", work / "analysis"
+    wav, project = (out / "mix.wav",out / "Project") if retain else (work / "mix.wav",work / "analysis")
     with wave.open(str(wav), "wb") as w:
         w.setparams((2, 2, RATE, 0, "NONE", "NONE"))
         w.writeframes(pcm.tobytes())
-    run([str(studio.resolve(strict=True)), "--analyze", str(project), str(wav)], timeout=120)
+    run([str(studio.resolve(strict=True)), "--analyze", str(project), str(wav)], timeout=300)
     data = json.loads((project / "score.json").read_bytes())["transcription"]
     data.update(source_origin_sample=sample, clock="samples relative to source_origin_sample",
                 interpretation="Musical estimates only. Recurrence can also arise from speech.")
@@ -638,9 +641,10 @@ def inspect(opts, source, start, end):
     except ERRORS as error:
         report["text"].update(status="error", reason=issue(error))
     frames = []
-    if source["provider"] == "youtube" and not opts.attach:
+    report["project"]=dict(status="unavailable" if opts.extract else "not_requested")
+    if source["provider"] == "youtube" and not opts.attach and not opts.allow_network:
         source.update(access="link_only", reason="No platform media or captions requested. "
-                      "Attach permitted local media with --attach and timed text with --captions.")
+                      "Use --allow-network or attach permitted local media with --attach and timed text with --captions.")
     else:
         try:
             with TemporaryDirectory(dir=out) as directory:
@@ -675,14 +679,34 @@ def inspect(opts, source, start, end):
                             continue
                         if kind == "audio" and opts.studio:
                             try:
-                                report["music"] = music(opts.studio, segment, work, out)
+                                report["music"] = music(opts.studio, segment, work, out, opts.extract)
                             except ERRORS as error:
                                 report["music"].update(status="error", reason=issue(error))
+                            if opts.extract and report["music"]["status"]=="estimated":
+                                try:
+                                    from media_window import project
+                                    report["project"]=project(out,segment,report,frames,args,origin,run)
+                                except ERRORS as error:
+                                    report["project"].update(status="error", reason=issue(error))
+                    if opts.extract and frames and not any(s.get("codec_type")=="audio" for s in streams):
+                        # A silent movie still needs an exact editing clock. Never
+                        # publish synthetic audio observations in the scan.
+                        try:
+                            import numpy as np
+                            from media_window import project
+                            first=round(frames[0][0]*RATE)
+                            span=round(frames[-1][1]*RATE)-first
+                            segment=(first,np.zeros((span,2),dtype="<i2"))
+                            music(opts.studio,segment,work,out,True)
+                            report["project"]=project(out,segment,report,frames,args,origin,run)
+                        except ERRORS as error:
+                            report["project"].update(status="error",reason=issue(error))
         except ERRORS as error:
             report["issues"].append(issue(error))
     if frames:
         try:
-            report["board"] = storyboard(out, frames, report, origin, start, end, opts.hot, opts.query)
+            clock0=Fraction(report["project"]["source_origin_sample"],RATE) if report["project"]["status"]=="available" else origin
+            report["board"] = storyboard(out, frames, report, clock0, start, end, opts.hot, opts.query)
         except ERRORS as error:
             report["board"].update(status="error", reason=issue(error))
     report["vector"] = dict(status="not_requested" if not opts.vectorizer else "unavailable")
@@ -704,7 +728,7 @@ def inspect(opts, source, start, end):
                 scope="decoded review proxy", file="vector/parity.json", lower_error=result["lower_error"])
         except ERRORS as error:
             report["vector"].update(status="error", reason=issue(error))
-    tracks = ("video", "audio", "text", "music", "board", "vector")
+    tracks = ("video", "audio", "text", "music", "board", "vector","project")
     states = {k: report[k]["status"] for k in tracks}
     if states["video"] == "available" or states["audio"] == "available":
         status = "partial" if "error" in states.values() or report["issues"] else "observed"
@@ -726,7 +750,7 @@ def main():
     parser.add_argument("--duration", default="10", help="review length in seconds, up to 30")
     parser.add_argument("--attach", type=Path, help="permitted local media for a platform link")
     parser.add_argument("--origin", default="0", help="source timestamp of the attached media start")
-    parser.add_argument("--allow-network", action="store_true", help="permit this direct HTTP(S)/HLS origin")
+    parser.add_argument("--allow-network", action="store_true", help="permit this direct HTTP(S), HLS or public YouTube source")
     parser.add_argument("--allow-loopback", action="store_true", help="also permit a local test server")
     parser.add_argument("--captions", type=Path, help="authorized local UTF-8 SRT or WebVTT")
     parser.add_argument("--caption-offset", type=Fraction, default=0, help="add signed seconds to sidecar times")
@@ -741,7 +765,10 @@ def main():
     parser.add_argument("--hot", type=int, default=6, help="strongest changes and attacks to mark, 0 to 16 each")
     parser.add_argument("--vectorizer", type=Path, help="Uzor vectorizer executable for a comparison of one proxy frame")
     parser.add_argument("--trace-at", help="absolute seconds for SVG comparison, defaults to strongest change")
+    parser.add_argument("--extract", action="store_true",help="retain native project, MIDI, audio slices and source frames")
     opts = parser.parse_args()
+    if opts.extract and not opts.studio:
+        parser.error("--extract requires --studio EXE")
     if opts.trace_at is not None and not opts.vectorizer:
         parser.error("--trace-at needs --vectorizer")
     try:

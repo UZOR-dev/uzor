@@ -6,6 +6,7 @@ use super::super::stagecraft;
 pub(super) fn view(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
     let p=stagecraft::params(s);
     // Forge moves the 3D camera itself. Flat stages use a cropped rostrum.
+    if id==54{cinder::cards::draw(d,s,shot);return;}
     if id==50{cinder::draw(d,s,shot);return;}
     let z=1.+1.2*p[0];
     let (left,top)=(-1440.*(z-1.)*p[1],-810.*(z-1.)*p[2]);
@@ -72,7 +73,7 @@ pub(super) fn panel(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     let labels=["Zoom","Truck","Crane","Gravity","Bounce","Texture","Loop speed","Loop phase"];
     let mut row=0;
     for i in 0..8{
-        if (3..6).contains(&i)&&!matches!(source,50|52)||i>=6&&s.strip.is_none(){continue;}
+        if (3..6).contains(&i)&&!matches!(source,50|52|54)||i>=6&&s.strip.is_none(){continue;}
         let y=176.+row as f64*65.;
         row+=1;
         let hot=d.hit(Action::Deck(Op::Scene(i)),1032.,y-28.,344.,57.);

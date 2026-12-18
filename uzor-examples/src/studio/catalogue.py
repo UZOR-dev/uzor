@@ -65,6 +65,40 @@ def build(args):
         row.update(name=name, score=score, review=review, sheet=image(board / "sheet.jpg"),
                    cover=image(board / "cover.jpg"), frames=SHOTS[name], film=movie.resolve().as_uri(),
                    proof=(board / "proof.json").resolve().as_uri(), streams=streams["streams"])
+    if args.studies:
+        first_pass={}
+        assessment={}
+        if args.notes:
+            for file in ("daylight.json","midnight.json"):
+                first_pass.update(load(args.notes/file))
+        if args.assessment:
+            for file in ("daylight.json","midnight.json"):
+                assessment.update(load(args.assessment/file))
+        for style,row in designs.items():
+            if "score" in row:
+                continue
+            root=args.studies/style
+            score=load(root/"score.json")
+            rec=load(root/"receipt.json")
+            scan=load(root/"scan.json")
+            if score["composer"]["song"]!=style or rec["song"]!=style or scan["id"]!=style:
+                raise ValueError(f"mismatched render for {style}")
+            controls=list(dict.fromkeys((c["name"],c["id"].rsplit("/",1)[1])
+                for shot in rec["shots"] for c in shot["scene"]["controls"]))
+            audio=(root/"preview.wav").resolve()
+            if not audio.is_file():raise ValueError(f"no music for {style}")
+            movie=root/"study.mp4"
+            row.update(film=movie.resolve().as_uri() if movie.is_file() else None,assessment=assessment.get(style),
+                name=style,study=True,score=score,cover=image(root/"cover.jpg"),sheet=image(root/"sheet.jpg"),
+                proof=(root/"receipt.json").resolve().as_uri(),audio=audio.as_uri(),
+                frames=[shot["frame"] for shot in rec["shots"]],duration=scan["duration"],scan=scan,
+                firstPass=first_pass.get(style),cuts=[shot["frames"][0] for shot in rec["cuts"]],
+                review=dict(title=row["title"],music=score["title"],
+                    hit="Громкость в кадре  ·  "+"  /  ".join(f"{label} → {lane}" for label,lane in controls)
+                        if controls else "На контрольных кадрах нет доступной ручки.",
+                    gap=f'{scan["backend"]}   ·   {scan["db"]} dBFS RMS   ·   '+
+                        f'управление в {scan["visible"]} из 6 кадров'+
+                        ("   ·   проверить "+", ".join(scan["flags"]) if scan["flags"] else "")))
     return list(designs.values())
 
 
@@ -75,6 +109,9 @@ if __name__ == "__main__":
     cli.add_argument("review", type=Path)
     cli.add_argument("output", type=Path)
     cli.add_argument("--briefs", type=Path, default=Path(__file__).with_name("presets") / "venues" / "briefs.tsv")
+    cli.add_argument("--studies",type=Path,help="Short native studies, after proofs.py")
+    cli.add_argument("--notes",type=Path,help="Optional first-pass review directory")
+    cli.add_argument("--assessment",type=Path,help="Optional revised review directory")
     opts=cli.parse_args()
     body=json.dumps(build(opts), ensure_ascii=False, separators=(",",":"))
     with opts.output.open("x", encoding="utf-8") as file:

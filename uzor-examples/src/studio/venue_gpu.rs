@@ -119,7 +119,7 @@ struct Library {
     boxes: Vec<(Vec3,Shape)>,
     barrels: Vec<(f32,Shape)>,
     sphere: Shape,
-    finishes: [PbrMaterial;7],
+    finishes: [PbrMaterial;13],
 }
 
 impl Library {
@@ -140,12 +140,30 @@ impl Library {
     fn scene(&self, world:&World, scene:&mut Scene3D) {
         scene.nodes.clear();
         scene.lights.clear();
-        scene.clear_color = [0.0024,0.0038,0.0071,1.];
+        scene.clear_color = world.sky.map(|c|{
+            let [r,g,b]=c.map(|v|(v as f32/255.).powf(2.2));
+            [r,g,b,1.]
+        }).unwrap_or([0.0024,0.0038,0.0071,1.]);
+        if let Some(sky)=world.sky{
+            // A set's ambient follows its sky. Raking rear lights should
+            // separate silhouettes without mirroring a white bar on the floor.
+            let tint=sky.map(|x|x as f32/255.);
+            let day=(tint[0]*0.26+tint[1]*0.60+tint[2]*0.14).clamp(0.,1.);
+            let side=if tint[0]>tint[2]{-1.}else{1.};
+            scene.ambient=tint.map(|c|0.084+c*0.136);
+            let key=Vec3::new(side*(0.6+day*0.4),-1.,-0.65-day*0.46);
+            scene.push_light(Light::directional(key,[1.,0.825+0.12*day,0.717+0.21*day],2.42+day*0.54));
+            let edge=tint.map(|c|0.51+c*0.44);
+            scene.push_light(Light::directional(Vec3::new(-side,-0.81,0.34),edge,1.34));
+            scene.push_light(Light::directional(Vec3::new(-0.2*side,0.14,-0.91),
+                [0.42+day*0.3,0.45,0.57],0.49));
+        }else{
         scene.ambient = [0.048,0.065,0.094];
         // Key, cold separation from the rear and a long amber edge source.
         scene.push_light(Light::directional(Vec3::new(0.64,-1.,-0.54),[1.,0.88,0.71],3.08));
         scene.push_light(Light::directional(Vec3::new(-0.56,-0.43,0.92),[0.35,0.63,1.],2.42));
         scene.push_light(Light::directional(Vec3::new(-0.91,0.18,-0.25),[1.,0.38,0.093],1.22));
+        }
         let mut practicals:Vec<(f32,Vec3,[f32;3])> = Vec::new();
         for part in &world.parts {
             let center = Vec3::from_array(part.center);
@@ -193,7 +211,10 @@ impl Library {
                 // retains a small specular floor even on blackened parts.
                 if part.surface==3 { rgb=[1.;3]; }
                 if part.surface==1 { rgb=rgb.map(|c| 0.055+c*0.91); }
-                let mat = self.finishes.get(part.surface as usize).unwrap_or(&self.finishes[0]);
+                let ground=world.sky.is_some() && part.kind==Kind::Box &&
+                    part.basis[1][1].abs()<0.31 && part.basis[0][0].abs()>2.9 &&
+                    part.basis[2][2].abs()>1.4 && matches!(part.surface,0|1|2|6|8|10);
+                let mat = self.finishes.get(if ground{12}else{part.surface as usize}).unwrap_or(&self.finishes[0]);
                 Node::new_pbr(shape.solid.clone(),mat.clone())
             };
             scene.push(node.with_scale(size).with_rotation(rotation).with_translation(center)
@@ -246,6 +267,21 @@ fn finish(device:&wgpu::Device,queue:&wgpu::Queue,id:u8) -> PbrMaterial {
                     let tread = if (x+y)%16<4 {0.24} else {0.};
                     (0.78+tread+grit*0.093,tread*0.68)
                 }
+                7 => {
+                    let u=x as f32/N as f32*std::f32::consts::TAU;
+                    let v=y as f32/N as f32*std::f32::consts::TAU;
+                    let wood=(v*17.+u.sin()*1.8+(u+v*2.).cos()).sin();
+                    (0.88+0.105*wood+0.07*line,wood*0.113+grit*0.039)
+                }
+                8 => (0.987+grit*0.014,grit*0.012),
+                9 => (0.92+line*0.12,line*0.16+grit*0.028),
+                10 => (0.996+grit*0.004,grit*0.004),
+                11 => {
+                    let warp=((x+y)%8) as f32;
+                    let weft=((N+x-y)%8) as f32;
+                    let braid=(warp.min(8.-warp)*weft.min(8.-weft))*0.0625;
+                    (0.78+0.18*braid+grit*0.051,braid*0.53+grit*0.095)
+                }
                 _ => (0.945+grit*0.071,grit*0.036),
             };
             height[y*N+x] = relief;
@@ -273,6 +309,12 @@ fn finish(device:&wgpu::Device,queue:&wgpu::Queue,id:u8) -> PbrMaterial {
         3 => (0.10,0.54,0.38),
         5 => (0.63,0.51,0.40),
         6 => (0.02,0.83,0.24),
+        7 => (0.02,0.59,0.49),
+        8 => (0.04,0.27,0.61),
+        9 => (0.83,0.29,0.69),
+        10 => (0.14,0.17,0.55),
+        11 => (0.01,0.89,0.52),
+        12 => (0.0,0.97,0.44),
         _ => (0.04,0.72,0.35),
     };
     PbrMaterial::new(upload(&albedo)).with_normal_map(upload(&normal))
@@ -509,6 +551,7 @@ impl Stage {
             *targets = checked(device,"resize",|| Targets::new(device,resolve,w,h))?;
         }
         library.scene(world,scene);
+        engine.set_bloom_strength(if world.sky.is_some(){0.117}else{0.20});
         engine.set_ssao_radius_px((h as f32*0.012).clamp(3.,20.));
         let index = checked(device,"frame",|| {
             queue.write_buffer(&targets.settings,0,&world.grain.clamp(0.,1.).to_le_bytes());

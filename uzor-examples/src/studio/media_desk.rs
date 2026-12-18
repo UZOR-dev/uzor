@@ -1,0 +1,174 @@
+//! An onset or a shot is a selection in the normal non-destructive editor.
+//! The source scan stays immutable even after the timeline has been rearranged.
+use super::*;
+use super::super::{Tool,Value,json};
+
+fn selected(s:&Studio)->Option<(usize,u32,u32)>{
+    let pick=s.edit.pick?;
+    let super::super::Lane::Audio(k)=pick.lane else{return None};
+    let [a,b]=pick.samples(s.time.hop());
+    (b-a<=8*48000&&s.score["mute"][CHANNELS[k]]!=true&&
+        s.score["solo"].as_str().is_none_or(|name|name==CHANNELS[k])).then_some((k,a,b))
+}
+pub(in crate::studio) fn map_sample(s:&Studio,next:&mut Value,k:usize)->Result<(),String>{
+    use base64::{Engine as _,engine::general_purpose::STANDARD};
+    let (lane,a,b)=selected(s).ok_or("select up to eight seconds of audible audio")?;
+    let wav=s.mix.track(&s.score,&s.time,lane,a as usize,b as usize);
+    let list=next.as_object_mut().unwrap().entry("bank").or_insert_with(||json!([]))
+        .as_array_mut().ok_or("invalid sample bank")?;
+    let encoded=STANDARD.encode(wav);
+    let id=if let Some(row)=list.iter().find(|r|r["wav"].as_str()==Some(encoded.as_str())){
+        row["id"].clone()
+    }else{
+        let mut i=0;
+        while list.iter().any(|r|r["id"]==format!("cut-{i}")){i+=1;}
+        let id=json!(format!("cut-{i}"));
+        list.push(json!({"id":id,"label":format!("{}  {}-{}",CHANNELS[lane],a,b),"wav":encoded}));
+        id
+    };
+    super::super::bank::assign(next,k,Some(&id))?;
+    if serde_json::to_vec(next).map_err(super::super::err)?.len()>8*1024*1024{return Err("save this slice as a WAV instead".into());}
+    Ok(())
+}
+
+// A cut, reverse, duplicate or insert changes the source position under the
+// playhead. Keep the scan immutable and query the visible clip's time map.
+fn source_frame(s:&Studio)->Option<u32>{
+    let reel=s.reel.as_ref()?;
+    reel.film.visible(s.frame).into_iter().rev().find_map(|(clip,pose)|{
+        (clip.source.as_deref()==Some("source")&&reel.hidden&(1<<clip.track)==0&&pose.alpha>0.).then_some(pose.source_frame)
+    })
+}
+pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
+    let review=s.score.get("review").ok_or("open an inspected source")?;
+    let frames=model::list(&review["motion"]);
+    let current=source_frame(s);
+    let at=p.get("frame").map(|v|v.as_u64().ok_or("expected source frame")).transpose()?.or(current.map(u64::from));
+    let f=at.unwrap_or(frames.len() as u64);
+    if p.get("frame").is_some() && f>=frames.len() as u64{return Err("frame outside source scan".into());}
+    let mut result=review.clone();
+    if let Some(fields)=result.as_object_mut(){fields.remove("motion");}
+    if let Some(count)=p.get("count"){
+        let size=count.as_u64().filter(|n|(1..=64).contains(n)).ok_or("expected 1..64 motion frames")?;
+        result["stack"]=json!(frames.iter().skip(f as usize).take(size as usize).collect::<Vec<_>>());
+    }
+    result["kit"]=s.score["kit"].clone();
+    result["frame"]=json!(at);
+    result["timelineFrame"]=json!(s.frame);
+    result["visibleSourceFrame"]=json!(current);
+    result["revision"]=json!(s.revision);
+    result["motion"]=json!(frames.get(f as usize));
+    result["edits"]=s.edit.report(s);
+    result["channels"]=json!(CHANNELS);
+    result["estimates"]=json!(review["audio"]!=false);
+    result["lane"]=json!(CHANNELS[s.deck.channel]);
+    result["sourceOnsetsAligned"]=json!(aligned(s));
+    result["commands"]=json!(["studio/media/shot/{i}","studio/media/stem/{lane}","studio/media/slice/{i}",
+        "studio/range/select","studio/range/loop","studio/range/sample","studio/media/map/{voice}"]);
+    Ok(result)
+}
+pub(in crate::studio) fn aligned(s:&Studio)->bool{
+    ["sampleEdits","audioEdits"].iter().all(|k|s.score[*k].get(CHANNELS[s.deck.channel]).is_none())
+}
+pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
+    let r=&s.score["review"];
+    let samples=model::list(&r["samples"]);
+    let motion=model::list(&r["motion"]);
+    let clips=model::list(&s.score["film"]["clips"]);
+    let f=s.frame as usize;
+    let lane=s.deck.channel;
+    let mark=s.sample() as u64;
+    let i=samples.partition_point(|x|x["samples"][0].as_u64().unwrap_or(0)<=mark).saturating_sub(1);
+    let at=clips.partition_point(|x|x["span"][0].as_u64().unwrap_or(0)<=f as u64).saturating_sub(1);
+    d.rect("#0d1117",0.,0.,1404.,720.,0.);
+    d.label("Source",23.,37.,26,TEXT);
+    d.label(&format!("F {:04}   /   {:04}     +{} smp     48 kHz",f,s.time.frames,s.sub),157.,38.,16,JADE);
+    for (j,(ix,name)) in [(27,"Notes"),(11,"Timeline"),(18,"Sampler"),(0,"Mixer")].into_iter().enumerate(){
+        key(d,Op::Focus(ix),name,644.+117.*j as f64,15.,110.,40.,TEXT,false);
+    }
+    button(d,Action::Prev,"<",1126.,15.,54.,40.,TEXT,false);
+    button(d,Action::Play,if s.playing{"Pause"}else{"Play"},1187.,15.,130.,40.,JADE,true);
+    button(d,Action::Next,">",1324.,15.,54.,40.,TEXT,false);
+    let video=Rect::new(22.,76.,560.,315.);
+    if let Some(film)=&s.reel{
+        film.draw(d.c,s.frame,s.time.fps,video);
+    }else{
+        d.rect(CARD,22.,76.,560.,315.,4.);
+        d.mid("Audio only",302.,233.,24,DIM);
+    }
+    d.rect(CARD,598.,76.,380.,315.,7.);
+    let source=source_frame(s);
+    let item=source.and_then(|i|motion.get(i as usize)).unwrap_or(&Value::Null);
+    d.label(&source.map_or("Source motion".into(),|i|format!("Motion   /   F {i:04}")),622.,105.,16,TEXT);
+    d.end(&format!("{:.1}% active",item["area"].as_f64().unwrap_or(0.)*100.),956.,105.,14,GOLD);
+    if let Some(heat)=item["heat"].as_str().filter(|v|v.is_ascii()&&v.len()==672){
+        let stops=["#202733","#283c52","#365975","#407f91","#42aeaa","#82e1c2","#e4dd91","#ff9964","#fff0ce"];
+        for (n,px) in heat.as_bytes().chunks_exact(2).enumerate(){
+            let val=u8::from_str_radix(std::str::from_utf8(px).unwrap_or("00"),16).unwrap_or(0) as usize;
+            d.rect(stops[(val/6).min(8)],620.+14.*(n%24) as f64,125.+14.*(n/24) as f64,13.,13.,1.);
+        }
+    }else{d.mid("No matching pair",788.,227.,16,DIM);}
+    let n=motion.len().max(1);
+    for j in 0..168{
+        let k=j*n/168;
+        let h=motion.get(k..((j+1)*n/168).max(k+1)).unwrap_or_default().iter()
+            .map(|x|x["mean"].as_f64().unwrap_or(0.)).fold(0.,f64::max).min(42.);
+        d.rect(if h>21.{RED}else{BLUE},620.+j as f64*2.,372.-h,1.8,1.+h,0.);
+    }
+    if let Some(ix)=source{d.rect(TEXT,620.+336.*(ix as f64/n as f64).min(1.),326.,2.,49.,0.);}
+    d.rect(CARD,994.,76.,384.,315.,7.);
+    d.label(if r["audio"]==false{"Silent source"}else{"Estimated stems"},1016.,105.,16,TEXT);
+    for (k,name) in CHANNELS.iter().enumerate(){
+        let y=127.+k as f64*51.;
+        key(d,Op::Stem(k),name,1014.,y,94.,33.,INKS[k],lane==k);
+        d.rect(BASE,1122.,y+11.,135.,10.,2.);
+        d.rect(INKS[k],1122.,y+11.,135.*(s.mix.levels[f][k] as f64).clamp(0.,1.),10.,2.);
+        key(d,Op::Mute(k),"M",1270.,y,40.,33.,RED,s.score["mute"][*name]==true);
+        key(d,Op::Solo(k),"S",1316.,y,40.,33.,JADE,s.score["solo"]==*name);
+    }
+    d.label(&format!("Shots   {}",clips.len()),23.,421.,15,TEXT);
+    if let Some(film)=&s.reel{
+        let first=at.saturating_sub(3).min(clips.len().saturating_sub(8));
+        for (j,c) in clips.iter().enumerate().skip(first).take(8){
+            let x=154.+154.*(j-first) as f64;
+            let (a,b)=(c["span"][0].as_u64().unwrap_or(0),c["span"][1].as_u64().unwrap_or(0));
+            let over=d.hit(Action::Deck(Op::Shot(j)),x,404.,147.,97.);
+            d.rect(if at==j{JADE}else if over{BLUE}else{CARD},x,404.,147.,97.,4.);
+            let _=film.thumbnail(d.c,Rect::new(x+3.,407.,141.,73.),((a+b)/2) as u32,s.time.fps);
+            d.mid(&format!("{} – {}",a,b.saturating_sub(1)),x+73.,491.,13,if at==j||over{BASE}else{TEXT});
+        }
+    }
+    d.label(&format!("Slices  {}",samples.len()),23.,535.,15,TEXT);
+    d.label(&CHANNELS[lane].to_uppercase(),23.,558.,13,INKS[lane]);
+    if aligned(s){
+        let first=i.saturating_sub(12).min(samples.len().saturating_sub(28));
+        for (j,t) in samples.iter().enumerate().skip(first).take(28){
+            let x=154.+44.*(j-first) as f64;
+            let h=(t["rms"][lane].as_f64().unwrap_or(0.)*230.).min(43.);
+            key(d,Op::Slice(j),&format!("{:02}",j+1),x,517.,39.,32.,INKS[lane],i==j);
+            d.rect(INKS[lane],x,598.-h,39.,h+1.,2.);
+        }
+    }else{d.label("Stem edited. Use Timeline for new boundaries or Undo to restore onset selection.",155.,551.,17,GOLD);}
+    d.label(&format!("Sample {:07}",mark),22.,626.,15,JADE);
+    let status=if let Some(p)=s.edit.pick{format!("{}    {} – {}    {}",p.lane.name(),p.a,p.b,if p.fine{"samples"}else{"frames"})}
+        else{"Choose a shot or select a stem and a slice".into()};
+    d.label(&status,231.,626.,15,TEXT);
+    let elapsed=source.map_or(if s.reel.is_some(){u64::MAX/2}else{mark},|ix|ix as u64*s.time.hop() as u64+s.sub as u64);
+    let time=elapsed as f64/48000.+r["origin"].as_u64().unwrap_or(0) as f64/48000.;
+    if selected(s).is_some(){
+        d.label("Assign to",776.,625.,14,DIM);
+        for (k,name) in TRACKS.iter().enumerate(){
+            key(d,Op::Map(k),name,865.+129.*k as f64,609.,120.,31.,GOLD,
+                s.score["kit"][*name].as_str().is_some_and(|id|id.starts_with("cut-")));
+        }
+    }else if let Some(c)=model::list(&r["captions"]).iter().find(|c|c["start_s"].as_f64().unwrap_or(0.)<=time&&time<c["end_s"].as_f64().unwrap_or(0.)){
+        d.end(&clip(c["text"].as_str().unwrap_or(""),60),1378.,626.,14,GOLD);
+    }
+    for (j,(tool,title)) in [(Tool::Loop,"Loop"),(Tool::Copy,"Copy"),(Tool::RippleCut,"Ripple cut"),(Tool::Insert,"Insert"),
+        (Tool::Duplicate,"Duplicate"),(Tool::Undo,"Undo"),(Tool::Redo,"Redo"),(Tool::Sample,"Save WAV")].into_iter().enumerate(){
+        let x=22.+j as f64*171.;
+        if s.edit.available(tool)&&(tool!=Tool::Sample||s.can_save()){
+            button(d,Action::Range(tool),title,x,649.,160.,47.,if j==7{GOLD}else{JADE},tool==Tool::Loop&&s.edit.looping);
+        }else{d.mid(title,x+80.,673.,14,"#646d7c");}
+    }
+}

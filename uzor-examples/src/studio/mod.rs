@@ -387,6 +387,30 @@ impl Studio{
         self.edit_action(action,param,cursor,pos,None)
     }
     fn edit_action(&mut self,action:Action,param:Option<f64>,cursor:Option<(f64,f64)>,pos:Option<[f64;3]>,patch:Option<&Value>)->Result<Value,String>{
+        if let Action::Deck(Op::Stem(k))=action{
+            if let Some(pick)=self.edit.pick.filter(|p|matches!(p.lane,Lane::Audio(_))){
+                let mut spec=pick.json();
+                spec["lane"]=json!(CHANNELS[k]);
+                return self.edit_action(Action::Range(Tool::Select),None,None,None,Some(&spec));
+            }
+        }
+        if let Action::Deck(op @ (Op::Slice(_)|Op::Shot(_)))=action{
+            let spec=match op{
+                Op::Slice(i)=>{
+                    if !instruments::media_desk::aligned(self){
+                        return Err("source onset map predates this edit, use the timeline".into());
+                    }
+                    let row=self.score["review"]["samples"].get(i).ok_or("missing onset")?;
+                    json!({"lane":CHANNELS[self.deck.channel],"samples":row["samples"]})
+                }
+                Op::Shot(i)=>{
+                    let clip=self.score["film"]["clips"].get(i).ok_or("missing film shot")?;
+                    json!({"lane":"picture","span":clip["span"]})
+                }
+                _=>unreachable!(),
+            };
+            return self.edit_action(Action::Range(Tool::Select),None,None,None,Some(&spec));
+        }
         let mut next=self.score.clone();
         let flag=|was:bool|patch.map(|v|v.as_bool().ok_or("expected true or false")).unwrap_or(Ok(!was));
         let mut play=None;
@@ -445,6 +469,12 @@ impl Studio{
             }
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
+                Op::Slice(_)|Op::Shot(_)=>unreachable!(),
+                Op::Stem(k)=>self.deck.channel=k,
+                Op::Map(k)=>{
+                    instruments::media_desk::map_sample(self,&mut next,k)?;
+                    preview=Some((k,2));
+                }
                 Op::Stage=>self.deck.focus=Some(self.deck.resolve("stage")?),
                 Op::Cue(i,k)=>{
                     seek=direction::edit(&mut next,&self.time,i,k,patch)?;
@@ -917,6 +947,13 @@ impl Studio{
         }
         // A whole shot list can exceed the monitor viewport. Address any
         // row through the director feed even while its page is off screen.
+        if feed==Some(55){
+            for (prefix,op) in [("studio/media/shot/",Op::Shot as fn(usize)->Op),("studio/media/slice/",Op::Slice)]{
+                if let Some(ix)=id.strip_prefix(prefix){
+                    return self.commit(Action::Deck(op(ix.parse().map_err(|_|"invalid index")?)),None,None,None);
+                }
+            }
+        }
         if feed==Some(46)&&!id.contains('@'){
             if let Some((op,row))=id.strip_prefix("studio/director/").and_then(|x|x.split_once('/')){
                 let k=direction::EDITS.iter().position(|name|*name==op).ok_or("unknown shot operation")?;
@@ -963,7 +1000,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -971,6 +1008,7 @@ impl Page for Studio{
             "studio-vision"=>Some(self.vision_query(p)),
             "studio-analysis"=>Some(self.analysis_query(p)),
             "studio-live"=>Some(Ok(self.live_state())),
+            "studio-media"=>Some(instruments::media_desk::report(self,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
             "studio-director"=>Some(Ok(direction::report(self))),
             _=>None,
@@ -1371,6 +1409,37 @@ mod tests{
 
     fn range(p:&mut Studio,op:&str,value:Value)->Result<Value,String>{
         p.command(&json!({"revision":p.revision,"id":format!("studio/range/{op}"),"value":value}))
+    }
+
+    #[test]
+    fn inspected_ranges_are_real_edits_and_reject_stale_source_onsets(){
+        let score=json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{},
+            "review":{"samples":[{"samples":[53,1449]}],"motion":[{"mean":8.0}]},"desk":{"start":"desk/media"},
+            "film":{"sources":{},"paper":"#0b1619","clips":[
+                {"id":"a","track":0,"span":[6,8],"text":"Short insert","keys":[[0,16,80,40,1]]}
+            ]}});
+        let mut p=Studio::from_score(score,None,None,None,true).unwrap();
+        p.bind_reel(Some(Path::new(".")),false).unwrap();
+        let select=|s:&mut Studio,id:&str|s.command(&json!({"revision":s.revision,"id":format!("studio/media/{id}"),"feed":"desk/media"}));
+        select(&mut p,"shot/0").unwrap();
+        assert_eq!(p.edit.pick.unwrap().json(),json!({"lane":"picture","span":[6,8]}));
+        select(&mut p,"stem/bass").unwrap();
+        select(&mut p,"slice/0").unwrap();
+        assert_eq!(p.sample(),53);
+        assert_eq!(p.edit.pick.unwrap().json(),json!({"lane":"bass","samples":[53,1449]}));
+        select(&mut p,"map/hat").unwrap();
+        let assigned=p.score["kit"]["hat"].as_str().unwrap();
+        let audio=bank::voices(&p.score).unwrap();
+        assert_eq!(audio[2].as_ref().unwrap().len(),1396);
+        assert!(assigned.starts_with("cut-"));
+        range(&mut p,"undo",Value::Null).unwrap();
+        assert_eq!(p.score["kit"],Value::Null);
+        range(&mut p,"ripple-cut",Value::Null).unwrap();
+        assert!(select(&mut p,"slice/0").is_err());
+        range(&mut p,"undo",Value::Null).unwrap();
+        select(&mut p,"slice/0").unwrap();
+        let v=instruments::media_desk::report(&p,&json!({"frame":0})).unwrap();
+        assert_eq!(v["motion"]["mean"],8.0);
     }
 
     #[test]

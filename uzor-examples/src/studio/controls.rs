@@ -104,6 +104,10 @@ impl Studio {
                 Op::Rescore=>(K::Toggle,C::PointingHand,json!(self.score["rescore"]==true),"toggle | bool"),
                 Op::Redrum=>(K::Toggle,C::PointingHand,json!(self.score["redrum"]==true),"toggle | bool"),
                 Op::Engine(k)=>(K::Slider,C::ResizeVertical,json!(self.engine(k)),"multiplier:0.5..1.6"),
+                Op::Map(k)=>(K::Button,C::PointingHand,json!(self.score["kit"][TRACKS[k]]),"map selection to voice"),
+                Op::Slice(i)=>(K::Button,C::PointingHand,json!(self.score["review"]["samples"].get(i)),"select samples"),
+                Op::Shot(i)=>(K::Button,C::PointingHand,json!(self.score["film"]["clips"].get(i)),"select shot"),
+                Op::Stem(i)=>(K::Button,C::PointingHand,json!(i==self.deck.channel),"choose stem"),
                 Op::Cue(i,k)=>{
                     let row=&self.score["stage"]["children"][i];
                     let v=match k{0=>row["beats"].clone(),1=>row["feed"].clone(),

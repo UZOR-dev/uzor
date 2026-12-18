@@ -11,6 +11,17 @@ mod volta;
 mod rally;
 mod cuts;
 mod venues;
+mod miniatures;
+const STUDIES:[&str;104]=[
+    "S002","S003","S004","S005","S006","S007","S008","S009","S010","S011","S012","S013","S014",
+    "S015","S016","S017","S018","S019","S020","S021","S022","S023","S024","S025","S026","S027",
+    "S028","S029","S030","S031","S032","S034","S035","S036","S037","S038","S039","S040","S041",
+    "S042","S043","S044","S045","S046","S047","S048","S049","S050","S052","S053","S054","S055",
+    "S056","S057","S058","S059","S060","S061","S062","S063","S064","S065","S066","S067","S068",
+    "S069","S070","S071","S072","S073","S074","S075","S076","S078","S079","S080","S081","S082",
+    "S083","S084","S085","S086","S087","S088","S089","S090","S091","S092","S093","S094","S095",
+    "S096","S097","S098","S099","S100","S102","S104","S105","S106","S107","S108","S109","S110",
+];
 
 pub(super) const PARAMS: [&str; 2] = ["tone", "drive"];
 pub(super) type Parts = [Vec<[f32;2]>;5];
@@ -53,38 +64,49 @@ struct Song {
     samples: usize,
     seed: u32,
     stage: &'static str,
-    synth: fn(u64,f64,f64,Grid)->(Parts,Value),
+    synth: Option<fn(u64,f64,f64,Grid)->(Parts,Value)>,
 }
 
 const SONGS: [Song;12] = [
     Song{id:"blue",title:"AFTER FIVE",bpm:144,bars:6,samples:cuts::N,seed:1051144,
-        stage:include_str!("presets/venues/blue.json"),synth:venues::blue},
+        stage:include_str!("presets/venues/blue.json"),synth:Some(venues::blue)},
     Song{id:"dust",title:"NIGHT SHIFT",bpm:96,bars:4,samples:cuts::N,seed:100196,
-        stage:include_str!("presets/venues/dust.json"),synth:venues::dust},
+        stage:include_str!("presets/venues/dust.json"),synth:Some(venues::dust)},
     Song{id:"spring",title:"SPIN CYCLE",bpm:144,bars:6,samples:cuts::N,seed:1101144,
-        stage:include_str!("presets/venues/spring.json"),synth:venues::spring},
+        stage:include_str!("presets/venues/spring.json"),synth:Some(venues::spring)},
     Song{id:"cinder",title:"HOT FORGE",bpm:168,bars:7,samples:cuts::N,seed:1077168,
-        stage:include_str!("presets/venues/cinder.json"),synth:venues::cinder},
+        stage:include_str!("presets/venues/cinder.json"),synth:Some(venues::cinder)},
     Song{id:"nod",title:"SOUND CHECK",bpm:120,bars:5,samples:cuts::N,seed:1103120,
-        stage:include_str!("presets/venues/nod.json"),synth:venues::nod},
+        stage:include_str!("presets/venues/nod.json"),synth:Some(venues::nod)},
     Song{id:"glass",title:"DEEP CLICK",bpm:120,bars:5,samples:cuts::N,seed:1033120,
-        stage:include_str!("presets/venues/glass.json"),synth:venues::glass},
+        stage:include_str!("presets/venues/glass.json"),synth:Some(venues::glass)},
     Song{id:"phase54",title:"PHASE 54",bpm:135,bars:14,samples:dsp::N,seed:540135,
-        stage:include_str!("presets/acid/phase54.stage.json"),synth:phase::compose},
+        stage:include_str!("presets/acid/phase54.stage.json"),synth:Some(phase::compose)},
     Song{id:"volta16",title:"VOLTA 16",bpm:160,bars:16,samples:dsp::N,seed:126160,
-        stage:include_str!("presets/acid/volta16.stage.json"),synth:volta::compose},
+        stage:include_str!("presets/acid/volta16.stage.json"),synth:Some(volta::compose)},
     Song{id:"rally",title:"APEX 50",bpm:125,bars:13,samples:dsp::N,seed:125050,
-        stage:include_str!("presets/acid/rally.stage.json"),synth:rally::compose},
+        stage:include_str!("presets/acid/rally.stage.json"),synth:Some(rally::compose)},
     Song{id:"relay",title:"ORBITAL CALL",bpm:168,bars:7,samples:cuts::N,seed:7250168,
-        stage:include_str!("presets/cuts/relay.json"),synth:cuts::relay},
+        stage:include_str!("presets/cuts/relay.json"),synth:Some(cuts::relay)},
     Song{id:"stamp",title:"JUST ONE CLAP",bpm:144,bars:6,samples:cuts::N,seed:240144,
-        stage:include_str!("presets/cuts/stamp.json"),synth:cuts::stamp},
+        stage:include_str!("presets/cuts/stamp.json"),synth:Some(cuts::stamp)},
     Song{id:"tide",title:"LOW WATER",bpm:96,bars:4,samples:cuts::N,seed:160096,
-        stage:include_str!("presets/cuts/tide.json"),synth:cuts::tide},
+        stage:include_str!("presets/cuts/tide.json"),synth:Some(cuts::tide)},
 ];
 
 fn song(name:&str)->Result<Song,String>{
-    SONGS.iter().find(|s|s.id==name).copied().ok_or_else(||"choose blue, dust, spring, cinder, nod, glass, phase54, volta16, rally, relay, stamp or tide".into())
+    if let Some(s)=SONGS.iter().find(|s|s.id==name){return Ok(*s);}
+    let id=if name=="delivery"{"delivery"}else{
+        *STUDIES.iter().find(|s|**s==name).ok_or("unknown Studio composition")?
+    };
+    let k=study_number(id);
+    let (bpm,bars)=miniatures::tempo(k);
+    let samples=Timeline::new(30,bpm,bars,&[])?.samples() as usize;
+    Ok(Song{id,title:miniatures::description(k),bpm,bars,samples,seed:51439+k,stage:"",synth:None})
+}
+
+fn study_number(name:&str)->u32{
+    if name=="delivery"{26}else{name.trim_start_matches('S').parse().unwrap_or(0)}
 }
 
 fn defaults(s:Song)->Value{
@@ -121,7 +143,10 @@ pub(super) struct Program {
 
 fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
     let (seed,tone,drive)=settings(s,recipe)?;
-    let (mut parts,mut pattern)=(s.synth)(seed as u64,tone,drive,grid);
+    let (mut parts,mut pattern)=match s.synth{
+        Some(f)=>f(seed as u64,tone,drive,grid),
+        None=>miniatures::synth(study_number(s.id),seed as u64,tone,drive,grid),
+    };
     let time=Timeline::new(30,s.bpm,s.bars,&[])?;
     let end=s.samples;
     if (time.samples() as usize)<end{return Err("short composition clock".into());}
@@ -169,7 +194,15 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
             steps.push(json!({"sample":a,"pitch":notes[index],"levels":levels,"velocity":cells.map(|row|row[j])}));
         }
     }
-    let stage:Value=serde_json::from_str(s.stage).map_err(err)?;
+    let stage:Value=if s.synth.is_none(){
+        let n=s.bars*4;
+        let cuts=if s.id=="delivery"{vec![0,n/4,3*n/4,n]}else{vec![0,n/2,n]};
+        let shots=cuts.windows(2).enumerate().map(|(i,pair)|json!({
+            "id":format!("take{i}"),"box":[0,0,1,1],"beats":pair,"feed":"desk/studies",
+            "caption":if s.id=="delivery"{["Cab","Launch","Landing"][i]}else{["Subject","Response"][i]}
+        })).collect::<Vec<_>>();
+        json!({"paper":"#101013","brief":{"batch":s.id,"styles":[s.id],"route":"study"},"children":shots})
+    }else{serde_json::from_str(s.stage).map_err(err)?};
     let mut source=json!({"version":1,"title":s.title,"composer":recipe,"bpm":s.bpm,"bars":s.bars,"fps":30,
         "rowLabels":["KICK","CLAP","HAT",if matches!(s.id,"phase54"|"volta16"){"ACID"}else{"HOOK"}],
         "desk":{"ripple":true,"start":"desk/composer","channel":3,"voice":3},
@@ -184,7 +217,7 @@ fn render(s:Song,recipe:&Value,grid:Grid)->Result<Program,String>{
     }
     if end!=time.samples() as usize{source["durationSamples"]=json!(end);}
     let meta=json!({"seed":seed,"title":s.title,"bpm":s.bpm,"fps":30,"signature":[4,4],
-        "rate":RATE,"samples":time.samples(),"durationSamples":end,"seconds":end/RATE as usize,
+        "rate":RATE,"samples":time.samples(),"durationSamples":end,"seconds":end as f64/RATE as f64,
         "frames":time.frames,"durationFrames":end.div_ceil(time.hop() as usize),"stems":CHANNELS,"composer":recipe});
     pattern.as_object_mut().ok_or("invalid event log")?.extend(meta.as_object().unwrap().clone());
     Ok(Program{parts,source,pattern})
@@ -219,6 +252,81 @@ pub(super) fn load(score:&mut Value)->Result<Option<Program>,String>{
 }
 
 impl Studio {
+    // Locate discontinuous camera changes on the actual source clock.
+    // Continuous moves stay in one editable shot. No frame decoding here.
+    fn stage_plan(&mut self)->Result<Value,String>{
+        let mut cuts:Vec<(u32,String)>=vec![];
+        let mut previous=None;
+        for f in 0..self.time.frames{
+            self.seek(f)?;
+            let info=super::instruments::mechanism(self);
+            let lens=[&info["eye"],&info["target"]].into_iter()
+                .flat_map(|v|model::list(v).iter()).chain([&info["focal"]])
+                .map(|v|v.as_f64().unwrap_or_default()).collect::<Vec<_>>();
+            let jump=previous.as_ref().is_some_and(|p:&Vec<f64>|{
+                p.iter().zip(&lens).map(|(a,b)|(a-b).powi(2)).sum::<f64>()>0.38
+            });
+            if f==0 || jump&&cuts.len()<32&&cuts.last().is_some_and(|cut|cut.0+2<=f){
+                let label=info["controls"][0]["name"].as_str().unwrap_or("View").to_owned();
+                cuts.push((f,label));
+            }
+            previous=Some(lens);
+        }
+        self.seek(0)?;
+        let rows=cuts.iter().enumerate().map(|(i,(frame,label))|{
+            let first=self.time.beat(*frame);
+            let end=cuts.get(i+1).map_or(self.time.beat(self.time.frames),|z|self.time.beat(z.0));
+            json!({"id":format!("take{i}"),"box":[0,0,1,1],"beats":[first,end],"feed":"desk/studies","caption":label})
+        }).collect::<Vec<_>>();
+        let mut stage=self.score["stage"].clone();
+        stage["children"]=json!(rows);
+        Ok(stage)
+    }
+    /// One renderer, small proof strips. A score remains editable without its proofs.
+    pub fn studies(out:&Path,names:Vec<String>)->Result<(),String>{
+        let names=if names.is_empty(){STUDIES.iter().map(|s|s.to_string()).collect()}else{names};
+        let songs=names.iter().map(|id|song(id)).collect::<Result<Vec<_>,_>>()?;
+        if songs.iter().any(|s|s.synth.is_some()){return Err("expected short study IDs".into());}
+        std::fs::create_dir(out).map_err(err)?;
+        for s in songs{
+            let dir=out.join(s.id);
+            std::fs::create_dir(&dir).map_err(err)?;
+            let spec=defaults(s);
+            let program=render(s,&spec,Grid::default())?;
+            let write=|file:&str,v:&Value|save(dir.join(file),&serde_json::to_vec(v).map_err(err)?);
+            write("pattern.json",&program.pattern)?;
+            let mut page=Self::from_score(program.source,None,None,None,true)?;
+            page.score["stage"]=page.stage_plan()?;
+            page.deck=super::deck::Deck::load(&page.score)?;
+            write("score.json",&page.score)?;
+            page.feed("stage",false)?;
+            save(dir.join("preview.wav"),&page.mix.wave(0,s.samples))?;
+            let mut shots=vec![];
+            let mut strip=Vec::with_capacity(6*480*270*4);
+            for percent in [4,21,36,55,72,90]{
+                page.seek(page.time.frames*percent/100)?;
+                let (ctx,info)=page.painted(false);
+                let map=ctx.pixmap();
+                let (w,h)=(map.width() as usize,map.height() as usize);
+                let bytes=map.data();
+                for y in 0..270{
+                    for x in 0..480{
+                        let p=(((2*y+1)*h/540)*w+(2*x+1)*w/960)*4;
+                        strip.extend_from_slice(&bytes[p..p+4]);
+                    }
+                }
+                let scene=super::stagecraft::report(&page);
+                shots.push(json!({"frame":page.frame,"sample":page.sample(),"controls":info["targets"],
+                    "meters":info["meters"],"render":scene["renderer"],"scene":scene["mechanism"]}));
+            }
+            save(dir.join("strip.rgba"),&strip)?;
+            write("receipt.json",&json!({"song":s.id,"frames":page.time.frames,"samples":s.samples,
+                "bpm":s.bpm,"bars":s.bars,"width":480,"height":270,"cuts":super::direction::report(&page)["shots"],"shots":shots}))?;
+            println!("{}",s.id);
+        }
+        Ok(())
+    }
+
     /// Write a self-contained Rust score and an independently editable frozen take.
     pub fn compose(out:&Path,id:&str,seed:Option<u32>,tone:f64,drive:f64)->Result<(),String>{
         if out.exists(){return Err("composition needs a new directory".into());}
@@ -228,7 +336,10 @@ impl Studio {
         spec["tone"]=json!(tone);
         spec["drive"]=json!(drive);
         let program=render(s,&spec,Grid::default())?;
-        let score=program.source.clone();
+        let mut score=program.source.clone();
+        if s.synth.is_none(){
+            score["stage"]=Self::from_score(score.clone(),None,None,None,true)?.stage_plan()?;
+        }
         let clock=model::clock(&score)?;
         super::deck::Deck::load(&score)?;
         let n=model::source_clock(&score)?.samples();
