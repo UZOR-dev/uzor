@@ -140,9 +140,9 @@ is the dry source at project rate. This envelope method does not identify
 linguistic phonemes.
 
 The procedural rig uses a depth-tested portrait mesh, local head and wrist
-spaces, layered hair and facial surfaces. It is not a VRM importer. A future
-tracker can calibrate neutral head transform and gaze, map expression
-coefficients to the same axes, timestamp samples against the transport and
-release tracking to neutral on loss. Camera switching stays independent of
+spaces, layered hair and facial surfaces. For a recorded performance see
+[Recorded camera performances](STUDIO-FACE.md). Both rigs consume
+normalized observations and handle loss on the same transport.
+Camera switching stays independent of
 the actor. Reference conventions include [VRM expressions](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_vrm-1.0/expressions.md)
 and [landmarks, expression weights and transforms](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker).
