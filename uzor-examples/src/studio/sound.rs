@@ -19,6 +19,7 @@ struct Pass{
 }
 
 pub struct Mix {
+    pub(super) voice:super::avatar::Voice,
     // Arranging changes the destination clock only. The bank, dry stems,
     // drum overdub and FM performance stay on the original project clock.
     source:Timeline,
@@ -189,7 +190,9 @@ impl Mix {
             match input{
                 Stems::Folder(dir)=>{
                     for (i,k) in CHANNELS.iter().enumerate(){
-                        let file=dir.join(format!("{k}.wav"));
+                        let speech=score["review"]["mode"]=="speech";
+                        if speech&&i!=4{parts[i]=vec![[0.;2];n];continue;}
+                        let file=if speech{dir.join("source.wav")}else{dir.join(format!("{k}.wav"))};
                         if std::fs::metadata(&file).map_err(super::err)?.len()!=(44+n*8) as u64{return Err("wrong stem duration".into());}
                         parts[i]=read_part(&std::fs::read(file).map_err(super::err)?,n)?;
                     }
@@ -246,7 +249,7 @@ impl Mix {
             };
             Some((0..source.beats*4).map(|step|Self::cells(&base,&source,step)).collect())
         }else{None};
-        let mut mix=Self{source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,rescore:false,redrum:false,
+        let mut mix=Self{voice:super::avatar::Voice::from_score(score)?,source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,rescore:false,redrum:false,
             pcm:vec![],peaks:vec![],traces:Default::default(),knobs:vec![],levels:vec![],
             listening:false,reduction:Vec::new(),snapshots:Vec::new(),rack:Default::default(),
             pending:None,prefix:None,pages_rendered:0,edit_micros:None,dirty:false,range:(0,0),repeat:false,starts:0,updates:0,full:0,shots:0,block:[0,0],
@@ -577,6 +580,7 @@ impl Mix {
                     }
                 }
                 if patch.comp>0{s=pass.dynamics.process(patch.comp,patch.p,s);}
+                s=self.voice.mix(s,ix);
                 let fade=if fade_end{((self.end-ix) as f32/2400.).min(1.)}else{1.};
                 for ch in 0..2{
                     let v=if linear{s[ch].clamp(-1.,1.)}else{0.76*(s[ch]*1.18).tanh()*fade};
@@ -624,6 +628,14 @@ impl Mix {
             let s=self.pcm[at+i*(hop as usize).min(700)/144];
             (s[0] as f64+s[1] as f64)/65536.
         })
+    }
+    pub(super) fn voice_wave(&self,from:usize,to:usize)->Vec<u8>{
+        let mut data=Self::header(to-from);
+        for i in from..to{
+            let v=((self.voice.at(i)*32768.) as i16).to_le_bytes();
+            data.extend(v);data.extend(v);
+        }
+        data
     }
     fn header(length:usize)->Vec<u8>{
         let size=(length*4) as u32;

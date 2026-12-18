@@ -8,7 +8,7 @@ use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 fn inspect(args:Vec<std::ffi::OsString>)->Result<(),String>{
     use std::{io::Write,process::{Command,Stdio}};
     let [source,out,opts @ ..]=args.as_slice() else{
-        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--start S --duration S] [--open]".into());
+        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music] [--asr-model DIR] [--start S --duration S] [--open]".into());
     };
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let root=PathBuf::from(out);
@@ -31,7 +31,7 @@ for name,body in json.load(sys.stdin.buffer):
             Some("--open")=>open=true,
             Some("--allow-network"|"--allow-loopback")=>{python.arg(k);}
             Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
-                 "--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
+                 "--mode"|"--asr-model"|"--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
                 python.arg(k).arg(extra.next().ok_or("missing inspect argument")?);
             }
             _=>return Err("unknown inspect option".into()),
@@ -42,6 +42,7 @@ for name,body in json.load(sys.stdin.buffer):
         python.creation_flags(0x08000000);
     }
     let modules=[("analysis",""),("analysis.listen",include_str!("../studio/analysis/listen.py")),
+        ("broadcast",include_str!("../studio/broadcast.py")),("speech",include_str!("../studio/speech.py")),
         ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
     let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
     let mut child=python.stdin(Stdio::piped()).spawn().map_err(|e|format!("Python 3.11+ required: {e}"))?;

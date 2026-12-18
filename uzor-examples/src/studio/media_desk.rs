@@ -59,12 +59,14 @@ pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
     result["revision"]=json!(s.revision);
     result["motion"]=json!(frames.get(f as usize));
     result["edits"]=s.edit.report(s);
-    result["channels"]=json!(CHANNELS);
-    result["estimates"]=json!(review["audio"]!=false);
-    result["lane"]=json!(CHANNELS[s.deck.channel]);
+    let speech=review["mode"]=="speech";
+    result["channels"]=if review["audio"]==false{json!([])}else if speech{json!(["source"])}else{json!(CHANNELS)};
+    result["estimates"]=json!(!speech&&review["audio"]!=false);
+    result["lane"]=json!(if speech{"source"}else{CHANNELS[s.deck.channel]});
     result["sourceOnsetsAligned"]=json!(aligned(s));
-    result["commands"]=json!(["studio/media/shot/{i}","studio/media/stem/{lane}","studio/media/slice/{i}",
-        "studio/range/select","studio/range/loop","studio/range/sample","studio/media/map/{voice}"]);
+    result["commands"]=if speech{json!(["studio/media/shot/{i}","studio/media/stem/source","studio/media/slice/{i}",
+        "studio/range/select","studio/range/loop","studio/range/sample"])}else{json!(["studio/media/shot/{i}","studio/media/stem/{lane}","studio/media/slice/{i}",
+        "studio/range/select","studio/range/loop","studio/range/sample","studio/media/map/{voice}"])};
     Ok(result)
 }
 pub(in crate::studio) fn aligned(s:&Studio)->bool{
@@ -76,7 +78,8 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     let motion=model::list(&r["motion"]);
     let clips=model::list(&s.score["film"]["clips"]);
     let f=s.frame as usize;
-    let lane=s.deck.channel;
+    let speech=r["mode"]=="speech";
+    let lane=if speech{4}else{s.deck.channel};
     let mark=s.sample() as u64;
     let i=samples.partition_point(|x|x["samples"][0].as_u64().unwrap_or(0)<=mark).saturating_sub(1);
     let at=clips.partition_point(|x|x["span"][0].as_u64().unwrap_or(0)<=f as u64).saturating_sub(1);
@@ -84,6 +87,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     d.label("Source",23.,37.,26,TEXT);
     d.label(&format!("F {:04}   /   {:04}     +{} smp     48 kHz",f,s.time.frames,s.sub),157.,38.,16,JADE);
     for (j,(ix,name)) in [(27,"Notes"),(11,"Timeline"),(18,"Sampler"),(0,"Mixer")].into_iter().enumerate(){
+        if speech&&ix==27{continue;}
         key(d,Op::Focus(ix),name,644.+117.*j as f64,15.,110.,40.,TEXT,false);
     }
     button(d,Action::Prev,"<",1126.,15.,54.,40.,TEXT,false);
@@ -117,14 +121,28 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     }
     if let Some(ix)=source{d.rect(TEXT,620.+336.*(ix as f64/n as f64).min(1.),326.,2.,49.,0.);}
     d.rect(CARD,994.,76.,384.,315.,7.);
-    d.label(if r["audio"]==false{"Silent source"}else{"Estimated stems"},1016.,105.,16,TEXT);
+    d.label(if r["audio"]==false{"Silent source"}else if speech{"Programme audio"}else{"Estimated stems"},1016.,105.,16,TEXT);
     for (k,name) in CHANNELS.iter().enumerate(){
-        let y=127.+k as f64*51.;
-        key(d,Op::Stem(k),name,1014.,y,94.,33.,INKS[k],lane==k);
+        if speech&&(k!=4||r["audio"]==false){continue;}
+        let y=if speech{127.}else{127.+k as f64*51.};
+        key(d,Op::Stem(k),if speech{"source"}else{name},1014.,y,94.,33.,INKS[k],lane==k);
         d.rect(BASE,1122.,y+11.,135.,10.,2.);
         d.rect(INKS[k],1122.,y+11.,135.*(s.mix.levels[f][k] as f64).clamp(0.,1.),10.,2.);
         key(d,Op::Mute(k),"M",1270.,y,40.,33.,RED,s.score["mute"][*name]==true);
         key(d,Op::Solo(k),"S",1316.,y,40.,33.,JADE,s.score["solo"]==*name);
+    }
+    if speech{
+        let now=r["origin"].as_f64().unwrap_or(0.)/48000.+mark as f64/48000.;
+        let captions=model::list(&r["captions"]);
+        d.label(if captions.is_empty(){"No timed text"}else{"Transcript   /   source time"},1015.,188.,14,DIM);
+        let first=captions.partition_point(|c|c["end_s"].as_f64().unwrap_or(0.)<=now).saturating_sub(1);
+        for (i,c) in captions.iter().skip(first).take(6).enumerate(){
+            let y=217.+i as f64*27.;
+            let a=c["start_s"].as_f64().unwrap_or(0.);
+            let active=a<=now&&now<c["end_s"].as_f64().unwrap_or(0.);
+            d.label(&format!("{:.2}",a),1016.,y,12,DIM);
+            d.label(&clip(c["text"].as_str().unwrap_or(""),31),1089.,y,13,if active{GOLD}else{TEXT});
+        }
     }
     d.label(&format!("Shots   {}",clips.len()),23.,421.,15,TEXT);
     if let Some(film)=&s.reel{
@@ -139,23 +157,23 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
         }
     }
     d.label(&format!("Slices  {}",samples.len()),23.,535.,15,TEXT);
-    d.label(&CHANNELS[lane].to_uppercase(),23.,558.,13,INKS[lane]);
+    d.label(&if speech{"SOURCE".to_owned()}else{CHANNELS[lane].to_uppercase()},23.,558.,13,INKS[lane]);
     if aligned(s){
         let first=i.saturating_sub(12).min(samples.len().saturating_sub(28));
         for (j,t) in samples.iter().enumerate().skip(first).take(28){
             let x=154.+44.*(j-first) as f64;
-            let h=(t["rms"][lane].as_f64().unwrap_or(0.)*230.).min(43.);
+            let h=(t["rms"][if speech{0}else{lane}].as_f64().unwrap_or(0.)*230.).min(43.);
             key(d,Op::Slice(j),&format!("{:02}",j+1),x,517.,39.,32.,INKS[lane],i==j);
             d.rect(INKS[lane],x,598.-h,39.,h+1.,2.);
         }
     }else{d.label("Stem edited. Use Timeline for new boundaries or Undo to restore onset selection.",155.,551.,17,GOLD);}
     d.label(&format!("Sample {:07}",mark),22.,626.,15,JADE);
-    let status=if let Some(p)=s.edit.pick{format!("{}    {} – {}    {}",p.lane.name(),p.a,p.b,if p.fine{"samples"}else{"frames"})}
+    let status=if let Some(p)=s.edit.pick{format!("{}    {} – {}    {}",if speech&&matches!(p.lane,super::super::Lane::Audio(4)){"source".to_owned()}else{p.lane.name().to_owned()},p.a,p.b,if p.fine{"samples"}else{"frames"})}
         else{"Choose a shot or select a stem and a slice".into()};
     d.label(&status,231.,626.,15,TEXT);
     let elapsed=source.map_or(if s.reel.is_some(){u64::MAX/2}else{mark},|ix|ix as u64*s.time.hop() as u64+s.sub as u64);
     let time=elapsed as f64/48000.+r["origin"].as_u64().unwrap_or(0) as f64/48000.;
-    if selected(s).is_some(){
+    if !speech&&selected(s).is_some(){
         d.label("Assign to",776.,625.,14,DIM);
         for (k,name) in TRACKS.iter().enumerate(){
             key(d,Op::Map(k),name,865.+129.*k as f64,609.,120.,31.,GOLD,

@@ -1,7 +1,7 @@
 //! Live programme, stage and direct feeds share a single score. The monitor
 //! mounts a bounded Studio viewport. Its controls remain in the hit tree.
 use super::{Action,Canvas,Op,Rect,Shot,Studio,mount};
-use super::super::{air,ride,model};
+use super::super::{air,ride,model,avatar};
 #[path="echo.rs"] mod echo;
 
 const BLACK:&str="#100f20";
@@ -55,7 +55,8 @@ fn set(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64,zoom:f64,look:f64,cha
         for j in 0..3{d.rect(if i%4==0{CORAL}else{LILAC},left+6.,y+h*(0.61+0.33*k)+j as f64*9.,7.,2.,0.);}
         if i%3==0{d.dot(TEXT,x+w*k,y+h*((u*0.48+0.04).fract()),1.7);}
     }
-    echo::draw(d,s,cx,y+h*0.434,h/386.*zoom,look,chat,win);
+    if avatar::active(&s.score)||zoom==0.{super::cinder::talent::draw(d,s,x,y,w,h);}
+    else{echo::draw(d,s,cx,y+h*0.434,h/386.*zoom,look,chat,win);}
     d.c.restore();
 }
 
@@ -131,7 +132,8 @@ fn bar(d:&mut Canvas<'_>,s:&Studio,k:usize){
     d.label("LIVE",74.,42.,19,TEXT);
     d.label("PIT RADIO",164.,42.,28,TEXT);
     d.label("FM",338.,42.,18,MINT);
-    d.label("@echo   /   VOLT RUN",392.,43.,17,GREY);
+    let over=d.hit(Action::Deck(Op::Cut(4)),384.,20.,217.,46.);
+    d.label("@echo   /   CALL  F5",392.,43.,17,if over{Y}else{GREY});
     // The local broadcast audience follows the same score as the chat.
     let audience=248+((beat*1.52).floor() as usize)+rider.wins()*36;
     d.path(GREY,&[(619.,42.),(631.,35.),(641.,35.),(652.,42.),(641.,49.),(631.,49.),(619.,42.)],2.);
@@ -177,6 +179,97 @@ fn bar(d:&mut Canvas<'_>,s:&Studio,k:usize){
     d.label("PROGRAM",37.,787.,12,GREY);
     d.end("SLALOM   /   STEERING",1287.,787.,12,GREY);
 }
+fn choices(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,first:usize){
+    let labels=if first==12{avatar::CAMS}else{avatar::HANDS};
+    let col=if first==12{MINT}else{Y};
+    for (i,key) in labels.iter().enumerate(){
+        let x=x+i as f64*w;
+        let over=d.hit(Action::Deck(Op::Avatar(first+i)),x,y,w-9.,48.);
+        let active=avatar::value(s,first+i)>0.;
+        d.rect(if active{col}else if over{LILAC}else{PANEL},x,y,w-9.,48.,8.);
+        d.mid(&key.to_uppercase(),x+w/2.-4.,y+24.,15,if active||over{BLACK}else{TEXT});
+    }
+}
+fn voice(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64){
+    let now=s.sample();
+    let r=avatar::pose(s);
+    for j in 0..76{
+        let at=(now+j*480).saturating_sub(38*480);
+        let h=(s.mix.voice.mouth(at)[0] as f64*34.).max(1.);
+        d.rect(if j<=38{MINT}else{LILAC},x+j as f64*w/76.,y-h,w/110.,h*2.,1.);
+    }
+    d.rect(TEXT,x+w/2.,y-36.,2.,72.,0.);
+    for (j,t) in ["JAW","ROUND","WIDE"].iter().enumerate(){
+        let x=x+w/3.*j as f64;
+        d.label(t,x,y+65.,13,GREY);
+        d.rect(PANEL,x+55.,y+61.,w/3.-68.,7.,3.);
+        d.rect([CORAL,Y,MINT][j],x+55.,y+61.,(w/3.-68.)*r.lips[j] as f64,7.,3.);
+    }
+}
+pub(super) fn desk(d:&mut Canvas<'_>,s:&Studio){
+    d.rect(BLACK,0.,0.,1440.,810.,0.);
+    stripes(d,36.,39.,4,MINT);
+    d.label("ECHO   /   MOTION",107.,46.,26,TEXT);
+    d.end(&format!("TAKE    {:05}    /    48 kHz",s.frame),1392.,45.,17,MINT);
+    set(d,s,36.,90.,704.,606.,0.,0.,0.,0.);
+    d.label("LENS",36.,747.,15,GREY);
+    choices(d,s,111.,722.,159.,12);
+    d.label("POSE    /    KEY AT PLAYHEAD",789.,119.,18,LILAC);
+    for (k,key) in avatar::AXES.iter().enumerate(){
+        let x=786.+k as f64*51.5;
+        let hot=d.hit(Action::Deck(Op::Avatar(k)),x,173.,48.,194.);
+        let val=avatar::value(s,k) as f64;
+        let y=173.+(1.-val)*194.;
+        let c=if hot{TEXT}else if k<5{MINT}else if k<9{Y}else{CORAL};
+        d.mid(&key.to_uppercase(),x+23.,151.,11,TEXT);
+        d.rect(PANEL,x+20.,173.,6.,194.,2.);
+        d.rect(c,x+20.,y,6.,367.-y,2.);
+        d.rect(c,x+6.,y-6.,34.,12.,3.);
+        d.mid(&format!("{:.0}",val*100.),x+23.,390.,14,c);
+    }
+    d.label("HAND",789.,457.,16,GREY);
+    choices(d,s,858.,433.,138.,16);
+    d.label(if s.mix.voice.present(){"VOICE   /   SPEECH ENVELOPE"}else{"VOICE   /   MANUAL"},789.,546.,16,TEXT);
+    voice(d,s,789.,607.,610.);
+    let hot=d.hit(Action::Play,789.,722.,114.,48.);
+    d.rect(if hot{TEXT}else{MINT},789.,722.,114.,48.,7.);
+    d.mid(if s.transport_running(){"PAUSE"}else{"PLAY"},846.,746.,16,BLACK);
+    let hot=d.hit(Action::Seek,925.,718.,472.,54.);
+    d.rect(if hot{LILAC}else{PANEL},925.,736.,472.,18.,4.);
+    d.rect(MINT,925.,736.,472.*s.frame as f64/s.time.frames as f64,18.,4.);
+}
+pub(super) fn call(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
+    d.rect(BLACK,0.,0.,1440.,810.,0.);
+    d.dot(MINT,45.,43.,6.);
+    d.label("PIT LINK",65.,42.,24,TEXT);
+    d.label("02    /    PRIVATE CALL",259.,44.,15,GREY);
+    d.end(&format!("{:02}:{:02}    /    ECHO + RIDER",s.frame/s.time.fps/60,s.frame/s.time.fps%60),1400.,43.,17,TEXT);
+    set(d,s,32.,83.,890.,608.,0.,0.,0.,0.);
+    d.rect(BLACK,53.,102.,160.,34.,5.);
+    d.label(&format!("ECHO   /   {}",avatar::CAMS[avatar::pose(s).cam].to_uppercase()),62.,119.,14,MINT);
+    d.rect(BASE,945.,83.,460.,608.,12.);
+    if air::active(&s.score){
+        mount(d,s,shot,Rect::new(945.,83.,460.,258.75),61);
+        d.rect(BLACK,956.,94.,99.,29.,4.);
+        d.mid("RIDER",1005.,108.,13,Y);
+    }else{
+        d.mid("PIT LINK",1175.,214.,22,TEXT);
+    }
+    d.label("ECHO   /   VOICE",968.,380.,16,MINT);
+    voice(d,s,968.,442.,420.);
+    d.label("GESTURE",967.,565.,14,GREY);
+    choices(d,s,967.,595.,107.,16);
+    d.label("CAMERA",36.,750.,16,GREY);
+    choices(d,s,133.,725.,163.,12);
+    if air::active(&s.score){
+        for i in 0..4{
+            let x=945.+117.*i as f64;
+            let hot=d.hit(Action::Deck(Op::Cut(i)),x,725.,109.,48.);
+            d.rect(if hot{CORAL}else{PANEL},x,725.,109.,48.,8.);
+            d.mid(&air::SCENES[i].to_uppercase(),x+54.,749.,15,TEXT);
+        }
+    }
+}
 fn caption(d:&mut Canvas<'_>,x:f64,y:f64,w:f64,head:&str,body:&str){
     d.rect("#221f3a",x,y,w,106.,10.);
     d.rect(MINT,x,y+14.,4.,78.,2.);d.label(head,x+24.,y+30.,15,MINT);
@@ -188,6 +281,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
         d.mid("Open PIT RADIO  /  onair",720.,405.,40,TEXT);return;
     }
     let (k,cut)=air::scene(s);
+    if k==4{call(d,s,shot);return;}
     let elapsed=(s.sample() as u32).saturating_sub(cut) as f64/48000.;
     let beat=s.time.beat(s.frame);
     let rider=ride::pose(s);

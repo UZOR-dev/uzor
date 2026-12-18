@@ -2,7 +2,7 @@
 //! drawing read the same event list. The studio window is a mounted feed.
 use super::{Studio,Timeline,Value,json,model};
 use super::composer::onair;
-pub(super) const SCENES:[&str;4]=["pads","ride","host","wall"];
+pub(super) const SCENES:[&str;5]=["pads","ride","host","wall","call"];
 pub(super) const NOTES:[u8;8]=[54,57,59,61,64,66,69,73];
 pub(super) const START:f64=16.;
 pub(super) fn active(score:&Value)->bool{score["air"].is_object()}
@@ -17,7 +17,7 @@ pub(super) fn validate(score:&Value)->Result<(),String>{
         for e in events{
             let at=e[0].as_u64().filter(|v|*v<=u32::MAX as u64&&*v>=last).ok_or("invalid broadcast time")?;
             let pitch=key=="notes";
-            if !e[1].as_u64().is_some_and(|k|k<if pitch{16}else{4})||
+            if !e[1].as_u64().is_some_and(|k|k<if pitch{16}else{SCENES.len() as u64})||
                 pitch&&(!e[2].is_null()&&!e[2].as_u64().is_some_and(|k|k<8)||e.get(2).is_none()){
                 return Err("invalid broadcast cue".into());
             }
@@ -123,6 +123,31 @@ mod tests{
         assert!(!s.transport_running());
     }
     #[test]
+    fn direct_a_call_and_replay_expression_cues_in_the_programme(){
+        let mut s=Studio::from_score(json!({"version":1,"bars":2,"bpm":120,"fps":30,
+            "performance":{},"air":{"cuts":[],"notes":[]},"avatar":{"events":[]},
+            "stage":{"children":[{"id":"live","feed":"desk/air","beats":[0,8],"box":[0.,0.,1.,1.]}]}
+        }),None,None,None,true).unwrap();
+        s.feed("stage",false).unwrap();
+        let data=s.controls(&json!({"feed":"desk/avatar","prefix":"studio/avatar/"})).unwrap();
+        assert_eq!(data["total"],20);
+        for (i,(feed,id,v)) in [("stage","air/take/call",1.),("stage","avatar/camera/side",1.),
+            ("stage","avatar/gesture/wave",1.),("desk/avatar","avatar/smile",0.97),
+            ("desk/avatar","avatar/look-x",0.91)].into_iter().enumerate(){
+            s.command(&json!({"feed":feed,"revision":i,"id":format!("studio/{id}"),"value":v})).unwrap();
+        }
+        s.seek(16).unwrap();
+        let p=super::super::avatar::pose(&s);
+        assert!(p.smile>0.95&&p.cam==2&&p.hand==1&&p.lift>0.9&&p.look[0]>0.8);
+        assert_eq!(scene(&s).0,4);
+        s.command(&json!({"feed":"stage","revision":5,"id":"studio/air/take/ride"})).unwrap();
+        assert_eq!(scene(&s).0,1);
+        s.seek(0).unwrap();
+        assert_eq!(scene(&s).0,4);
+        s.seek(16).unwrap();
+        assert_eq!(super::super::avatar::pose(&s),p);
+    }
+    #[test]
     fn loop_is_causal_repeats_and_erases_at_an_absolute_sample(){
         let t=Timeline::new(30,174,11,&[]).unwrap();
         assert_eq!(t.samples(),728000);
@@ -134,6 +159,6 @@ mod tests{
         for b in [0.5,4.5]{let i=t.sample(b) as usize;assert!(data[i..i+512].iter().any(|a|a[0].abs()>0.03));}
         assert!(data[t.sample(8.5) as usize..].iter().all(|v|*v==[0.;2]));
         assert!(layer(&s,&t,0).is_empty());
-        assert!(validate(&json!({"air":{"cuts":[[0,4]],"notes":[]}})).is_err());
+        assert!(validate(&json!({"air":{"cuts":[[0,5]],"notes":[]}})).is_err());
     }
 }

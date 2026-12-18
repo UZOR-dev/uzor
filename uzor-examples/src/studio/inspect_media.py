@@ -5,10 +5,10 @@
     python -B inspect_media.py https://example.org/owned.m3u8 --allow-network --duration 8 --out Range
 
 Use sources you are allowed to inspect. --allow-network permits one bounded
-public YouTube section through yt-dlp. By default links stay metadata-only.
+public YouTube, Kick or Twitch section through yt-dlp. By default links stay metadata-only.
 An attached local copy overrides the network path. Supply it with --attach,
 using --origin for a trimmed copy. Sidecar timestamps use source time unless
---caption-offset is supplied. No inferred text or word-level timing.
+--caption-offset is supplied. Offline ASR requires a local Vosk model.
 
 Remote input requires explicit consent. Direct files use a short-lived
 loopback range adapter. HLS accepts same-origin, unencrypted MPEG-TS media
@@ -81,6 +81,10 @@ def provider(value):
         raise ValueError("expected a local file, YouTube ID or HTTP(S) URL without user info")
     params = {**parse_qs(url.fragment), **parse_qs(url.query)}
     hint = seconds(params.get("t", params.get("start", ["0"]))[0])
+    from broadcast import platform
+    service = platform(url, sec(hint))
+    if service:
+        return service, hint
     if url.hostname in YOUTUBE:
         parts = url.path.strip("/").split("/")
         code = params.get("v", [""])[0]
@@ -291,7 +295,11 @@ def input_args(opts, source, start, end, work):
     remote = None
     protocols = "file"
     origin = seconds(opts.origin)
-    if mode == "youtube" and opts.allow_network and not opts.attach:
+    if mode in ("kick","twitch") and opts.allow_network and not opts.attach:
+        from broadcast import window
+        path = window(source,start,end,work)
+        origin,fmt=start,"mov"
+    elif mode == "youtube" and opts.allow_network and not opts.attach:
         from media_window import youtube
         path = youtube(source,start,end,work,run)
         origin,fmt=start,"mov"
@@ -500,7 +508,7 @@ def local_changes(frames, output, hot):
     return dict(stack="changes.json", sheet=path, pairs=len(history), selected=[e["pts"] for _,e in selected])
 
 
-def sound(raw, log, track, offset, start, end):
+def sound(raw, log, track, offset, start, end, musical=True):
     import numpy as np
     from analysis import listen
     rows = re.findall(r"\bn:\s*\d+\s+pts:\s*(-?\d+)[^\r\n]*?\bnb_samples:\s*(\d+)", log)
@@ -532,14 +540,14 @@ def sound(raw, log, track, offset, start, end):
         x = listen.samples(y)
         coverage.append([sec(a / RATE), sec(b / RATE)])
         levels.append(listen.levels(listen.readings(x), np.abs(x).max(axis=0)))
-        if len(y) >= listen.N:
+        if musical and len(y) >= listen.N:
             for hit in listen.attacks(y, Fraction(RATE), None):
                 sample = a + int(hit["sample"])
                 events.append(dict(sample=sample, source_s=sec(sample / RATE),
                                    rms_20ms_dbfs=hit["rms_20ms_dbfs"], peak_20ms_dbfs=hit["peak_20ms_dbfs"]))
     report = dict(status="available", stream=track["index"], coverage=coverage,
                   clock="source at 48000 Hz", jitter_tolerance_samples=tolerance,
-                  levels_by_interval=levels, attacks=events, detector="listen spectral flux and onset refinement")
+                  levels_by_interval=levels, attacks=events, detector="listen spectral flux and onset refinement" if musical else None)
     return report, (groups[0][0], y) if len(groups) == 1 else None
 
 
@@ -629,12 +637,13 @@ def inspect(opts, source, start, end):
     out = opts.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     source.update(usage="review_only", observed_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    report = dict(schema="uzor.studio.review.v1", source=source,
+    musical=opts.mode=="music"
+    report = dict(schema="uzor.studio.review.v1", source=source, mode=opts.mode,
                   window=dict(start_s=sec(start), end_s=sec(end), interval="[start,end)"),
                   video=dict(status="unavailable", coverage=[]), audio=dict(status="unavailable", coverage=[]),
                   text=dict(status="not_supplied", coverage=[], cues=[]),
                   board=dict(status="unavailable"), chapters=[], issues=[],
-                  music=dict(status="unavailable" if opts.studio else "not_requested"))
+                  music=dict(status="unavailable" if opts.studio and musical else "not_requested"))
     try:
         report["text"] = captions(opts.captions, start, end, opts.caption_offset,
                                   opts.lang, opts.caption_kind, opts.query)
@@ -642,7 +651,7 @@ def inspect(opts, source, start, end):
         report["text"].update(status="error", reason=issue(error))
     frames = []
     report["project"]=dict(status="unavailable" if opts.extract else "not_requested")
-    if source["provider"] == "youtube" and not opts.attach and not opts.allow_network:
+    if source["provider"] in ("youtube","kick","twitch") and not opts.attach and not opts.allow_network:
         source.update(access="link_only", reason="No platform media or captions requested. "
                       "Use --allow-network or attach permitted local media with --attach and timed text with --captions.")
     else:
@@ -673,11 +682,25 @@ def inspect(opts, source, start, end):
                                 report[kind], frames = picture(raw, log, track, offset, start, end, opts.threshold)
                                 report[kind]["changes"] = local_changes(frames, out, opts.hot)
                             else:
-                                report[kind], segment = sound(raw, log, track, offset, start, end)
+                                report[kind], segment = sound(raw, log, track, offset, start, end, musical)
                         except ERRORS as error:
                             report[kind].update(status="error", reason=issue(error))
                             continue
-                        if kind == "audio" and opts.studio:
+                        if kind=="audio" and segment is not None and opts.asr_model and not opts.captions:
+                            try:
+                                from speech import recognize
+                                report["text"]=recognize(segment,opts.asr_model,opts.lang,opts.query)
+                            except ERRORS as error:
+                                report["text"].update(status="error",reason=issue(error))
+                        if kind=="audio" and not musical and opts.extract:
+                            try:
+                                if segment is None:
+                                    raise ValueError("select continuous sound before editing speech")
+                                from media_window import project
+                                report["project"]=project(out,segment,report,frames,args,origin,run)
+                            except ERRORS as error:
+                                report["project"].update(status="error",reason=issue(error))
+                        if kind == "audio" and opts.studio and musical:
                             try:
                                 report["music"] = music(opts.studio, segment, work, out, opts.extract)
                             except ERRORS as error:
@@ -697,7 +720,8 @@ def inspect(opts, source, start, end):
                             first=round(frames[0][0]*RATE)
                             span=round(frames[-1][1]*RATE)-first
                             segment=(first,np.zeros((span,2),dtype="<i2"))
-                            music(opts.studio,segment,work,out,True)
+                            if musical:
+                                music(opts.studio,segment,work,out,True)
                             report["project"]=project(out,segment,report,frames,args,origin,run)
                         except ERRORS as error:
                             report["project"].update(status="error",reason=issue(error))
@@ -728,6 +752,9 @@ def inspect(opts, source, start, end):
                 scope="decoded review proxy", file="vector/parity.json", lower_error=result["lower_error"])
         except ERRORS as error:
             report["vector"].update(status="error", reason=issue(error))
+    if report["text"]["status"]=="available":
+        from speech import transcript
+        transcript(out, report["text"])
     tracks = ("video", "audio", "text", "music", "board", "vector","project")
     states = {k: report[k]["status"] for k in tracks}
     if states["video"] == "available" or states["audio"] == "available":
@@ -750,8 +777,11 @@ def main():
     parser.add_argument("--duration", default="10", help="review length in seconds, up to 30")
     parser.add_argument("--attach", type=Path, help="permitted local media for a platform link")
     parser.add_argument("--origin", default="0", help="source timestamp of the attached media start")
-    parser.add_argument("--allow-network", action="store_true", help="permit this direct HTTP(S), HLS or public YouTube source")
+    parser.add_argument("--allow-network", action="store_true", help="permit the specified HTTP(S), HLS or public platform source")
     parser.add_argument("--allow-loopback", action="store_true", help="also permit a local test server")
+    parser.add_argument("--mode", choices=["music","speech"], default="speech",
+                        help="speech keeps programme audio intact. Choose music for note and stem estimates")
+    parser.add_argument("--asr-model", type=Path, help="offline Vosk model if no sidecar was supplied")
     parser.add_argument("--captions", type=Path, help="authorized local UTF-8 SRT or WebVTT")
     parser.add_argument("--caption-offset", type=Fraction, default=0, help="add signed seconds to sidecar times")
     parser.add_argument("--lang", default="und", help="language tag of the supplied captions")
@@ -780,8 +810,8 @@ def main():
             raise ValueError("use a nonnegative start and 0 < duration <= 30 seconds")
         if not 0 <= opts.hot <= 16 or not 0 < opts.threshold <= 1:
             raise ValueError("expected 0..16 hot marks and 0 < threshold <= 1")
-        if opts.attach and source["provider"] != "youtube":
-            raise ValueError("--attach expects a YouTube reference")
+        if opts.attach and source["provider"] not in ("youtube","kick","twitch"):
+            raise ValueError("--attach expects a platform reference")
         return inspect(opts, source, start, start + duration)
     except (ValueError, OSError) as error:
         parser.error(str(error))

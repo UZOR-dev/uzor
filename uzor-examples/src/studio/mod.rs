@@ -9,6 +9,7 @@ mod direction;
 mod stagecraft;
 mod ride;
 mod air;
+mod avatar;
 mod machines;
 #[cfg(windows)]
 mod speaker;
@@ -93,6 +94,9 @@ impl Action{
         let name=match self{
             Self::Range(tool)=>tool.name(),
             Self::Kit(k)=>format!("kit/{}",TRACKS[k]),
+            Self::Deck(Op::Stem(4)) if score["review"]["mode"]=="speech"=>"media/stem/source".into(),
+            Self::Deck(Op::Mute(4)) if score["review"]["mode"]=="speech"=>"mute/source".into(),
+            Self::Deck(Op::Solo(4)) if score["review"]["mode"]=="speech"=>"solo/source".into(),
             Self::Deck(op)=>op.name(),
             Self::Cell(k,i)=>format!("cell/{}/{i}",TRACKS[k]),
             Self::Fader(k)=>format!("fader/{}",CHANNELS[k]),
@@ -162,6 +166,7 @@ impl Studio{
         edit.ripple=score["desk"]["ripple"]==true;
         bank::validate(&score)?;
         air::validate(&score)?;
+        avatar::validate(&score)?;
         let mut proxy=proxy.map(|p|Proxy::new(p,&model::source_clock(&score)?)).transpose()?;
         if let Some(p)=&mut proxy{p.seek(0)?;}
         let program=composer::load(&mut score)?;
@@ -351,7 +356,14 @@ impl Studio{
     pub fn tracks(&mut self,out:&Path,start:u32,count:u32)->Result<(),String>{
         self.frames(out,start,count,false)?;
         let hop=self.time.hop() as usize;
+        if self.mix.voice.present(){
+            let end=((start+count) as usize*hop).min(self.length() as usize);
+            save(out.join("voice.wav"),&self.mix.voice_wave(start as usize*hop,end))?;
+        }
+        let speech=self.score["review"]["mode"]=="speech";
         for (k,name) in CHANNELS.iter().enumerate(){
+            if speech&&k!=4{continue;}
+            let name=if speech{"source"}else{*name};
             let bytes=self.mix.track(&self.score,&self.time,k,start as usize*hop,((start+count) as usize*hop).min(self.length() as usize));
             save(out.join(format!("{name}.wav")),&bytes)?;
         }
@@ -477,6 +489,7 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Slice(_)|Op::Shot(_)=>unreachable!(),
+                Op::Avatar(k)=>avatar::write(self,&mut next,k,param)?,
                 Op::Cut(k)=>air::write(self,&mut next,Some(k),None,None)?,
                 Op::Strike(k)=>{
                     air::write(self,&mut next,None,Some(k),None)?;
@@ -1021,7 +1034,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-ride","studio-air"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-ride","studio-air","studio-avatar"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -1031,6 +1044,7 @@ impl Page for Studio{
             "studio-live"=>Some(Ok(self.live_state())),
             "studio-media"=>Some(instruments::media_desk::report(self,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
+            "studio-avatar"=>Some(Ok(avatar::state(self))),
             "studio-air"=>Some(air::state(self)),
             "studio-ride"=>Some(if ride::active(&self.score){Ok(ride::telemetry(self))}
                 else{Err("select the VOLT RUN score".into())}),
@@ -1128,11 +1142,11 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
-                        Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_))=>fraction(r,x,y,true),
+                        Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11))=>fraction(r,x,y,true),
                         Action::Deck(Op::Scene(_))=>((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.),
                         Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
                         Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
@@ -1188,7 +1202,7 @@ impl Page for Studio{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
-                    Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11))=>Some(fraction(r,x,y,true)),
                     Action::Deck(Op::Scene(_))=>Some(((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.)),
                     Action::Deck(Op::Engine(_))=>Some(0.5+1.1*fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),

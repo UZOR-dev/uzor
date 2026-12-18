@@ -4,6 +4,7 @@ use super::*;
 use super::super::stagecraft;
 use uzor_framework::production::{geometry::V3 as V,dynamics::{Camera,Ball,two_link}};
 use std::f32::consts::TAU;
+#[path="talent.rs"] pub(super) mod talent;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) enum Kind{Box,Cylinder,Sphere}

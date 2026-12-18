@@ -44,13 +44,16 @@ def slices(root, pcm, origin, attacks, score):
     for at in sorted({h["sample"]-origin for h in attacks}):
         if at-marks[-1] >= 1680 and len(pcm)-at>=960 and len(marks)<512:
             marks.append(at)
-    if len(marks)==1:
+    speech=score.get("review",{}).get("mode")=="speech"
+    if len(marks)==1 and not speech:
         marks.extend(t["sample"] for t in score["transcription"]["steps"][::4]
                      if 0<t["sample"]<len(pcm)-960)
     folder=root / "Samples"
     folder.mkdir()
     lanes = {}
-    for key in TRACKS:
+    if speech:
+        lanes["source"]=pcm.astype("<f4")/32768.
+    for key in (() if speech else TRACKS):
         content = (root / "Project" / (key+".wav")).read_bytes()
         if content[20:24]!=b"\x03\0\x02\0" or content[36:40]!=b"data":
             raise ValueError("unexpected native stem format")
@@ -67,11 +70,11 @@ def slices(root, pcm, origin, attacks, score):
             w.writeframes(raw)
         power=[round(float(np.sqrt(np.mean(track[a:b]**2))),6) for track in lanes.values()]
         items.append(dict(file=name,samples=[a,b],source_samples=[origin+a,origin+b],frame=a//1600,
-                          rms=power,lane=TRACKS[int(np.argmax(power))],sha256=hashlib.sha256(raw).hexdigest()))
+                          rms=power,lane=list(lanes)[int(np.argmax(power))],sha256=hashlib.sha256(raw).hexdigest()))
     if digest.digest()!=hashlib.sha256(pcm.tobytes()).digest():
         raise ValueError("non-contiguous sample export")
     write_json(folder / "index.json",dict(rate=RATE,source_origin_sample=origin,
-               lanes=TRACKS,items=items,mix_sha256=digest.hexdigest(),max_stem_sum_error=peak))
+               lanes=list(lanes),items=items,mix_sha256=digest.hexdigest(),max_stem_sum_error=peak))
     return items,peak
 
 
@@ -79,13 +82,21 @@ def project(root, segment, report, frames, args, origin, run):
     from PIL import Image
     first,pcm=segment
     path = root / "Project"
-    score=json.loads((path / "score.json").read_bytes())
+    speech=report.get("mode")=="speech"
+    cues=report["text"].get("cues",[])
+    if speech:
+        from speech import prepare
+        score=prepare(root,pcm,report["audio"].get("status")=="available")
+        attacks=[{"sample":round(c[t]*RATE)} for c in cues for t in ("start_s","end_s")]
+    else:
+        score=json.loads((path / "score.json").read_bytes())
+        attacks=report["audio"].get("attacks",[])
     # All local edit positions are relative to the first actual audio sample.
     # Reject discontinuities rather than closing genuine source gaps.
     if len(report["video"].get("coverage",[]))>1:
         raise ValueError("choose a continuous picture interval for an editable film")
     has_audio=report["audio"].get("status")=="available"
-    items,peak=slices(root,pcm,first,report["audio"]["attacks"],score) if has_audio else ([],None)
+    items,peak=slices(root,pcm,first,attacks,score) if has_audio else ([],None)
     rows=[]
     nframes=0
     bounds=[]
@@ -132,7 +143,7 @@ def project(root, segment, report, frames, args, origin, run):
             if frame not in motion or event["mean"]>motion[frame]["mean"]:
                 motion[frame]=dict(mean=event["mean"],area=event["area"],bbox=event["bounds"],
                                    pts=event["pts"],heat=bytes(event["heat"]).hex())
-    score["review"]=dict(origin=first,rate=RATE,frames=nframes,bounds=bounds,
+    score["review"]=dict(mode=report.get("mode","music"),origin=first,rate=RATE,frames=nframes,bounds=bounds,
         audio=has_audio,sourceFrames=len(rows),grid=[24,14],motion=[motion.get(i) for i in range(nframes)],
         samples=[dict(samples=x["samples"],lane=x["lane"],rms=x["rms"]) for x in items],
         changes=[dict(frame=(round(x["source_s"]*RATE)-first+800)//1600,score=x["score"],kind=x["kind"])
@@ -142,9 +153,9 @@ def project(root, segment, report, frames, args, origin, run):
     if len(json.dumps(score,ensure_ascii=False).encode())>8*1024**2:
         raise ValueError("analysis exceeds project capacity")
     write_json(path / "score.json",score)
-    return dict(status="available",directory="Project",source_origin_sample=first,channels=TRACKS if has_audio else [],
-                stems="estimated additive bands, not isolated studio recordings" if has_audio else "silent editing clock",max_stem_sum_error=peak,
-                mix="mix.wav" if has_audio else None,sequence="Project/sequence.mid" if has_audio else None,
+    return dict(status="available",directory="Project",source_origin_sample=first,channels=(["source"] if speech else TRACKS) if has_audio else [],
+                stems=("original programme" if speech else "estimated additive bands, not isolated studio recordings") if has_audio else "silent editing clock",max_stem_sum_error=peak,
+                mix="mix.wav" if has_audio else None,sequence="Project/sequence.mid" if has_audio and not speech else None,
                 samples="Samples/index.json" if has_audio else None,count=len(items),
                 frames="Frames/index.json" if rows else None,source_frames=len(rows),project_frames=nframes,
                 clip_boundaries=bounds)

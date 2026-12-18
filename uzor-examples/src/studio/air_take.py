@@ -31,7 +31,7 @@ def save(file, value):
         json.dump(value, f, ensure_ascii=False, indent=2)
 
 
-def perform(studio, dev, out):
+def perform(studio, dev, out, talent=None):
     out.mkdir()
     source = out / "Source"
     result = sp.run([studio, "--compose", source, "onair"], stdin=sp.DEVNULL,
@@ -44,6 +44,8 @@ def perform(studio, dev, out):
     # Keep peaks below full scale on the isolated 16-bit drum and FX prints.
     score["mix"] = {"drums": 0.79, "fx": 0.77, "bass": 0.88}
     score["rides"] = {"lead": [[0, 1], [43.2, 1], [43.93, 0]]}
+    if talent:
+        talent.prepare(score)
     src = out / "input.json"
     save(src, score)
     take = out / "Operator"
@@ -59,6 +61,16 @@ def perform(studio, dev, out):
         route = [dev, "--app", "uzor-studio", "--pid", str(proc.pid)]
 
         def rpc(method, **params):
+            # Reads have no side effects. An edit is issued exactly once.
+            for attempt in range(4):
+                try:
+                    return request(method, **params)
+                except RuntimeError as err:
+                    if method == "app-command" or "timeout" not in str(err) or attempt==3:
+                        raise
+                    time.sleep(.2)
+
+        def request(method, **params):
             argv = [*route, method, json.dumps(params, separators=(",", ":"))]
             r = sp.run(argv, stdin=sp.DEVNULL, **FLAGS, capture_output=True, timeout=30)
             if r.returncode or not r.stdout:
@@ -77,7 +89,27 @@ def perform(studio, dev, out):
                 item["feed"] = feed
             if value is not None:
                 item["value"] = value
-            result = rpc("app-command", cmd=item)
+            try:
+                result = rpc("app-command", cmd=item)
+            except RuntimeError as err:
+                if "timeout" not in str(err):
+                    raise
+                # A PNG checkpoint may finish after the RPC deadline. Reconcile
+                # by exact revision and receipt, never replay a pad blindly.
+                path = take / f"{rev+1:05}.json"
+                for _ in range(160):
+                    if path.exists() and (take / f"{rev+1:05}.score.json").is_file():
+                        break
+                    time.sleep(.15)
+                current = rpc("studio-air")
+                if current["revision"]!=rev+1:
+                    raise
+                result = json.loads(path.read_bytes())
+                if result["last"] != item["id"]:
+                    raise ValueError("Unexpected checkpoint")
+                if key=="record" and value is False:
+                    with zipfile.ZipFile(take / f"studio-{rev+1:05}.zip") as z:
+                        result["capture"] = {"last": [Path(z.filename).name, len(json.loads(z.read("frames.json")))]}
             if "captureError" in result:
                 raise RuntimeError(result["captureError"])
             rev += 1
@@ -107,11 +139,21 @@ def perform(studio, dev, out):
                 raise ValueError("Missing performance control")
             # The editor and the output are distinct children of one host.
             command("record", True, None)
-            for step, key in CUES:
-                due = (step - (0.50 if "/pad/" in key else 0)) * tick
-                frame = round(due * fps)
+            events = [(round((step - (0.50 if "/pad/" in key else 0)) * tick * fps), step, key) for step, key in CUES]
+            if talent:
+                events = talent.direct(events, fps, frames)
+            first_revision = rev
+            for frame, step, key in events:
+                if talent and rev - first_revision >= 23:
+                    # Roll the operator archive before the PNG capture budget.
+                    command("record", False, None)
+                    command("record", True, None)
+                    first_revision = rev
+                if isinstance(key, dict):
+                    talent.pose(command, rpc, shots, frame, key)
+                    continue
                 command("seek", frame, "desk/air/window")
-                row = command(key)
+                row = command(key, feed="desk/air/input" if talent and frame < 54 and "/pad/" in key else "stage")
                 if row["frame"] != frame:
                     raise RuntimeError("Transport moved during an edit")
                 if key == "air/take/wall":
@@ -140,6 +182,8 @@ def perform(studio, dev, out):
                 project = json.loads(archive.read("score.json"))
                 if project["air"] != state["air"] or project["steering"] != state["steering"]:
                     raise RuntimeError("Different operator and programme states")
+                if talent:
+                    talent.verify(project, state, rpc, out)
                 save(out / "score.json", project)
             print("gates", state["ride"]["hits"], "operator images", count, flush=True)
         finally:
@@ -155,7 +199,7 @@ def perform(studio, dev, out):
     # Include every switch, settled shot, played cue and gate impact.
     points = {0, frames - 1}
     for event in marks:
-        if event["cmd"]["id"] != "studio/seek":
+        if event["cmd"]["id"] != "studio/seek" and not event["cmd"]["id"].startswith("studio/avatar/"):
             points.add(event["frame"])
             points.add(min(frames - 1, event["frame"] + 6))
     for gate in state["ride"]["gates"]:
