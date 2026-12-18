@@ -164,11 +164,39 @@ action so each addition teaches the renderer a reusable operation.
 Run the materialized native executable. The import adapters ship inside it.
 They use Python 3.11+ with NumPy and Pillow, ffprobe and FFmpeg on PATH.
 A public YouTube section additionally needs the yt_dlp module and Node.
+Kick and Twitch require yt_dlp and requests. Network input is opt-in. Supply
+a channel for the current live edge or a VOD link for a source offset. Only
+public clear MPEG-TS renditions up to 720p are supported on these two services.
+Playlist discontinuities, gaps and protected sections are refused. Calendar
+time, when available, uses the first segment UTC plus its trim in the report.
+A live window otherwise starts at relative zero. For authorized local copies
+use a platform link with `--attach FILE` and `--origin S` for the file start.
 No agent plugin or account session is used. Import only authorized sources.
 
 ```text
 uzor-studio --inspect SOURCE NEW_DIR --start 0 --duration 12 --allow-network --open
 uzor-studio --project NEW_DIR/Project --library EXISTING_DIR --dev
+```
+
+Speech is the default even for audio-only files. The editor exposes one
+original stereo mix as `source`, internally the existing fifth audio lane.
+The regular bar grid only allocates editor storage. The clip length is in
+samples. Use `--audio-stream INDEX` for a specific input stream. Use a fresh
+destination per stream. Without speech timings the slice list preserves
+one continuous mix. With cues it preserves speech and intervening gaps.
+Supply a timed SRT or WebVTT with `--captions FILE`, or install the Python
+vosk module and point `--asr-model DIR` at a local unpacked [language model](https://alphacephei.com/vosk/models).
+Supplied cues take priority. `--lang` labels the language, it does not
+change the model. `transcript.json` retains word confidence and estimated
+source samples for ASR. `transcript.vtt` uses the source time base. Check
+noisy or overlapping speech against the audio. No text is fabricated if
+the recognizer finds no words. Select `--mode music` explicitly for stems,
+onsets, note estimates and MIDI.
+
+```text
+uzor-studio --inspect PLATFORM_LINK NEW_DIR --allow-network --duration 6 --asr-model MODEL_DIR --lang ru
+uzor-studio --inspect take.mov NEW_DIR --captions notes.vtt --query gate
+uzor-studio --inspect music.wav NEW_DIR --mode music
 ```
 
 Omit the network flag for local sources. Omit `--open` for a headless scan.
@@ -179,13 +207,13 @@ records its requested mapping to the source timeline. Check boundary drift
 against a local original before using any offset as a master timestamp.
 `Frames/index.json` retains source PTS. `changes.json` holds the detailed
 pair history. `board.jpg`, `changes.jpg` and `story.json` support side by side
-review. Estimated stems sum to the decoded mix within floating-point error.
+review. In music mode, estimated stems sum to the decoded mix within floating-point error.
 Do not treat bands or MIDI estimates as original instrument recordings.
 `Samples/index.json` describes contiguous stereo WAV slices of the mix.
 Silent footage uses silent editing buffers. Audio-only sources have no shots.
 
 Use N to return to the source desk. T opens the timeline and W the sample
-editor. Click a shot to select its current picture interval. Choose a stem
+editor. Click a shot to select its current picture interval. Choose a source or stem
 and slice to select a sample range. Edits invalidate source marks on the
 affected lane. Undo or use the timeline for further edits. A selected audible
 interval up to eight seconds can become a bank voice. Assignment is undoable.
@@ -198,7 +226,9 @@ its proxy bounds, PTS pair and a hex byte for each cell of a 24 by 14 grid.
 Blank cells in the stack indicate missing pairs. Use `studio-vision` for
 a rendered region, `studio-analysis` for sequence data and `studio-frame`
 for pixels. Scope revision-checked `app-command` calls to `desk/media`.
-Refresh the revision after every call.
+Refresh the revision after every call. The following example uses music mode.
+Speech uses `studio/media/stem/source`, `studio/mute/source` and
+`studio/solo/source` and offers no drum assignment on the source desk.
 
 ```json
 {"cmd":{"id":"studio/media/stem/bass","revision":0,"feed":"desk/media"}}

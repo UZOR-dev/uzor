@@ -5,7 +5,8 @@ can drive it through Uzor Dev without showing a window, using the system
 audio device or capturing any other application. Use the same score on
 native and WASM. The feed is a fictional local stream with an original
 animated presenter, local chat reactions and simulated audience counts.
-There is no network publication, webcam, microphone or voice track.
+There is no network publication, webcam or microphone. The base performance is instrumental.
+The Echo variant adds an isolated voice track.
 
 ## Direct a take
 
@@ -73,7 +74,7 @@ of command targets via the Framework cursor, not a second input event.
 | --- | --- | --- |
 | Inspect transport, notes, gates and stream | `studio-air` | Counter, meter and gate indicators |
 | Start or pause | `studio/play` | Space |
-| Switch | `studio/air/take/{pads,ride,host,wall}` | F1 through F4 |
+| Switch | `studio/air/take/{pads,ride,host,wall,call}` | F1 through F5 |
 | Write a pitch | `studio/air/pad/0` through `7` | Eight large or small keys |
 | Clear a column | `studio/air/erase/0` through `15` | Click the 16-step row |
 | Steer | `studio/ride/{left,centre,right,auto}` | Z, S, X, E |
@@ -85,3 +86,63 @@ stores ordered sample offsets. The 120 Hz steering replay resolves gates
 at beats 21, 29 and 37. The camera, channel pan, presenter and chat read
 that state. The studio clock runs at 30 fps. This composition lasts 11
 bars at 174 BPM, rounded to 455 frames or 728000 samples per channel.
+
+## Echo in three dimensions
+
+Run this script with a local mono PCM16LE WAV at 24 kHz. A short dialogue
+fits the same 455-frame performance. The helper arms the track before the
+first frame. Every pose, switch, note and lane change runs through the
+revision-checked Uzor Dev interface. The script rolls short operator archives
+and compares the last archive with the master. The printed movie, aligned
+WAVs, per-edit receipts, board and reusable score share the same timeline.
+
+```powershell
+$bin = "./bin"
+$root = "./media\Echolink"
+python -B .\echo_take.py "$bin\uzor-studio-dev.exe" "$bin\uzor-dev-dev.exe" "$root\Repeat" "$root\Voice2\echo.wav" --movie
+```
+
+Mount `desk/avatar` as a panel, `desk/call` as a picture or open the
+`call` scene in `desk/air`. The avatar desk includes a seek ruler, camera
+and hand banks, playback and twelve draggable controls. The call shows
+the ride as a second native feed. A call has direct camera and hand
+buttons and four programme returns. No screen readback or camera input
+is used. Existing onair scores keep their original presenter until the
+first avatar cue or a new avatar track is added.
+
+Get a revision with `studio-avatar`, which also reports the evaluated
+pose, sample, frame, mouth and ordered keyframes. Query `studio-controls`
+with `feed: desk/avatar` to enumerate controls. Each example below
+assumes the preceding operation succeeded and no concurrent edit occurred.
+
+```json
+{"cmd":{"feed":"desk/avatar","revision":0,"id":"studio/avatar/look-x","value":0.8}}
+{"cmd":{"feed":"desk/avatar","revision":1,"id":"studio/avatar/smile","value":0.93}}
+{"cmd":{"feed":"desk/avatar","revision":2,"id":"studio/avatar/gesture/wave"}}
+{"cmd":{"feed":"desk/avatar","revision":3,"id":"studio/avatar/camera/side"}}
+```
+
+Values use the interval [0,1]. Head yaw, pitch and roll, horizontal and
+vertical gaze and brow position centre on 0.5. Blink left, blink right,
+jaw, lip rounding and breathing use zero for off. Smile widens and curves
+the lip mesh. Keys start a short easing interval at the playhead. Seek a
+few frames forward to see the settled pose. Wave, peace and point return
+to neutral after the accent. Rest cancels the gesture. Front, portrait,
+side and wide change perspective, camera position and framing.
+
+The score stores `avatar.events` as [sample, key index, value] tuples at
+48 kHz. Indices follow the append-only KEYS table in avatar.rs. The
+optional `avatar.pcm24` is base64 mono PCM16LE, limited to 100 s per
+embedded clip. Its 10 ms amplitude and band features animate opening,
+rounding and stretch independently of the beat. Manual jaw and round
+set lower bounds. The stereo bed ducks ahead of speech. The voice WAV
+is the dry source at project rate. This envelope method does not identify
+linguistic phonemes.
+
+The procedural rig uses a depth-tested portrait mesh, local head and wrist
+spaces, layered hair and facial surfaces. It is not a VRM importer. A future
+tracker can calibrate neutral head transform and gaze, map expression
+coefficients to the same axes, timestamp samples against the transport and
+release tracking to neutral on loss. Camera switching stays independent of
+the actor. Reference conventions include [VRM expressions](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_vrm-1.0/expressions.md)
+and [landmarks, expression weights and transforms](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker).
