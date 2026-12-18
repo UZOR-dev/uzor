@@ -51,6 +51,11 @@ studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
+simulation = ["png", "dep:serde_json", "uzor-framework/dev-control"]
+
+[[example]]
+name = "uzor-simulation"
+required-features = ["simulation"]
 
 [[bin]]
 name = "uzor-studio"
