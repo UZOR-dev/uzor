@@ -1,0 +1,17 @@
+[package]
+name = "uzor-simulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+description = "Fixed-step game worlds, stroke geometry, procedural textures and ground lighting"
+
+[dependencies]
+glam = "0.29"
+serde.workspace = true
+uzor-urx-physics.workspace = true
+uzor-urx-3d = { workspace = true, optional = true }
+
+[features]
+urx = ["dep:uzor-urx-3d"]

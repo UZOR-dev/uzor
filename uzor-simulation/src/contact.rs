@@ -1,10 +1,11 @@
 //! Swept disc against a directed, open polyline on XZ. The wall is thin.
 //! A normal points to the clear side. A motor can keep pushing into a wall.
 use std::ops::{Add, Mul, Sub};
+use serde::{Deserialize, Serialize};
 
 pub const EPS: f64 = 1e-8;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct P(pub f64, pub f64);
 
 impl Add for P {
@@ -26,14 +27,15 @@ impl P {
     pub fn pair(self) -> [f64; 2] { [self.0, self.1] }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Wall {
     pub points: Vec<P>,
     /// Left of the stroke as seen from above (+Z runs down the image).
     pub block_left: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Contact {
     pub point: P,
     pub normal: P,
@@ -171,4 +173,60 @@ impl Wall {
         let resting = self.support(p, radius);
         Motion { to: p, first: first.or(resting), resting }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Event {
+    pub tick: usize,
+    pub start: bool,
+    pub hit: Contact,
+}
+
+// A bend can change the supporting edge while the object pair stays in contact.
+#[derive(Default)]
+pub struct Pair(Option<Contact>);
+
+impl Pair {
+    pub fn observe(&mut self, tick: usize, motion: Motion, out: &mut Vec<Event>) {
+        if self.0.is_none() {
+            if let Some(hit) = motion.first {
+                out.push(Event { tick, start: true, hit });
+            }
+        }
+        if motion.resting.is_none() {
+            if let Some(hit) = self.0.or(motion.first) {
+                out.push(Event { tick, start: false, hit });
+            }
+        }
+        self.0 = motion.resting;
+    }
+}
+
+pub const MAX_INK: usize = 2048;
+pub const MAX_VERTICES: usize = 128;
+
+// Douglas-Peucker in world units. The raw sample order remains available.
+pub fn simplify(p: &[P]) -> Option<Vec<P>> {
+    if !(2..=MAX_INK).contains(&p.len()) { return None; }
+    let last = p.len() - 1;
+    let mut stack = vec![(0, last)];
+    let mut out = vec![p[0]];
+    while let Some((i, j)) = stack.pop() {
+        let d = p[j] - p[i];
+        let mut farthest = 0.055;
+        let mut split = None;
+        for k in i+1..j {
+            let t = (p[k] - p[i]).dot(d) / d.dot(d).max(1e-12);
+            let error = (p[k] - (p[i] + d * t.clamp(0., 1.))).len();
+            if error > farthest { farthest = error; split = Some(k); }
+        }
+        if let Some(k) = split {
+            stack.push((k, j));
+            stack.push((i, k));
+        } else {
+            if out.len() >= MAX_VERTICES { return None; }
+            out.push(p[j]);
+        }
+    }
+    Some(out)
 }

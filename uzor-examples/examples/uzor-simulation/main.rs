@@ -1,7 +1,7 @@
 //! Breakline. A self-contained contact and replay experiment on Uzor Framework.
 #![cfg_attr(all(windows, not(test), feature = "native"), windows_subsystem = "windows")]
 
-mod contact;
+use uzor_simulation::contact;
 mod dev;
 mod evidence;
 mod lab;

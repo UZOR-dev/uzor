@@ -19,6 +19,9 @@ uzor-typography = { workspace = true, optional = true }
 uzor-export = { workspace = true, optional = true }
 uzor = { workspace = true, features = ["flow-flex", "flow-grid", "dom-image"] }
 uzor-framework = { workspace = true }
+uzor-simulation = { workspace = true, optional = true }
+png-codec = { package = "png", version = "0.17", optional = true }
+serde = { workspace = true, optional = true }
 env_logger = { version = "0.11", optional = true }
 uzor-render-tiny-skia = { workspace = true, optional = true }
 uzor-render-svg = { workspace = true, optional = true }
@@ -51,7 +54,12 @@ studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
-simulation = ["png", "dep:serde_json", "uzor-framework/dev-control"]
+simulation = ["png", "dep:serde_json", "dep:serde", "uzor-framework/dev-control", "dep:uzor-simulation", "dep:png-codec"]
+simulation-urx = ["simulation", "uzor-simulation/urx"]
+
+[[example]]
+name = "uzor-grove"
+required-features = ["simulation"]
 
 [[example]]
 name = "uzor-simulation"

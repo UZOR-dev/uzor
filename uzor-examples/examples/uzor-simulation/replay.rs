@@ -1,5 +1,6 @@
 //! A five second take. Compile once per edit, then read any tick without a cursor.
-use crate::contact::{Contact, Motion, P, Wall};
+use crate::contact::{Contact, P, Wall};
+pub use crate::contact::{Event, Pair};
 
 pub const HZ: usize = 120;
 pub const END: usize = HZ * 5;
@@ -20,33 +21,6 @@ pub struct Pose {
     pub p: P,
     pub lateral: f64,
     pub support: Option<Contact>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Event {
-    pub tick: usize,
-    pub start: bool,
-    pub hit: Contact,
-}
-
-// A bend can change the supporting edge while the object pair stays in contact.
-#[derive(Default)]
-pub struct Pair(Option<Contact>);
-
-impl Pair {
-    pub fn observe(&mut self, tick: usize, motion: Motion, out: &mut Vec<Event>) {
-        if self.0.is_none() {
-            if let Some(hit) = motion.first {
-                out.push(Event { tick, start: true, hit });
-            }
-        }
-        if motion.resting.is_none() {
-            if let Some(hit) = self.0.or(motion.first) {
-                out.push(Event { tick, start: false, hit });
-            }
-        }
-        self.0 = motion.resting;
-    }
 }
 
 #[derive(Debug, PartialEq)]

@@ -32,6 +32,11 @@ pub trait Spec: 'static {
     /// Keymap targets; delivered back as `Intent::Action`.
     type Action: Copy + Eq + Hash + Debug + Send + Sync + 'static;
 
+    /// Continuous controls receive both key edges as unhandled input. Outside
+    /// text fields these keys bypass widget activation, like reserved shortcuts.
+    /// Tab, overlays and bound actions retain their usual precedence.
+    fn continuous_key(_code: uzor::input::KeyCode) -> bool { false }
+
     /// Layout restore: the structure comes from the blob, the panel value from
     /// the app. Called once per stored panel with the place it goes into
     /// (a dock leaf or a floating window) and the stored
