@@ -8,7 +8,7 @@ use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
 mod motion;
 
 pub(super) type Canvas<'a>=Surface<'a,Action,Vec<String>>;
-pub(super) const NAMES:[&str;67]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
+pub(super) const NAMES:[&str;70]=["desk","desk/cut","desk/cut/monitor","desk/cut/tools",
     "desk/cut/strip","desk/cut/tracks","desk/rack","desk/rack/synth","desk/rack/roll","desk/rack/pads","desk/rack/bank","desk/timeline",
     "desk/gallery","desk/gallery/field","desk/gallery/steps","desk/gallery/mix","desk/gallery/tone","desk/gallery/glyph",
     "desk/sample","desk/kit","desk/gallery/field/art","desk/gallery/glyph/art",
@@ -19,8 +19,9 @@ pub(super) const NAMES:[&str;67]=["desk","desk/cut","desk/cut/monitor","desk/cut
     "desk/story/signal","desk/story/echo","desk/atelier/pads","desk/atelier/synth",
     "desk/story/tide","desk/form","desk/director",
     "desk/venue/blue","desk/venue/dust","desk/venue/spring","desk/venue/cinder","desk/venue/nod","desk/venue/glass","desk/camera","desk/studies","desk/media",
-    "desk/ride","desk/ride/profile","desk/ride/chase","desk/ride/nose","desk/ride/print","desk/ride/clean","desk/air","desk/air/window","desk/air/input","desk/avatar","desk/call"];
-pub(super) const SIZES:[(u32,u32);67]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
+    "desk/ride","desk/ride/profile","desk/ride/chase","desk/ride/nose","desk/ride/print","desk/ride/clean","desk/air","desk/air/window","desk/air/input","desk/avatar","desk/call",
+    "desk/avatar/scene","desk/avatar/pair","desk/avatar/tracking"];
+pub(super) const SIZES:[(u32,u32);70]=[(1404,720),(864,720),(544,306),(308,306),(864,138),
     (864,252),(528,720),(528,228),(528,214),(528,254),(528,528),(1404,720),
     (1404,720),(788,408),(788,300),(604,420),(604,288),(788,408),
     (1404,720),(522,248),(788,408),(788,408),
@@ -31,7 +32,7 @@ pub(super) const SIZES:[(u32,u32);67]=[(1404,720),(864,720),(544,306),(308,306),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1404,720),
     (1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),(1440,810),
-    (1440,810),(1440,810)];
+    (1440,810),(1440,810),(1440,810),(1440,810),(1440,810)];
 pub(super) const ROOT:usize=NAMES.len();
 
 #[derive(Clone,Copy,Debug,PartialEq)]

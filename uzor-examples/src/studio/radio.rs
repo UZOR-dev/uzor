@@ -31,8 +31,21 @@ fn stripes(d:&mut Canvas<'_>,x:f64,y:f64,n:usize,col:&str){
 fn viewport(d:&mut Canvas<'_>,x:f64,y:f64,w:f64,h:f64){
     d.c.save();d.c.begin_path();d.c.rect(x,y,w,h);d.c.clip();
 }
+#[path="face_desk.rs"] mod camera;
+use camera::{badge,actors,page};
+pub(super) use camera::{scene,tracking,pair};
+
 fn set(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64,zoom:f64,look:f64,chat:f64,win:f64){
+    stage_actor(d,s,x,y,w,h,zoom,look,chat,win,avatar::pose(s).actor);
+}
+fn stage_actor(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64,zoom:f64,look:f64,chat:f64,win:f64,actor:usize){
     viewport(d,x,y,w,h);
+    if actor==1{
+        camera::dusk(d,s,x,y,w,h);
+        super::cinder::talent::draw(d,s,x,y,w,h,actor);
+        d.c.restore();
+        return;
+    }
     let b=s.time.beat(s.frame);
     d.rect("#292455",x,y,w,h,0.);
     for i in 0..19{
@@ -55,7 +68,7 @@ fn set(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64,zoom:f64,look:f64,cha
         for j in 0..3{d.rect(if i%4==0{CORAL}else{LILAC},left+6.,y+h*(0.61+0.33*k)+j as f64*9.,7.,2.,0.);}
         if i%3==0{d.dot(TEXT,x+w*k,y+h*((u*0.48+0.04).fract()),1.7);}
     }
-    if avatar::active(&s.score)||zoom==0.{super::cinder::talent::draw(d,s,x,y,w,h);}
+    if avatar::active(&s.score)||zoom==0.{super::cinder::talent::draw(d,s,x,y,w,h,actor);}
     else{echo::draw(d,s,cx,y+h*0.434,h/386.*zoom,look,chat,win);}
     d.c.restore();
 }
@@ -133,7 +146,7 @@ fn bar(d:&mut Canvas<'_>,s:&Studio,k:usize){
     d.label("PIT RADIO",164.,42.,28,TEXT);
     d.label("FM",338.,42.,18,MINT);
     let over=d.hit(Action::Deck(Op::Cut(4)),384.,20.,217.,46.);
-    d.label("@echo   /   CALL  F5",392.,43.,17,if over{Y}else{GREY});
+    d.label(&format!("@{}   /   CALL  F5",badge(s).to_lowercase()),392.,43.,17,if over{Y}else{GREY});
     // The local broadcast audience follows the same score as the chat.
     let audience=248+((beat*1.52).floor() as usize)+rider.wins()*36;
     d.path(GREY,&[(619.,42.),(631.,35.),(641.,35.),(652.,42.),(641.,49.),(631.,49.),(619.,42.)],2.);
@@ -209,7 +222,10 @@ fn voice(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64){
 pub(super) fn desk(d:&mut Canvas<'_>,s:&Studio){
     d.rect(BLACK,0.,0.,1440.,810.,0.);
     stripes(d,36.,39.,4,MINT);
-    d.label("ECHO   /   MOTION",107.,46.,26,TEXT);
+    d.label("POSE   /   MOTION",107.,46.,26,TEXT);
+    actors(d,s,416.);
+    page(d,"TRACKING",69,654.);
+    page(d,"PAIR",68,800.);
     d.end(&format!("TAKE    {:05}    /    48 kHz",s.frame),1392.,45.,17,MINT);
     set(d,s,36.,90.,704.,606.,0.,0.,0.,0.);
     d.label("LENS",36.,747.,15,GREY);
@@ -243,10 +259,10 @@ pub(super) fn call(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     d.dot(MINT,45.,43.,6.);
     d.label("PIT LINK",65.,42.,24,TEXT);
     d.label("02    /    PRIVATE CALL",259.,44.,15,GREY);
-    d.end(&format!("{:02}:{:02}    /    ECHO + RIDER",s.frame/s.time.fps/60,s.frame/s.time.fps%60),1400.,43.,17,TEXT);
+    d.end(&format!("{:02}:{:02}    /    {} + RIDER",s.frame/s.time.fps/60,s.frame/s.time.fps%60,badge(s)),1400.,43.,17,TEXT);
     set(d,s,32.,83.,890.,608.,0.,0.,0.,0.);
     d.rect(BLACK,53.,102.,160.,34.,5.);
-    d.label(&format!("ECHO   /   {}",avatar::CAMS[avatar::pose(s).cam].to_uppercase()),62.,119.,14,MINT);
+    d.label(&format!("{}   /   {}",badge(s),avatar::CAMS[avatar::pose(s).cam].to_uppercase()),62.,119.,14,MINT);
     d.rect(BASE,945.,83.,460.,608.,12.);
     if air::active(&s.score){
         mount(d,s,shot,Rect::new(945.,83.,460.,258.75),61);
@@ -255,7 +271,7 @@ pub(super) fn call(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     }else{
         d.mid("PIT LINK",1175.,214.,22,TEXT);
     }
-    d.label("ECHO   /   VOICE",968.,380.,16,MINT);
+    d.label(&format!("{}   /   VOICE",badge(s)),968.,380.,16,MINT);
     voice(d,s,968.,442.,420.);
     d.label("GESTURE",967.,565.,14,GREY);
     choices(d,s,967.,595.,107.,16);
@@ -301,7 +317,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
             pads(d,s,true);
             set(d,s,952.,115.,445.,421.,1.,-0.5,chat,win);
             d.rect(BLACK,973.,134.,139.,31.,4.);
-            d.label("ECHO   /   CAM",986.,149.,14,TEXT);
+            d.label(&format!("{}   /   CAM",badge(s)),986.,149.,14,TEXT);
             let banner=if count==0{"Just the click."}else if count<3{"Catch that note."}
                 else if beat<12.{"Keep it looping."}else{"Ready to race?"};
             caption(d,952.,551.,445.,"PIT CHANNEL   /   01",banner);
@@ -312,7 +328,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
             d.c.restore();
             d.rect(BLACK,1117.,374.,292.,289.,9.);
             set(d,s,1123.,380.,280.,248.,1.02,look,chat,win);
-            d.label("ECHO",1138.,645.,15,MINT);
+            d.label(&badge(s),1138.,645.,15,MINT);
             d.end(&format!("GATES   {:02} / 03",rider.wins()),1387.,645.,14,TEXT);
             if let Some((i,&(when,target)))=ride::GATES.iter().enumerate().find(|(i,_)|rider.gates[*i].is_none()){
                 d.rect(BLACK,31.,111.,196.,68.,7.);
@@ -343,7 +359,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
                 d.mid(&format!("0{}",j+1),a+38.,b+37.,30,if end{MINT}else{Y});
             }
             d.rect(BLACK,1087.,576.,302.,53.,6.);
-            d.label("ECHO",1105.,603.,18,MINT);
+            d.label(&badge(s),1105.,603.,18,MINT);
             scope(d,s,1193.,603.,171.,22.,Y);
         }
         _=>{
@@ -352,7 +368,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
             mount(d,s,shot,Rect::new(40.,117.,950.,534.375),63);
             set(d,s,1021.,107.,383.,307.,0.96,look,chat,win);
             d.rect(BLACK,1038.,120.,93.,32.,6.);
-            d.label("@echo",1051.,136.,16,MINT);
+            d.label(&format!("@{}",badge(s).to_lowercase()),1051.,136.,16,MINT);
             room(d,s,count);
         }
     }

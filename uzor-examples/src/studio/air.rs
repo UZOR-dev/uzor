@@ -130,7 +130,9 @@ mod tests{
         }),None,None,None,true).unwrap();
         s.feed("stage",false).unwrap();
         let data=s.controls(&json!({"feed":"desk/avatar","prefix":"studio/avatar/"})).unwrap();
-        assert_eq!(data["total"],20);
+        assert_eq!(data["total"],22);
+        let inputs=s.controls(&json!({"feed":"desk/avatar/tracking","prefix":"studio/avatar/track/"})).unwrap();
+        assert_eq!(inputs["total"],9);
         for (i,(feed,id,v)) in [("stage","air/take/call",1.),("stage","avatar/camera/side",1.),
             ("stage","avatar/gesture/wave",1.),("desk/avatar","avatar/smile",0.97),
             ("desk/avatar","avatar/look-x",0.91)].into_iter().enumerate(){

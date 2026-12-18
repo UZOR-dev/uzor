@@ -489,6 +489,7 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Slice(_)|Op::Shot(_)=>unreachable!(),
+                Op::Avatar(31)=>avatar::correct(&mut next,self.sample()/1600,patch.ok_or("expected camera row or null")?)?,
                 Op::Avatar(k)=>avatar::write(self,&mut next,k,param)?,
                 Op::Cut(k)=>air::write(self,&mut next,Some(k),None,None)?,
                 Op::Strike(k)=>{
@@ -988,6 +989,9 @@ impl Studio{
                 }
             }
         }
+        if feed==Some(69)&&id=="studio/avatar/track/frame"{
+            return self.edit_action(Action::Deck(Op::Avatar(31)),None,None,None,v.get("value"));
+        }
         if feed==Some(46)&&!id.contains('@'){
             if let Some((op,row))=id.strip_prefix("studio/director/").and_then(|x|x.split_once('/')){
                 let k=direction::EDITS.iter().position(|name|*name==op).ok_or("unknown shot operation")?;
@@ -1142,11 +1146,11 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11|22..=28)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
-                        Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11))=>fraction(r,x,y,true),
+                        Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11|22..=28))=>fraction(r,x,y,true),
                         Action::Deck(Op::Scene(_))=>((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.),
                         Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
                         Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
@@ -1202,7 +1206,7 @@ impl Page for Studio{
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),
-                    Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11))=>Some(fraction(r,x,y,true)),
+                    Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11|22..=28))=>Some(fraction(r,x,y,true)),
                     Action::Deck(Op::Scene(_))=>Some(((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.)),
                     Action::Deck(Op::Engine(_))=>Some(0.5+1.1*fraction(r,x,y,true)),
                     Action::Deck(Op::Row(_)|Op::Scrub|Op::Edge(..))=>Some(fraction(region.unwrap_or(r),x,y,false)),

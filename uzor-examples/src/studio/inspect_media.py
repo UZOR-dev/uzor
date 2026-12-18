@@ -14,8 +14,8 @@ Remote input requires explicit consent. Direct files use a short-lived
 loopback range adapter. HLS accepts same-origin, unencrypted MPEG-TS media
 playlists, measured from the first listed segment. No cookies, provider API
 keys, browser state, redirects, page extraction or persisted delivery URLs.
---studio runs the native --analyze on window audio. --extract also retains
-editable sources, a MIDI estimate, frames and sample-accurate onset slices.
+In music mode --studio runs native --analyze. Speech keeps one source mix.
+Use --face-model with --extract for an editable recorded performance.
 """
 
 import argparse
@@ -650,6 +650,7 @@ def inspect(opts, source, start, end):
     except ERRORS as error:
         report["text"].update(status="error", reason=issue(error))
     frames = []
+    report["face"]=dict(status="unavailable" if opts.face_model else "not_requested")
     report["project"]=dict(status="unavailable" if opts.extract else "not_requested")
     if source["provider"] in ("youtube","kick","twitch") and not opts.attach and not opts.allow_network:
         source.update(access="link_only", reason="No platform media or captions requested. "
@@ -725,6 +726,12 @@ def inspect(opts, source, start, end):
                             report["project"]=project(out,segment,report,frames,args,origin,run)
                         except ERRORS as error:
                             report["project"].update(status="error",reason=issue(error))
+                    if opts.face_model and report["project"]["status"]=="available" and frames:
+                        try:
+                            from face_capture import capture
+                            report["face"]=capture(out,opts,report,args,origin,segment,run)
+                        except ERRORS as error:
+                            report["face"].update(status="error",reason=issue(error))
         except ERRORS as error:
             report["issues"].append(issue(error))
     if frames:
@@ -755,7 +762,7 @@ def inspect(opts, source, start, end):
     if report["text"]["status"]=="available":
         from speech import transcript
         transcript(out, report["text"])
-    tracks = ("video", "audio", "text", "music", "board", "vector","project")
+    tracks = ("video", "audio", "text", "music", "board", "vector","project","face")
     states = {k: report[k]["status"] for k in tracks}
     if states["video"] == "available" or states["audio"] == "available":
         status = "partial" if "error" in states.values() or report["issues"] else "observed"
@@ -766,7 +773,7 @@ def inspect(opts, source, start, end):
     report.update(status=status, capabilities=states)
     save(out / "report.json", report)
     print(json.dumps(dict(status=status, report=str(out / "report.json"), capabilities=states)))
-    return int(status == "unavailable")
+    return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available"))
 
 
 def main():
@@ -781,6 +788,10 @@ def main():
     parser.add_argument("--allow-loopback", action="store_true", help="also permit a local test server")
     parser.add_argument("--mode", choices=["music","speech"], default="speech",
                         help="speech keeps programme audio intact. Choose music for note and stem estimates")
+    parser.add_argument("--face-profile", type=Path, help="Optional fitted eyelid calibration JSON")
+    parser.add_argument("--face-model",type=Path, help="Local MediaPipe Face Landmarker task")
+    parser.add_argument("--face-box",default="0,0,1,1",help="Normalized x,y,width,height of the virtual camera")
+    parser.add_argument("--face-actor",choices=("echo","rook"),default="echo")
     parser.add_argument("--asr-model", type=Path, help="offline Vosk model if no sidecar was supplied")
     parser.add_argument("--captions", type=Path, help="authorized local UTF-8 SRT or WebVTT")
     parser.add_argument("--caption-offset", type=Fraction, default=0, help="add signed seconds to sidecar times")
@@ -797,6 +808,10 @@ def main():
     parser.add_argument("--trace-at", help="absolute seconds for SVG comparison, defaults to strongest change")
     parser.add_argument("--extract", action="store_true",help="retain native project, MIDI, audio slices and source frames")
     opts = parser.parse_args()
+    if opts.face_profile and not opts.face_model:
+        parser.error("--face-profile requires --face-model")
+    if opts.face_model and (not opts.extract or opts.mode!="speech"):
+        parser.error("face tracking needs --extract in speech mode")
     if opts.extract and not opts.studio:
         parser.error("--extract requires --studio EXE")
     if opts.trace_at is not None and not opts.vectorizer:

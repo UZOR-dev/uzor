@@ -3,6 +3,8 @@
 use super::*;
 use super::super::super::avatar::{self,Pose as Rig};
 
+#[path="rook.rs"] mod rook;
+
 const SKIN:V=V(255.,211.,186.);
 const INK:V=V(35.,21.,54.);
 const TEAL:V=V(49.,194.,186.);
@@ -45,6 +47,9 @@ impl Mesh{
             let (mut p,c)=gen(i as f32/n as f32,j as f32/m as f32);
             if self.head{
                 p=rot(p+Y*0.55,r.yaw,r.pitch,r.roll)-Y*0.55+self.offset;
+            }else if r.capture.is_some(){
+                let k=(1.+(p.1+0.69)*0.27).clamp(0.28,1.);
+                p=rot(p,r.yaw*0.21,0.,r.roll*0.15)+self.offset*k;
             }
             self.points.push((p,c));
         }}
@@ -98,8 +103,9 @@ impl Mesh{
     }
     fn lock(&mut self,p:[V;4],wide:f32,col:V,phase:f32){
         let t=self.r.time;
+        let swing=self.r.follow[0]*(p[0].1-p[3].1).clamp(0.,2.7)*0.43;
         self.grid(22,34,0.16,|u,v|{
-            let swish=0.04*v*v*(t*3.66+phase).sin();
+            let swish=v*v*(swing+0.025*(t*3.66+phase).sin());
             let dir=(curve(p,v+0.001)-curve(p,v-0.001)).unit();
             let side=dir.cross(Z).unit();
             let w=wide*(0.49+0.59*(PI*v).sin())*(1.-v.powi(5));
@@ -112,7 +118,7 @@ impl Mesh{
     }
     fn eye(&mut self,sign:f32){
         let r=self.r;
-        let open=1.-r.blink[usize::from(sign>0.)];
+        let open=((1.-r.blink[usize::from(sign>0.)])*(1.-r.accent[2]*0.27)).clamp(0.,1.09);
         let lid=|t:f32,v:f32|{
             let a=(1.-t*t).max(0.).powf(0.68);
             let x=(0.304+0.208*t)*sign;
@@ -151,7 +157,7 @@ impl Mesh{
         });
         self.grid(36,4,-1.,|u,v|{
             let x=(0.135+u*0.36)*sign;
-            let y=0.158+0.13*r.brow+u*(0.10-0.13*r.brow)+0.043*(PI*u).sin()+0.038*v*(1.-u*u);
+            let y=0.158+0.13*r.brow+sign*r.accent[0]*0.046+u*(0.10-0.13*r.brow)+0.043*(PI*u).sin()+0.038*v*(1.-u*u);
             (face(x,y)+Z*0.018,V(46.,52.,74.))
         });
     }
@@ -171,7 +177,7 @@ impl Mesh{
         self.oval(V(0.,-0.321,0.887),V(0.038,0.013,0.009),V(193.,104.,97.),-0.1);
         let half=0.116+0.054*r.smile+0.051*e-0.075*o;
         let lip=|t:f32,v:f32|{
-            let y=-0.475+0.048*r.smile*t*t+0.052*jaw-0.024*jaw*(1.-t*t)
+            let y=-0.475+0.026*t*r.accent[1]+0.048*r.smile*t*t+0.052*jaw-0.024*jaw*(1.-t*t)
                 -v*(0.014+0.186*jaw)*(1.-t*t).max(0.).sqrt();
             face(t*half,y)+Z*0.023
         };
@@ -314,14 +320,17 @@ fn portrait(r:Rig,w:usize,h:usize)->Frame{
     };
     let f=Frame{w,h,camera:Camera::look_at(eye,target,focal,w as f32/h as f32).unwrap(),
         forward:(target-eye).unit(),grain:0.,buf:vec![0;4*w*h],depth:vec![0.;w*h]};
-    let mut m=Mesh{f,r,head:true,offset:V(0.038*r.breath,0.031*r.breath,0.),points:vec![],vertices:vec![]};
-    m.head();m.hair();m.jacket();m.hand();m.f
+    let mut m=Mesh{f,r,head:true,offset:V(0.038*r.breath+r.offset[0],0.031*r.breath+r.offset[1],r.offset[2]),points:vec![],vertices:vec![]};
+    if r.actor==1{m.rook();}else{m.head();m.hair();m.jacket();m.hand();}
+    m.f
 }
-pub(in super::super) fn draw(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64){
+pub(in super::super) fn draw(d:&mut Canvas<'_>,s:&Studio,x:f64,y:f64,w:f64,h:f64,actor:usize){
     let Some(t)=d.c.image_painter() else{return;};
     let height=(h*1.32).min(940.) as usize;
     let width=(height as f64*w/h) as usize;
-    let frame=portrait(avatar::pose(s),width,height);
+    let mut r=avatar::pose(s);
+    r.actor=actor;
+    let frame=portrait(r,width,height);
     t.draw_image_rgba(&frame.buf,width as u32,height as u32,x,y,w,h);
 }
 
@@ -330,7 +339,7 @@ mod tests{
     use super::*;
     #[test]
     fn four_real_perspectives_render_with_open_and_closed_eyes(){
-        let mut r=Rig{time:0.,yaw:0.11,pitch:0.,roll:0.,look:[0.,0.],smile:0.6,brow:0.5,
+        let mut r=Rig{time:0.,actor:0,accent:[0.;3],offset:[0.;3],dials:[0.;7],capture:None,calibrated:false,follow:[0.;2],yaw:0.11,pitch:0.,roll:0.,look:[0.,0.],smile:0.6,brow:0.5,
             blink:[0.,0.],lips:[0.36,0.1,0.2],cam:0,hand:1,lift:1.,age:0.51,breath:0.1};
         let front=portrait(r,280,210);
         for i in 0..4{
@@ -338,6 +347,12 @@ mod tests{
             let other=portrait(r,280,210);
             assert!(other.depth.iter().filter(|z|**z>0.).count()>4500);
             assert_ne!(other.buf,front.buf);
+            let animal=portrait(Rig{actor:1,..r},280,210);
+            assert_ne!(other.buf,animal.buf);
+            let awake=portrait(Rig{actor:1,blink:[0.;2],..r},280,210);
+            assert!(animal.buf.chunks_exact(4).zip(awake.buf.chunks_exact(4))
+                .filter(|(a,b)|a!=b).count()>70);
+            assert!(animal.depth.iter().filter(|z|**z>0.).count()>4500);
         }
     }
 }

@@ -151,6 +151,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize){
         64=>radio::input(d,s,shot),
         65=>radio::desk(d,s),
         66=>radio::call(d,s,shot),
+        67=>radio::scene(d,s),
+        68=>radio::pair(d,s),
+        69=>radio::tracking(d,s),
         _=>{}
     }
 }

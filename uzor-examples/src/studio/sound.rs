@@ -209,6 +209,8 @@ impl Mix {
                     if !extra.is_empty(){original=Some(serde_json::from_slice(extra).map_err(super::err)?);}
                 }
             }
+        }else if score["avatar"]["capture"].is_object()&&score.get("music").is_none(){
+            // The isolated performance already carries its own programme audio.
         }else if let Some(style)=score.get("music"){
             super::music::compose(&mut parts,&source,style.as_str().ok_or("invalid music")?)?;
         }else{
@@ -236,7 +238,7 @@ impl Mix {
         super::music::effects(&mut parts[4],score,&source)?;
         // A flattened imported kit cannot be separated into individual hits.
         // Only overdub edits to the grid or explicitly assigned sample voices.
-        let imported=if authored{
+        let imported=if authored||score["avatar"]["capture"].is_object(){
             let base=if let Some(saved)=original{
                 let rhythm=super::model::events(&saved).iter().filter(|e|e["action"]=="pattern")
                     .cloned().collect::<Vec<_>>();
