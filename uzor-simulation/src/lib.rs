@@ -6,3 +6,5 @@ pub mod raster;
 pub mod solid;
 pub mod take;
 pub mod texture;
+pub mod telemetry;
+pub mod perspective;

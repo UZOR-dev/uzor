@@ -15,3 +15,13 @@ uzor-urx-3d = { workspace = true, optional = true }
 
 [features]
 urx = ["dep:uzor-urx-3d"]
+
+[[example]]
+name = "courier_core"
+path = "examples/courier/main.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "room_core"
+path = "examples/room/main.rs"
+crate-type = ["cdylib"]

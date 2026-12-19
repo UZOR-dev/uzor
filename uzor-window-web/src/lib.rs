@@ -10,6 +10,10 @@
 //! [`WebPlatform`] (implements the old `PlatformBackend` trait) is retained for
 //! backward compatibility.
 
+/// Offline browser presenter for WASM hosts with GPU and RGBA8 software
+/// passes. Embed once before the host script. See `UzorPresentation.create`.
+pub const PRESENTATION_JS: &str = include_str!("presentation.js");
+
 #[cfg(target_arch = "wasm32")]
 pub mod web_provider;
 

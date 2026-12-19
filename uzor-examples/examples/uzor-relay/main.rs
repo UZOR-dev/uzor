@@ -9,6 +9,8 @@ mod glb;
 mod surface;
 mod model;
 mod animation;
+mod stage;
+mod arcade;
 mod race;
 mod view;
 mod publish;
@@ -253,6 +255,27 @@ impl Desk {
 
 fn main()->Result<()>{
     let mut args=std::env::args_os().skip(1);
+    if args.len()==3 && std::env::args_os().nth(1).is_some_and(|s|s=="--room"){
+        let folder=PathBuf::from(args.nth(1).unwrap());
+        let target=PathBuf::from(args.next().unwrap());
+        return arcade::write(&folder,&target);
+    }
+    if args.len()==3 && std::env::args_os().nth(1).is_some_and(|s|s=="--browser"){
+        use base64::{Engine as _,engine::general_purpose::STANDARD};
+        use std::io::Write;
+        let core=fs::read(args.nth(1).unwrap()).map_err(err)?;
+        if !core.starts_with(b"\0asm"){return Err("expected courier_core.wasm".into());}
+        let html=include_str!("live/web/Courier.html")
+            .replace("__PRESENTATION__",arcade::PRESENTATION)
+            .replace("__WASM__",&STANDARD.encode(core))
+            .replace("__GLB__",&STANDARD.encode(stage::build()?));
+        return fs::File::create_new(args.next().unwrap()).map_err(err)?.write_all(html.as_bytes()).map_err(err);
+    }
+    if args.len()==2 && std::env::args_os().nth(1).is_some_and(|s|s=="--stage") {
+        use std::io::Write;
+        let bytes=stage::build()?;
+        return fs::File::create_new(args.nth(1).unwrap()).map_err(err)?.write_all(&bytes).map_err(err);
+    }
     let mut run=Run::default();
     let mut latest=None;
     let mut studio=None;

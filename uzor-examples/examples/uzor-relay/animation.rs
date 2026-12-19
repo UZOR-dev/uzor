@@ -42,7 +42,7 @@ fn deck(run: &Run) -> Solid {
     rail
 }
 
-fn block() -> Solid {
+pub fn block() -> Solid {
     let mut mesh = Solid::default();
     mesh.panel(Vec3::Y*0.37,[2.32,0.64,0.74],0.,"Frame");
     mesh.panel(Vec3::Y*0.735,[2.35,0.66,0.05],0.,"Tail");
@@ -55,7 +55,7 @@ fn block() -> Solid {
     mesh
 }
 
-fn cell() -> Solid {
+pub fn cell() -> Solid {
     let mut mesh = Solid::default();
     let point = |angle:f32| Vec3::new(0.,angle.cos(),angle.sin())*0.32;
     let mut last = point(0.);
