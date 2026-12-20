@@ -66,14 +66,20 @@ impl Gear{
         *at=(*at+n).min(GOALS[id-1]);
         before!=*at
     }
+    // Early thresholds are 10, 19, 32, 49, 70. Soften the curve after 8
+    // promotions. Spending souls in the workshop never consumes earned XP.
+    pub(super) fn next_xp(&self)->u32{
+        let n=self.0[6];
+        10+7*n+2*n*n.min(8)
+    }
     pub(super) fn add(&mut self,souls:u32,gold:u32,quarters:u32){
         self.0[3]+=souls;self.0[4]+=gold;
         let xp=souls*quarters+self.0[XP_QUARTERS];
         self.0[XP_QUARTERS]=xp%4;
         self.0[5]+=xp/4;
         if self.0[7]==0{self.0[LEVEL_SEED]=self.0[15]}
-        while self.0[5]>=5+self.0[6]*2{
-            self.0[5]-=5+self.0[6]*2;
+        while self.0[5]>=self.next_xp(){
+            self.0[5]-=self.next_xp();
             self.0[6]+=1;self.0[7]+=1;
         }
     }
@@ -84,7 +90,10 @@ impl Gear{
     // Reconstruct from the pending seed without advancing the simulation RNG.
     pub(super) fn offer(&self)->(u32,[u32;4]){
         let mut cards=[0;4];
-        if self.0[ITEM]!=0{
+        // Alternate loot and levels under continuous pickup. Only claiming a
+        // reward changes the turn, so reopening and reloading keep the order.
+        let done=self.0[6]-self.0[7];
+        if self.0[ITEM]!=0&&(self.0[7]==0||(done+self.0[14])%2==0){
             let gun=drop_gun(self.0[ITEM]).is_some();
             let mut seed=self.0[ITEM_SEED];
             cards[0]=self.0[ITEM];
@@ -100,7 +109,6 @@ impl Gear{
             return (if gun{3}else{2},cards)
         }
         if self.0[7]>0{
-            let done=self.0[6]-self.0[7];
             let mut seed=self.0[LEVEL_SEED]^done.wrapping_mul(104729);
             let mut n=0;
             // Include each available category. Fill the last slot from the full pool.
@@ -178,6 +186,7 @@ impl Battle{
         true
     }
     pub(super) fn write_progress(&self,a:&mut [f32]){
+        a[107]=self.gear.next_xp() as f32;
         let (kind,cards)=self.gear.offer();
         let mask=(0..LOADOUT.len() as u32).filter(|&id|self.gear.unlocked(id)).fold(0u32,|m,id|m|(1<<id));
         a[LIVE..LIVE+6].copy_from_slice(&[self.limit() as f32,(self.limit() as f32-self.age).max(0.),

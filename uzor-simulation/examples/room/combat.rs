@@ -802,14 +802,14 @@ pub extern "C" fn room_load_gear(){
             if i>=80&&a[STYLE-1]!=1.{continue}
             let n=a[output_index(i)] as u32;
             *field=n.min(match i{
-                0=>12,1|2=>15,3|4|14=>1000000,5|6|7|12=>5000,8..=11=>60,13=>1,15=>16000000,
+                0=>12,1|2=>15,3|4|14=>1000000,5=>120_000,6|7|12=>5000,8..=11=>60,13=>1,15=>16000000,
                 16..=55=>Gear::limit(i-16),56..=63=>10,91..=178=>Gear::limit(i-91+40),179..=186=>15,187|188=>3,189=>1,190.. =>field_limit(i),_=>7
             });
         }
         if a[STYLE-1]!=1.{g.belts()}
         g.normalize();
         for hand in 0..2{g.select(hand*4+g.0[CURRENT+hand] as usize)}
-        g.0[7]=g.0[7].min(g.0[6]);g.0[5]=g.0[5].min(4+g.0[6]*2);
+        g.0[7]=g.0[7].min(g.0[6]);g.0[5]=g.0[5].min(g.next_xp()-1);
         r.battle.hp=g.vitality();r.battle.gear=g;
     }))
 }
@@ -863,7 +863,7 @@ mod tests{
     #[test]
     fn levels_offer_four_upgrades_and_gold_buys_a_single_persistent_draft(){
         let mut b=Battle::new(0,Gear::default());
-        b.reward(7,2);
+        b.reward(12,2);
         b.change(32,5,true);assert_eq!(b.gear.0[7],1);
         let (kind,cards)=b.gear.offer();
         assert_eq!(kind,1);
@@ -873,10 +873,10 @@ mod tests{
         assert_eq!(b.gear.0[7],0);
         assert_eq!(b.gear.0[8+cards[stat]as usize],1);
         b.change(33,0,true);b.change(34,0,true);
-        assert_eq!(&b.gear.0[3..7],&[7,2,2,1]);
+        assert_eq!(&b.gear.0[3..7],&[12,2,2,1]);
         assert_eq!(b.gear.0[16..SLOTS].iter().sum::<u32>(),0);
         b.change(33,0,false);
-        assert_eq!(&b.gear.0[3..7],&[3,2,2,1]);
+        assert_eq!(&b.gear.0[3..7],&[8,2,2,1]);
         assert_eq!(b.gear.0[16],1);
         b.change(34,0,false);
         let offer=b.gear.0;
@@ -923,12 +923,13 @@ mod tests{
     #[test]
     fn belts_keep_independent_grades_mods_and_trigger_recovery(){
         let mut b=Battle::new(0,Gear::default());
+        b.gear.0[3]=ARMS as u32*10;
         let eye=Vec3::Y;
         for w in 0..ARMS{
             let k=if w<5{w+2}else{w+11};
             b.drop_at(eye,k as u32,6);b.harvest(Vec3::ZERO,0.);b.change(32,0,true);
             assert_eq!(b.gear.0[grade(w)],6);
-            b.reward(10,0);b.change(33,w as u32*8,false);
+            b.change(33,w as u32*8,false);
             assert_eq!(b.gear.perk(w,0),1.);
             b.change(31,(if w<5{w}else{w+5})as u32,false);
             assert_eq!(b.gear.0[1],w as u32);
@@ -1048,7 +1049,7 @@ mod tests{
         b.reward(1,0);assert_eq!(b.gear.0[5],4);
         b.style.streak=3;
         for _ in 0..4{b.drop_at(Vec3::Y,0,1);b.harvest(Vec3::ZERO,0.)}
-        assert_eq!(&b.gear.0[3..8],&[6,1,4,1,1]);
+        assert_eq!(&b.gear.0[3..8],&[6,1,9,0,0]);
     }
     #[test]
     fn achievements_gate_direct_commands_and_profile_load(){
@@ -1064,11 +1065,48 @@ mod tests{
         b.change(30,12,false);assert_eq!(b.gear.0[0],12);
     }
     #[test]
+    fn xp_curve_slows_bursts_without_locking_the_workshop(){
+        let mut b=Battle::new(0,Gear::default());
+        for cost in [10,19,32,49,70]{
+            assert_eq!(b.gear.next_xp(),cost);
+            let level=b.gear.0[6];
+            b.reward(cost-1,0);
+            assert_eq!(b.gear.0[6],level);
+            b.reward(1,0);
+            assert_eq!(b.gear.0[6],level+1);
+        }
+        let mut batch=Battle::new(0,Gear::default());
+        batch.credit(45,0,12);
+        assert_eq!(&batch.gear.0[3..8],&[45,0,25,4,4]);
+        let cards=batch.gear.offer();
+        batch.change(33,0,false);
+        assert_eq!(batch.gear.offer(),cards);
+        assert_eq!(&batch.gear.0[3..8],&[41,0,25,4,4]);
+        assert_eq!(batch.gear.perk(0,0),1.);
+        let mut out=[0.;OUTPUT_WORDS];
+        batch.write_progress(&mut out);
+        assert_eq!(out[107],70.);
+    }
+    #[test]
+    fn constant_loot_does_not_starve_level_choices(){
+        let mut b=Battle::new(0,Gear::default());
+        b.reward(61,0);
+        for expected in [3,1,2,1,2,1,2]{
+            if b.gear.0[ITEM]==0{
+                b.gear.offer_item(if expected==3{2}else{7},6,40);
+            }
+            assert_eq!(b.gear.offer().0,expected);
+            assert_eq!(Battle::new(1,b.gear.clone()).gear.offer(),b.gear.offer());
+            b.change(32,0,true);
+        }
+        assert_eq!(b.gear.offer().0,0);
+    }
+    #[test]
     fn deferred_cards_survive_migration_and_every_simultaneous_reward(){
         let mut b=Battle::new(0,Gear::default());
         b.gear.0[13]=1;b.gear.0[77..80].copy_from_slice(&[0,2,7]);
         b.gear.normalize();assert_eq!(b.gear.offer(),(4,[0,2,7,1]));
-        b.drop_at(Vec3::Y,0,12);b.drop_at(Vec3::Y,7,6);
+        b.drop_at(Vec3::Y,0,29);b.drop_at(Vec3::Y,7,6);
         b.harvest(Vec3::ZERO,0.);
         assert_eq!(b.gear.offer().0,2);
         assert_eq!(b.gear.0[7],2);

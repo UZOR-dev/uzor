@@ -12,6 +12,7 @@ const [binary,page='Index.html',base='proof',script,mode='auto']=process.argv.sl
 const flags={auto:[],cpu:['--disable-gpu','--disable-webgl'],webgl1:['--disable-webgl2'],webgl2:[]};
 if(!Object.hasOwn(flags,mode))throw Error('Use auto, cpu, webgl1 or webgl2');
 if(!binary)throw Error('node game-live.mjs <chromium-executable> [Index.html] [output-directory] [script.jsonl|-] [auto|cpu|webgl1|webgl2]');
+const benchmark=['@arena','@rewards','@stall'].includes(script)?await import('./arena-profile.mjs'):null;
 const directory=resolve(base);
 fs.mkdirSync(directory,{recursive:true});
 const profile=fs.mkdtempSync(join(directory,'session-'));
@@ -279,17 +280,23 @@ try{
  const url=pathToFileURL(resolve(page));
  url.searchParams.set('uzor-dev','1');
  if(mode.startsWith('webgl'))url.searchParams.set('renderer',mode);
- await rpc('Page.addScriptToEvaluateOnNewDocument',{source:guard});
+ const fixture=benchmark?'('+benchmark.seedArena.toString()+')('+JSON.stringify(script)+');':'';
+ await rpc('Page.addScriptToEvaluateOnNewDocument',{source:guard+fixture});
  await rpc('Page.navigate',{url:url.href});
  let ready=false;
  for(let i=0;i<160&&!ready;i++){await nap(200);ready=await observe('!!window.uzorDev')}
  if(!ready)throw Error('DevControl unavailable');
  await inject({op:'cursor',visible:true});
- const input=createInterface({input:script&&script!=='-'?fs.createReadStream(script):process.stdin,crlfDelay:Infinity});
- for await(const line of input){
-   if(!line.trim())continue;
-   try{const req=JSON.parse(line);const result=await command(req);console.log(JSON.stringify({op:req.op,result}))}
-   catch(e){process.exitCode=1;console.log(JSON.stringify({error:e.message}))}
+ if(benchmark){
+    const result=await benchmark.profileArena({command,observe,memorySample,mode,script});
+    console.log(JSON.stringify({op:script.slice(1),result}));
+ }else{
+    const input=createInterface({input:script&&script!=='-'?fs.createReadStream(script):process.stdin,crlfDelay:Infinity});
+    for await(const line of input){
+      if(!line.trim())continue;
+      try{const req=JSON.parse(line);const result=await command(req);console.log(JSON.stringify({op:req.op,result}))}
+      catch(e){process.exitCode=1;console.log(JSON.stringify({error:e.message}))}
+    }
  }
  if(await observe('__uzorHostAttempts||!!document.pointerLockElement||!!document.fullscreenElement'))throw Error('DevControl must remain isolated');
 }finally{

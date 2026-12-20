@@ -1234,7 +1234,41 @@ function makeAtlas(theme,running,compact,previous){
  }
  return a;
 }
-function roomGraphics(g,stats,v2){
+// The arena streams a new mesh every frame. Limit outstanding submissions
+// without stalling input or simulated time when a WebGL 2 device falls behind.
+function arenaQueue(g,stats){
+ const pending=[];
+ let failed=false;
+ stats.inFlight=0;stats.deferred=0;
+ function drain(){
+    while(pending.length){
+       const {sync,at}=pending[0];
+       const status=g.clientWaitSync(sync,0,0);
+       if(!failed&&status===g.TIMEOUT_EXPIRED&&performance.now()-at<1500)break;
+       if(status!==g.ALREADY_SIGNALED&&status!==g.CONDITION_SATISFIED)failed=true;
+       g.deleteSync(sync);pending.shift();
+    }
+    stats.inFlight=pending.length;
+ }
+ return {
+    ready(){
+       drain();
+       if(failed||pending.length<2)return true;
+       stats.deferred++;
+       return false
+    },
+    begin(){
+       // Throw inside present() so the existing host handles the CPU fallback.
+       if(failed){stats.stalled=true;throw Error('Arena GPU queue stalled')}
+    },
+    submitted(){
+       const sync=g.fenceSync(g.SYNC_GPU_COMMANDS_COMPLETE,0);
+       if(!sync)throw Error('Arena fence allocation');
+       pending.push({sync,at:performance.now()});stats.inFlight=pending.length;
+    }
+ }
+}
+function roomGraphics(g,stats,v2,queue){
  const prog=UzorPresentation.program(g,v2,`
    layout(location=0)in vec3 coord;
    layout(location=1)in vec3 norm;
@@ -1350,6 +1384,7 @@ function roomGraphics(g,stats,v2){
  g.bindTexture(g.TEXTURE_2D,g.createTexture());
 
  const buffers=meshBuffers(g,stats,v2),set=buffers.create(),props=buffers.create(),actor=buffers.create(),model=buffers.create();
+ const stream=queue.active=v2?arenaQueue(g,stats):null;
  let current=-1,filter=0,textureWidth=0;
  function camera(p){
    g.uniform1f(u.objectPass,p.mode===3?1:0);g.uniform1f(u.level,p.light);g.uniform3fv(u.eye,p.eye);
@@ -1357,6 +1392,7 @@ function roomGraphics(g,stats,v2){
  }
  return p=>{
    const {w,h}=p;
+   stream?.begin();
    sizeCanvas(canvas,w,h);
    if(p.set.atlasKey!==current){
      if(p.atlas.width===textureWidth){
@@ -1387,10 +1423,12 @@ function roomGraphics(g,stats,v2){
      g.uniformMatrix3fv(u.objectTurn,false,obj.rotation);
      buffers.submit(model,obj.mesh)
    }
+   if(p.liveArena)stream?.submitted();
  }
 }
 function makeRenderer(wasm){
- const port=graphicsPort('room',canvas,roomGraphics);
+ const queue={active:null};
+ const port=graphicsPort('room',canvas,(g,stats,v2)=>roomGraphics(g,stats,v2,queue));
  // Copy once from the same Rust transform used to generate the terminal mesh.
  const terminal=wasm.room_terminal(),mount=Array.from(new Float32Array(wasm.memory.buffer,terminal,14));
  const lens=mount.slice(0,3),axis=mount.slice(3,6),glass=mount.slice(6,9),across=mount.slice(9,12);
@@ -1414,9 +1452,13 @@ function makeRenderer(wasm){
      softwareAtlas=p.set.atlasKey;
    }
    softwareParams(p);
-   wasm.sw_layer(0);
+   // In a crowded arena the avatar and nearby enemies occlude the floor
+   // and walls. Write their depth first to avoid shading the hidden pixels.
+   if(!p.mode)wasm.sw_layer(0);
+   if(p.actor&&p.mode)wasm.sw_layer(2);
    if(p.props.count)wasm.sw_layer(1);
-   if(p.actor)wasm.sw_layer(2);
+   if(p.actor&&!p.mode)wasm.sw_layer(2);
+   if(p.mode)wasm.sw_layer(0);
    if(p.object){softwareParams(p.object);wasm.sw_layer(2)}
  }
  function objectPass(){
@@ -1438,6 +1480,8 @@ function makeRenderer(wasm){
    const radio=monitor==='radio';
    const level=cover&&!radio?0:s[47],running=cover?0:s[48],next=level*2+running;
    const theme=level+running,track=stops[theme],cpu=port.select();
+   const liveArena=!!(running&&!cpu&&!debugRun.paused&&!monitor&&!modal);
+   if(liveArena&&queue.active&&!queue.active.ready())return;
    const shift=running&&set&&(Math.abs(s[0]-set.cx)>8||Math.abs(s[1]-set.cz)>8);
    if(next===world&&shift){
      set={...set,key:++generation,ptr:wasm.room_mesh(level,running),count:wasm.room_vertices(0),cx:s[0],cz:s[1]};
@@ -1509,7 +1553,7 @@ function makeRenderer(wasm){
      }
    }else standStill=false;
    const light=(radio?.69:inspecting?.19:instrument?.87:1)*settings.light/100*(lightSwitch||running||cover?1:.48);
-   const packet={w,h,eye,view,fx,fy,mode:running,world,atlas,set,props,actor:showActor?actor:null,
+   const packet={w,h,eye,view,fx,fy,mode:running,liveArena,world,atlas,set,props,actor:showActor?actor:null,
      object:inspecting?objectPass():null,notes:[...pressedNotes,0,0,0,0].slice(0,4),hover:hoverKey,
      tint,time,light,beat:track[2]/60,idle:!!(cover||monitor||modal||debugRun.paused),
      detail:true,smooth:!settings.retro,fixedSize:!auto,minScale:cpu?.75:running?.62:.80};
@@ -1557,16 +1601,18 @@ const saveId='uzor.arcade.207.v1';
 // Absence of pagehide is inconclusive (power loss, discard, crash or abrupt shutdown).
 const healthKey='uzor.arcade.207.health.v1';
 let lastSession=null,healthNext=0,departed=false;
-const sessionHealth={build:12,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0};
+const sessionHealth={build:13,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0};
 try{
  const raw=localStorage.getItem(healthKey);
  if(raw&&raw.length<=1024)lastSession=JSON.parse(raw);
 }catch{}
 function healthSample(status='active'){
- if(!wasm||!graphics.room||departed)return;
+ if(!wasm||!s||!graphics.room||departed)return;
  const g=graphics.room;
  Object.assign(sessionHealth,{status,backend:g.backend,losses:g.losses|0,area:liveArea(),seconds:Math.floor(combat[58]),
-   enemies:combat[60],shots:combat[61],drops:combat[62],wasmMiB:Math.round(wasm.memory.buffer.byteLength/104857.6)/10});
+   enemies:combat[60],shots:combat[61],drops:combat[62],attempts:s[55],pending:rewardCount(combat),
+   width:g.width,height:g.height,meshKiB:Math.round(g.buffers/1024),deferred:g.deferred||0,inFlight:g.inFlight||0,
+   frameMs:Math.round(g.frameMs),reason:g.stalled?'gpu-stall':g.reason,wasmMiB:Math.round(wasm.memory.buffer.byteLength/104857.6)/10});
  try{localStorage.setItem(healthKey,JSON.stringify(sessionHealth))}catch{}
 }
 function recordFault(e){
@@ -1588,13 +1634,14 @@ document.addEventListener('visibilitychange',()=>{
 function healthTick(now){
  sessionHealth.maxEnemies=Math.max(sessionHealth.maxEnemies,combat[60]);
  sessionHealth.maxShots=Math.max(sessionHealth.maxShots,combat[61]);
- if(now>=healthNext){healthNext=now+4000;healthSample()}
+ if(now>=healthNext){healthNext=now+(hall()?1500:4000);healthSample()}
 }
 function healthText(h){
  if(!h)return 'нет данных';
  const status=h.status==='pagehide'?'получен pagehide':h.status==='hidden'?'в фоне':'последний замер';
  return [status,h.backend,'враги '+h.maxEnemies,'снаряды '+h.maxShots,'WASM '+h.wasmMiB+' МиБ',
-    h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
+    h.width?h.width+'×'+h.height+' / '+h.frameMs+' мс':'',h.meshKiB?'буферы '+h.meshKiB+' КиБ':'',
+    h.deferred?'пропущено '+h.deferred:'',h.reason,h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
 }
 let openHalls=0,saved=0,third=true,unlocked=0,times=Array(6).fill(0),savedStop=0,queued=0;
 const lastRun=Array(6).fill(null);
@@ -1642,7 +1689,7 @@ function step(cmd=0,value=0,dt=0){
  if(cmd||dt)metrics(false,dt,dt?(keys|touchKeys|queued|heldFire):0,dt?pan:0,dt?tilt:0,cmd,value);
  if(dt){pan=0;tilt=0;queued=0}
  if(cmd&&cmd!==10&&!physical.replaying)persist();
- if(dt&&hall()&&playing()&&!s[89]&&!physical.replaying&&!rewardLater&&(combat[70]&1024)&&combat[288])rewardMenu();
+ if(dt&&hall()&&playing()&&!s[89]&&!physical.replaying&&offerReady())rewardMenu();
  return s
 }
 const flag=b=>!!(s[11]&b);
@@ -2529,7 +2576,7 @@ function useObject(){
    return
  }
  if(i>=1000){flash('Слишком далеко');return}
- if(i===216)return combat[288]?rewardMenu():gearMenu('perks');
+ if(i===216)return gearMenu('perks');
  if(i===213)return records();
  if(i>=200)return surfaceInfo(i,true);
  if(plainBook(i)){
@@ -2801,7 +2848,7 @@ async function boot(){
     cameraMount:structuredClone(draw.mount),pitCamera:draw.pitCamera,
     combat:Array.from(combat),roomCamera:pc&&settings.monitor,air:!!broadcast,liveBeat:broadcast?.beat??-1,
     boss:combat[256],climbing:!!combat[259],fallDamage:combat[258],leftSlot:combat[243],rightSlot:combat[244],style:combat[246],streak:combat[247],styleRank:combat[286],xpMultiplier:combat[285],arenaSeconds:combat[283],remaining:combat[284],rewardLater,sliding:s[52]>0,dashing:s[53]>0,unitMask:combat[287],rewardKind:combat[288],rewardChoices:Array.from(combat.slice(289,293)),shatters:combat[253],
-    hero:combat[0],primary:combat[1],secondary:combat[2],souls:combat[3],gold:combat[4],pendingDraft:!!combat[13],pendingLevels:combat[7],attacks:combat[64],hook:combat[76]===1,doubleJump:combat[78]===1,portalMessage:combat[72],
+    hero:combat[0],primary:combat[1],secondary:combat[2],souls:combat[3],gold:combat[4],pendingDraft:!!combat[13],pendingLevels:combat[7],nextXp:combat[107],attacks:combat[64],hook:combat[76]===1,doubleJump:combat[78]===1,portalMessage:combat[72],
     race:child==='ring'?Array.from(raceState.slice(0,21)):null,
     targets:devTargets().map(el=>{
        const b=el.getBoundingClientRect();

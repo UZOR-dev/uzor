@@ -227,14 +227,28 @@ impl Mesh{
             }
         }
         let axis=(b-a).normalize_or_zero();
+        if axis==Vec3::ZERO{return}
+        let eye=self.crowd_eye.map(|p|self.yaw.conjugate()*(p-self.origin));
         let base=axis.any_orthonormal_vector();
         let radial=axis.cross(base);
         let edge=|i:usize|{let (sn,cs)=(i as f32*TAU/8.).sin_cos();base*sn+radial*cs};
         for i in 0..8{
             let (u,w)=(edge(i),edge(i+1));
-            self.poly([a+u*r,a+w*r,b+w*s,b+u*s],c,-1.);
-            self.poly([a,a+w*r,a+u*r,a],c,-1.);
-            self.poly([b,b+u*s,b+w*s,b],c,-1.);
+            // A closed tapered limb needs only its outward-facing half in
+            // the projected crowd. Retained meshes keep the full silhouette.
+            let side=[a+u*r,a+w*r,b+w*s,b+u*s];
+            let outward=(side[2]-side[0]).cross(side[1]-side[0]);
+            if eye.is_none_or(|p|outward.dot(p-side[0])>=0.){
+                self.poly(side,c,-1.);
+            }
+            // One triangle per cap sector. Duplicating the centre in a quad
+            // used to emit a second zero-area triangle for every sector.
+            if r>0.&&eye.is_none_or(|p|axis.dot(p-a)<=0.){
+                for point in [a,a+w*r,a+u*r]{self.push(point,axis,c,[0.,0.],-1.)}
+            }
+            if s>0.&&eye.is_none_or(|p|axis.dot(p-b)>=0.){
+                for point in [b,b+u*s,b+w*s]{self.push(point,-axis,c,[0.,0.],-1.)}
+            }
         }
     }
     fn oval(&mut self,p:Vec3,size:Vec3,c:u32){
@@ -721,6 +735,23 @@ mod tests{
         mesh.data.clear();
         mesh.block(Vec3::ZERO,Vec3::ONE,Quat::IDENTITY,0x112233);
         assert_eq!(mesh.data.len(),36*12);
+    }
+    #[test]
+    fn projected_limb_keeps_the_near_cap_and_no_degenerate_faces(){
+        let mut mesh=Mesh::new();
+        mesh.crowd_eye=Some(Vec3::Z*2.);
+        mesh.rod(Vec3::ZERO,Vec3::Z,0.12,0.16,0xffffff);
+        assert_eq!(mesh.data.len(),8*36);
+        for triangle in mesh.data.chunks_exact(36){
+            let [a,b,c]=[0,12,24].map(|i|Vec3::from_slice(&triangle[i..]));
+            assert_eq!(a.z,1.);
+            assert!((b-a).cross(c-a).length_squared()>1e-8);
+        }
+        mesh.crowd_eye=Some(Vec3::X*2.+Vec3::Z*0.5);
+        mesh.data.clear();
+        mesh.rod(Vec3::ZERO,Vec3::Z,0.12,0.12,0xffffff);
+        assert_eq!(mesh.data.len(),8*36);
+        assert!(mesh.data.chunks_exact(12).all(|p|p[0]>= -1e-6));
     }
     #[test]
     fn webcam_and_screen_follow_the_monitor_in_world_space(){

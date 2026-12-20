@@ -6,7 +6,7 @@ let hitNote="",hitDeadline=0;
 // [261,283) profile extension, [283,289) clock, style, unlocks and reward type,
 // [289,293) card IDs and [293,305) achievement goals.
 const combat=new Float32Array(305);
-let nextSave=0,unlockNote='',unlockDeadline=0,rewardLater=false;
+let nextSave=0,unlockNote='',unlockDeadline=0,rewardLater=false,rewardAt=0;
 const gunGrade=i=>combat[i<5?128+i:136+i-5];
 const gunMod=i=>combat[i<40?16+i:147+i-40];
 const meleeGun=w=>w===4||w>=14;
@@ -35,7 +35,7 @@ function battleRead(dt){
  const revision=combat[71],unlockedBefore=combat[287];
  const ptr=wasm.room_battle();
  combat.set(new Float32Array(wasm.memory.buffer,ptr,combat.length));
- if(!hall()||combat[58]===0)rewardLater=false;
+ if(!hall()||combat[58]===0){rewardLater=false;rewardAt=0}
  if(!dt||!hall())return;
  const bits=combat[70],newUnits=combat[287]&~unlockedBefore;
  if(!physical.replaying&&newUnits&&unlockedBefore){
@@ -84,7 +84,7 @@ function battleHud(){
  hudSignature=stamp;
  $('combatLife').textContent=health;
  $('healthLine').style.width=100*health/c[57]+'%';
- $('xpLine').style.width=100*c[5]/(5+2*c[6])+'%';
+ $('xpLine').style.width=100*c[5]/c[107]+'%';
  $('combatLoot').textContent='УР '+(1+c[6])+'    ◆ '+c[3]+'   ● '+c[4];
  $('combatTime').textContent=(c[79]?'Выжил · иди к выходу':'К выходу или выживи '+clock)+'   × '+c[59];
  $('combatHint').textContent=hint;
@@ -182,6 +182,11 @@ function cardModel(kind,id){
  const prev=group===0?c[8+k]:group===1?c[112+k-4]:c[267+k-12];
  return [['Стат','Перк','Способность'][group],name,info,'Ранг '+prev+' → '+(prev+1),['#77edd4','#ffbf6b','#bfafff'][group],k];
 }
+const rewardCount=c=>c[7]+Number(!!c[263])+c[13];
+function offerReady(){
+ // The cooldown uses combat time. Pause, reading, and background tabs cannot consume it.
+ return !rewardLater&&combat[288]&&combat[58]>=rewardAt&&(rewardAt>0||(combat[70]&1024));
+}
 function rewardMenu(){
  const c=combat,kind=c[288];
  if(!kind)return;
@@ -193,11 +198,11 @@ function rewardMenu(){
      '<b>'+name+'</b><small>'+info+'</small><strong>'+gain+'</strong></button>';
  }).join('');
  const title=['','Новый уровень','Реликвия','Трофей','Сундук'][kind];
- const pending=c[7]+Number(!!c[263])+c[13];
+ const pending=rewardCount(c);
  const badge=kind===1?'УР. '+(c[6]-c[7]+2):kind===4?'ОПЛАЧЕНО':'РАНГ '+tierNames[c[264]];
  show('reward',badge+'　/　ВЫБЕРИ 1 ИЗ 4',title,'<div class="rewardGrid">'+cards+'</div>'+
     '<div class="rack">'+(pending>1?'Наград в очереди　'+pending:hall()?'Бой на паузе':'Награда сохранена')+
-    '<span>1 – 4　выбор</span>'+btn('shelf:'+(hall()?'weapons':'loadout'),'Арсенал')+'</div>');
+    '<span>1 – 4　выбор</span>'+(hall()?btn('shelf:weapons','Арсенал'):btn('shelf:shop','Мастерская'))+'</div>');
  $('close').textContent='Позже · Esc';
  $('close').title='Награды можно открыть клавишей '+keyName(settings.binding.gear0);
 }
@@ -209,7 +214,7 @@ function gearMenu(tab=gearTab){
  const titles={loadout:'Боец',weapons:'Оружие',stats:'Характеристики',shop:'Мастерская',perks:'Перки',relics:'Реликвии'};
  const tabs=(hall()?['stats','weapons','relics']:['loadout','weapons','stats','shop','perks','relics']).map(k=>
    btn('shelf:'+k,titles[k]+(k==='stats'&&points?' +'+points:''),k===tab?'primary':'')).join('');
- const head='<div class="armRack tabs">'+tabs+(c[288]?btn('reward','Награда','primary'):'')+'</div>';
+ const head='<div class="armRack tabs">'+tabs+(c[288]?btn('reward','Награды · '+rewardCount(c),'primary'):'')+'</div>';
  const gunLabel=i=>gunNames[i]+rankMark(gunGrade(i));
  const caption=t=>'<p class="rackNote">'+t+'</p>';
  let html='';
@@ -231,7 +236,7 @@ function gearMenu(tab=gearTab){
      caption(keyName(settings.binding.boss0)+' · Вызвать Смотрителя один раз за попытку. За победу — оружие случайного ранга.')+
      caption('Ранг с трофея даёт +8% урона за ступень. Клинок, коса и молот разбивают лёд и отражают снаряды в течение 0,34 с после взмаха. Стиль до SSS+ даёт до ×3 опыта за подобранные души. Урон и пауза между убийствами снижают серию.');
  }else if(tab==='stats'){
-   html=caption('До нового уровня　'+(5+c[6]*2-c[5])+' опыта　·　Подбор душ даёт опыт и пополняет кошелёк.')+
+   html=caption('До нового уровня　'+(c[107]-c[5])+' опыта　·　Подбор душ даёт опыт и пополняет кошелёк.')+
     '<div class="relicGrid">'+statName.map((n,i)=>'<div><b>'+n+' · '+c[8+i]+'</b><small>'+statDetail[i]+'</small></div>').join('')+
     skills.map(([n,d],i)=>'<div class="'+(c[267+i]?'ownedRelic':'')+'"><b>'+n+' · '+c[267+i]+'</b><small>'+d+'</small></div>').join('')+
     boons.map(([n,d],i)=>c[112+i]?'<div class="ownedRelic"><b>'+n+' · '+c[112+i]+'</b><small>'+d+'</small></div>':'').join('')+'</div>';
@@ -257,15 +262,16 @@ function gearMenu(tab=gearTab){
  for(const button of $('body').querySelectorAll('button.poor'))button.disabled=true;
 }
 function gearAction(id,v){
- if(id==='reward'||id==='gear'&&combat[288])return rewardMenu();
+ if(id==='reward'||id==='gear'&&hall()&&combat[288])return rewardMenu();
  if(id==='gear')return gearMenu(hall()?'weapons':'loadout');
  if(id==='pick'){
    if(modal!=='reward'||!/^[0-3]$/.test(v))return;
    const paid=combat[288]===4;
    step(32,Number(v));hudSignature='';
-   if(combat[288])rewardMenu();
-   else if(paid&&!hall())gearMenu('perks');
-   else close();
+   // Never chain dialogs. Other offers remain available immediately by hand.
+   rewardAt=combat[58]+10;
+   if(hall())close();
+   else gearMenu(paid?'perks':gearTab);
    return
  }
  if(id==='shelf'){if(modal==='reward')rewardLater=true;if(v==='shop')smithGun=combat[1];return gearMenu(v)}
