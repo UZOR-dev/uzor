@@ -9,7 +9,7 @@ import wave
 import numpy as np
 
 from broadcast import select, ReviewError
-from inspect_media import provider
+from inspect_media import brief, provider
 from media_window import project
 
 
@@ -40,6 +40,22 @@ class WindowTests(unittest.TestCase):
                 select(data.replace("c.ts", tag+"\nc.ts"), "live", 0, 4)
         with self.assertRaises(ReviewError):
             select(data, "vod", 5, 2)
+
+    def test_brief_joins_source_seconds_with_half_open_cues(self):
+        word = dict(text="now", start_s=10.4, end_s=10.6, confidence=.8)
+        text = dict(cues=[dict(start_s=10.0, end_s=10.5, text="then", words=[word]),
+                          dict(start_s=10.5, end_s=11.0, text="next")])
+        audio = dict(coverage=[[10, 11]], attacks=[
+            dict(sample=501600, source_s=10.45, rms_20ms_dbfs=-5),
+            dict(sample=504000, source_s=10.5, rms_20ms_dbfs=-8)])
+        report = dict(status="observed", mode="music", window=dict(start_s=10, end_s=11),
+                      board=dict(status="unavailable"), text=text, video={}, audio=audio,
+                      project={}, music=dict(status="unavailable"), capabilities={})
+        index = brief(Path(__file__).parent, report, 2)
+        events = [e for e in index["events"] if "audio_onset" in e["reasons"]]
+        self.assertEqual(events[0]["speech"][0]["word"]["confidence"], .8)
+        self.assertEqual(events[1]["speech"], [dict(cue=1, text="next")])
+        self.assertEqual(index["frames"], 0)
 
     def test_speech_preserves_local_samples_and_source_time_without_stems(self):
         def read(path):

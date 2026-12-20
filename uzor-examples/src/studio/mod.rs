@@ -360,6 +360,7 @@ impl Studio{
             let end=((start+count) as usize*hop).min(self.length() as usize);
             save(out.join("voice.wav"),&self.mix.voice_wave(start as usize*hop,end))?;
         }
+        if self.score["review"]["audio"]==false{return Ok(());}
         let speech=self.score["review"]["mode"]=="speech";
         for (k,name) in CHANNELS.iter().enumerate(){
             if speech&&k!=4{continue;}
@@ -1310,6 +1311,32 @@ mod tests{
             p.seek(44).unwrap();
             assert!(first.pixmap().data()==p.painted(false).0.pixmap().data());
         }
+    }
+
+    #[test]
+    fn inspect_does_not_transcribe_storage_clocks(){
+        for (mode,audio) in [("speech",true),("speech",false),("music",false)]{
+            let score=json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{},
+                "review":{"mode":mode,"audio":audio},"desk":{"channel":4}});
+            let p=Studio::from_score(score,None,None,None,true).unwrap();
+            let a=p.analysis_query(&json!({})).unwrap();
+            let r=instruments::media_desk::report(&p,&json!({})).unwrap();
+            assert!(a["bpm"].is_null()&&a["key"].is_null());
+            assert_eq!(a["gridBpm"],120);
+            assert_eq!(a["channels"],if audio{json!(["source"])}else{json!([])});
+            assert_eq!(a["channels"],r["channels"]);
+            assert_eq!(a["estimates"],false);
+            assert_eq!(a["total"],0);
+            for k in ["meters","sourceSamplesByLane"]{
+                assert_eq!(a[k].as_array().unwrap().len(),usize::from(audio));
+            }
+            let hits=|name:&str|p.controls(&json!({"feed":name})).unwrap()["controls"].clone();
+            assert_eq!(hits("desk/analysis"),hits("desk/media"));
+        }
+        let mut score=json!({"transcription":{"method":"estimated","confidence":0.0}});
+        assert_eq!(model::tempo_source(&score),"unresolved");
+        score["transcription"]["tempoSource"]=json!("fixed");
+        assert_eq!(model::tempo_source(&score),"fixed");
     }
 
     #[test]

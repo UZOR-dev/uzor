@@ -6,6 +6,23 @@ pub const TRACKS: [&str;4]=["kick","clap","hat","bell"];
 pub const PARAMS:[&str;6]=["index","release","level","low","mid","high"];
 pub const INITIAL:[f64;6]=[0.35,0.44,0.60,0.5,0.5,0.5];
 pub const NOTES:[i16;8]=[74,73,71,69,67,66,64,62];
+/// Speech and pictures without audio use a storage clock, not a score.
+pub fn source_only(score:&Value)->bool{
+    score["review"]["mode"]=="speech"||score["review"]["audio"]==false
+}
+pub fn analysis_channels(score:&Value)->&'static [&'static str]{
+    if score["review"]["audio"]==false{&[]}
+    else if source_only(score){&["source"]}
+    else{&CHANNELS}
+}
+pub fn tempo_source(score:&Value)->&'static str{
+    if score["review"]["audio"]==false{return "unavailable";}
+    if source_only(score){return "not_requested";}
+    let data=&score["transcription"];
+    if data["method"]!="estimated"{return "project";}
+    if data["tempoSource"]=="fixed"{return "fixed";}
+    if data["confidence"].as_f64().is_some_and(|v|v>0.){"estimated"}else{"unresolved"}
+}
 /// Source steps are immutable. Zero in an override is a deliberate rest.
 pub fn pitch(score:&Value,i:usize)->Option<u8>{
     score["pitchEdits"].get(i.to_string()).unwrap_or(&score["transcription"]["steps"][i]["pitch"])

@@ -315,18 +315,30 @@ fn step_desk(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
 // The upper register shows immutable source estimates. Lower panels are
 // the editable mix and trigger grid. Seeking never retriggers a gesture.
 pub(super) fn analysis(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
+    if model::source_only(&s.score){return super::media_desk::draw(d,s);}
     let info=&s.score["transcription"];
     let cells=model::list(&info["steps"]);
     let step=s.time.step(s.frame) as usize;
     let bar=step/16;
     d.rect("#11151d",0.,0.,1404.,720.,12.);
     d.label("Transcription",23.,33.,22,TEXT);
-    let status=if info["method"]=="estimated"{
-        format!("ESTIMATE   /   GRID {:.0}%",100.*info["confidence"].as_f64().unwrap_or(0.))
+    let tempo=model::tempo_source(&s.score);
+    let status=if tempo=="fixed"{"FIXED TEMPO".into()}
+        else if tempo=="unresolved"{"NO TEMPO DETECTED".into()}
+        else if info["method"]=="estimated"{
+        format!("EST.   /   PULSE {:.0}%",100.*info["confidence"].as_f64().unwrap_or(0.))
     }else if info["method"]=="authored"{"AUTHORED    /    SOURCE".into()}
         else{"LIVE     /     NO SOURCE ANALYSIS".into()};
     d.label(&status,191.,22.,12,JADE);
-    d.label(&format!("{} BPM     /     BAR  {:02}",s.score["bpm"],bar+1),191.,44.,14,TEXT);
+    let key_hint=&info["key"];
+    let hint=match key_hint["status"].as_str(){
+        Some("estimated")=>format!("{} {}?",key_hint["tonic"].as_str().unwrap_or(""),
+            if key_hint["mode"]=="minor"{"min"}else{"maj"}),
+        Some("ambiguous"|"insufficient")=>"key ?".into(),
+        _=>format!("BAR {:02}",bar+1),
+    };
+    let label=if tempo=="unresolved"{format!("Grid {}",s.score["bpm"])}else{format!("{} BPM",s.score["bpm"])};
+    d.label(&format!("{label}  /  {hint}"),191.,44.,14,TEXT);
     let left=86.;
     let dx=45.4;
     let note=|i:usize|model::pitch(&s.score,i).map(i32::from);

@@ -59,12 +59,13 @@ pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
     result["revision"]=json!(s.revision);
     result["motion"]=json!(frames.get(f as usize));
     result["edits"]=s.edit.report(s);
-    let speech=review["mode"]=="speech";
-    result["channels"]=if review["audio"]==false{json!([])}else if speech{json!(["source"])}else{json!(CHANNELS)};
-    result["estimates"]=json!(!speech&&review["audio"]!=false);
-    result["lane"]=json!(if speech{"source"}else{CHANNELS[s.deck.channel]});
-    result["sourceOnsetsAligned"]=json!(aligned(s));
-    result["commands"]=if speech{json!(["studio/media/shot/{i}","studio/media/stem/source","studio/media/slice/{i}",
+    let speech=model::source_only(&s.score);
+    let silent=review["audio"]==false;
+    result["channels"]=json!(model::analysis_channels(&s.score));
+    result["estimates"]=json!(!speech);
+    result["lane"]=if silent{Value::Null}else{json!(if speech{"source"}else{CHANNELS[s.deck.channel]})};
+    result["sourceOnsetsAligned"]=json!(!silent&&aligned(s));
+    result["commands"]=if silent{json!(["studio/media/shot/{i}","studio/range/select","studio/range/loop"])}else if speech{json!(["studio/media/shot/{i}","studio/media/stem/source","studio/media/slice/{i}",
         "studio/range/select","studio/range/loop","studio/range/sample"])}else{json!(["studio/media/shot/{i}","studio/media/stem/{lane}","studio/media/slice/{i}",
         "studio/range/select","studio/range/loop","studio/range/sample","studio/media/map/{voice}"])};
     Ok(result)
@@ -78,7 +79,8 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     let motion=model::list(&r["motion"]);
     let clips=model::list(&s.score["film"]["clips"]);
     let f=s.frame as usize;
-    let speech=r["mode"]=="speech";
+    let speech=model::source_only(&s.score);
+    let silent=r["audio"]==false;
     let lane=if speech{4}else{s.deck.channel};
     let mark=s.sample() as u64;
     let i=samples.partition_point(|x|x["samples"][0].as_u64().unwrap_or(0)<=mark).saturating_sub(1);
@@ -87,7 +89,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     d.label("Source",23.,37.,26,TEXT);
     d.label(&format!("F {:04}   /   {:04}     +{} smp     48 kHz",f,s.time.frames,s.sub),157.,38.,16,JADE);
     for (j,(ix,name)) in [(27,"Notes"),(11,"Timeline"),(18,"Sampler"),(0,"Mixer")].into_iter().enumerate(){
-        if speech&&ix==27{continue;}
+        if (speech&&ix==27)||(silent&&ix!=11){continue;}
         key(d,Op::Focus(ix),name,644.+117.*j as f64,15.,110.,40.,TEXT,false);
     }
     button(d,Action::Prev,"<",1126.,15.,54.,40.,TEXT,false);
@@ -156,6 +158,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
             d.mid(&format!("{} – {}",a,b.saturating_sub(1)),x+73.,491.,13,if at==j||over{BASE}else{TEXT});
         }
     }
+    if silent{
+        d.label("No audio stream",23.,549.,16,DIM);
+    }else{
     d.label(&format!("Slices  {}",samples.len()),23.,535.,15,TEXT);
     d.label(&if speech{"SOURCE".to_owned()}else{CHANNELS[lane].to_uppercase()},23.,558.,13,INKS[lane]);
     if aligned(s){
@@ -167,8 +172,11 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
             d.rect(INKS[lane],x,598.-h,39.,h+1.,2.);
         }
     }else{d.label("Stem edited. Use Timeline for new boundaries or Undo to restore onset selection.",155.,551.,17,GOLD);}
+    }
     d.label(&format!("Sample {:07}",mark),22.,626.,15,JADE);
     let status=if let Some(p)=s.edit.pick{format!("{}    {} – {}    {}",if speech&&matches!(p.lane,super::super::Lane::Audio(4)){"source".to_owned()}else{p.lane.name().to_owned()},p.a,p.b,if p.fine{"samples"}else{"frames"})}
+        else if silent{"Choose a shot".into()}
+        else if speech{"Choose a shot or a source slice".into()}
         else{"Choose a shot or select a stem and a slice".into()};
     d.label(&status,231.,626.,15,TEXT);
     let elapsed=source.map_or(if s.reel.is_some(){u64::MAX/2}else{mark},|ix|ix as u64*s.time.hop() as u64+s.sub as u64);
@@ -185,6 +193,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     for (j,(tool,title)) in [(Tool::Loop,"Loop"),(Tool::Copy,"Copy"),(Tool::RippleCut,"Ripple cut"),(Tool::Insert,"Insert"),
         (Tool::Duplicate,"Duplicate"),(Tool::Undo,"Undo"),(Tool::Redo,"Redo"),(Tool::Sample,"Save WAV")].into_iter().enumerate(){
         let x=22.+j as f64*171.;
+        if silent&&tool==Tool::Sample{continue;}
         if s.edit.available(tool)&&(tool!=Tool::Sample||s.can_save()){
             button(d,Action::Range(tool),title,x,649.,160.,47.,if j==7{GOLD}else{JADE},tool==Tool::Loop&&s.edit.looping);
         }else{d.mid(title,x+80.,673.,14,"#646d7c");}

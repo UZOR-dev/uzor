@@ -505,7 +505,8 @@ def local_changes(frames, output, hot):
         sheet.save(output / path, quality=94)
     save(output / "changes.json", dict(metric="mean absolute RGB change, 0..255", grid=[cols,rows],
          rect="left top right bottom, exclusive", proxy=[WIDTH,HEIGHT], stack=history))
-    return dict(stack="changes.json", sheet=path, pairs=len(history), selected=[e["pts"] for _,e in selected])
+    return dict(stack="changes.json", sheet=path, pairs=len(history), selected=[e["pts"] for _,e in selected],
+                highlights=[{k:v for k,v in e.items() if k!="heat"} for _,e in selected])
 
 
 def sound(raw, log, track, offset, start, end, musical=True):
@@ -564,7 +565,10 @@ def music(studio, segment, work, out, retain=False):
     data.update(source_origin_sample=sample, clock="samples relative to source_origin_sample",
                 interpretation="Musical estimates only. Recurrence can also arise from speech.")
     save(out / "music.json", data)
-    return dict(status="estimated", file="music.json", bpm_candidate=data["bpm"], recurrence=data["confidence"])
+    return dict(status="estimated", file="music.json", bpm_candidate=data["bpm"],
+                tempo_source=data.get("tempoSource"), key=data.get("key"),
+                pitch_model=data.get("pitchModel"), stem_model=data.get("stemModel"),
+                recurrence=data["confidence"])
 
 
 def storyboard(out, frames, report, origin, start, end, hot, query):
@@ -588,6 +592,8 @@ def storyboard(out, frames, report, origin, start, end, hot, query):
         locate(start + i * 2, "overview")
     changes = report["video"]["candidates"]
     by_pts = {row[2]: i for i, row in enumerate(frames)}
+    for pair in report["video"].get("changes", {}).get("selected", []):
+        mark(by_pts[pair[1]], "motion")
     for change in sorted(changes, key=lambda x: -x["score"])[:hot]:
         i = by_pts[change["right_pts"]]
         for j, name in enumerate(("before", "change", "after"), i-1):
@@ -620,6 +626,53 @@ def storyboard(out, frames, report, origin, start, end, hot, query):
 
 
 ERRORS = (ValueError, OSError, http.client.HTTPException, ImportError, KeyError, ZeroDivisionError)
+
+
+def brief(out, report, hot):
+    """Bounded evidence index. Coincidence on the source clock does not imply causality."""
+    video, audio, text = (report[k] for k in ("video", "audio", "text"))
+    changes = video.get("changes", {})
+    project = report["project"]
+    events = []
+    if report["board"]["status"] == "available":
+        story = json.loads((out / "story.json").read_bytes())
+        motion = {x["pts"][1]: x for x in changes.get("highlights", [])}
+        for shot in story["shots"]:
+            event = dict(shot)
+            if shot["source_pts"] in motion:
+                event["motion"] = motion[shot["source_pts"]]
+            events.append(event)
+    hits = audio.get("attacks", [])
+    for onset in sorted(hits, key=lambda h: h["rms_20ms_dbfs"] if h["rms_20ms_dbfs"] is not None else -999,
+                        reverse=True)[:hot]:
+        events.append(dict(onset, reasons=["audio_onset"]))
+    # Keep speech navigable for audio-only inputs and for cues in picture gaps.
+    for i,cue in enumerate(text["cues"][:32]):
+        events.append(dict(source_s=cue["start_s"], end_s=cue["end_s"], cue=i, reasons=["cue_start"]))
+    for event in events:
+        t = event["source_s"]
+        event["speech"] = []
+        for i,c in enumerate(text["cues"]):
+            if c["start_s"] <= t < c["end_s"]:
+                item = dict(cue=i, text=c["text"][:180])
+                word = next((w for w in c.get("words", []) if w["start_s"] <= t < w["end_s"]), None)
+                if word:
+                    item["word"] = word
+                event["speech"].append(item)
+                if len(event["speech"]) == 3:
+                    break
+    files = ("report.json","board.jpg","story.json","changes.jpg","changes.json","Frames/index.json",
+             "transcript.json","transcript.vtt","mix.wav","Samples/index.json","music.json","Project/sequence.mid",
+             "Project/score.json")
+    return dict(schema="uzor.studio.brief.v1", status=report["status"], mode=report["mode"],
+                window=report["window"], clock="source seconds, [start,end)", source_time_base=video.get("time_base"),
+                capabilities=report["capabilities"], files=[name for name in files if (out/name).is_file()],
+                frames=video.get("frame_count",0), frame_limit_reached=video.get("frame_limit_reached",False),
+                proxy_px=video.get("proxy"), changed_pairs_measured=changes.get("pairs",0),
+                audio_coverage=audio["coverage"], mix_origin_sample=project.get("source_origin_sample") if project.get("mix") else None,
+                rate=RATE, channels=project.get("channels"), music=report["music"], onsets=len(hits),
+                text_origin=text.get("origin"), cue_count=len(text["cues"]), cue_starts_included=min(32,len(text["cues"])),
+                events=sorted(events,key=lambda e:e["source_s"]))
 
 
 def issue(error):
@@ -721,8 +774,6 @@ def inspect(opts, source, start, end):
                             first=round(frames[0][0]*RATE)
                             span=round(frames[-1][1]*RATE)-first
                             segment=(first,np.zeros((span,2),dtype="<i2"))
-                            if musical:
-                                music(opts.studio,segment,work,out,True)
                             report["project"]=project(out,segment,report,frames,args,origin,run)
                         except ERRORS as error:
                             report["project"].update(status="error",reason=issue(error))
@@ -771,8 +822,10 @@ def inspect(opts, source, start, end):
     else:
         status = "link_only" if source.get("access") == "link_only" else "unavailable"
     report.update(status=status, capabilities=states)
+    report["brief"] = "brief.json"
     save(out / "report.json", report)
-    print(json.dumps(dict(status=status, report=str(out / "report.json"), capabilities=states)))
+    save(out / "brief.json", brief(out, report, opts.hot))
+    print(json.dumps(dict(status=status, report=str(out / "report.json"), brief=str(out / "brief.json"), capabilities=states)))
     return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available"))
 
 

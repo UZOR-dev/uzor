@@ -191,7 +191,7 @@ impl Mix {
                 Stems::Folder(dir)=>{
                     for (i,k) in CHANNELS.iter().enumerate(){
                         let speech=score["review"]["mode"]=="speech";
-                        if speech&&i!=4{parts[i]=vec![[0.;2];n];continue;}
+                        if score["review"]["audio"]==false||(speech&&i!=4){parts[i]=vec![[0.;2];n];continue;}
                         let file=if speech{dir.join("source.wav")}else{dir.join(format!("{k}.wav"))};
                         if std::fs::metadata(&file).map_err(super::err)?.len()!=(44+n*8) as u64{return Err("wrong stem duration".into());}
                         parts[i]=read_part(&std::fs::read(file).map_err(super::err)?,n)?;

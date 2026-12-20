@@ -84,7 +84,7 @@ def project(root, segment, report, frames, args, origin, run):
     path = root / "Project"
     speech=report.get("mode")=="speech"
     cues=report["text"].get("cues",[])
-    if speech:
+    if speech or report["audio"].get("status")!="available":
         from speech import prepare
         score=prepare(root,pcm,report["audio"].get("status")=="available")
         attacks=[{"sample":round(c[t]*RATE)} for c in cues for t in ("start_s","end_s")]

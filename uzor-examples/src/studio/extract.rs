@@ -3,6 +3,9 @@
 use super::{assemble::tool,err,fs,json,model,save,Path,Studio,Value,Write,CHANNELS,TRACKS};
 use uzor_framework::production::{RATE,Timeline,transcribe::{self,Analysis}};
 
+#[path="tonality.rs"]
+mod tonality;
+
 pub(super) fn part(dir:&Path,name:&str,pcm:&[[f32;2]],length:u32)->Result<(),String>{
     let f=std::fs::File::create_new(dir.join(format!("{name}.wav"))).map_err(err)?;
     let mut out=std::io::BufWriter::new(f);
@@ -147,6 +150,14 @@ impl Studio{
                 "clips":[{"id":"picture","source":"source","track":0,"span":[0,frames],"range":[0,frames-1],"keys":[[0,960,540,1920,1]]}]}));
         }
         let mut project=score(&a,source,length,residual)?;
+        let tempo=if bpm.is_some(){"fixed"}else{model::tempo_source(&project)};
+        let scan=&mut project["transcription"];
+        scan["gridBpm"]=json!(a.bpm);
+        scan["tempoSource"]=json!(tempo);
+        if tempo=="unresolved"{scan["bpm"]=Value::Null;}
+        scan["key"]=tonality::estimate(a.steps.iter().filter_map(|s|s.pitch));
+        scan["pitchModel"]=json!("one_dominant_pitch_per_sixteenth");
+        scan["stemModel"]=json!("additive_estimates");
         if let Some(film)=film{project["film"]=film;}
         let clock=model::clock(&project)?;
         if video.is_some(){super::reel::compile(&project,clock.frames)?;}
@@ -156,13 +167,21 @@ impl Studio{
         let data=serde_json::to_vec(&project).map_err(err)?;
         if data.len()>8*1024*1024{return Err("analysis exceeds score capacity".into());}
         save(out.join("score.json"),&data)?;
-        println!("{}",json!({"bpm":a.bpm,"steps":a.steps.len(),"attacks":a.attacks.len(),"samples":source,
+        println!("{}",json!({"bpm":project["transcription"]["bpm"],"gridBpm":a.bpm,"tempoSource":tempo,"steps":a.steps.len(),"attacks":a.attacks.len(),"samples":source,
             "video":video.is_some(),"peakResidual":residual,"confidence":a.confidence}));
         Ok(())
     }
 
     pub(super) fn analysis_query(&self,p:&Value)->Result<Value,String>{
-        let data=&self.score["transcription"];
+        let source=model::source_only(&self.score);
+        let channels=model::analysis_channels(&self.score);
+        let data=if source{&Value::Null}else{&self.score["transcription"]};
+        let tempo=model::tempo_source(&self.score);
+        let bpm=match tempo{
+            "fixed"|"estimated"=>data.get("bpm").unwrap_or(&self.score["bpm"]),
+            "project"=>&self.score["bpm"],
+            _=>&Value::Null,
+        };
         let steps=model::list(&data["steps"]);
         let start=p.get("offset").map(|v|v.as_u64().filter(|n|*n<=steps.len() as u64)
             .ok_or("offset outside source")).transpose()?.unwrap_or(0) as usize;
@@ -175,16 +194,23 @@ impl Studio{
         let hop=self.time.hop();
         let notes=(start..end).map(|i|model::pitch(&self.score,i)).collect::<Vec<_>>();
         let sample=self.sample() as u32;
-        let map:Vec<_>=CHANNELS.iter().enumerate().map(|(k,_)|{
+        let lanes=if source{4..4+channels.len()}else{0..CHANNELS.len()};
+        let levels=self.mix.levels[self.frame as usize];
+        let meters=lanes.clone().map(|k|levels[k]).collect::<Vec<_>>();
+        let map:Vec<_>=lanes.map(|k|{
             super::arrange::sample_segments(&self.score,k,&self.time).into_iter()
                 .find(|row|row[0]<=sample&&sample<row[1]).map(|[a,_,src]|src+(sample-a))
         }).collect();
         Ok(json!({"revision":self.revision,"frame":self.frame,"sample":sample,"rate":RATE,
-            "bpm":self.score["bpm"],"channels":CHANNELS,"sourceSamplesByLane":map,"method":data["method"],
+            "mode":self.score["review"].get("mode").and_then(Value::as_str).unwrap_or(if data["method"]=="estimated"{"music"}else{"project"}),
+            "bpm":bpm,"gridBpm":self.score["bpm"],"tempoSource":tempo,"key":data["key"],
+            "channels":channels,"sourceSamplesByLane":map,"estimates":data["method"]=="estimated",
+            "method":if source{json!(tempo)}else{data["method"].clone()},
+            "pitchModel":data["pitchModel"],"stemModel":data["stemModel"],
             "sourceSamples":data["sourceSamples"],"confidence":data["confidence"],"residualPeak":data["residualPeak"],
             "total":steps.len(),"offset":start,"steps":&steps[start..end],"attacks":attacks,
             "pitches":notes,"rescore":self.score["rescore"]==true,"redrum":self.score["redrum"]==true,
-            "meters":self.mix.levels[self.frame as usize],"spectrum":self.mix.spectrum(self.frame,hop),
+            "meters":meters,"spectrum":self.mix.spectrum(self.frame,hop),
             "wave":self.mix.scope(self.frame,hop).as_slice()}))
     }
 }
