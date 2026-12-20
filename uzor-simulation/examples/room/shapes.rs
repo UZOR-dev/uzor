@@ -99,13 +99,13 @@ impl Mesh{
             for k in 0..4{
                 let (a,b)=(c[k],c[(k+1)%4]);
                 self.poly([b,a,v(a.x,0.,a.z),v(b.x,0.,b.z)],if k%2==0{panel}else{ink},-1.);
-                self.rod(a,b,0.046,0.046,if d.bank(){MINT}else{lamp});
+                self.beam(a,b,0.046,if d.bank(){MINT}else{lamp});
             }
             if d.slope!=glam::Vec2::ZERO{
                 let count=if d.bank(){(d.d*0.92)as i32}else{9};
                 for n in 1..count{
                     let z=2.*n as f32/count as f32-1.;
-                    self.rod(q(-1.,z),q(1.,z),0.038,0.038,if d.bank(){0x78cad6}else{0x26263b});
+                    self.beam(q(-1.,z),q(1.,z),0.038,if d.bank(){0x78cad6}else{0x26263b});
                 }
             }else{
                 for side in [-1.,1.]{
@@ -191,7 +191,14 @@ impl Mesh{
         let k=e.kind;
         let s=e.radius;
         let bob=(t*7.+e.id as f32).sin();
-        if !far{self.contact(e.p.x,e.p.y+0.022,e.p.z,s*0.95,s*0.83)}
+        if !far{
+            let center=e.p+Vec3::Y*0.024;
+            let point=|i:f32|{
+                let (sn,cs)=(i*TAU/10.).sin_cos();
+                center+v(sn*0.95,0.,cs*0.83)*s
+            };
+            for i in [0.,2.,4.,6.,8.]{self.poly([center,point(i),point(i+1.),point(i+2.)],0x241d30,-1.)}
+        }
         self.origin=e.p;self.yaw=Quat::from_rotation_y(-e.facing);
         let paint=if e.flash>0.{0x1ffffff}else if e.chill>0.{0x171d1ff}else if e.burn>0.{0x1ff7634}else{
             [0xc94761,0xa83445,0xa666bb,0x894864,0xd77742,0xb15684,0x648282,0x76546b,0xb23854,0xad7062,
@@ -322,17 +329,37 @@ impl Mesh{
         }
         (self.origin,self.yaw)=base;
     }
-    pub(super) fn battle_fx(&mut self,r:&Room){
+    pub(super) fn battle_fx(&mut self,r:&Room,fx:f32,fy:f32){
         let b=&r.battle;
         let eye=v(r.out[7],r.out[8],r.out[9]);
-        let forward=Quat::from_rotation_y(-r.yaw)*Quat::from_rotation_x(r.pitch)*-Vec3::Z;
+        let view=Quat::from_rotation_y(-r.yaw)*Quat::from_rotation_x(r.pitch-if r.out[10]>0.45{0.15}else{0.});
+        let forward=view*-Vec3::Z;
+        let (sn,cs)=(r.motion.wall*0.103).sin_cos();
+        let right=view*v(cs,sn,0.);
+        let up=view*v(-sn,cs,0.);
+        let horizontal=(1.+fx*fx).sqrt();
+        let vertical=(1.+fy*fy).sqrt();
+        let projected=fx>0.&&fy>0.;
+        let visible=|d:Vec3,radius:f32|{
+            if d.length_squared()>42.*42.{return false}
+            if !projected{return true}
+            let z=d.dot(forward);
+            z>= -radius&&d.dot(right).abs()*fx<=z+radius*horizontal
+                &&d.dot(up).abs()*fy<=z+radius*vertical
+        };
+        self.crowd_eye=projected.then_some(eye);
         for e in &b.enemies{
             let delta=e.center()-eye;
-            if delta.length_squared()>42.*42.||delta.dot(forward)< -2.&&e.fuse==0.{continue}
+            if !visible(delta,if e.fuse>0.{5.}else{e.radius*2.85}){continue}
+            // A pursuer can pass through the chase camera. Suppress only the
+            // intersecting mesh, never its hitbox, AI, attack or fuse warning.
+            let clearance=e.radius*1.35+0.18;
+            if projected&&e.fuse==0.&&delta.x*delta.x+delta.z*delta.z<clearance*clearance
+                &&delta.y.abs()<e.radius*1.75&&delta.dot(forward)<clearance{continue}
             self.creature(e,b.age,!e.boss&&delta.length_squared()>13.*13.)
         }
         for s in &b.shots{
-            if s.p.distance_squared(eye)>42.*42.||(s.p-eye).dot(forward)< -1.{continue}
+            if !visible(s.p-eye,0.45){continue}
             let c=if s.hostile{RED}else{PAINT[s.arm]};
             let size=if s.hostile{0.194}else if s.arm==2{0.154}else{0.073};
             self.block(s.p,Vec3::splat(size),Quat::from_rotation_x(b.age*5.),c);
@@ -347,7 +374,7 @@ impl Mesh{
         }
         for d in &b.drops{
             let delta=d.p-eye;
-            if delta.length_squared()>42.*42.||delta.dot(forward)< -1.{continue}
+            if !visible(delta,1.35){continue}
             let t=b.age*3.+d.id as f32;
             if d.kind==15{
                 let p=d.p;
@@ -379,6 +406,7 @@ impl Mesh{
             }
         }
         for s in &b.sparks{
+            if !visible(s.p-eye,s.size*1.15+0.3){continue}
             let scale=s.t*4.3;
             for k in 0..8{
                 let a=k as f32*TAU/8.;
@@ -391,6 +419,7 @@ impl Mesh{
                 self.hoop(g.p+g.normal*0.12,Vec3::Z,Vec3::Y,0.88,1.31,if i==0{MINT}else{GOLD});
             }
         }
+        self.crowd_eye=None;
         let view=Quat::from_rotation_y(-r.yaw)*Quat::from_rotation_x(r.pitch);
         if let Some(p)=b.line{
             let grip=if third_person(r){v(r.x,r.motion.height+1.24,r.z)}else{eye+view*v(-0.21,-0.14,-0.39)};

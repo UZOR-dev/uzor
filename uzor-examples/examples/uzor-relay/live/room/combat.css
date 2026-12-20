@@ -77,3 +77,39 @@
 
 #warden{position:absolute;top:5%;left:3%;padding:5px 12px;color:#ffe9ad;background:#1f182ed9;border-bottom:3px solid transparent;border-image:linear-gradient(to right,#ff8462 var(--hp),#533246 var(--hp)) 1}
 #arenaHud #styleBar[hidden],#warden[hidden]{display:none}
+
+#healthLog{white-space:pre-line;font-size:13px;line-height:1.55}
+#card[data-page=gear] .units button.locked{background:#242335;color:#bbb3c4;box-shadow:inset 0 0 0 1px #464154;cursor:default;outline:none;opacity:1}
+#card[data-page=gear] .units button.locked i{opacity:.55}
+.units button small{line-height:1.25}
+.units meter{display:block;width:100%;height:8px;margin-top:6px;appearance:none;border:0;background:#13121e}
+.units meter::-webkit-meter-bar{background:#13121e;border:0;border-radius:0;height:4px}
+.units meter::-webkit-meter-optimum-value{background:#a39cca}
+#card[data-page=reward]{width:min(980px,95vw);background:#201f33}
+#card[data-page=reward] .bar{background:#29283e}
+#card[data-page=reward] #body{padding:clamp(12px,2.1vw,25px)}
+.rewardGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,1vw,13px)}
+#panel .rewardGrid button{display:flex;flex-direction:column;align-items:stretch;text-align:left;white-space:normal;
+ color:#fff1d2;padding:clamp(10px,1.35vw,16px);min-height:clamp(200px,38vh,294px);
+ background:linear-gradient(145deg,#39374c,#28263e 70%);box-shadow:inset 0 3px var(--ink),0 4px #11101e;gap:8px}
+#panel .rewardGrid button:is(:hover,:focus-visible){background:#403b50;outline:2px solid var(--ink);outline-offset:1px}
+.rewardGrid span{display:flex;align-items:center;text-transform:uppercase;gap:9px;color:var(--ink);font:700 clamp(11px,1.3vw,14px)/1 Consolas,monospace}
+.rewardGrid kbd{background:var(--ink);padding:4px 7px;color:#1c1b31;font:bold 16px/1 Consolas,monospace}
+.rewardGrid svg{width:42px;height:42px;align-self:center;fill:var(--ink);filter:drop-shadow(3px 4px #19172d);margin:7px auto;shape-rendering:crispEdges}
+.rewardGrid b{font:bold clamp(16px,1.8vw,20px)/1.08 Consolas,monospace;overflow-wrap:anywhere}
+.rewardGrid small{color:#d8d0df;font:400 clamp(13px,1.42vw,15px)/1.32 Consolas,monospace}
+.rewardGrid strong{margin-top:auto;border-top:1px solid #554f64;padding-top:10px;font:700 15px Consolas,monospace;color:var(--ink)}
+#card[data-page=reward] .rack{margin-top:19px;border:0;padding:0}
+#card[data-page=reward] .rack span{margin-left:auto}
+#card[data-page=reward] .rack button{padding:7px 12px}
+@media(max-width:735px){
+ .rewardGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #panel .rewardGrid button{min-height:142px;gap:5px}
+ .rewardGrid svg{width:23px;height:23px;margin:2px auto}
+ #card[data-page=reward] .rack span{display:none}
+}
+@media(max-height:500px){
+ #card[data-page=reward]>.bar{padding:10px}
+ #panel .rewardGrid button{min-height:132px}
+ .rewardGrid svg{display:none}
+}

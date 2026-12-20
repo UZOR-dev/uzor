@@ -463,7 +463,7 @@ pub extern "C" fn room_step(dt:f32,keys:u32,pan:f32,tilt:f32,cmd:u32,value:u32)-
             let input=keys|room.pending;
             room.pending=0;
             room.advance(TICK,input,0.,0.);
-            if room.event>=0{room.remainder=0.;break;}
+            if room.event>=0||room.battle.events&1024!=0{room.remainder=0.;break;}
         }
         room.snapshot();
         room.out.as_ptr()

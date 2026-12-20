@@ -10,9 +10,9 @@ const MAX_ENEMIES:usize=72;
 const ARMS:usize=16;
 const SLOTS:usize=179;
 const CURRENT:usize=SLOTS+8;
-const GEAR_WORDS:usize=CURRENT+3;
-const STYLE:usize=GEAR_WORDS+56;
-const OUTPUT_WORDS:usize=STYLE+15;
+#[path="progress.rs"] mod progress;
+use progress::*;
+const STYLE:usize=246;
 // Keep all v11 offsets stable. New weapon drops use IDs 16..=26.
 pub fn drop_gun(kind:u32)->Option<u32>{
     match kind{2..=6=>Some(kind-2),16..=26=>Some(kind-11),_=>None}
@@ -42,17 +42,17 @@ const SWAP:u32=512;
 const SUICIDE:u32=1024;
 #[derive(Clone,Default)]
 pub struct Style{
-    total:u32,streak:u32,peak:u32,ttl:f32,last:u32,points:u32,rewards:u32,
+    total:u32,streak:u32,peak:u32,ttl:f32,last:u32,points:u32,
     motion:u32,swap:f32,last_model:Option<usize>,pub shatters:u32,
 }
 impl Style{
     fn age(&mut self,dt:f32){
         self.ttl=(self.ttl-dt).max(0.);
         self.swap=(self.swap-dt).max(0.);
-        if self.ttl==0.&&self.streak!=0{self.streak=0;self.last=0;self.last_model=None;}
+        if self.ttl==0.&&self.streak!=0{self.lose_tempo()}
     }
-    fn kill(&mut self,tags:u32)->u32{
-        if tags&SUICIDE!=0{return 0}
+    fn kill(&mut self,tags:u32){
+        if tags&SUICIDE!=0{return}
         self.streak+=1;
         self.peak=self.peak.max(self.streak);
         self.ttl=3.2;
@@ -60,9 +60,6 @@ impl Style{
         self.points=40+5*(self.streak-1).min(12)+25*self.last.count_ones();
         if self.last&(REFLECT|SHATTER)!=0{self.points+=40}
         self.total+=self.points;
-        // Every crossed threshold pays once. A change of loadout never grants points.
-        if self.total/750>self.rewards{self.rewards+=1;return self.rewards}
-        0
     }
 }
 #[derive(Clone)]
@@ -76,7 +73,7 @@ impl Default for Gear{
 impl Gear{
     fn belts(&mut self){
         self.0[SLOTS..CURRENT].copy_from_slice(&[0,6,8,2,4,9,10,14]);
-        self.0[CURRENT..].copy_from_slice(&[0,0,1]);
+        self.0[CURRENT..190].copy_from_slice(&[0,0,1]);
         for hand in 0..2{let weapon=self.0[1+hand];self.equip(hand,weapon);}
     }
     fn equip(&mut self,hand:usize,weapon:u32){
@@ -97,18 +94,6 @@ impl Gear{
     fn bonus(&self,i:usize)->f32{self.0[56+i].min(10) as f32}
     fn relic(&self,i:usize)->f32{self.0[64+i] as f32}
     fn price(&self,i:usize)->u32{4+2*u32::from(i%8>1)+3*self.0[rank(i)]}
-    fn add(&mut self,souls:u32,gold:u32){
-        self.0[3]+=souls;self.0[4]+=gold;self.0[5]+=souls;
-        while self.0[5]>=5+self.0[6]*2{
-            self.0[5]-=5+self.0[6]*2;
-            self.0[6]+=1;self.0[7]+=1;
-        }
-    }
-    // Each level grants exactly one attribute point.
-    fn choose(&mut self,i:usize)->bool{
-        if i>=4||self.0[7]==0||self.0[8+i]>=60{return false}
-        self.0[8+i]+=1;self.0[7]-=1;true
-    }
     fn perk(&self,w:usize,i:usize)->f32{self.0[rank(w*8+i)] as f32}
     fn buy(&mut self,i:usize)->bool{
         if i>=ARMS*8||self.0[rank(i)]>=Self::limit(i){return false}
@@ -119,26 +104,26 @@ impl Gear{
     fn limit(i:usize)->u32{[20,18,8,8,3,10,10,7][i%8]}
     // Store all paid offers. Closing, reloading or changing rooms cannot reroll them.
     fn draw(&mut self,mut seed:u32)->bool{
-        if self.0[4]==0||self.0[13]!=0{return false}
+        if self.0[4]==0||self.offer().0!=0{return false}
         let mut pool=[0u32;8];
         let mut count=0;
         for i in 0..8{
             if self.0[56+i]<10{pool[count]=i as u32;count+=1;}
         }
-        if count<3{return false}
+        if count<4{return false}
         self.0[4]-=1;self.0[12]+=1;self.0[13]=1;
-        for i in 0..3{
+        for (i,slot) in PAID.into_iter().enumerate(){
             seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let j=((seed>>8)as usize)%(count-i);
-            self.0[77+i]=pool[j];
+            self.0[slot]=pool[j];
             pool.swap(j,count-1-i);
         }
         true
     }
     fn redeem(&mut self,i:usize)->bool{
-        if i>=3||self.0[13]==0{return false}
-        let index=56+self.0[77+i] as usize;
-        self.0[index]+=1;self.0[13]=0;self.0[77..80].fill(0);true
+        if i>=4||self.offer().0!=4{return false}
+        let index=56+self.0[PAID[i]] as usize;
+        self.0[index]+=1;self.0[13]=0;self.0[77..80].fill(0);self.0[FOURTH]=0;true
     }
 }
 fn rarity(roll:u32)->u32{
@@ -176,7 +161,7 @@ pub struct Battle{
     pub events:u32,pub message:u32,pub msg_time:f32,pub revision:u32,pub warps:u32,
     pub hook_time:f32,pub spawns:u32,seed:u32,serial:u32,
     pub critical:u32,pub headshots:u32,pub blasts:u32,pub loot:u32,pub rarity:u32,
-    portal_timer:f32,previous:u32,spawn:f32,guard:f32,
+    portal_timer:f32,previous:u32,spawn:f32,guard:f32,travel:[f32;2],elapsed_ticks:u32,
 }
 impl Battle{
     pub fn new(level:usize,gear:Gear)->Self{
@@ -186,7 +171,7 @@ impl Battle{
             kills:0,parries:0,taken:0,fired:0,events:0,message:0,msg_time:0.,revision:0,warps:0,
             critical:0,headshots:0,blasts:0,loot:0,rarity:0,
             hook_time:0.,spawns:0,seed:0x491285+level as u32*193,serial:1,
-            portal_timer:0.,previous:0,spawn:0.01,guard:0.}
+            portal_timer:0.,previous:0,spawn:0.01,guard:0.,travel:[0.;2],elapsed_ticks:0}
     }
     fn random(&mut self)->u32{
         self.seed=self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -197,7 +182,7 @@ impl Battle{
     pub fn change(&mut self,cmd:u32,v:u32,hall:bool){
         let hp=self.gear.vitality();
         let ok=match cmd{
-            30 if !hall&&(v as usize)<LOADOUT.len()=>{
+            30 if !hall&&self.gear.unlocked(v)=>{
                 self.gear.0[0]=v;
                 for (hand,weapon) in LOADOUT[v as usize].into_iter().enumerate(){self.gear.equip(hand,weapon)}
                 true
@@ -218,13 +203,13 @@ impl Battle{
                 self.boss=1;
                 self.notice(10);true
             },
-            32=>self.gear.choose(v as usize),
+            32=>self.claim(v as usize),
             33 if !hall=>self.gear.buy(v as usize),
             34 if !hall&&v==0=>{
                 let seed=self.seed^self.gear.0[12].wrapping_mul(104729)^self.gear.0[15];
                 self.gear.draw(seed)
             },
-            34 if !hall&&(1..=3).contains(&v)=>self.gear.redeem(v as usize-1),
+            34 if !hall&&(1..=4).contains(&v)=>self.gear.redeem(v as usize-1),
             _=>false,
         };
         if ok{
@@ -254,7 +239,7 @@ impl Battle{
         self.boss=2;
     }
     fn spawn_group(&mut self,player:Vec3){
-        let wave=(self.age/30.) as usize;
+        let wave=((self.age*6./self.limit() as f32) as usize).min(5);
         let n=(if self.spawns==0{10}else{5})+self.level/2+wave;
         let cap=(30+self.level*5+wave*5).min(MAX_ENEMIES);
         for i in 0..n{
@@ -277,12 +262,16 @@ impl Battle{
         if self.sparks.len()<48{self.sparks.push(Spark{p,col,size,t:0.22})}
     }
     fn reward(&mut self,amount:u32,gold:u32){
-        let was=self.gear.0[7];self.gear.add(amount,gold);
+        self.credit(amount,gold,4);
+    }
+    fn credit(&mut self,amount:u32,gold:u32,quarters:u32){
+        let was=self.gear.0[7];self.gear.add(amount,gold,quarters);
         self.taken+=amount;self.revision+=1;self.events|=8;
-        if self.gear.0[7]>was{self.notice(4)}else if gold>0{self.notice(5)}
+        if self.gear.0[7]>was{self.events|=1024;self.notice(4)}else if gold>0{self.notice(5)}
     }
     fn wound(&mut self,n:f32){
         if self.shield>0.{return}
+        self.style.lose_tempo();
         self.hp-=n*(1.-self.gear.hero(6)*0.18-0.045*self.gear.bonus(1));self.shield=0.36;
         self.hurt=0.45;self.events|=4;
 
@@ -315,6 +304,7 @@ impl Battle{
             let v=d.p-origin;let t=v.dot(dir);
             if t>0.&&t<nearest&&(v-dir*t).length()<0.45{nearest=t;self.cable=Some(Cable::Pickup(d.id))}
         }
+        if self.cable.is_some()&&self.gear.count(7,1){self.revision+=1}
         self.hook_time=1.35+self.gear.hero(7)*0.65+self.gear.bonus(4)*0.12;self.events|=16;
     }
     fn pull(&mut self,origin:Vec3,dt:f32)->Vec3{
@@ -339,7 +329,7 @@ impl Battle{
         self.hook_time-=dt;
         let delta=p-origin;self.line=Some(p);
         if delta.length()<1.25{self.cable=None;return Vec3::ZERO}
-        if light{Vec3::ZERO}else{delta.normalize_or_zero()*64.+Vec3::Y*15.}
+        if light{Vec3::ZERO}else{delta.normalize_or_zero()*(64.+self.gear.ability(2)*6.)+Vec3::Y*15.}
     }
     fn teleport(&mut self,pos:&mut Vec3,m:&mut Motion,yaw:&mut f32){
         if self.portal_timer>0.{return}
@@ -352,6 +342,7 @@ impl Battle{
                 m.velocity=Vec2::new(to.normal.x,-0.)*m.velocity.length().max(7.);
                 m.vy=m.vy.max(1.3);m.grounded=false;m.height=pos.y;
                 self.portal_timer=0.55-0.032*self.gear.bonus(7);self.warps+=1;self.events|=16;
+                self.shield=self.shield.max(0.25*self.gear.ability(3));
                 self.cable=None;return
             }
         }
@@ -462,7 +453,15 @@ impl Battle{
             let stride=if ranged{((dist-9.)*0.33).clamp(-1.,1.)}else if dist<1.16{0.}else{1.};
             let speed=(1.68+(id%4) as f32*0.42+self.level as f32*0.18+self.age*0.005)*if e.chill>0.{0.48}else if id==12{1.45}else{1.};
             let wish=flat*stride+side*t.sin()*if ranged{0.79}else{0.28};
-            let candidate=e.p+wish*(dt*speed);
+            let mut candidate=e.p+wish*(dt*speed);
+            // Crowd pressure must not drive a melee unit through the player's
+            // eye. Leave space for the weapon and let the player slip past.
+            let gap=e.radius+0.69;
+            let separation=Vec3::new(candidate.x-player.x,0.,candidate.z-player.z);
+            if delta.y.abs()<1.35&&separation.length_squared()<gap*gap{
+                let away=if separation.length_squared()<0.00001{Vec3::Z}else{separation.normalize()};
+                candidate+=away*gap-separation;
+            }
             let d=&self.scene;
             let mut at=candidate;
             let climb=d.floor(at.x,at.z)>e.p.y+0.44;
@@ -519,7 +518,10 @@ impl Battle{
                 let d=shot.p.distance(near);
                 if self.guard>0.&&d<2.6{
                     shot.hostile=false;shot.tags=REFLECT|self.style.motion;shot.power=93.+12.*self.gear.relic(2);shot.v=aim*34.;shot.life=2.;
-                    self.parries+=1;self.events|=32;self.hit=0.21;
+                    self.parries+=1;
+                    if self.gear.count(11,1){self.revision+=1}
+                    heal+=2.*self.gear.ability(1);
+                    self.events|=32;self.hit=0.21;
                 }else if d<0.44{harm=harm.max(shot.power*(1.-self.gear.relic(7)*0.057));shot.life=0.;}
             }else{
                 for e in &mut self.enemies{
@@ -545,7 +547,8 @@ impl Battle{
                         if crit&&head&&self.gear.relic(0)>0.{
                             headbursts.push((shot.p,e.id,hit*0.5,1.9+0.38*self.gear.relic(0)));
                         }
-                        e.hp-=hit;e.flash=0.13;e.burn=e.burn.max(shot.fire);
+                        e.hp-=hit;if e.hp>0.{e.finish&=!HEAD}
+                        e.flash=0.13;e.burn=e.burn.max(shot.fire);
                         if shot.arm==2{e.burn=e.burn.max(self.gear.relic(5)*0.48);}
                         e.burst=e.burst.max(shot.blast);shot.previous=e.id;
                         self.hit=0.16;self.events|=2;
@@ -638,8 +641,14 @@ impl Battle{
             if self.enemies[i].hp>0.{i+=1;continue}
             let e=self.enemies.swap_remove(i);
             self.kills+=1;
-            let payout=self.style.kill(e.finish);
-            if payout!=0{self.reward(2,u32::from(payout%5==0));self.events|=512}
+            let old_rank=self.style.rank();
+            self.style.kill(e.finish);
+            if self.style.rank()>old_rank{self.events|=512}
+            if e.finish&SUICIDE==0{
+                for (id,tag) in [(1,0),(3,BLAST),(4,HEAD),(5,SLASH),(9,AIR)]{
+                    if (tag==0||e.finish&tag!=0)&&self.gear.count(id,1){self.revision+=1}
+                }
+            }
             self.spark(e.center(),0xff5d77,0.91);
             if e.burst>0.{self.explode(e.center(),2.4+e.burst*0.5,35.+e.burst*4.)}
             self.hp=(self.hp+2.5*self.gear.hero(9)+self.gear.bonus(5)).min(self.gear.vitality());
@@ -664,36 +673,38 @@ impl Battle{
         let radius=2.3+0.72*self.gear.0[10] as f32+2.*self.gear.hero(8);
         let center=pos+Vec3::Y*0.87;
         let (mut xp,mut gold)=(0,0);
-        let mut found=Vec::new();
+        let mut found=None;
+        let pending=self.gear.0[ITEM]!=0;
         self.drops.retain_mut(|d|{
             if center.distance_squared(d.p)>((radius+4.)*(radius+4.)).max(256.){return true}
+            if d.kind>=2&&(pending||found.is_some()){return true}
             if d.kind==15{
                 if center.distance(d.p)>1.65{return true}
-                found.push((d.value/10,d.value%10));return false
+                found=Some((d.value/10,d.value%10));return false
             }
             d.p.y=(d.p.y-dt*3.).max(self.scene.floor(d.p.x,d.p.z)+0.42);
             if center.distance(d.p)<radius{d.p+=(center-d.p).clamp_length_max(12.*dt)}
             if center.distance(d.p)<0.88{
-                match d.kind{0=>xp+=d.value,1=>gold+=d.value,k=>found.push((k,d.value))}
+                match d.kind{0=>xp+=d.value,1=>gold+=d.value,k=>found=Some((k,d.value))}
                 false
             }else{true}
         });
         if xp+gold>0{
-            self.reward(xp,gold);
+            self.gear.count(8,xp);self.gear.count(10,gold);
+            self.credit(xp,gold,self.style.quarters());
             self.hp=(self.hp+xp as f32*self.gear.relic(3)*0.45).min(self.gear.vitality());
         }
-        for (k,tier) in found{
-            let slot=match drop_gun(k){Some(w)=>grade(w as usize),None=>(64+k-7)as usize};
-            let better=tier>self.gear.0[slot];
-            if better{self.gear.0[slot]=tier}else{self.reward(1,0)}
-            self.gear.0[14]+=1;
-            self.loot=k;self.rarity=tier;self.events|=8;self.revision+=1;
-            self.notice(if better{7}else{8});
+        if let Some((kind,tier))=found{
+            let seed=self.random()%16_000_000;
+            self.gear.offer_item(kind,tier,seed);
+            self.events|=1024;self.revision+=1;
         }
     }
     pub fn tick(&mut self,m:&mut Motion,p:&mut Vec3,yaw:&mut f32,dt:f32,keys:u32,wish:Vec2,eye:Vec3,aim:Vec3){
         if self.age==0.{self.caches()}
-        self.age+=dt;self.style.age(dt);
+        self.elapsed_ticks+=1;
+        self.age=self.elapsed_ticks as f32/120.;
+        self.style.age(dt);
         for v in [&mut self.hurt,&mut self.hit,&mut self.shield,&mut self.guard,&mut self.portal_timer,&mut self.msg_time]{
             *v=(*v-dt).max(0.)
         }
@@ -708,7 +719,10 @@ impl Battle{
         if edge&HOOK!=0{self.mark(eye,aim,false)}
         let pull=if keys&HOOK!=0{self.pull(shoulder,dt)}else{self.line=None;self.cable=None;Vec3::ZERO};
         self.motion.ninja=self.gear.0[0]==12;
+        let from=*p;
         self.motion.advance(&self.scene,m,p,dt,keys,wish,pull,1.+self.gear.hero(2)*0.1+self.gear.0[9] as f32*0.032);
+        self.distance(*p-from,m.wall!=0.);
+        if m.flags&64!=0{self.shield=self.shield.max(0.08*self.gear.ability(0))}
         if m.flags&1!=0{
             // The landing impulse is in metres per second. Normal jumps are safe.
             let fraction=((m.impact.y-13.)*0.013).clamp(0.,0.12);
@@ -722,7 +736,7 @@ impl Battle{
         if edge&128!=0&&m.flags&32!=0{m.vy+=0.12*self.gear.bonus(3)}
         self.teleport(p,m,yaw);
         self.spawn-=dt;
-        if self.spawn<=0.&&self.age<180.{self.spawn_group(*p)}
+        if self.spawn<=0.&&self.age<(self.limit() as f32){self.spawn_group(*p)}
         let mut ray=aim;
         if keys&(LEFT|RIGHT)!=0&&eye.distance(shoulder)>0.42{
             let mut distance=self.scene.ray(eye,aim,55.).map_or(55.,|(q,_)|q.distance(eye));
@@ -739,8 +753,12 @@ impl Battle{
         self.enemies_tick(dt,*p);
         self.projectiles(dt,*p,ray,1.78-m.crouch*0.78);
         self.harvest(*p,dt);
-        if self.age>=180.&&self.enemies.is_empty()&&!self.won{
-            self.won=true;self.reward(8,1);self.notice(6)
+        if self.elapsed_ticks>=self.limit()*120&&self.hp>0.&&!self.won{
+            self.won=true;
+            self.enemies.retain(|e|e.boss);
+            self.shots.retain(|s|!s.hostile);
+            self.gear.count(6,1);
+            self.reward(8,1);self.notice(6)
         }
         self.hp=(self.hp+self.gear.0[11] as f32*0.34*dt).min(self.gear.vitality());
     }
@@ -753,7 +771,7 @@ pub extern "C" fn room_battle()->*const f32{
         let r=slot.borrow();
         let b=&r.battle;
         let mut a=data.borrow_mut();
-        for (i,n) in b.gear.0.iter().enumerate(){a[if i<56{i}else{i+56}]=*n as f32}
+        for (i,n) in b.gear.0.iter().enumerate(){a[output_index(i)]=*n as f32}
         a[56..86].copy_from_slice(&[b.hp,b.gear.vitality(),b.age,b.kills as f32,b.enemies.len() as f32,
             b.shots.len() as f32,b.drops.len() as f32,b.taken as f32,b.fired as f32,b.parries as f32,
             b.firing[0],b.firing[1],b.hurt,b.hit,b.events as f32,b.revision as f32,
@@ -766,8 +784,9 @@ pub extern "C" fn room_battle()->*const f32{
         for i in 0..8{a[99+i]=b.gear.price(i) as f32;}
         let s=&b.style;
         let boss=b.enemies.iter().find(|e|e.boss);
-        a[STYLE..].copy_from_slice(&[s.total as f32,s.streak as f32,s.peak as f32,s.ttl,
-            s.last as f32,s.points as f32,s.rewards as f32,s.shatters as f32,b.delay[0],b.delay[1],b.boss as f32,
+        b.write_progress(&mut a[..]);
+        a[STYLE..261].copy_from_slice(&[s.total as f32,s.streak as f32,s.peak as f32,s.ttl,
+            s.last as f32,s.points as f32,s.rank() as f32,s.shatters as f32,b.delay[0],b.delay[1],b.boss as f32,
             boss.map_or(0.,|e|e.hp/e.start),b.fall,b.motion.climb as u8 as f32,b.guard]);
         a.as_ptr()
     }))
@@ -781,13 +800,14 @@ pub extern "C" fn room_load_gear(){
         let mut g=Gear::default();
         for (i,field) in g.0.iter_mut().enumerate(){
             if i>=80&&a[STYLE-1]!=1.{continue}
-            let n=a[if i<56{i}else{i+56}] as u32;
+            let n=a[output_index(i)] as u32;
             *field=n.min(match i{
                 0=>12,1|2=>15,3|4|14=>1000000,5|6|7|12=>5000,8..=11=>60,13=>1,15=>16000000,
-                16..=55=>Gear::limit(i-16),56..=63=>10,91..=178=>Gear::limit(i-91+40),179..=186=>15,187|188=>3,189=>1,_=>7
+                16..=55=>Gear::limit(i-16),56..=63=>10,91..=178=>Gear::limit(i-91+40),179..=186=>15,187|188=>3,189=>1,190.. =>field_limit(i),_=>7
             });
         }
         if a[STYLE-1]!=1.{g.belts()}
+        g.normalize();
         for hand in 0..2{g.select(hand*4+g.0[CURRENT+hand] as usize)}
         g.0[7]=g.0[7].min(g.0[6]);g.0[5]=g.0[5].min(4+g.0[6]*2);
         r.battle.hp=g.vitality();r.battle.gear=g;
@@ -841,12 +861,17 @@ mod tests{
         assert!(!b.drops.is_empty());
     }
     #[test]
-    fn levels_train_only_stats_and_gold_buys_a_single_persistent_draft(){
+    fn levels_offer_four_upgrades_and_gold_buys_a_single_persistent_draft(){
         let mut b=Battle::new(0,Gear::default());
         b.reward(7,2);
         b.change(32,5,true);assert_eq!(b.gear.0[7],1);
-        b.change(32,2,true);b.change(32,0,true);
-        assert_eq!(&b.gear.0[7..12],&[0,0,0,1,0]);
+        let (kind,cards)=b.gear.offer();
+        assert_eq!(kind,1);
+        assert!(cards.iter().any(|&v|v<4)&&cards.iter().any(|&v|(4..12).contains(&v))&&cards.iter().any(|&v|v>=12));
+        let stat=cards.iter().position(|&id|id<4).unwrap();
+        b.change(32,stat as u32,true);b.change(32,0,true);
+        assert_eq!(b.gear.0[7],0);
+        assert_eq!(b.gear.0[8+cards[stat]as usize],1);
         b.change(33,0,true);b.change(34,0,true);
         assert_eq!(&b.gear.0[3..7],&[7,2,2,1]);
         assert_eq!(b.gear.0[16..SLOTS].iter().sum::<u32>(),0);
@@ -855,12 +880,13 @@ mod tests{
         assert_eq!(b.gear.0[16],1);
         b.change(34,0,false);
         let offer=b.gear.0;
-        assert!(offer[77]!=offer[78]&&offer[77]!=offer[79]&&offer[78]!=offer[79]);
+        let cards=PAID.map(|i|offer[i]);
+        for i in 0..4{assert!(!cards[..i].contains(&cards[i]))}
         let mut next=Battle::new(1,b.gear.clone());
         next.change(34,0,false);assert_eq!(next.gear.0,offer);
-        next.change(34,2,false);next.change(34,3,false);
+        next.change(34,4,false);next.change(34,3,false);
         assert_eq!(next.gear.0[4],1);
-        assert_eq!(next.gear.0[56+offer[78] as usize],1);
+        assert_eq!(next.gear.0[56+offer[FOURTH] as usize],1);
         assert_eq!(next.gear.0[56..64].iter().sum::<u32>(),1);
     }
     #[test]
@@ -870,8 +896,15 @@ mod tests{
         assert_eq!(b.drops.len(),3);
         let pos=b.drops[0].p;
         b.harvest(pos,0.);
+        assert_eq!(b.gear.offer().0,2);
+        b.change(32,0,true);
         assert!(b.gear.0[64..72].iter().sum::<u32>()>0);
         b.drop_at(pos,4,6);b.drop_at(pos,4,1);b.harvest(pos,0.);
+        assert_eq!(b.gear.0[74],0);
+        assert_eq!(b.gear.offer().0,3);
+        assert!(b.drops.iter().any(|d|d.kind==4&&d.value==1));
+        b.change(32,0,true);
+        b.harvest(pos,0.);b.change(32,0,true);
         assert_eq!(b.gear.0[74],6);
         assert_eq!(b.gear.0[3],1);
     }
@@ -893,7 +926,7 @@ mod tests{
         let eye=Vec3::Y;
         for w in 0..ARMS{
             let k=if w<5{w+2}else{w+11};
-            b.drop_at(eye,k as u32,6);b.harvest(Vec3::ZERO,0.);
+            b.drop_at(eye,k as u32,6);b.harvest(Vec3::ZERO,0.);b.change(32,0,true);
             assert_eq!(b.gear.0[grade(w)],6);
             b.reward(10,0);b.change(33,w as u32*8,false);
             assert_eq!(b.gear.perk(w,0),1.);
@@ -913,7 +946,7 @@ mod tests{
         assert_eq!(b.gear.0[56..72].iter().sum::<u32>(),0);
     }
     #[test]
-    fn frost_then_blade_shatters_the_group_and_pays_for_style(){
+    fn frost_then_blade_shatters_the_group_and_loses_tempo_in_stages(){
         let mut b=Battle::new(0,Gear::default());
         b.spawn_at(1,0.,-2.);
         b.spawn_at(3,1.,-2.);
@@ -930,8 +963,9 @@ mod tests{
         let before=b.style.total;
         for _ in 0..12{b.spawn_at(0,0.,-12.);b.enemies.last_mut().unwrap().hp=0.;}
         b.harvest(Vec3::ZERO,0.);
-        assert!(b.style.total>before+750&&b.gear.0[3]>=2);
-        b.style.age(3.21);assert_eq!(b.style.streak,0);
+        assert!(b.style.total>before+750&&b.gear.0[3]==0);
+        let streak=b.style.streak;
+        b.style.age(3.21);assert_eq!(b.style.streak,streak*2/3);
         assert!(b.style.peak>=12);
     }
     #[test]
@@ -967,7 +1001,7 @@ mod tests{
         b.harvest(Vec3::Z*(-40.),1./120.);
         assert!(b.drops.iter().any(|d|d.p==at));
         b.change(37,0,true);assert_eq!(b.boss,3);
-        b.harvest(at,0.);assert_eq!(b.gear.0[14],1);
+        b.harvest(at,0.);assert_eq!(b.gear.offer().0,3);b.change(32,0,true);assert_eq!(b.gear.0[14],1);
     }
     #[test]
     fn melee_parries_late_and_a_hard_landing_is_capped(){
@@ -984,14 +1018,78 @@ mod tests{
         }
     }
     #[test]
-    fn the_last_wave_pays_once(){
+    fn survival_needs_no_cleanup_and_pays_once_on_the_exact_tick(){
+        for level in 0..6{
+            let mut b=Battle::new(level,Gear::default());
+            b.elapsed_ticks=(60+level as u32*10)*120-2;
+            b.age=1.;b.spawn=0.4;
+            b.spawn_at(3,0.,-5.);
+            let mut m=Motion::new();
+            let mut pos=Vec3::ZERO;
+            let mut yaw=0.;
+            for i in 0..10{
+                b.tick(&mut m,&mut pos,&mut yaw,1./120.,0,Vec2::ZERO,Vec3::Y,-Vec3::Z);
+                assert_eq!(b.won,i>0);
+            }
+            assert!(b.enemies.is_empty()&&b.gear.unlocked(6));
+            assert_eq!(&b.gear.0[3..5],&[8,1]);
+        }
+    }
+    #[test]
+    fn only_collected_souls_scale_with_style_and_fractional_xp_survives(){
         let mut b=Battle::new(0,Gear::default());
-        b.age=179.999;
-        let mut m=Motion::new();
-        let mut pos=Vec3::ZERO;
-        let mut yaw=0.;
-        for _ in 0..10{b.tick(&mut m,&mut pos,&mut yaw,1./120.,0,Vec2::ZERO,Vec3::Y,-Vec3::Z);}
-        assert!(b.won);assert_eq!(&b.gear.0[3..5],&[8,1]);
+        for _ in 0..25{b.style.kill(AIR)}
+        assert_eq!((b.style.rank(),b.style.quarters()),(7,12));
+        b.drop_at(Vec3::Y,0,1);b.drop_at(Vec3::Y,1,1);
+        b.harvest(Vec3::ZERO,0.);
+        assert_eq!(&b.gear.0[3..6],&[1,1,3]);
+        b.wound(1.);assert_eq!(b.style.streak,25);
+        b.shield=0.;b.wound(1.);assert_eq!(b.style.streak,16);
+        b.reward(1,0);assert_eq!(b.gear.0[5],4);
+        b.style.streak=3;
+        for _ in 0..4{b.drop_at(Vec3::Y,0,1);b.harvest(Vec3::ZERO,0.)}
+        assert_eq!(&b.gear.0[3..8],&[6,1,4,1,1]);
+    }
+    #[test]
+    fn achievements_gate_direct_commands_and_profile_load(){
+        let mut b=Battle::new(0,Gear::default());
+        for id in 1..13{b.change(30,id,false);assert_eq!(b.gear.0[0],0)}
+        b.gear.0[0]=12;b.gear.normalize();assert_eq!(b.gear.0[0],0);
+        for _ in 0..12{b.spawn_at(0,0.,-6.);let e=b.enemies.last_mut().unwrap();e.hp=0.;e.finish=HEAD;}
+        b.harvest(Vec3::ZERO,0.);
+        assert!(b.gear.unlocked(4)&&!b.gear.unlocked(1));
+        for _ in 0..500{b.distance(Vec3::Z*0.5,false)}
+        assert!(b.gear.unlocked(2)&&!b.gear.unlocked(12));
+        for _ in 0..150{b.distance(Vec3::X*0.5,true)}
+        b.change(30,12,false);assert_eq!(b.gear.0[0],12);
+    }
+    #[test]
+    fn deferred_cards_survive_migration_and_every_simultaneous_reward(){
+        let mut b=Battle::new(0,Gear::default());
+        b.gear.0[13]=1;b.gear.0[77..80].copy_from_slice(&[0,2,7]);
+        b.gear.normalize();assert_eq!(b.gear.offer(),(4,[0,2,7,1]));
+        b.drop_at(Vec3::Y,0,12);b.drop_at(Vec3::Y,7,6);
+        b.harvest(Vec3::ZERO,0.);
+        assert_eq!(b.gear.offer().0,2);
+        assert_eq!(b.gear.0[7],2);
+        b.change(32,0,true);assert_eq!(b.gear.0[64],6);
+        for _ in 0..2{
+            let cards=b.gear.offer();
+            assert_eq!(cards.0,1);
+            b.caches();assert_eq!(b.gear.offer(),cards);
+            for i in 0..4{assert!(!cards.1[..i].contains(&cards.1[i]))}
+            b.change(32,1,true);
+        }
+        assert_eq!(b.gear.offer(),(4,[0,2,7,1]));
+        b.change(32,3,true);assert_eq!(b.gear.0[57],1);
+        assert_eq!(b.gear.offer().0,0);
+    }
+    #[test]
+    fn crowd_pressure_leaves_room_for_the_first_person_camera(){
+        let mut b=Battle::new(0,Gear::default());
+        for kind in [0,1,3]{b.spawn_at(kind,0.,0.);}
+        for _ in 0..120{b.enemies_tick(1./120.,Vec3::ZERO)}
+        for e in b.enemies{assert!(e.p.length()>=e.radius+0.68)}
     }
     #[test]
     fn mass_decides_which_end_of_a_tether_moves(){

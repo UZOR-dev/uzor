@@ -8,6 +8,9 @@ struct Mesh{
     data:Vec<f32>,
     origin:Vec3,
     yaw:Quat,
+    // Set only for freshly generated, opaque arena geometry. Retained meshes
+    // must keep every face because the camera can turn without rebuilding them.
+    crowd_eye:Option<Vec3>,
 }
 fn v(x:f32,y:f32,z:f32)->Vec3{Vec3::new(x,y,z)}
 const WOOD:u32=0x875648;
@@ -178,7 +181,7 @@ impl Mesh{
         self.rod(elbow.lerp(hand,0.77),elbow.lerp(hand,0.93),0.077,0.074,0xf7a643);
         self.oval(hand,Vec3::splat(if fist{0.088}else{0.072}),0xffc399);
     }
-    fn new()->Self{Self{data:vec![],origin:Vec3::ZERO,yaw:Quat::IDENTITY}}
+    fn new()->Self{Self{data:vec![],origin:Vec3::ZERO,yaw:Quat::IDENTITY,crowd_eye:None}}
     fn push(&mut self,p:Vec3,n:Vec3,c:u32,uv:[f32;2],kind:f32){
         self.data.extend((self.origin+self.yaw*p).to_array());
         self.data.extend((self.yaw*n).to_array());
@@ -196,8 +199,10 @@ impl Mesh{
     }
     fn block(&mut self,p:Vec3,s:Vec3,q:Quat,c:u32){
         let [x,y,z]=[Vec3::X,Vec3::Y,Vec3::Z].map(|a|q*(a*s)*0.5);
+        let eye=self.crowd_eye.map(|eye|self.yaw.conjugate()*(eye-self.origin)-p);
         for (u,w,t) in [(x,y,z),(z,y,-x),(x,-z,y)]{
             for d in [1.,-1.]{
+                if eye.is_some_and(|eye|eye.dot(t)*d<t.length_squared()){continue}
                 let b=p+t*d;
                 self.poly([b-u*d-w,b+u*d-w,b+u*d+w,b-u*d+w],c,-1.);
             }
@@ -207,7 +212,20 @@ impl Mesh{
     fn b(&mut self,x:f32,y:f32,z:f32,w:f32,h:f32,d:f32,c:u32){
         self.block(v(x,y,z),v(w,h,d),Quat::IDENTITY,c);
     }
+    fn beam(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
+        let axis=b-a;
+        if axis.length_squared()<1e-8{return}
+        self.block((a+b)*0.5,v(2.*r,2.*r,axis.length()),Quat::from_rotation_arc(Vec3::Z,axis.normalize()),c);
+    }
     fn rod(&mut self,a:Vec3,b:Vec3,r:f32,s:f32,c:u32){
+        if let Some(eye)=self.crowd_eye{
+            // Distant limbs and thin hoops occupy a few pixels. A prism uses
+            // at most six visible triangles instead of 32 sides and caps.
+            let midpoint=self.origin+self.yaw*((a+b)*0.5);
+            if r.max(s)<0.06||eye.distance_squared(midpoint)>4.5*4.5{
+                self.beam(a,b,(r+s)*0.5,c);return
+            }
+        }
         let axis=(b-a).normalize_or_zero();
         let base=axis.any_orthonormal_vector();
         let radial=axis.cross(base);
@@ -689,6 +707,22 @@ pub extern "C" fn room_object(index:u32)->*const f32{
 mod tests{
     use super::*;
     #[test]
+    fn dynamic_culling_retains_the_facing_surface_and_leaves_the_world_intact(){
+        let mut mesh=Mesh::new();
+        mesh.origin=v(1.,2.,3.);
+        mesh.yaw=Quat::from_rotation_y(0.7);
+        mesh.crowd_eye=Some(mesh.origin+mesh.yaw*Vec3::Z*5.);
+        mesh.block(Vec3::ZERO,Vec3::ONE,Quat::IDENTITY,0x112233);
+        assert_eq!(mesh.data.len(),6*12);
+        for vertex in mesh.data.chunks_exact(12){
+            assert!(Vec3::from_slice(&vertex[3..]).dot(mesh.yaw*Vec3::Z)>0.999);
+        }
+        mesh.crowd_eye=None;
+        mesh.data.clear();
+        mesh.block(Vec3::ZERO,Vec3::ONE,Quat::IDENTITY,0x112233);
+        assert_eq!(mesh.data.len(),36*12);
+    }
+    #[test]
     fn webcam_and_screen_follow_the_monitor_in_world_space(){
         for d in [desk(),Terminal{center:v(1.7,1.45,0.2),turn:1.13}]{
             let mut mesh=Mesh::new();
@@ -781,14 +815,17 @@ fn visitor_cleaning(m:&mut Mesh,elapsed:f32,side:super::Door){
 }
 
 #[no_mangle]
-pub extern "C" fn room_extras(cover:u32)->*const f32{
+pub extern "C" fn room_extras(cover:u32)->*const f32{extras(cover,0.,0.)}
+#[no_mangle]
+pub extern "C" fn room_arena_extras(fx:f32,fy:f32)->*const f32{extras(0,fx,fy)}
+fn extras(cover:u32,fx:f32,fy:f32)->*const f32{
     EXTRAS.with(|slot|super::ROOM.with(|state|LOOSE.with(|objects|{
         let mut mesh=slot.borrow_mut();
         let state=state.borrow();
         mesh.data.clear();mesh.origin=Vec3::ZERO;mesh.yaw=Quat::IDENTITY;
         RANGES.with(|r|r.borrow_mut().clear());
         mesh.doors(&state);
-        if state.hall&&cover==0{mesh.battle_fx(&state)}
+        if state.hall&&cover==0{mesh.battle_fx(&state,fx,fy)}
         if state.props.cleaner>0.&&cover==0{
             let side=super::door(state.level,state.props.rear).or_else(||super::door(state.level,!state.props.rear));
             visitor_cleaning(&mut mesh,5.6-state.props.cleaner,side.unwrap_or(super::Door::East));

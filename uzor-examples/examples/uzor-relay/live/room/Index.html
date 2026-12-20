@@ -458,7 +458,7 @@ const stops=[
  ['Volt Run','Рассвет',174,'#edff70','#e87141','#793994','depth']
 ];
 const lessons=[
- ['Атриум','Прыгай второй раз в воздухе. С разбега уходи в слайд и прыгай для рывка.','ПРОБЕЛ × 2  /  CTRL + ПРОБЕЛ'],
+ ['Атриум','Прыгай второй раз в воздухе. С разбега уходи в слайд и прыгай для рывка.','ПРОБЕЛ × 2  /  X + ПРОБЕЛ'],
  ['Бюро','Удерживай крюк на стене, чтобы перелететь на ярус. Мелких противников можно подтянуть к себе.','ТРОС'],
  ['Прачечная','Скользи по наклонным граням. На прямой стене разбегись и прыгни вдоль неё.','СКЛОН 45°'],
  ['Литейная','На стене нажми прыжок для отскока или приседание для рывка.','БЕГ ПО СТЕНЕ'],
@@ -579,7 +579,7 @@ function fixedSamples(){
  if(q.replaying)return;
  const n=wasm.sim_ticks();
  if(!n)return;
- const data=new Float32Array(wasm.memory.buffer,wasm.sim_trace(),n*19);
+ const ptr=wasm.sim_trace(),data=new Float32Array(wasm.memory.buffer,ptr,n*19);
  const now=performance.now();
  for(const event of q.pending){
    event.applyMs=now-event.ms+event.dispatchMs;
@@ -616,7 +616,7 @@ function physicsStats(){
 }
 function telemetryDump(){
  const d=debugRun,ticks=physical.ticks.length?physical.ticks:physical.recent;
- return {version:'uzor.simulation.trace.v1',hz:120,model:d.model,render:renderStats(),stats:{...statistics(d.log.length?d.log:d.roll),...physicsStats()},
+ return {version:'uzor.simulation.trace.v1',hz:120,model:d.model,render:renderStats(),health:{previous:lastSession,current:{...sessionHealth}},stats:{...statistics(d.log.length?d.log:d.roll),...physicsStats()},
    inputs:physical.inputs,frames:d.log.length?d.log:d.roll,ticks,display:scope.read(),quality:scope.summary(),acoustics};
 }
 function drawContactMap(canvas,selected){
@@ -651,9 +651,10 @@ function telemetryView(){
  '<span>В полёте до '+Math.round(m.airtimeMs)+' мс</span><span>Ввод → физика p95 '+(m.inputP95Ms==null?'—':m.inputP95Ms.toFixed(1)+' мс')+'</span></div>'+
  '<div class="tele"><span>Кадр p95 '+(q.frameP95?.toFixed(1)??'—')+' мс</span><span>Дольше 50 мс · '+q.slow+'</span><span>Потеря времени · '+q.clamps+'</span>'+
   '<span>Звук · '+(q.audio?Math.round(q.peak*100)+'%  /  клиппинг '+q.clips:'нет замера')+'</span></div>'+
-  '<input id="scrub" aria-label="Такт" type="range" min="0" max="'+Math.max(0,trace.ticks.length-1)+'" style="width:100%" value="'+Math.max(0,trace.ticks.length-1)+'"><div id="moment"></div>'+
+  '<input id="scrub" aria-label="Такт" type="range" min="0" max="'+Math.max(0,trace.ticks.length-1)+'" style="width:100%" value="'+Math.max(0,trace.ticks.length-1)+'"><div id="moment"></div><div class="tele" id="healthLog"></div>'+
  '<div class="actions">'+btn('trace',d.capture?'Завершить запись':'Записать ввод','primary')+(d.log.length?btn('replay','Сверить повтор')+btn('seek','К кадру'):'')+btn('export','Сохранить JSON')+'</div><p id="replayResult"></p>';
  show('dev','DevControl   /   '+(d.model==='ring'?'Ring':'Walk')+'  •  120 Hz','Телеметрия',html);
+  $('healthLog').textContent='Предыдущий сеанс · '+healthText(lastSession)+'\nСейчас · '+healthText(sessionHealth);
  function scrub(){
    const i=+$('scrub').value,p=trace.ticks[i];
    graph($('graph'),trace.frames,d.model==='ring');
@@ -684,7 +685,8 @@ function metrics(racing,dt,input,pan=0,tilt=0,cmd=0,val=0){
  if(!racing&&s[48])sample.battle={
    health:combat[56],elapsed:combat[58],kills:combat[59],enemies:combat[60],projectiles:combat[61],
    drops:combat[62],collected:combat[63],attacks:combat[64],parries:combat[65],events:combat[70],warps:combat[73],
-   hook:combat[76],surf:combat[77],doubleJump:combat[78],wallRun:combat[85],souls:combat[3],gold:combat[4],level:combat[6],choices:combat[7],headshots:combat[86],criticals:combat[87],headBursts:combat[88],finds:combat[14],style:combat[246],streak:combat[247],peak:combat[248],shatters:combat[253],boss:combat[256],fall:combat[258],climb:combat[259],guard:combat[260],left:combat[1],right:combat[2]
+   hook:combat[76],surf:combat[77],doubleJump:combat[78],wallRun:combat[85],souls:combat[3],gold:combat[4],level:combat[6],choices:combat[7],headshots:combat[86],criticals:combat[87],headBursts:combat[88],finds:combat[14],style:combat[246],streak:combat[247],peak:combat[248],shatters:combat[253],boss:combat[256],fall:combat[258],climb:combat[259],guard:combat[260],left:combat[1],right:combat[2],
+   remaining:combat[284],xpMultiplier:combat[285],styleRank:combat[286],unitMask:combat[287],rewardKind:combat[288]
  };
  d.roll.push(sample);
  if(d.roll.length>1200)d.roll.splice(0,200);
@@ -802,7 +804,8 @@ function devSnapshot(){
  const stats=racing?graphics.ring:graphics.room;
  const surface=racing?ringDraw.output():draw.output();
  const raw=scope.snapshot(surface);
- const xyz=racing?[]:Array.from(new Float32Array(wasm.memory.buffer,wasm.room_arm(),9));
+ const armPtr=racing?0:wasm.room_arm();
+ const xyz=racing?[]:Array.from(new Float32Array(wasm.memory.buffer,armPtr,9));
  const joints=[];
  for(let i=0;i<xyz.length;i+=3){
     const p=xyz.slice(i,i+3);
@@ -841,7 +844,7 @@ function devAction(event){
     d.paused=true;
     const count=Math.max(1,Math.min(600,event.ticks|0));
     for(let i=0;i<count;i++){
-      if(model==='walk'){step(0,0,1/120);checkRoute()}
+      if(model==='walk'){step(0,0,1/120);checkRoute();if(!playing())break}
       else{ringStep(1/120,raceKeys|racePulse);racePulse=0}
     }
     sceneTime+=count/120;
@@ -851,6 +854,7 @@ function devAction(event){
   case 'advance':{
     d.paused=true;
     for(let i=0;i<Math.max(1,Math.min(3600,event.ticks|0));i++){
+      if(model==='walk'&&modal==='reward')break;
       driveFrame(model,{dt:1/120,keys:event.keys|0,pan:i?0:event.pan||0,tilt:i?0:event.tilt||0,cmd:i?0:event.cmd|0,val:event.value|0});
     }
     clearInput();break
@@ -915,7 +919,7 @@ function meshBuffers(gl,stats,v2){
 }
 const identity=[1,0,0,0,1,0,0,0,1];
 function softwareParams(p){
- const u=new Float32Array(wasm.memory.buffer,wasm.sw_params(),40);
+ const ptr=wasm.sw_params(),u=new Float32Array(wasm.memory.buffer,ptr,40);
  u.set(p.eye);u.set(p.view,3);u.set([p.fx,p.fy],12);
  u.set(p.tint||[1,1,1],14);u[17]=p.light??1;
  u.set(p.notes||[0,0,0,0],18);u[22]=p.hover||0;u[23]=p.mode;
@@ -1088,8 +1092,9 @@ function playMusic(){
 }
 function musicTick(dt){
  if(!music||(!inside||child)&&child!=='ring')return;
+ const ptr=child==='ring'?0:wasm.room_sound(modal==='synth'?1:0);
  const [gain,side,metres]=child==='ring'?[1,0,0]:
-    new Float32Array(wasm.memory.buffer,wasm.room_sound(modal==='synth'?1:0),4);
+    new Float32Array(wasm.memory.buffer,ptr,4);
  const pan=side*settings.width/100;
  const subdued=modal&&modal!=='records'&&(modal!=='settings'||prefTab!=='mix');
  const target=settings.music/100*gain*(child==='ring' ? .74 : modal==='synth' ? .21 : subdued ? .39 : 1);
@@ -1387,7 +1392,7 @@ function roomGraphics(g,stats,v2){
 function makeRenderer(wasm){
  const port=graphicsPort('room',canvas,roomGraphics);
  // Copy once from the same Rust transform used to generate the terminal mesh.
- const mount=Array.from(new Float32Array(wasm.memory.buffer,wasm.room_terminal(),14));
+ const terminal=wasm.room_terminal(),mount=Array.from(new Float32Array(wasm.memory.buffer,terminal,14));
  const lens=mount.slice(0,3),axis=mount.slice(3,6),glass=mount.slice(6,9),across=mount.slice(9,12);
  const normal=[-across[2],0,across[0]];
  const onDesk=(x,y,z)=>glass.map((g,i)=>g+x*across[i]+(i===1?y:0)+z*normal[i]);
@@ -1490,7 +1495,7 @@ function makeRenderer(wasm){
    // A resting shelf is immutable until a pickup, throw, punch or transition.
    const rest=cover||(!running&&!s[89]&&!s[68]&&!s[85]&&s[67]<0&&s[84]===s[71]);
    if(!rest||!frozen||props.cover!==cover||props.moved!==s[84]||props.epoch!==propEpoch){
-     props={key:++generation,ptr:wasm.room_extras(cover?1:0),count:wasm.room_extra_vertices(),dynamic:true,cover,moved:s[84],epoch:propEpoch};
+     props={key:++generation,ptr:running&&!orbit?wasm.room_arena_extras(fx,fy):wasm.room_extras(cover?1:0),count:wasm.room_extra_vertices(),dynamic:true,cover,moved:s[84],epoch:propEpoch};
      frozen=rest;
    }
    const showActor=radio||!monitor&&(cover||s[10]>.44);
@@ -1548,12 +1553,55 @@ const defaults={renderer:'auto',mouse:'lock',detailVersion:2,res:0,retro:false,l
 let settings={...defaults};
 let propEpoch=0;
 const saveId='uzor.arcade.207.v1';
+// A bounded, local health snapshot survives a renderer exit without a trace recording.
+// Absence of pagehide is inconclusive (power loss, discard, crash or abrupt shutdown).
+const healthKey='uzor.arcade.207.health.v1';
+let lastSession=null,healthNext=0,departed=false;
+const sessionHealth={build:12,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0};
+try{
+ const raw=localStorage.getItem(healthKey);
+ if(raw&&raw.length<=1024)lastSession=JSON.parse(raw);
+}catch{}
+function healthSample(status='active'){
+ if(!wasm||!graphics.room||departed)return;
+ const g=graphics.room;
+ Object.assign(sessionHealth,{status,backend:g.backend,losses:g.losses|0,area:liveArea(),seconds:Math.floor(combat[58]),
+   enemies:combat[60],shots:combat[61],drops:combat[62],wasmMiB:Math.round(wasm.memory.buffer.byteLength/104857.6)/10});
+ try{localStorage.setItem(healthKey,JSON.stringify(sessionHealth))}catch{}
+}
+function recordFault(e){
+ const name=e.error?.name||e.reason?.name;
+ sessionHealth.fault=['RuntimeError','RangeError','TypeError','ReferenceError','InvalidStateError','OutOfMemoryError'].includes(name)?name:e.type;
+ healthSample('error');
+}
+window.addEventListener('error',recordFault);
+window.addEventListener('unhandledrejection',recordFault);
+window.addEventListener('pageshow',()=>{departed=false});
+window.addEventListener('pagehide',()=>{
+ if(inside&&!physical.replaying)persist();
+ healthSample('pagehide');departed=true;
+});
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&inside&&!physical.replaying)persist();
+ healthSample(document.hidden?'hidden':'active');
+});
+function healthTick(now){
+ sessionHealth.maxEnemies=Math.max(sessionHealth.maxEnemies,combat[60]);
+ sessionHealth.maxShots=Math.max(sessionHealth.maxShots,combat[61]);
+ if(now>=healthNext){healthNext=now+4000;healthSample()}
+}
+function healthText(h){
+ if(!h)return 'нет данных';
+ const status=h.status==='pagehide'?'получен pagehide':h.status==='hidden'?'в фоне':'последний замер';
+ return [status,h.backend,'враги '+h.maxEnemies,'снаряды '+h.maxShots,'WASM '+h.wasmMiB+' МиБ',
+    h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
+}
 let openHalls=0,saved=0,third=true,unlocked=0,times=Array(6).fill(0),savedStop=0,queued=0;
 const lastRun=Array(6).fill(null);
 const duration=seconds=>seconds.toFixed(2).replace('.',',')+' с';
 try{
  const old=JSON.parse(localStorage.getItem(saveId)||'{}');
- if(Array.isArray(old.gear)&&[56,80,190].includes(old.gear.length))savedGear=old.gear;
+ if(Array.isArray(old.gear)&&[56,80,190,212].includes(old.gear.length))savedGear=old.gear;
  settings={...settings,...old.settings};
  // Upgrade the old untouched CRT preset without changing progress or custom presets.
  if(!old.settings?.detailVersion&&old.settings?.res===832&&old.settings.retro===true){
@@ -1573,7 +1621,7 @@ for(const [id,min,max] of [['light',70,160],['look',30,180],['fov',50,85],['volu
  const v=settings[id];settings[id]=Number.isFinite(v)?Math.max(min,Math.min(v,max)):defaults[id];
 }
 function persist(){
- try{localStorage.setItem(saveId,JSON.stringify({settings,gear:[...combat.subarray(0,56),...combat.subarray(112,246)],bits:s[11]+s[12]*256,third:!!s[hall()?60:18],times,unlocked,openHalls,floor:s[47]}))}catch{}
+ try{localStorage.setItem(saveId,JSON.stringify({settings,gear:[...combat.subarray(0,56),...combat.subarray(112,246),...combat.subarray(261,283)],bits:s[11]+s[12]*256,third:!!s[hall()?60:18],times,unlocked,openHalls,floor:s[47]}))}catch{}
 }
 function flash(text){$('flash').textContent=text;$('flash').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('flash').hidden=true,2600)}
 function note(n=0){
@@ -1594,6 +1642,7 @@ function step(cmd=0,value=0,dt=0){
  if(cmd||dt)metrics(false,dt,dt?(keys|touchKeys|queued|heldFire):0,dt?pan:0,dt?tilt:0,cmd,value);
  if(dt){pan=0;tilt=0;queued=0}
  if(cmd&&cmd!==10&&!physical.replaying)persist();
+ if(dt&&hall()&&playing()&&!s[89]&&!physical.replaying&&!rewardLater&&(combat[70]&1024)&&combat[288])rewardMenu();
  return s
 }
 const flag=b=>!!(s[11]&b);
@@ -1607,7 +1656,7 @@ function show(id,tag,title,html){
  releaseLook();$('lobby').inert=true;
  if(modal==='menu'&&id!=='menu')cameFromPause=true;
  clearInput();$('flash').hidden=true;
- $('close').hidden=id==='menu';$('close').textContent=(id==='dev'&&diagnosticParent||id==='restart')?'← Настройки':cameFromPause?'← В меню':'Закрыть ×';
+ $('close').title='';$('close').hidden=id==='menu';$('close').textContent=(id==='dev'&&diagnosticParent||id==='restart')?'← Настройки':cameFromPause?'← В меню':'Закрыть ×';
  modal=id;$('panel').classList.toggle('spatial',examining()||id==='synth');keys=0;pan=0;tilt=0;drag=null;
  $('sub').textContent=tag;$('heading').textContent=title;$('body').innerHTML=html;
  $('card').dataset.page=id;$('card').querySelector('.bar').dataset.floor=207+place();pixelTitle(title);
@@ -2082,7 +2131,7 @@ const bindingRows=[
  ['left','Влево','KeyA'],['right','Вправо','KeyD'],
  ['turnLeft','Поворот влево','ArrowLeft'],['turnRight','Поворот вправо','ArrowRight'],
  ['walk','Шаг','ShiftLeft','ShiftRight'],['jump','Прыжок','Space'],
- ['slide','Присесть / слайд','ControlLeft','KeyX','ControlRight'],
+ ['slide','Присесть / слайд','KeyX'],
  ['camera','Сменить вид','KeyC'],['use','Действие','KeyE'],
  ['inspect','Осмотр / крюк','KeyF'],['grab','Взять / положить','KeyG'],['throw','Бросить','KeyQ'],
  ['portal','Порталы','KeyT'],['gear','Арсенал','KeyB'],['boss','Вызвать Смотрителя','KeyY'],
@@ -2091,8 +2140,8 @@ const bindingRows=[
 ];
 const motionBits=Object.fromEntries(bindingRows.slice(0,9).map(([action],i)=>[action,i]));
 const keySlots=bindingRows.flatMap(([id,label,...codes])=>codes.map((code,i)=>[id+i,id,code]));
-const allowedKey=code=>/^(Key[A-Z]|Digit[0-9]|Space|Tab|Shift(Left|Right)|Control(Left|Right)|Arrow(Up|Right|Left|Down)|Comma|Period|Slash|Minus|Equal|Bracket(Left|Right)|Backslash|Quote|Semicolon)$/.test(code);
-const keyName=code=>({Space:'Пробел',ShiftLeft:'Shift',ShiftRight:'R Shift',ControlLeft:'Ctrl',ControlRight:'R Ctrl',
+const allowedKey=code=>/^(Key[A-Z]|Digit[0-9]|Space|Tab|Shift(Left|Right)|Arrow(Up|Right|Left|Down)|Comma|Period|Slash|Minus|Equal|Bracket(Left|Right)|Backslash|Quote|Semicolon)$/.test(code);
+const keyName=code=>({Space:'Пробел',ShiftLeft:'Shift',ShiftRight:'R Shift',
  ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Comma:',',Period:'.',Slash:'/',Semicolon:';',Minus:'−',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Quote:"'"})[code]||code.replace(/^Key|^Digit/,'');
 let shortcuts={},listening='',prefTab='input',diagnosticParent=false;
 const downKeys=new Set();
@@ -2106,6 +2155,21 @@ function rebuildBindings(){
    bindings[slot]=code;lookup[code]=action;
  }
  settings.binding=bindings;shortcuts=lookup;
+}
+// Browser-reserved Ctrl+W can close the tab before the game receives W.
+if(settings.binding&&typeof settings.binding==='object'){
+ const old=settings.binding,used=new Set();
+ const safe={};
+ for(const [slot] of keySlots){
+   const code=old[slot];
+   if(typeof code==='string'&&allowedKey(code)&&!used.has(code)){safe[slot]=code;used.add(code)}
+ }
+ for(const [slot,,base] of keySlots){
+   if(safe[slot])continue;
+   const code=[base,old.slide1,old.slide2,'KeyX','KeyZ',...keySlots.map(k=>k[2])].find(k=>typeof k==='string'&&allowedKey(k)&&!used.has(k));
+   safe[slot]=code;used.add(code);
+ }
+ settings.binding=safe;
 }
 rebuildBindings();
 function captureKey(e){
@@ -2177,7 +2241,7 @@ function act(action){
  }
  if(!['pad','app','testSound'].includes(id))note();
  switch(id){
- case 'belt':case 'gear':case 'shelf':case 'unit':case 'equip':case 'stat':case 'buy':case 'draft':case 'smith':gearAction(id,val);break;
+ case 'belt':case 'gear':case 'shelf':case 'unit':case 'equip':case 'pick':case 'reward':case 'buy':case 'draft':case 'smith':gearAction(id,val);break;
  case 'radio':launch('broadcast');break;
  case 'onAir':case 'recPit':case 'beat':radioAction(id,val);return;
  case 'play':launch('room');break;
@@ -2410,6 +2474,7 @@ function guide(area=liveArea()){
 }
 
 function dismiss(){
+ if(modal==='reward'){rewardLater=true;hudSignature=''}
  if(modal==='dev'){exitDiagnostics();return}
  if(modal==='restart'){options();return}
  if(modal!=='menu'&&cameFromPause&&inside){pauseMenu();return}
@@ -2464,7 +2529,7 @@ function useObject(){
    return
  }
  if(i>=1000){flash('Слишком далеко');return}
- if(i===216)return gearMenu('perks');
+ if(i===216)return combat[288]?rewardMenu():gearMenu('perks');
  if(i===213)return records();
  if(i>=200)return surfaceInfo(i,true);
  if(plainBook(i)){
@@ -2522,6 +2587,10 @@ document.addEventListener('keydown',e=>{
 });
 function gameKey(e){
  if(!wasm||e.metaKey||e.altKey)return;
+ if(playing()&&(e.code==='ControlLeft'||e.code==='ControlRight')){
+   if(!e.repeat)flash('Слайд · '+keyName(settings.binding.slide0)+'　　Ctrl + W закрывает вкладку');
+   return
+ }
  if(modal==='settings'&&listening){captureKey(e);return}
  if(e.code==='F8'&&!e.repeat&&(inside&&!pc||child==='ring'||modal==='dev')){
    e.preventDefault();if(modal==='dev')exitDiagnostics();else diagnostics();return;
@@ -2552,6 +2621,9 @@ function gameKey(e){
    return;
  }
  if(modal){
+   if(modal==='reward'&&/^Digit[1-4]$/.test(e.code)){
+     e.preventDefault();if(!e.repeat)act('pick:'+(Number(e.code.slice(5))-1));return;
+   }
    if(modal==='guide'&&shortcuts[e.code]==='guide'){
       e.preventDefault();if(!e.repeat)dismiss();return;
    }
@@ -2675,7 +2747,7 @@ let previous=0,coverAt=0;
 function tick(now){
  if(document.hidden){previous=0;requestAnimationFrame(tick);return}
  const dt=previous?Math.min(.18,Math.max(0,(now-previous)/1000)):0;
- previous=now;musicTick(dt);
+ previous=now;musicTick(dt);healthTick(now);
  $('cross').hidden=!inside||pc||!!modal||!!child;
  $('cross').classList.toggle('scopeOn',aiming);
  if(pc){if(child==='ring')tickRace(dt);if(child==='broadcast')tickPit(now);if(!direct&&settings.monitor&&monitorDirty){sceneTime=now/1000;deskLayout()}}
@@ -2705,7 +2777,8 @@ async function boot(){
     if(savedGear){
        if(savedGear.length<190)record[245]=0;
        record.set(savedGear.slice(0,56));
-       if(savedGear.length>=80)record.set(savedGear.slice(56),112);
+       if(savedGear.length===212)record.set(savedGear.slice(190),261);
+       if(savedGear.length>=80)record.set(savedGear.slice(56,190),112);
        else record.fill(0,12,16);
     }
     if(!record[15])record[15]=1+Math.floor(Math.random()*15999999);
@@ -2727,8 +2800,8 @@ async function boot(){
     ...window.arcade.state(),guestCount:$('screen').querySelectorAll('iframe').length,render:renderStats(),cursor:devPointer.input({op:'cursor'}),held:s[67],sight:pick(),wall:s[87],wallJumps:s[88],loose:s[84],ghost:s[68],moved:s[70],settled:s[71],elapsed:debugRun.clock,
     cameraMount:structuredClone(draw.mount),pitCamera:draw.pitCamera,
     combat:Array.from(combat),roomCamera:pc&&settings.monitor,air:!!broadcast,liveBeat:broadcast?.beat??-1,
-    boss:combat[256],climbing:!!combat[259],fallDamage:combat[258],leftSlot:combat[243],rightSlot:combat[244],style:combat[246],streak:combat[247],styleRewards:combat[252],shatters:combat[253],
-    hero:combat[0],primary:combat[1],secondary:combat[2],souls:combat[3],gold:combat[4],pendingDraft:!!combat[13],statPoints:combat[7],attacks:combat[64],hook:combat[76]===1,doubleJump:combat[78]===1,portalMessage:combat[72],
+    boss:combat[256],climbing:!!combat[259],fallDamage:combat[258],leftSlot:combat[243],rightSlot:combat[244],style:combat[246],streak:combat[247],styleRank:combat[286],xpMultiplier:combat[285],arenaSeconds:combat[283],remaining:combat[284],rewardLater,sliding:s[52]>0,dashing:s[53]>0,unitMask:combat[287],rewardKind:combat[288],rewardChoices:Array.from(combat.slice(289,293)),shatters:combat[253],
+    hero:combat[0],primary:combat[1],secondary:combat[2],souls:combat[3],gold:combat[4],pendingDraft:!!combat[13],pendingLevels:combat[7],attacks:combat[64],hook:combat[76]===1,doubleJump:combat[78]===1,portalMessage:combat[72],
     race:child==='ring'?Array.from(raceState.slice(0,21)):null,
     targets:devTargets().map(el=>{
        const b=el.getBoundingClientRect();
