@@ -13,7 +13,7 @@ readme = "../README.md"
 uzor = { workspace = true, features = ["serde"] }
 
 # Windowing and events
-winit = "0.30"
+winit = { workspace = true }
 
 # Software rendering
 softbuffer = "0.4"

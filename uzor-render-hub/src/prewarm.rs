@@ -146,9 +146,9 @@ pub fn prewarm(opts: &PrewarmOptions) -> Result<Prewarmed, SurfaceError> {
 
     let t1 = Instant::now();
     let cache = load_cache(&gpu_pool, dev_id, opts);
-    let pc = cache.as_ref().map(|c| c.cache.clone());
     let warm = {
-        let dh = &gpu_pool.devices[dev_id];
+        #[cfg(any(feature = "vello-gpu", feature = "urx"))]
+        let (dh, pc) = (&gpu_pool.devices[dev_id], cache.as_ref().map(|c| c.cache.clone()));
         match opts.backend {
             #[cfg(feature = "vello-gpu")]
             RenderBackend::VelloGpu => Warm::Vello(crate::factories::build_renderer_with_cache(&dh.device, pc)?),

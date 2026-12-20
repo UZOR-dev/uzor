@@ -17,7 +17,7 @@
 //! frames coming while any task, reply or frame wait is pending. Jobs are
 //! served like the native host does: input goes into the next tick and is
 //! answered after its paint, queries are answered after the paint, and
-//! screenshots are painted offscreen (tiny-skia) at the page's DPR.
+//! screenshots are painted offscreen (URX CPU) at the page's DPR.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

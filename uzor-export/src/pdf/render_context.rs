@@ -1,6 +1,6 @@
 //! [`PdfRenderContext`] — a [`RenderContext`] backend that appends REAL PDF
 //! content-stream operators to a page's own draw-op list, instead of
-//! rasterizing (`uzor-render-tiny-skia`) or serializing SVG markup
+//! rasterizing (`uzor-render-urx`) or serializing SVG markup
 //! (`uzor-render-svg`). Typography-gap WAVE 1: figures/tables/page chrome
 //! render THROUGH this backend directly into the PDF page they belong to
 //! — no intermediate whole-page raster.

@@ -94,6 +94,7 @@ pub(crate) struct StencilMaskPipeline {
     decrement: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: usize,
+    pub(crate) generation: super::UploadGeneration,
 }
 
 impl StencilMaskPipeline {
@@ -150,7 +151,7 @@ impl StencilMaskPipeline {
         let decrement = make(wgpu::StencilOperation::DecrementClamp);
         let buffer = make_instance_buffer(device, INITIAL_CAPACITY);
 
-        Self { increment, decrement, buffer, capacity: INITIAL_CAPACITY }
+        Self { increment, decrement, buffer, capacity: INITIAL_CAPACITY, generation: Default::default() }
     }
 
     /// Upload `data`, growing the buffer (doubling capacity) if it no
@@ -200,6 +201,7 @@ impl StencilMaskPipeline {
         );
         let upload_t0 = profile.then(std::time::Instant::now);
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(data));
+        self.generation = super::UploadGeneration::written();
         let upload_us = upload_t0.map_or(0, |started| started.elapsed().as_micros());
         Ok(GeometryUploadProfile {
             upload_bytes,

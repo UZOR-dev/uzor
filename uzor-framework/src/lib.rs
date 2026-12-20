@@ -70,6 +70,9 @@ pub use handle::{
     VisualView, Waker, Widgets,
 };
 pub use host::HeadlessHost;
+/// URX CPU rasterization and PNG encoding shared with automation and the tray.
+#[cfg(any(feature = "native-core", feature = "automation"))]
+pub use uzor_render_urx::offscreen;
 pub use runtime::{Runtime, RuntimeConfig, TickOutput, MAX_SETTLE};
 
 pub use types::anim::{AnimKey, AnimPolicy, ExpandKind};

@@ -126,6 +126,7 @@ pub(crate) struct QuadPipeline {
     pipeline_test: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: usize,
+    pub(crate) generation: super::UploadGeneration,
 }
 
 impl QuadPipeline {
@@ -189,7 +190,7 @@ impl QuadPipeline {
             });
         let buffer = make_instance_buffer(device, INITIAL_CAPACITY);
 
-        Self { pipeline_off, pipeline_test, buffer, capacity: INITIAL_CAPACITY }
+        Self { pipeline_off, pipeline_test, buffer, capacity: INITIAL_CAPACITY, generation: Default::default() }
     }
 
     /// Upload `data`, growing the buffer (doubling capacity) if it no
@@ -208,6 +209,7 @@ impl QuadPipeline {
             self.buffer = make_instance_buffer(device, self.capacity);
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(data));
+        self.generation = super::UploadGeneration::written();
     }
 
     /// Bind this pipeline + its vertex buffer onto `pass`. `stencil_ref:

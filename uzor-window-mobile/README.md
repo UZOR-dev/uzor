@@ -7,7 +7,7 @@ uzor's core.
 
 | Piece | What it does |
 |---|---|
-| `entry!(name_run, make)` | `android_main` for Android and `extern "C" fn name_run()` for the Swift host, both running the app with phone defaults (lean render backends) |
+| `entry!(name_run, make)` | `android_main` for Android and `extern "C" fn name_run()` for the Swift host, both running the app with URX 2D |
 | lifecycle | handled by the framework host: surfaces dropped / remade around Android background, painting paused on iOS, app state kept; windows read `Occluded` |
 | `bridge` | safe area and soft keyboard height from the native wrapper (C for Swift, JNI for Kotlin), into `VisualView::safe_area()` / `keyboard()` and CSS `env()` |
 | `haptics` | `haptic(Haptic::Light)`; the iOS wrapper performs it, Android is a no-op for now |
@@ -17,6 +17,7 @@ uzor's core.
 Try the template app on the desktop:
 `cargo run -p uzor-window-mobile --example mobile_hello`.
 
-Features: `android-game-activity` (text input through GameTextInput; the
-templates use it), `android-native-activity`, `all-backends` (every render
-backend instead of vello-gpu + tiny-skia).
+Android and iOS use URX 2D through `uzor-framework/native-lean`. On Android,
+select `android-game-activity` for GameTextInput as in the templates, or
+`android-native-activity` for NativeActivity. Enable `all-backends` only for
+compatibility or renderer comparisons.

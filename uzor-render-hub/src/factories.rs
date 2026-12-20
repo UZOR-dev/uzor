@@ -27,14 +27,14 @@ use vello::{AaSupport, Renderer, RendererOptions};
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
 use crate::factory::GpuDevicePool;
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
-use vello::wgpu::PresentMode;
+use wgpu::PresentMode;
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
 use winit::raw_window_handle::{RawWindowHandle, RawDisplayHandle};
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "tiny-skia", feature = "vello-cpu")))]
 use uzor::layout::window::SoftwarePresenter;
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
 use uzor_window_desktop::SendSyncHandlePair;
-#[cfg(all(not(target_arch = "wasm32"), feature = "gpu", feature = "tiny-skia"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu", any(feature = "tiny-skia", feature = "urx")))]
 use uzor_window_desktop::WinitSoftbufferPresenter;
 
 // ─── Internal surface target helper (desktop only) ───────────────────────────
@@ -122,7 +122,6 @@ pub struct GpuDeviceReady {
 pub fn prewarm_device() -> Result<GpuDeviceReady, SurfaceError> {
     let t_total = std::time::Instant::now();
     let mut gpu_pool = GpuDevicePool::new();
-    gpu_pool.instance = build_instance();
     eprintln!("[render-hub] prewarm_device: instance: {:?}", t_total.elapsed());
 
     let t_dev = std::time::Instant::now();
@@ -181,104 +180,44 @@ pub fn prewarm_vello_gpu() -> Result<GpuPrewarm, SurfaceError> {
     })
 }
 
-/// Build a `RenderSurface` from a device-ready pre-warm WITHOUT a
-/// `vello::Renderer`.  Used so the caller can paint a CPU-rasterised
-/// skeleton through the swapchain while vello compiles its pipelines
-/// on a background thread.  When the renderer arrives, call
-/// [`attach_renderer_to_render_state`] to slot it into the existing
-/// `WindowRenderState`.
+/// Bind a prewarmed device to a window before attaching renderer pipelines.
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
 pub fn build_surface_from_device(
     ready: GpuDeviceReady,
     handle: &RawHandle,
     size: SurfaceSize,
-) -> Result<(GpuDevicePool, vello::util::RenderSurface<'static>, usize), SurfaceError> {
-    let pair = extract_handle_pair(handle, RenderBackend::VelloGpu)?;
-    let t_total = std::time::Instant::now();
+) -> Result<(GpuDevicePool, crate::RenderSurface<'static>, usize), SurfaceError> {
+    let pair = extract_handle_pair(handle, RenderBackend::UrxWgpu)?;
+    bind_prewarmed(ready, pair, size)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
+fn window_surface(
+    pool: &GpuDevicePool,
+    pair: &SendSyncHandlePair,
+) -> Result<wgpu::Surface<'static>, SurfaceError> {
+    // Let wgpu retain the window when available. Raw-only callers own its lifetime.
+    let surface = match &pair.2 {
+        Some(window) => pool.instance.create_surface(window.clone()),
+        None => pool.instance.create_surface(WinitSurfaceTarget { window: pair.0, display: pair.1 }),
+    };
+    surface.map_err(|e| SurfaceError::InitFailed(format!("create_surface: {e}")))
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
+fn bind_prewarmed(
+    ready: GpuDeviceReady,
+    pair: &SendSyncHandlePair,
+    size: SurfaceSize,
+) -> Result<(GpuDevicePool, crate::RenderSurface<'static>, usize), SurfaceError> {
     let GpuDeviceReady { gpu_pool, dev_id } = ready;
-    let target = WinitSurfaceTarget { window: pair.0, display: pair.1 };
-    use vello::util::RenderSurface;
-
-    let surface_raw: wgpu::Surface<'_> = gpu_pool
-        .instance
-        .create_surface(wgpu::SurfaceTarget::from(target))
-        .map_err(|e| SurfaceError::InitFailed(format!("build_surface: create_surface: {e}")))?;
-
-    {
-        let dh = &gpu_pool.devices[dev_id];
-        if !dh.adapter().is_surface_supported(&surface_raw) {
-            return Err(SurfaceError::InitFailed(
-                "build_surface: pre-warmed adapter does not support this HWND".into(),
-            ));
-        }
-    }
-
-    let (alpha_mode, swap_format) = {
-        let dh = &gpu_pool.devices[dev_id];
-        let caps = surface_raw.get_capabilities(dh.adapter());
-        let am = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-            wgpu::CompositeAlphaMode::PreMultiplied
-        } else {
-            wgpu::CompositeAlphaMode::Auto
-        };
-        let fmt = caps.formats.iter()
-            .find(|f| matches!(f, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm))
-            .copied().unwrap_or(caps.formats[0]);
-        (am, fmt)
-    };
-
-    let config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
-        format: swap_format,
-        width: size.width.max(1),
-        height: size.height.max(1),
-        present_mode: PresentMode::Fifo,
-        desired_maximum_frame_latency: 2,
-        alpha_mode,
-        view_formats: vec![],
-    };
-    {
-        let device = &gpu_pool.devices[dev_id].device;
-        surface_raw.configure(device, &config);
-    }
-
-    let (target_texture, target_view) = {
-        let device = &gpu_pool.devices[dev_id].device;
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("uzor_target_texture"),
-            size: wgpu::Extent3d {
-                width: config.width, height: config.height, depth_or_array_layers: 1,
-            },
-            mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        (tex, view)
-    };
-    let blitter = {
-        let device = &gpu_pool.devices[dev_id].device;
-        wgpu::util::TextureBlitter::new(device, swap_format)
-    };
-
-    let surface_with_lifetime: RenderSurface<'_> = RenderSurface {
-        surface: surface_raw, config, dev_id,
-        format: swap_format, target_texture, target_view, blitter,
-    };
-    let surface: RenderSurface<'static> = unsafe { std::mem::transmute(surface_with_lifetime) };
-
+    let raw = window_surface(&gpu_pool, pair)?;
+    let surface = gpu_pool.bind(raw, dev_id, size.width, size.height, PresentMode::Fifo)?;
     if std::env::var_os("UZOR_TRACE_STARTUP").is_some_and(|v| !v.is_empty() && v != "0") {
         let adapter = gpu_pool.devices[dev_id].adapter().get_info();
         eprintln!("[render-hub] surface adapter: {} ({:?}, {:?}), driver {} {}",
             adapter.name, adapter.device_type, adapter.backend, adapter.driver, adapter.driver_info);
     }
-    eprintln!("[render-hub] build_surface_from_device: {:?}", t_total.elapsed());
     Ok((gpu_pool, surface, dev_id))
 }
 
@@ -291,93 +230,10 @@ fn finalize_gpu_surface(
     prewarm: GpuPrewarm,
     pair: &SendSyncHandlePair,
     size: SurfaceSize,
-) -> Result<(GpuDevicePool, vello::util::RenderSurface<'static>, usize, vello::Renderer), SurfaceError> {
-    let t_total = std::time::Instant::now();
+) -> Result<(GpuDevicePool, crate::RenderSurface<'static>, usize, vello::Renderer), SurfaceError> {
     let GpuPrewarm { gpu_pool, dev_id, renderer } = prewarm;
-
-    let target = WinitSurfaceTarget { window: pair.0, display: pair.1 };
-
-    use vello::util::RenderSurface;
-
-    let surface_raw: wgpu::Surface<'_> = gpu_pool
-        .instance
-        .create_surface(wgpu::SurfaceTarget::from(target))
-        .map_err(|e| SurfaceError::InitFailed(format!("finalize: create_surface: {e}")))?;
-
-    // The pre-warmed adapter may not be compatible with this HWND
-    // (multi-GPU edge case).  Verify; if mismatched, fall back to
-    // synchronous init — we lose the pre-warm savings but stay correct.
-    {
-        let dh = &gpu_pool.devices[dev_id];
-        if !dh.adapter().is_surface_supported(&surface_raw) {
-            return Err(SurfaceError::InitFailed(
-                "finalize: pre-warmed adapter does not support this HWND surface — fallback path needed".into()
-            ));
-        }
-    }
-
-    let (alpha_mode, swap_format) = {
-        let dh = &gpu_pool.devices[dev_id];
-        let caps = surface_raw.get_capabilities(dh.adapter());
-        let am = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-            wgpu::CompositeAlphaMode::PreMultiplied
-        } else {
-            wgpu::CompositeAlphaMode::Auto
-        };
-        let fmt = caps.formats.iter()
-            .find(|f| matches!(f, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm))
-            .copied().unwrap_or(caps.formats[0]);
-        (am, fmt)
-    };
-
-    let config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
-        format: swap_format,
-        width: size.width.max(1),
-        height: size.height.max(1),
-        present_mode: PresentMode::Fifo,
-        desired_maximum_frame_latency: 2,
-        alpha_mode,
-        view_formats: vec![],
-    };
-    {
-        let device = &gpu_pool.devices[dev_id].device;
-        surface_raw.configure(device, &config);
-    }
-
-    let (target_texture, target_view) = {
-        let device = &gpu_pool.devices[dev_id].device;
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("uzor_target_texture"),
-            size: wgpu::Extent3d {
-                width: config.width, height: config.height, depth_or_array_layers: 1,
-            },
-            mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        (tex, view)
-    };
-    let blitter = {
-        let device = &gpu_pool.devices[dev_id].device;
-        wgpu::util::TextureBlitter::new(device, swap_format)
-    };
-
-    let surface_with_lifetime: RenderSurface<'_> = RenderSurface {
-        surface: surface_raw, config, dev_id,
-        format: swap_format, target_texture, target_view, blitter,
-    };
-    let surface: RenderSurface<'static> = unsafe { std::mem::transmute(surface_with_lifetime) };
-
-    eprintln!("[render-hub] finalize_gpu_surface: {:?}", t_total.elapsed());
-    Ok((gpu_pool, surface, dev_id, renderer))
+    let (pool, surface, id) = bind_prewarmed(GpuDeviceReady { gpu_pool, dev_id }, pair, size)?;
+    Ok((pool, surface, id, renderer))
 }
 
 // ─── Shared GPU init helper (desktop only) ───────────────────────────────────
@@ -395,7 +251,7 @@ fn finalize_gpu_surface(
 /// ([`build_dcomp_instance`]), Metal only on iOS, the default backends (or
 /// `WGPU_BACKEND`) elsewhere.
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
-fn build_instance() -> wgpu::Instance {
+pub(crate) fn build_instance() -> wgpu::Instance {
     #[cfg(target_os = "windows")]
     {
         build_dcomp_instance()
@@ -455,154 +311,19 @@ fn init_gpu_surface(
     pair: &SendSyncHandlePair,
     size: SurfaceSize,
     backend: RenderBackend,
-) -> Result<(GpuDevicePool, vello::util::RenderSurface<'static>, usize), SurfaceError> {
-    let target = WinitSurfaceTarget {
-        window: pair.0,
-        display: pair.1,
-    };
-
-    // Replace vello's default `wgpu::Instance` with one configured for
-    // DirectComposition.  vello's `RenderContext` exposes `instance` as
-    // a public field and `devices` is empty until the first
-    // `create_surface` call — so swapping the instance pre-surface is
-    // safe and does not require a vello fork.
-    let t_init = std::time::Instant::now();
+) -> Result<(GpuDevicePool, crate::RenderSurface<'static>, usize), SurfaceError> {
     let mut gpu_pool = GpuDevicePool::new();
-    gpu_pool.instance = build_instance();
-    eprintln!("[render-hub] build_instance: {:?}", t_init.elapsed());
-
-    // We DON'T call `gpu_pool.create_surface` here — that helper calls
-    // `surface.configure(..., alpha_mode: Auto)` first, then we would
-    // re-configure with PreMultiplied.  On DComp DX12 swapchains the
-    // first configure latches the visual into Opaque mode and the
-    // second configure does not flip it back, so the final swapchain
-    // composites as Opaque even though `surface.config.alpha_mode` says
-    // PreMultiplied.  Instead we build the `RenderSurface` manually
-    // and configure exactly once with the right alpha mode.
-
-    use vello::util::RenderSurface;
-
-    // Step 1: raw wgpu surface from the HWND.
-    let t_surf = std::time::Instant::now();
-    let surface_raw: wgpu::Surface<'_> = gpu_pool
-        .instance
-        .create_surface(wgpu::SurfaceTarget::from(target))
-        .map_err(|e| SurfaceError::InitFailed(format!("{backend:?}: create_surface: {e}")))?;
-    eprintln!("[render-hub] instance.create_surface: {:?}", t_surf.elapsed());
-
-    // Step 2: a device through vello's helper (it fills `gpu_pool.devices`, which
-    // vello indexes by dev_id), NOT bound to the surface: on iOS (Metal) a device
-    // request with `compatible_surface` finds nothing while the plain one does. The
-    // surface is configured with that device below. Only when its adapter cannot
-    // present to this surface (a multi-GPU desktop) is a surface-compatible one asked for.
-    let t_dev = std::time::Instant::now();
-    let mut dev_id = pollster::block_on(gpu_pool.device(None))
-        .ok_or_else(|| SurfaceError::InitFailed(format!("{backend:?}: no compatible device (no adapter)")))?;
-    if !gpu_pool.devices[dev_id].adapter().is_surface_supported(&surface_raw) {
-        dev_id = pollster::block_on(gpu_pool.device(Some(&surface_raw)))
-            .ok_or_else(|| SurfaceError::InitFailed(format!("{backend:?}: no compatible device")))?;
-    }
-    eprintln!("[render-hub] request_adapter + device: {:?}", t_dev.elapsed());
-
-    let (alpha_mode, swap_format, alpha_modes_log, formats_log, adapter_name) = {
-        let dh = &gpu_pool.devices[dev_id];
-        let caps = surface_raw.get_capabilities(dh.adapter());
-        let am = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-            wgpu::CompositeAlphaMode::PreMultiplied
-        } else {
-            wgpu::CompositeAlphaMode::Auto
-        };
-        // Match vello's selection — first non-sRGB Rgba8/Bgra8. The blit
-        // path uploads sRGB CPU pixmap bytes straight into the swapchain,
-        // so a non-sRGB swapchain is gamma-correct (verified: this dev box
-        // picks Bgra8Unorm, screenshot bytes match spec exactly). An
-        // `*Srgb`-only adapter would double-encode (darker) — but the safe
-        // fix there (non-sRGB view_format + blit through it) is unverified
-        // for lack of such hardware, so it's left for the SR3 native-wgpu
-        // pass which owns the surface config. See backlog 1.4.11b.
-        let fmt = caps
-            .formats
-            .iter()
-            .find(|f| matches!(f, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm))
-            .copied()
-            .unwrap_or(caps.formats[0]);
-        (am, fmt, caps.alpha_modes.clone(), caps.formats.clone(), dh.adapter().get_info().name.clone())
+    // Match prewarming: select the preferred adapter first. A window on
+    // another display may require a different device.
+    let missing = || SurfaceError::InitFailed(format!("{backend:?}: no compatible device"));
+    let preferred = pollster::block_on(gpu_pool.device(None)).ok_or_else(missing)?;
+    let raw = window_surface(&gpu_pool, pair)?;
+    let dev_id = if gpu_pool.devices[preferred].adapter().is_surface_supported(&raw) {
+        preferred
+    } else {
+        pollster::block_on(gpu_pool.device(Some(&raw))).ok_or_else(missing)?
     };
-
-    eprintln!(
-        "[render-hub] alpha_modes={:?}  formats={:?}  adapter={:?}  picked alpha_mode={:?}  picked format={:?}",
-        alpha_modes_log, formats_log, adapter_name, alpha_mode, swap_format,
-    );
-
-    // Step 3: build SurfaceConfiguration with the chosen alpha mode and
-    // configure exactly once.
-    let config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
-        format: swap_format,
-        width: size.width.max(1),
-        height: size.height.max(1),
-        present_mode: PresentMode::Fifo,
-        desired_maximum_frame_latency: 2,
-        alpha_mode,
-        view_formats: vec![],
-    };
-    {
-        let device = &gpu_pool.devices[dev_id].device;
-        surface_raw.configure(device, &config);
-    }
-    eprintln!("[render-hub] surface configured ONCE with alpha_mode={:?}", alpha_mode);
-    use std::io::Write;
-    let _ = std::io::stderr().flush();
-    let t_blitter = std::time::Instant::now();
-
-    // Step 4: build the vello target_texture + blitter with our usage flags
-    // (so we don't have to pay for a second create+drop).
-    let (target_texture, target_view) = {
-        let device = &gpu_pool.devices[dev_id].device;
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("uzor_target_texture"),
-            size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        (tex, view)
-    };
-    let blitter = {
-        let device = &gpu_pool.devices[dev_id].device;
-        wgpu::util::TextureBlitter::new(device, swap_format)
-    };
-    eprintln!("[render-hub] target_texture + blitter: {:?}", t_blitter.elapsed());
-    let _ = std::io::stderr().flush();
-
-    // Step 5: assemble the `RenderSurface` from public fields.
-    let surface_with_lifetime: RenderSurface<'_> = RenderSurface {
-        surface: surface_raw,
-        config,
-        dev_id,
-        format: swap_format,
-        target_texture,
-        target_view,
-        blitter,
-    };
-
-    // SAFETY: see the lifetime note above — the underlying winit Window
-    // outlives every consumer of this surface.
-    let surface: RenderSurface<'static> =
-        unsafe { std::mem::transmute(surface_with_lifetime) };
-
+    let surface = gpu_pool.bind(raw, dev_id, size.width, size.height, PresentMode::Fifo)?;
     Ok((gpu_pool, surface, dev_id))
 }
 
@@ -629,6 +350,7 @@ fn extract_handle_pair<'a>(
 ///
 /// Any other init failure (bad handle, create_surface, configure) stays fatal
 /// so a machine that does have a GPU is not silently demoted.
+#[cfg(any(test, all(not(target_arch = "wasm32"), feature = "gpu", any(feature = "tiny-skia", feature = "urx"))))]
 fn gpu_device_missing(err: &SurfaceError) -> bool {
     match err {
         SurfaceError::InitFailed(msg) => {
@@ -1061,7 +783,7 @@ impl RenderSurfaceFactory for WgpuInstancedSurfaceFactory {
 
 /// Native presentation factory for all URX backends.
 ///
-/// Every URX submit path presents through a wgpu swapchain on desktop.
+/// URX CPU can fall back to a software presenter without a GPU device.
 /// `UrxCpu` rasterises on the CPU and uploads its pixmap into the shared target
 /// texture; the other URX variants render or composite directly on the GPU.
 /// Backend-specific renderer resources remain lazy and are created by the
@@ -1105,11 +827,12 @@ impl RenderSurfaceFactory for UrxSurfaceFactory {
         let pair = extract_handle_pair(handle, backend)?;
         let (gpu_pool, surface, dev_id) = match init_gpu_surface(pair, size, backend) {
             Ok(ok) => ok,
-            // UrxCpu rasterises on the CPU anyway: with no GPU device (a VM, Xvfb, CI)
-            // it presents through the software presenter instead of failing the spawn.
-            #[cfg(all(feature = "tiny-skia", feature = "gpu"))]
-            Err(err) if backend == RenderBackend::UrxCpu && gpu_device_missing(&err) => {
-                return tiny_skia_cpu_fallback(pair, size);
+            Err(err) if gpu_device_missing(&err) => {
+                let Some(window) = pair.2.clone() else { return Err(err) };
+                let presenter = WinitSoftbufferPresenter::new(window)
+                    .map_err(|e| SurfaceError::InitFailed(format!("UrxCpu: software presenter: {e}")))?;
+                eprintln!("[render-hub] {backend:?}: {err}, using URX CPU software presentation");
+                return Ok(WindowRenderState::new_urx_cpu(size.width, size.height, Box::new(presenter)));
             }
             Err(err) => return Err(err),
         };

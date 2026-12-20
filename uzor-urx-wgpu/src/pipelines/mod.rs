@@ -25,6 +25,20 @@ pub(crate) mod path;
 pub(crate) mod quad;
 pub(crate) mod stencil_mask;
 
+/// Identity of the most recent write to a private instance buffer.
+/// A new pipeline starts empty, including after device reconstruction.
+/// Relaxed ordering suffices because the renderer owns the buffers exclusively.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UploadGeneration(u64);
+
+impl UploadGeneration {
+    fn written() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The `DepthStencilState` every draw pipeline's `_test` variant shares
 /// (design §2.2) — `Equal(ref)` gate, content NEVER writes stencil
 /// (`Keep`/`Keep`/`Keep`), only the mask-write pipelines
