@@ -76,8 +76,10 @@ fn guest(app:&str,mut html:String)->Result<String>{
     local_pointer_only(html)
 }
 
-pub fn write(source:&Path,out:&Path)->Result<()> {
+pub fn write(source:&Path,out:&Path,wasm:&Path)->Result<()> {
     if out.exists(){return Err("choose a new entry file".into());}
+    let code=fs::read(wasm).map_err(|e|format!("{}: {e}",wasm.display()))?;
+    if !code.starts_with(b"\0asm\x01\0\0\0"){return Err("expected room_core.wasm".into());}
     let root=out.parent().ok_or("missing output folder")?;
     let desk=root.join("desk");
     fs::create_dir_all(&desk).map_err(err)?;
@@ -104,10 +106,8 @@ pub fn write(source:&Path,out:&Path)->Result<()> {
         let body=fs::read_to_string(source.join("apps").join(&path)).map_err(err)?;
         fs::write(desk.join(path),local_pointer_only(peer(body))?).map_err(err)?;
     }
-    let code=fs::read(source.join("room_core.wasm")).map_err(err)?;
-    if !code.starts_with(b"\0asm"){return Err("expected room_core.wasm".into());}
     let copy=root.join("room_core.wasm");
-    if !copy.exists()||copy.canonicalize().map_err(err)?!=source.join("room_core.wasm").canonicalize().map_err(err)?{
+    if !copy.exists()||copy.canonicalize().map_err(err)?!=wasm.canonicalize().map_err(err)?{
         fs::write(copy,&code).map_err(err)?;
     }
     let mut art=serde_json::Map::new();

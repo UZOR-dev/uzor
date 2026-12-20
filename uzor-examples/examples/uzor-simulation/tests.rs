@@ -236,9 +236,9 @@ fn dev_commands_and_two_render_reads_have_one_clock() {
     let before = d.lab.state();
     assert!(call(&mut d, json!({"revision":4,"id":"undo"})).is_err());
     assert!(call(&mut d, json!({"revision":5,"tick":t-1,"id":"undo"})).is_err());
-    let mut cpu = uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(960, 600, 1.);
+    let mut cpu = crate::simulation_frame::Frame::new(960, 600);
     for _ in 0..2 {
-        d.draw(&mut cpu, uzor::Rect::new(0., 0., 960., 600.));
+        cpu.paint(|c| { d.draw(c, uzor::Rect::new(0., 0., 960., 600.)); }).unwrap();
         let sample = d.dev_rpc("sim-pose", &json!({"tick":t-1})).unwrap().unwrap();
         assert_eq!(sample["current"]["xz"], sample["before"]["xz"]);
     }
@@ -291,11 +291,11 @@ fn rendered_views_change_together_and_undo_restores_both() {
     let mut d = Desk::default();
     d.dispatch(Edit::Seek(390));
     let cameras = |d: &Desk| {
-        let mut cpu = uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(1280, 800, 1.);
-        d.draw(&mut cpu, uzor::Rect::new(0., 0., 1280., 800.));
+        let mut cpu = crate::simulation_frame::Frame::new(1280, 800);
+        let pixels = cpu.paint(|c| { d.draw(c, uzor::Rect::new(0., 0., 1280., 800.)); }).unwrap();
         [32, 648].map(|x| (147..547).flat_map(|y| {
             let start = 4 * (y * 1280 + x);
-            cpu.pixmap().data()[start..start+2400].iter().copied()
+            pixels[start..start+2400].iter().copied()
         }).collect::<Vec<_>>())
     };
     let before = cameras(&d);

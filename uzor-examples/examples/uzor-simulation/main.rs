@@ -3,6 +3,8 @@
 
 use uzor_simulation::contact;
 mod dev;
+#[path = "../common/simulation_frame.rs"]
+mod simulation_frame;
 mod evidence;
 mod lab;
 mod replay;

@@ -1,6 +1,6 @@
 //! Write three independent, seekable, straight-alpha sources for Studio's film editor.
 use crate::{Desk,Draw,Path,Rect,Result,Value,err,fs,json,model,view,race::{Bike,Run,END,BPM}};
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext as Cpu;
+use crate::simulation_frame::Frame;
 use uzor::render::Painter;
 use uzor_framework::production::{Timeline,RATE,edit::Film,instrument::strike};
 use std::io::{BufWriter,Write};
@@ -11,18 +11,9 @@ fn bytes(path:&Path,data:&[u8])->Result<()> {
 fn save(path:&Path,v:&Value)->Result<()> {bytes(path,&serde_json::to_vec_pretty(v).map_err(err)?)}
 
 pub fn still(d:&Desk,path:&Path)->Result<()> {
-    let mut surface=Cpu::new(1280,720,1.);
-    d.draw(&mut surface,Rect::new(0.,0.,1280.,720.));
-    bytes(path,&surface.pixmap().encode_png().map_err(err)?)
-}
-
-fn rgba(mut pixels:Vec<u8>)->Vec<u8> {
-    for p in pixels.chunks_exact_mut(4){
-        let a=p[3] as u32;
-        if a==0 || a==255 {continue;}
-        for k in &mut p[..3] {*k=((u32::from(*k)*255+a/2)/a).min(255) as u8;}
-    }
-    pixels
+    let mut surface=Frame::new(1280,720);
+    surface.paint(|c| { d.draw(c,Rect::new(0.,0.,1280.,720.)); })?;
+    bytes(path,&surface.png()?)
 }
 
 fn score(run:&Run,t:&Timeline)->Result<Value>{
@@ -106,22 +97,23 @@ pub fn write(d:&Desk,root:&Path,music:Option<&Path>)->Result<()> {
     bytes(&root.join("Courier.glb"),&model::glb()?)?;
     bytes(&root.join("Ride.glb"),&crate::animation::glb(&d.run)?)?;
     save(&root.join("ride.json"),&json!(d.run))?;
+    let mut road=Frame::new(768,432);
+    let mut rider=Frame::new(304,304);
+    let mut panel=Frame::new(398,68);
     for f in 0..t.frames{
         while b.tick<f*4 {b.step(&d.run);}
         poses.push(json!({"frame":f,"tick":b.tick,"x":b.x,"y":b.y,"pitch":b.pitch,"cells":b.cells,"hits":b.hits}));
-        let mut road=Cpu::new(768,432,1.);
-        road.scale(0.6,0.6);
-        d.art.road(&mut Draw{c:&mut road,x:0.,y:0.,scale:0.6,hits:vec![],hot:None,geometry:None},&d.run,&b);
-        let mut rider=Cpu::new(304,304,1.);
-        d.art.rider(&mut rider,&b,152.,152.);
-        let mut panel=Cpu::new(398,68,1.);
-        view::meter(&mut Draw{c:&mut panel,x:0.,y:0.,scale:1.,hits:vec![],hot:None,geometry:None},&b,0.,0.);
-        city.write_all(road.pixmap().data()).map_err(err)?;
-        courier.write_all(&rgba(rider.pixmap().data().to_vec())).map_err(err)?;
-        meter.write_all(&rgba(panel.pixmap().data().to_vec())).map_err(err)?;
+        city.write_all(road.paint(|c| {
+            c.scale(0.6,0.6);
+            d.art.road(&mut Draw{c,x:0.,y:0.,scale:0.6,hits:vec![],hot:None,geometry:None},&d.run,&b);
+        })?).map_err(err)?;
+        courier.write_all(rider.paint(|c| d.art.rider(c,&b,152.,152.))?).map_err(err)?;
+        meter.write_all(panel.paint(|c| {
+            view::meter(&mut Draw{c,x:0.,y:0.,scale:1.,hits:vec![],hot:None,geometry:None},&b,0.,0.);
+        })?).map_err(err)?;
         if f==51 {
             for (key,image) in [("courier",&rider),("meter",&panel),("city",&road)] {
-                bytes(&root.join(format!("{key}.png")),&image.pixmap().encode_png().map_err(err)?)?;
+                bytes(&root.join(format!("{key}.png")),&image.png()?)?;
             }
         }
     }
@@ -155,6 +147,7 @@ pub fn alpha(root:&Path)->Result<()> {
 #[cfg(test)]
 mod tests{
     use super::*;
+    use uzor::render::ShapeHelpers;
     #[test]
     fn picture_keys_match_track_samples() {
         let t=Timeline::new(30,BPM,6,&[]).unwrap();
@@ -166,6 +159,27 @@ mod tests{
         assert!(film.clips[1].at(51).unwrap().y<film.clips[1].at(0).unwrap().y-140.);
         assert_eq!(t.frames,248);
         assert_eq!(t.samples(),396800);
-        assert_eq!(rgba(vec![50,0,100,100]),[128,0,255,100]);
+    }
+
+    #[test]
+    fn track_reuse_preserves_straight_alpha_and_clears_the_previous_frame() {
+        let mut frame=Frame::new(8,8);
+        let pixels=frame.paint(|c| {
+            c.set_global_alpha(0.5);
+            c.set_fill_color("#ff0000");
+            c.fill_rect(0.,0.,8.,8.);
+        }).unwrap();
+        let ptr=pixels.as_ptr();
+        assert_eq!(&pixels[36..39], &[255,0,0]);
+        assert!((127..=128).contains(&pixels[39]));
+        assert!(frame.png().unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+        let empty=frame.paint(|_| {}).unwrap();
+        assert_eq!(empty.as_ptr(),ptr);
+        assert!(empty.iter().all(|v| *v==0));
+        let opaque=frame.paint(|c| {
+            c.set_fill_color("#00ff00");
+            c.fill_rect(0.,0.,8.,8.);
+        }).unwrap();
+        assert_eq!(&opaque[36..40], &[0,255,0,255]);
     }
 }

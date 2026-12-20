@@ -8,6 +8,8 @@ mod stage;
 #[allow(dead_code)]
 #[path = "../../src/surface.rs"]
 mod surface;
+#[path = "../common/simulation_frame.rs"]
+mod simulation_frame;
 mod tools;
 mod ui;
 mod world;
@@ -85,9 +87,9 @@ impl App for Desk {
 }
 
 fn frame(d: &Desk, file: &Path) -> Result<(),String> {
-    let mut surface = uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(ui::W as u32,ui::H as u32,1.);
-    d.draw(&mut surface,uzor::Rect::new(0.,0.,ui::W,ui::H));
-    let bytes = surface.pixmap().encode_png().map_err(|e|e.to_string())?;
+    let mut surface = simulation_frame::Frame::new(ui::W as u32,ui::H as u32);
+    surface.paint(|c| { d.draw(c,uzor::Rect::new(0.,0.,ui::W,ui::H)); })?;
+    let bytes = surface.png()?;
     std::fs::write(file,bytes).map_err(|e|e.to_string())
 }
 

@@ -12,6 +12,8 @@ mod animation;
 mod stage;
 mod arcade;
 mod race;
+#[path = "../common/simulation_frame.rs"]
+mod simulation_frame;
 mod view;
 mod publish;
 
@@ -255,10 +257,15 @@ impl Desk {
 
 fn main()->Result<()>{
     let mut args=std::env::args_os().skip(1);
-    if args.len()==3 && std::env::args_os().nth(1).is_some_and(|s|s=="--room"){
+    if matches!(args.len(),3|5) && std::env::args_os().nth(1).is_some_and(|s|s=="--room"){
         let folder=PathBuf::from(args.nth(1).unwrap());
         let target=PathBuf::from(args.next().unwrap());
-        return arcade::write(&folder,&target);
+        let wasm=match args.next(){
+            None=>folder.join("room_core.wasm"),
+            Some(flag) if flag=="--wasm"=>PathBuf::from(args.next().unwrap()),
+            _=>return Err("usage: --room SOURCE OUT [--wasm FILE]".into()),
+        };
+        return arcade::write(&folder,&target,&wasm);
     }
     if args.len()==3 && std::env::args_os().nth(1).is_some_and(|s|s=="--browser"){
         use base64::{Engine as _,engine::general_purpose::STANDARD};

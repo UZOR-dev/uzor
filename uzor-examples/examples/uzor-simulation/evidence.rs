@@ -2,7 +2,7 @@
 use std::{fs, path::Path};
 use serde_json::{json, Value};
 use uzor::Rect;
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+use crate::simulation_frame::Frame;
 
 use crate::contact::P;
 use crate::lab::Edit;
@@ -11,9 +11,9 @@ use crate::sketch::View;
 use crate::ui::{Desk, H, W};
 
 fn image(desk: &Desk, path: &Path) -> Result<(), String> {
-    let mut cpu = TinySkiaCpuRenderContext::new(W as u32, H as u32, 1.);
-    desk.draw(&mut cpu, Rect::new(0., 0., W, H));
-    let bytes = cpu.pixmap().encode_png().map_err(|e| e.to_string())?;
+    let mut cpu = Frame::new(W as u32, H as u32);
+    cpu.paint(|c| { desk.draw(c, Rect::new(0., 0., W, H)); })?;
+    let bytes = cpu.png()?;
     fs::write(path, bytes).map_err(|e| e.to_string())
 }
 

@@ -95,13 +95,10 @@ pub fn command(w: &mut World, cmd: &Value) -> Result<Value,String> {
 }
 
 fn png(path: &Path, image: &Image) -> Result<(),String> {
-    let f = BufWriter::new(fs::File::create(path).map_err(|e|e.to_string())?);
-    let mut enc = png_codec::Encoder::new(f,image.width as u32,image.height as u32);
-    enc.set_color(png_codec::ColorType::Rgba);
-    enc.set_depth(png_codec::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e|e.to_string())?;
-    writer.write_image_data(&image.pixels).map_err(|e|e.to_string())?;
-    writer.finish().map_err(|e|e.to_string())
+    let bytes = uzor_framework::automation::encode_rgba_png(
+        &image.pixels, image.width as u32, image.height as u32,
+    ).ok_or("could not encode texture")?;
+    fs::write(path,bytes).map_err(|e|e.to_string())
 }
 
 fn obj(dir: &Path, world: &World) -> std::io::Result<()> {
