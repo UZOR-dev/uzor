@@ -53,7 +53,7 @@ The [workspace manifest](Cargo.toml) sets the shared version. Private prototypes
 | `uzor-render-hub` | pick a backend, submit frames |
 | `uzor-render-urx` | `RenderContext` → URX `Scene` adapter |
 
-**URX** (own scene + raster family, not the old vello path)
+**URX** (scene and raster family)
 
 | Crate | Role |
 |-------|------|
@@ -85,13 +85,27 @@ The [workspace manifest](Cargo.toml) sets the shared version. Private prototypes
 
 ## Quick start
 
+For a desktop application in this workspace, select the URX 2D host.
+
 ```toml
 [dependencies]
-uzor = "1.5"
-uzor-render-vello-gpu = "1.5"
-# uzor-desktop archived (C1); use uzor-framework
-# uzor-desktop = "1.5"
+uzor = { workspace = true }
+uzor-framework = { workspace = true, features = ["native-urx"] }
 ```
+
+Use `native` to include 3D, `uzor-window-mobile` for Android or iOS, and
+`web` for a browser canvas. The `native-lean` feature selects the same
+URX 2D host as `native-urx`. Use `uzor_framework::offscreen` with a native
+host or `automation` for CPU frames and PNGs. For standalone export,
+enable `offscreen` on `uzor-render-urx` or use `uzor-export`.
+
+On Linux, use the workspace `winit` selection for direct dependencies too.
+Its built-in Wayland frame provides window controls. With client-side
+decorations it sends the title to the compositor but leaves the frame
+untitled. Server decorations and Uzor chrome keep their own titles.
+The `all-backends` compatibility feature restores the Adwaita frame.
+Enabling `winit` defaults elsewhere in the graph also pulls in Adwaita
+and tiny-skia.
 
 Core feature flags: `serde`, `animation`, `shaper` (cosmic-text).
 
