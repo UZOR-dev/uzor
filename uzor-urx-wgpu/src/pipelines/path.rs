@@ -172,6 +172,7 @@ pub(crate) struct PathPipeline {
     pipeline_test: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: usize,
+    pub(crate) generation: super::UploadGeneration,
 }
 
 impl PathPipeline {
@@ -227,7 +228,7 @@ impl PathPipeline {
             });
         let buffer = make_instance_buffer(device, INITIAL_CAPACITY);
 
-        Self { pipeline_off, pipeline_test, buffer, capacity: INITIAL_CAPACITY }
+        Self { pipeline_off, pipeline_test, buffer, capacity: INITIAL_CAPACITY, generation: Default::default() }
     }
 
     /// Upload `data`, growing the buffer (doubling capacity) if
@@ -275,6 +276,7 @@ impl PathPipeline {
         );
         let upload_t0 = profile.then(std::time::Instant::now);
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(data));
+        self.generation = super::UploadGeneration::written();
         let upload_us = upload_t0.map_or(0, |started| started.elapsed().as_micros());
         Ok(GeometryUploadProfile {
             upload_bytes,

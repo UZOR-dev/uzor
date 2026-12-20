@@ -59,6 +59,7 @@ use crate::gradient_lut::GradientLutAtlas;
 use crate::image_cache::NativeImageCache;
 use crate::msaa::MsaaTarget;
 use crate::native_error::NativeRenderError;
+use crate::pipelines::UploadGeneration;
 use crate::pipelines::blend_composite::BlendCompositePipeline;
 use crate::pipelines::glyph::GlyphPipeline;
 use crate::pipelines::gradient::GradientPipeline;
@@ -129,6 +130,7 @@ struct PreparedFrameKey {
 
 struct PreparedFrame {
     key: PreparedFrameKey,
+    geometry: [UploadGeneration; 3],
     frame: EncodedFrame,
 }
 
@@ -663,8 +665,9 @@ impl NativeUrxRenderer {
     ///
     /// The retained frame is local to this renderer and occupies one
     /// bounded slot. A hit skips scene validation/tessellation/encoding,
-    /// but still advances per-frame caches, uploads the retained
-    /// instances, and records the complete replay into `encoder`.
+    /// but still advances per-frame caches, refreshes dynamic resources
+    /// and records a full replay. Only unchanged, buffer-owned geometry
+    /// can skip queue writes. Submit each frame before recording the next.
     pub fn render_retained_into_encoder(
         &mut self,
         scene: &uzor_urx_core::scene::Scene,
@@ -768,6 +771,10 @@ impl NativeUrxRenderer {
         self.queue.submit([encoder.finish()]);
     }
 
+    fn geometry_generations(&self) -> [UploadGeneration; 3] {
+        [self.quad.generation, self.path.generation, self.stencil_mask.generation]
+    }
+
     fn invalidate_prepared_frame(&mut self) {
         if let Some(prepared) = self.prepared_frame.take() {
             self.frame_scratch = prepared.frame;
@@ -786,9 +793,11 @@ impl NativeUrxRenderer {
         let frame_id = frame_profile.id();
         let profile = frame_profile.enabled();
         if viewport.width == 0 || viewport.height == 0 {
+            self.invalidate_prepared_frame();
             return Err(NativeRenderError::ZeroViewport { width: viewport.width, height: viewport.height });
         }
         if view.texture().format() != self.format {
+            self.invalidate_prepared_frame();
             return Err(NativeRenderError::FormatMismatch { expected: self.format });
         }
 
@@ -821,12 +830,18 @@ impl NativeUrxRenderer {
         let prepared_scene_cache_hit = retained_revision
             .zip(prepared.as_ref())
             .is_some_and(|(revision, prepared)| prepared.matches(revision, viewport));
+        // The CPU cache alone does not establish residency. Each marker
+        // belongs to the private buffer written on this renderer's queue.
+        // No atlas references live in these three primitive streams.
+        let reuse_geometry = prepared_scene_cache_hit && prepared.as_ref()
+            .is_some_and(|p| p.geometry == self.geometry_generations());
         crate::profile::stage(
             "prepared_scene_cache",
             format_args!(
-                "prepared_scene_cache_hit={} revision={}",
+                "prepared_scene_cache_hit={} revision={} reuse_geometry={}",
                 prepared_scene_cache_hit,
                 retained_revision.unwrap_or(0),
+                reuse_geometry,
             ),
         );
         let (frame, encode_scene_us) = if prepared_scene_cache_hit {
@@ -877,16 +892,18 @@ impl NativeUrxRenderer {
         self.queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         let upload_uniform_us = upload_uniform_t0.map(|t| t.elapsed().as_micros());
         let upload_quad_t0 = profile.then(std::time::Instant::now);
-        profile_buffer_upload_begin("quad", &frame.quads);
-        self.quad.upload(&self.device, &self.queue, &frame.quads);
+        let quads = if reuse_geometry { &[][..] } else { frame.quads.as_slice() };
+        profile_buffer_upload_begin("quad", quads);
+        self.quad.upload(&self.device, &self.queue, quads);
         let upload_quad_us = upload_quad_t0.map(|t| t.elapsed().as_micros());
         let upload_line_t0 = profile.then(std::time::Instant::now);
         profile_buffer_upload_begin("line", &frame.lines);
         self.line.upload(&self.device, &self.queue, &frame.lines);
         let upload_line_us = upload_line_t0.map(|t| t.elapsed().as_micros());
         let upload_path_t0 = profile.then(std::time::Instant::now);
-        profile_buffer_upload_begin("path", &frame.triangles);
-        let path_upload = match self.path.upload(&self.device, &self.queue, &frame.triangles) {
+        let triangles = if reuse_geometry { &[][..] } else { frame.triangles.as_slice() };
+        profile_buffer_upload_begin("path", triangles);
+        let path_upload = match self.path.upload(&self.device, &self.queue, triangles) {
             Ok(profile) => profile,
             Err(error) => {
                 let error = native_geometry_capacity_error(frame_id, error);
@@ -900,8 +917,9 @@ impl NativeUrxRenderer {
         self.glyph.upload(&self.device, &self.queue, &frame.glyphs);
         let upload_glyph_us = upload_glyph_t0.map(|t| t.elapsed().as_micros());
         let upload_stencil_t0 = profile.then(std::time::Instant::now);
-        profile_buffer_upload_begin("stencil_mask", &frame.stencil_masks);
-        let stencil_upload = match self.stencil_mask.upload(&self.device, &self.queue, &frame.stencil_masks) {
+        let stencil_masks = if reuse_geometry { &[][..] } else { frame.stencil_masks.as_slice() };
+        profile_buffer_upload_begin("stencil_mask", stencil_masks);
+        let stencil_upload = match self.stencil_mask.upload(&self.device, &self.queue, stencil_masks) {
             Ok(profile) => profile,
             Err(error) => {
                 let error = native_geometry_capacity_error(frame_id, error);
@@ -1038,6 +1056,7 @@ impl NativeUrxRenderer {
         if let Some(revision) = retained_revision {
             self.prepared_frame = Some(PreparedFrame {
                 key: PreparedFrameKey { revision, viewport },
+                geometry: self.geometry_generations(),
                 frame,
             });
         } else {
@@ -1429,6 +1448,7 @@ mod tests {
                 revision: 41,
                 viewport: Viewport { width: 1280, height: 720 },
             },
+            geometry: Default::default(),
             frame: EncodedFrame::default(),
         };
         assert!(prepared.matches(41, Viewport { width: 1280, height: 720 }));
@@ -1621,6 +1641,73 @@ mod tests {
             [40, 40, 220, 255],
             "ordinary rendering must invalidate a matching retained revision and viewport",
         );
+    }
+
+    /// Exercise retained buffers under a stencil mask. UZOR_PROFILE_FRAMES
+    /// reports encoding, queue writes and replay separately for each pass.
+    #[test]
+    #[ignore = "needs a headless GPU adapter"]
+    fn retained_geometry_replays_identical_pixels() {
+        use uzor_urx_core::math::{BezPath, RoundedRect};
+        use uzor_urx_core::scene::FillRule;
+        let Some((device, queue)) = test_device() else {
+            eprintln!("no GPU adapter for retained geometry");
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut renderer = NativeUrxRenderer::with_sample_count(device.clone(), queue.clone(), format, 1);
+        let mut scene = Scene::new();
+        scene.push(DrawCommand::PushClipRoundedRect {
+            rect: RoundedRect::new(0.0, 0.0, 512.0, 512.0, 48.0),
+            transform: Affine::IDENTITY,
+        });
+        let mut path = BezPath::new();
+        path.move_to((0.0, 0.0));
+        path.line_to((6.0, 0.0));
+        path.line_to((0.0, 6.0));
+        path.close_path();
+        for row in 0..64 {
+            for col in 0..64 {
+                let (x, y) = (f64::from(col * 8), f64::from(row * 8));
+                scene.push(solid_rect(x, y, 8.0, 8.0, [40, 80, 120, 255]));
+                scene.push(DrawCommand::FillPath {
+                    path: path.clone(),
+                    rule: FillRule::NonZero,
+                    brush: Brush::Solid(Color::from_rgba8(180, 90, 50, 255)),
+                    transform: Affine::translate((x, y)),
+                });
+            }
+        }
+        scene.push(DrawCommand::PopClip);
+        let (target, view) = make_target(&device, format, 512);
+        let viewport = Viewport { width: 512, height: 512 };
+        let draw = |renderer: &mut NativeUrxRenderer| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.render_retained_into_encoder(&scene, 17, &mut encoder, &view, viewport).unwrap();
+            queue.submit([encoder.finish()]);
+        };
+        draw(&mut renderer);
+        let generation = renderer.geometry_generations();
+        let pixels = readback_rgba(&device, &queue, &target, 512, 512);
+        assert_eq!(&pixels[..4], &[0; 4]);
+        assert!(pixels.chunks_exact(4).any(|p| p == [180, 90, 50, 255]));
+        assert!(pixels.chunks_exact(4).any(|p| p == [40, 80, 120, 255]));
+        for _ in 0..32 {
+            draw(&mut renderer);
+            assert!(generation == renderer.geometry_generations());
+        }
+        assert_eq!(pixels, readback_rgba(&device, &queue, &target, 512, 512));
+
+        // Simulate an intervening write that did not touch the retained
+        // CPU slot. The next replay must restore the original GPU data.
+        let mut quad = renderer.prepared_frame.as_ref().unwrap().frame.quads[0];
+        quad.color = 0;
+        renderer.quad.upload(&device, &queue, &[quad; 4096]);
+        let overwritten = renderer.geometry_generations();
+        assert!(generation != overwritten);
+        draw(&mut renderer);
+        assert!(overwritten != renderer.geometry_generations());
+        assert_eq!(pixels, readback_rgba(&device, &queue, &target, 512, 512));
     }
 
     #[test]
