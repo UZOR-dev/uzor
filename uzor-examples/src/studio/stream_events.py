@@ -25,8 +25,8 @@ def rows(path, start, end):
         raise ValueError("expected an event array with at most 10000 rows")
     result, known = [], set()
     for row in obj:
-        if not isinstance(row, dict) or row.get("kind") not in ("chat","donation","speech","speaker"):
-            raise ValueError("expected chat, donation, speech or speaker")
+        if not isinstance(row, dict) or row.get("kind") not in ("chat","donation","subscription","speech","speaker"):
+            raise ValueError("expected chat, donation, subscription, speech or speaker")
         kind = row["kind"]
         a, b = row.get("source_s"), row.get("end_s")
         if type(a) not in (float,int) or not math.isfinite(a) or not 0 <= a <= 1e9:
@@ -52,6 +52,12 @@ def rows(path, start, end):
                     origin=origin, timing=field("timing") or "supplied")
         if kind=="speaker" and not author or kind in ("chat","speech") and not text:
             raise ValueError("empty event")
+        if kind=="subscription":
+            item["subscription"]=field("subscription") or "membership"
+            for k in ("months","count"):
+                if k in row:
+                    if type(row[k])!=int or not 1<=row[k]<=100000:raise ValueError("invalid subscription duration or count")
+                    item[k]=row[k]
         if kind=="donation":
             amount = field("amount",32)
             currency = field("currency",12)
@@ -104,6 +110,11 @@ def parse_line(kind, line):
         match = re.match(r"^[^\w]?([\w.-]{2,36})\s*[:：]\s*(.+)$", line)
         if match:
             return dict(author=match[1], text=match[2])
+    elif (sub:=re.fullmatch(r"([\w.-]{2,36})\s+(?:just\s+)?(resubscribed|subscribed|renewed|подписался|подписалась)(?:\s+for\s+([1-9]\d{0,2})\s+months?)?[!. ]*",line,re.I)):
+        item=dict(kind="subscription",author=sub[1],text=line,
+                  subscription="renewal" if sub[2].lower() in ("resubscribed","renewed") else "membership")
+        if sub[3]:item["months"]=int(sub[3])
+        return item
     elif re.search(r"\b(donated|tipped|sent|пожертвовал[аи]?|донат)\b",line,re.I):
         match = re.search(r"([$€₽£])\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(USD|EUR|RUB|KICKS|руб|[$€₽£])",line,re.I)
         if match:
@@ -182,7 +193,7 @@ def overlay(out, opts, report, args, origin, run, kind):
         proof = folder/f"{k:03}.png"
         if not proof.exists():
             Image.fromarray(images[k]).save(proof)
-        result.append(dict(tr,kind=kind,**item,origin="ocr",timing="already_visible" if not k else "first_visible",
+        result.append(dict(tr,kind=item.pop("kind",kind),**item,origin="ocr",timing="already_visible" if not k else "first_visible",
                            review="pending",proof=proof.relative_to(out).as_posix()))
     write(folder/"lines.json",tracks)
     return dict(status="observed",crop=[left,top,iw,ih],rows=lines,frames=count,
@@ -197,6 +208,7 @@ def merge_overlay(items):
     for row in items:
         match = None
         for other in reversed(kept):
+            if other.get("kind")!=row.get("kind"):continue
             if (other["index"]==row["index"] or other["row"]<row["row"]
                     or (other.get("alsoVisible") and other["alsoVisible"][-1][0]==row["index"])):
                 continue
@@ -349,7 +361,7 @@ def index_events(out, opts, report, args, origin, run):
         # different people with the same text into a single event.
         by_id = {x.get("externalId"):x for x in supplied if x["kind"]==kind and x["origin"]=="reviewed"}
         for row in merge_overlay(found):
-            match = by_id.get(f'{kind}-{row["index"]}-{row["row"]}')
+            match = by_id.get(f'{kind}-{row["index"]}-{row["row"]}') if row["kind"]==kind else None
             if match:
                 match.update(proof=row["proof"],raw=row["raw"],score=row["score"],end_s=max(match["end_s"],row["end_s"]))
             else:
@@ -386,7 +398,7 @@ def index_events(out, opts, report, args, origin, run):
         sample = round(ev["source_s"]*RATE)
         ev.update(id=i,sourceSample=sample,frame=max(0,(sample-first)//HOP))
         ev["timecode"] = f'{sample//(3600*RATE):02}:{sample//(60*RATE)%60:02}:{sample//RATE%60:02}.{sample%RATE//48:03}'
-        if ev["kind"] in ("chat","donation"):
+        if ev["kind"] in ("chat","donation","subscription"):
             ev["speechNearby"] = [s.get("cue") for s in speech if "cue" in s and s["end_s"]>ev["source_s"] and s["source_s"]<ev["source_s"]+1.][:4]
         if capture:
             ev["movement"] = actor_near(capture,ev["frame"])

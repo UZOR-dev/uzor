@@ -55,8 +55,65 @@ def runs_text(obj):
                          for x in obj.get("runs",[]))
 
 
+def subscription(action,months=None,count=None):
+    """Subscription status is its own evidence class. Never infer a cash value."""
+    item=dict(subscription=action)
+    for k,n in (("months",months),("count",count)):
+        if n is not None and str(n).isdigit() and 0<int(n)<=100000:
+            item[k]=int(n)
+    return item
+
+
+def subscription_event(row,provider):
+    """Read event discriminators. A subscriber badge beside a chat line is not a new subscription."""
+    if provider=="kick":
+        event=row.get("type") or row.get("event")
+        action={"channel.subscription.new":"new","channel.subscription.renewal":"renewal",
+                "channel.subscription.gifts":"gift","subscription":"new","resubscription":"renewal",
+                "gift_subscription":"gift"}.get(event)
+        if not action:return
+        data=row.get("data") or row
+        who=data.get("gifter") or data.get("subscriber") or data.get("sender") or {}
+        people=data.get("giftees") or []
+        yield None,data.get("created_at") or row.get("created_at"),data.get("id") or row.get("id"),who.get("username"),data.get("content") or data.get("message"),subscription(action,data.get("months"),len(people))
+    elif provider=="twitch":
+        if "content_offset_seconds" in row:
+            m=row.get("message") or {}
+            params=m.get("user_notice_params") or {}
+            kind=params.get("msg-id")
+            action={"sub":"new","resub":"renewal","subgift":"gift","submysterygift":"gift"}.get(kind)
+            if action:
+                yield row["content_offset_seconds"],None,row.get("_id"),(row.get("commenter") or {}).get("display_name"),m.get("body"),subscription(action,params.get("msg-param-cumulative-months"),params.get("msg-param-mass-gift-count"))
+            return
+        meta=row.get("metadata") or {}
+        payload=row.get("payload",row)
+        evt=payload.get("event",row)
+        event=meta.get("subscription_type") or payload.get("subscription",{}).get("type")
+        action={"channel.subscribe":"new","channel.subscription.message":"renewal",
+                "channel.subscription.gift":"gift"}.get(event)
+        if event=="channel.chat.notification":
+            action={"sub":"new","resub":"renewal","sub_gift":"gift","community_sub_gift":"gift"}.get(evt.get("notice_type"))
+        if not action:return
+        if evt.get("is_gift"):action="gift"
+        msg=evt.get("message") or ""
+        who=evt.get("user_name") or evt.get("chatter_user_name")
+        detail=evt.get(evt.get("notice_type")) or evt
+        yield None,meta.get("message_timestamp") or row.get("timestamp"),evt.get("message_id") or meta.get("message_id"),who,msg.get("text") if isinstance(msg,dict) else msg,subscription(action,detail.get("cumulative_months"),detail.get("total"))
+    elif provider=="youtube":
+        sn=row.get("snippet",{})
+        action={"newSponsorEvent":"new","memberMilestoneChatEvent":"milestone",
+                "membershipGiftingEvent":"gift","giftMembershipReceivedEvent":"received"}.get(sn.get("type"))
+        if action:
+            detail=sn.get("memberMilestoneChatDetails") or sn.get("membershipGiftingDetails") or {}
+            yield None,sn.get("publishedAt"),row.get("id"),row.get("authorDetails",{}).get("displayName"),sn.get("displayMessage") or detail.get("userComment"),subscription(action,detail.get("memberMonth"),detail.get("giftMembershipsCount"))
+
+
 def unpack(row,provider):
     """Yield source offset, UTC time, id, handle, body and optional contribution."""
+    membership=list(subscription_event(row,provider))
+    if membership:
+        yield from membership
+        return
     if provider=="kick":
         author=(row.get("sender") or {}).get("username")
         kind=row.get("type","message")
@@ -79,6 +136,10 @@ def unpack(row,provider):
             item=row["replayChatItemAction"]
             for action in item.get("actions",[]):
                 root=action.get("addChatItemAction",{}).get("item",{})
+                member=root.get("liveChatMembershipItemRenderer")
+                if member:
+                    yield float(item["videoOffsetTimeMsec"])/1000,None,member.get("id"),runs_text(member.get("authorName")),runs_text(member.get("message")) or runs_text(member.get("headerSubtext")),subscription("membership")
+                    continue
                 msg=root.get("liveChatTextMessageRenderer") or root.get("liveChatPaidMessageRenderer")
                 if not msg:continue
                 amount=None
@@ -112,7 +173,9 @@ def normalize(batch,provider,start,end,utc):
                           platform=provider,externalId=key,timing="platform_utc" if when else "platform_offset",
                           author=str(name or "")[:100],text=" ".join(str(body or "").split())[:900])
                 if when:item["utc"]=when
-                if gift:
+                if isinstance(gift,dict):
+                    item.update(gift,kind="subscription")
+                elif gift:
                     value,currency=map(str,gift)
                     if re.fullmatch(r"[0-9]{1,14}(?:[.][0-9]{1,6})?",value) and currency:
                         item.update(kind="donation",amount=value,currency=currency[:12])
@@ -154,13 +217,12 @@ def connect(opts,report,out):
 def card_parts(screen):
     """Match a rectangular amount badge next to a light nameplate.
 
-    Pixel colour narrows the search only. OCR must find a price as well.
+    Confirm a green price or yellow membership duration with OCR.
     """
     import numpy as np
-    # This preset expects a green amount block on a white nameplate.
     h,w,_=screen.shape
     red,green,blue=screen.astype(np.int16).transpose(2,0,1)
-    badge=(green-red>80)&(green-blue>36)&(green>150)
+    badge=((green-red>80)&(green-blue>36)&(green>150))|((red>195)&(green>140)&(blue<100)&(red>green))
     def spans(mask):
         edges=np.flatnonzero(np.diff(np.r_[False,mask,False].astype(np.int8)))
         return list(zip(edges[::2].tolist(),edges[1::2].tolist()))
@@ -169,7 +231,7 @@ def card_parts(screen):
         height=bottom-top
         if not h*.10<height<h*.37:continue
         for left,right in spans(badge[top:bottom].sum(0)>height*.46):
-            if not .67*height<=right-left<=3*height or left<height:continue
+            if not .67*height<=right-left<=4.2*height or left<height:continue
             if badge[top:bottom,left:right].mean()<.5:continue
             lit=screen[top:bottom,:left].min(2)>213
             edges=spans(lit.sum(0)>height*.35)
@@ -181,7 +243,7 @@ def card_parts(screen):
 
 
 def tips(out,opts,report,args,origin,run):
-    """A two-block contribution overlay with stacked text. Preserve the original pixels."""
+    """A two-block tip or subscription overlay with stacked text. Preserve the original pixels."""
     if not opts.tip_box:return [],dict(status="not_requested")
     from face_capture import region
     from stream_events import read_lines
@@ -228,16 +290,18 @@ def tips(out,opts,report,args,origin,run):
         name=normalized(im[b+dy:e-dy,a:c],208)
         cost=im[b+dy:e-dy,c:d]
         ink=np.where(cost[:,:,1:2]>105,255,0).astype(np.uint8)
-        price=normalized(np.repeat(ink,3,axis=2),64)
+        yellow=float((cost[:,:,0]>190).mean())>.40
+        price=normalized(np.repeat(ink,3,axis=2),162 if yellow else 64)
         start=e+round((e-b)*.19)
         step=(e-b)*.60
         body=[normalized(im[round(start+j*step):round(start+(j+1)*step)],1104)
               for j in range(4) if round(start+(j+1)*step)<=height]
-        captures.append((group,frame,bounds,name,price,body))
+        captures.append((group,frame,bounds,name,price,body,yellow))
     names=read_lines([v[3] for v in captures],opts.ocr_model)
-    costs=read_lines([v[4] for v in captures],opts.ocr_model)
+    costs={j:iter(read_lines([v[4] for v in captures if v[6]==j],opts.ocr_model)) for j in (True,False)}
     bodies=iter(read_lines([line for v in captures for line in v[5]],opts.ocr_model))
-    for (group,frame,bounds,_,_,lines),(name,nc),(amount,ac) in zip(captures,names,costs):
+    for (group,frame,bounds,_,_,lines,yellow),(name,nc) in zip(captures,names):
+        amount,ac=next(costs[yellow])
         body=[next(bodies) for _ in lines]
         ix=group[0][0]
         where=folder/f"{ix:03}.png"
@@ -246,7 +310,16 @@ def tips(out,opts,report,args,origin,run):
                       index=ix,proof=where.relative_to(out).as_posix(),proofFrame=frame*6)
         observations.append(evidence)
         price=re.fullmatch(r"([$€£₽S])\s*(\d{1,6}(?:[.,]\d{1,2})?)",amount)
-        if not price or not name or min(ac,nc)<.6:continue
+        if not name or min(ac,nc)<.6:continue
+        if yellow:
+            months=re.fullmatch(r"([1-9]\d{0,2})\s*(?:MONTHS?|MOS?|МЕС(?:ЯЦ(?:А|ЕВ)?)?\.?)",amount,re.I)
+            if months:
+                events.append(dict(kind="subscription",origin="ocr",review="pending",
+                    timing="first_visible" if ix else "already_visible",subscription="duration",months=int(months[1]),
+                    source_s=first/48000+ix*.2,end_s=min(first/48000+(group[-1][0]+1)*.2,report["window"]["end_s"]),
+                    author=name,text=" ".join(line for line,conf in body if conf>=.7 and len(line)>2),**evidence))
+            continue
+        if not price:continue
         # OCR often reads '$' as 'S'. Keep that ambiguity visible.
         note=" ".join(line for line,conf in body if conf>=.7 and len(line)>2)
         events.append(dict(kind="donation",origin="ocr",review="pending",timing="first_visible" if ix else "already_visible",
@@ -259,7 +332,10 @@ def tips(out,opts,report,args,origin,run):
     merged=[]
     for e in events:
         prior=merged[-1] if merged else None
-        if prior and e["source_s"]-prior["end_s"]<.45 and e["amount"]==prior["amount"] and e["currency"]==prior["currency"] and clean(e["author"])==clean(prior["author"]) and SequenceMatcher(None,clean(e["text"]),clean(prior["text"])).ratio()>.72:
+        if (prior and e["source_s"]-prior["end_s"]<.45 and
+                all(e.get(k)==prior.get(k) for k in ("kind","amount","currency","months")) and
+                clean(e["author"])==clean(prior["author"]) and
+                SequenceMatcher(None,clean(e["text"]),clean(prior["text"])).ratio()>.72):
             prior["end_s"]=e["end_s"]
             if e["text"] and max(v[1] for v in e["body"])>max((v[1] for v in prior["body"]),default=0):
                 for key in ("text","proof","proofFrame","body"):prior[key]=e[key]

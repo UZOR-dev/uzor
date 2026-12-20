@@ -61,6 +61,34 @@ def layout(tiles,count,frames):
                 votes=len(samples),samples=count,method="recurrent corner face and median image edges")
 
 
+def region_motion(frames,proposal):
+    """Use disjoint pixels on the same decoded frames as the Studio player."""
+    import numpy as np
+    if not proposal:return []
+    h,w=frames.shape[1:3]
+    x,y,a,b=proposal["box"]
+    left,right=round(x*w),round((x+a)*w)
+    top,bottom=round(y*h),round((y+b)*h)
+    area=(right-left)*(bottom-top)
+    total=w*h
+    if not 0<area<total:return []
+    result=[None]
+    def group(n,count,delta):
+        return dict(pixels=n,active=round(count/n,5),meanDelta=round(delta/(3*n),4))
+    prev=frames[0,:,:,:3].astype(np.int16)
+    for frame in frames[1:]:
+        curr=frame[:,:,:3].astype(np.int16)
+        change=np.abs(curr-prev).sum(axis=2,dtype=np.int16)
+        inside=change[top:bottom,left:right]
+        hits=int(np.count_nonzero(inside>=30))
+        delta=int(inside.sum())
+        result.append(dict(camera=group(area,hits,delta),
+                           programme=group(total-area,int(np.count_nonzero(change>=30))-hits,int(change.sum())-delta),
+                           method="640x360 disjoint pixels, mean absolute RGB change >= 10"))
+        prev=curr
+    return result
+
+
 def scene(out,models,report):
     import numpy as np
     import mediapipe as mp
@@ -121,7 +149,7 @@ def scene(out,models,report):
                 if a<=x+w*.5<a+c and b<=y+h*.5<b+d:focus="camera_candidate"
             item["region"]=focus
     result=dict(status="available",coordinateSystem="normalized 640x360 editing proxy, xywh",hop=hop,
-                cameraCandidate=proposal,observations=tracks,file="scene-index.json",
+                cameraCandidate=proposal,regionMotion=region_motion(pixels,proposal),observations=tracks,file="scene-index.json",
                 models={k:hashlib.sha256((models/k).read_bytes()).hexdigest() for k in ("objects.tflite","face.tflite")})
     (out/"scene-index.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     return result

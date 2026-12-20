@@ -6,6 +6,47 @@ from pathlib import Path
 
 
 class StreamEventTests(unittest.TestCase):
+    def test_camera_and_programme_disjoint_pixels(self):
+        import numpy as np
+        from inspect_people import region_motion
+        frames=np.zeros((3,4,8,4),dtype=np.uint8)
+        frames[1:,:2,:4,:3]=10
+        frames[2,2:,:,:3]=255
+        data=region_motion(frames,dict(box=[0,0,.5,.5]))
+        self.assertIsNone(data[0])
+        self.assertEqual(data[1]["camera"],dict(active=1.,pixels=8,meanDelta=10.))
+        self.assertEqual(data[1]["programme"]["active"],0)
+        self.assertEqual(data[2]["camera"]["active"],0)
+        self.assertAlmostEqual(data[2]["programme"]["active"],2/3,places=4)
+        self.assertEqual(region_motion(frames,None),[])
+
+    def test_camera_crop_removes_letterbox(self):
+        from face_capture import camera_boxes
+        meta=dict(source=dict(streams=[dict(index=1,width=480,height=360)]),video=dict(stream=1),
+                  scene=dict(cameraCandidate=dict(box=[.125,0,.375,.5])))
+        crop,tile=camera_boxes(meta,"auto")
+        self.assertEqual(crop,(0.,0.,.5,.5))
+        self.assertEqual(tuple(meta["scene"]["cameraCandidate"]["box"]),tile)
+        self.assertEqual(camera_boxes(meta,"0,0,0.5,0.5"),(crop,tile))
+
+    def test_subscriptions_do_not_turn_into_payments_or_chat(self):
+        from inspect_chat import normalize,stamp
+        now="2026-01-15T11:00:00Z"
+        anchor=stamp(now)
+        twitch=dict(metadata=dict(subscription_type="channel.subscription.message",message_timestamp=now,message_id="t"),
+                    payload=dict(event=dict(user_name="A",cumulative_months=20,message=dict(text="thanks"))))
+        yt=dict(id="y",snippet=dict(type="memberMilestoneChatEvent",publishedAt=now,memberMilestoneChatDetails=dict(memberMonth=8)))
+        kick=dict(type="channel.subscription.gifts",created_at=now,gifter=dict(username="B"),giftees=[{},{}])
+        for provider,row,key,value in [("twitch",twitch,"months",20),("youtube",yt,"months",8),("kick",kick,"count",2)]:
+            found,_=normalize([row],provider,100,102,anchor)
+            self.assertEqual((found[0]["kind"],found[0][key]),("subscription",value))
+            self.assertNotIn("amount",found[0])
+        plain=dict(id="m",created_at=now,sender=dict(username="Alice"),content="I just subscribed for 20 months!")
+        self.assertEqual(normalize([plain],"kick",100,102,anchor)[0][0]["kind"],"chat")
+        self.assertEqual(parse_line("donation","Kai resubscribed for 20 months!")["months"],20)
+        self.assertIsNone(parse_line("donation","what if I subscribed?"))
+
+
     def test_recover_only_uncovered_turns_on_source_clock(self):
         from inspect_audio import recover
         from types import SimpleNamespace

@@ -117,6 +117,7 @@ impl Studio {
                 Op::SourceFrame(f)=>(K::Button,C::PointingHand,json!(f),"seek original frame"),
                 Op::Moment(i)=>(K::Button,C::PointingHand,json!(self.score["review"]["events"].get(i)),"seek source event"),
                 Op::Delivery(i)=>(K::Button,C::PointingHand,json!(self.score["delivery"][self.score["review"]["acoustics"]["tracks"][i]["voice"].as_str().unwrap_or("")]),"toggle | pitch, slope, swing, accent"),
+                Op::Observer=>(K::Button,C::PointingHand,json!(self.deck.motion_view),"toggle subject and motion views"),
                 Op::Listen(i)=>(K::Button,C::PointingHand,json!(self.score["monitorVoice"]==self.score["review"]["acoustics"]["tracks"][i]["voice"]),"toggle source voice"),
                 Op::Shot(i)=>(K::Button,C::PointingHand,json!(self.score["film"]["clips"].get(i)),"select shot"),
                 Op::Stem(i)=>(K::Button,C::PointingHand,json!(i==self.deck.channel),"choose stem"),

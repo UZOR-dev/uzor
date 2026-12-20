@@ -801,14 +801,18 @@ def inspect(opts, source, start, end):
                         try:
                             from inspect_people import scene
                             report["scene"]=scene(out,opts.vision_models,report)
-                            tile=report["scene"].get("cameraCandidate")
-                            if opts.face_box=="auto" and tile:
-                                opts.face_box=",".join(str(x) for x in tile["box"])
                         except ERRORS+(RuntimeError,) as error:
                             report["scene"].update(status="error",reason=issue(error))
-                    if opts.face_model and report["project"]["status"]=="available" and frames:
+                    if opts.auto_person and not frames:
+                        report["face"]=dict(status="no_video")
+                    elif opts.auto_person and report["scene"]["status"]=="available" and not report["scene"].get("cameraCandidate"):
+                        report["face"]=dict(status="no_inset")
+                    elif opts.auto_person and report["project"].get("project_frames",0)>900:
+                        report["face"]=dict(status="window_too_long",max_frames=900)
+                    elif opts.face_model and report["project"]["status"]=="available" and frames:
                         try:
-                            if opts.face_box=="auto":raise ValueError("no reliable camera tile, select a face region")
+                            if opts.face_box=="auto" and not report["scene"].get("cameraCandidate"):
+                                raise ValueError("no reliable camera tile, select a face region")
                             from face_capture import capture
                             report["face"]=capture(out,opts,report,args,origin,segment,run)
                         except ERRORS as error:
@@ -861,7 +865,8 @@ def inspect(opts, source, start, end):
     save(out / "report.json", report)
     save(out / "brief.json", brief(out, report, opts.hot))
     print(json.dumps(dict(status=status, report=str(out / "report.json"), brief=str(out / "brief.json"), capabilities=states)))
-    return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available")
+    optional_skip=opts.auto_person and states["face"] in ("no_inset","no_video","window_too_long")
+    return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available" and not optional_skip)
                or any(states[k]=="error" for k in ("events","scene","acoustics")) or any(v["status"]=="error" for v in report["events"].get("overlays",{}).values()))
 
 
@@ -894,6 +899,7 @@ def main():
     parser.add_argument("--face-profile", type=Path, help="Optional fitted eyelid calibration JSON")
     parser.add_argument("--pose-model",type=Path,help="Local MediaPipe Pose Landmarker task")
     parser.add_argument("--hand-model",type=Path,help="Local MediaPipe Hand Landmarker task")
+    parser.add_argument("--auto-person",action="store_true",help="Track an observed camera if present")
     parser.add_argument("--face-model",type=Path, help="Local MediaPipe Face Landmarker task")
     parser.add_argument("--face-box",default="0,0,1,1",help="Normalized x,y,width,height of the virtual camera")
     parser.add_argument("--face-actor",choices=("echo","rook"),default="echo")
@@ -922,6 +928,8 @@ def main():
     if opts.tip_box and opts.alert_box:parser.error("select one alert recognizer")
     if opts.sound_bank and not opts.audio_models:parser.error("sound references require --audio-models")
     if opts.vision_models and not opts.extract:parser.error("object detection requires --extract")
+    if opts.auto_person and (not opts.face_model or opts.face_box!="auto"):
+        parser.error("--auto-person requires --face-model and --face-box auto")
     if opts.face_box=="auto" and not opts.vision_models:parser.error("auto camera requires --vision-models")
     if (opts.chat_box or opts.alert_box or opts.tip_box) and (not opts.extract or not opts.ocr_model):
         parser.error("overlay OCR needs --extract and --ocr-model")

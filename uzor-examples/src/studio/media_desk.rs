@@ -2,6 +2,7 @@
 //! The source scan stays immutable even after the timeline has been rearranged.
 use super::*;
 use super::super::{Tool,Value,json};
+#[path="subject.rs"] pub(in crate::studio) mod subject;
 
 fn selected(s:&Studio)->Option<(usize,u32,u32)>{
     let pick=s.edit.pick?;
@@ -58,6 +59,7 @@ pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
     result["visibleSourceFrame"]=json!(current);
     result["revision"]=json!(s.revision);
     result["motion"]=json!(frames.get(f as usize));
+    result["subject"]=if f<frames.len() as u64{subject::observe(s,f as usize)}else{Value::Null};
     result["edits"]=s.edit.report(s);
     let speech=model::source_only(&s.score);
     let silent=model::analysis_lanes(&s.score).is_empty();
@@ -69,6 +71,9 @@ pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
         "studio/range/select","studio/range/loop","studio/range/sample"])}else{json!(["studio/media/shot/{i}","studio/media/stem/{lane}","studio/media/slice/{i}",
         "studio/range/select","studio/range/loop","studio/range/sample","studio/media/map/{voice}"])};
     if !speech&&!silent&&!model::analysis_lanes(&s.score).contains(&0){result["commands"].as_array_mut().unwrap().pop();}
+    if result["subject"]["toggle"].is_object(){
+        result["commands"].as_array_mut().unwrap().push(json!("studio/media/observer"));
+    }
     if !model::list(&review["acoustics"]["tracks"]).is_empty(){
         result["commands"].as_array_mut().unwrap().push(json!("studio/media/listen/{i}"));
         result["monitorVoice"]=s.score["monitorVoice"].clone();
@@ -101,10 +106,10 @@ fn event_strip(d:&mut Canvas<'_>,s:&Studio,now:f64,x:f64){
     let span=width-36.;
     let pos=|f:u64|x+18.+f.min(n-1) as f64/n as f64*span;
     let mut tracks=0;
-    for (kind,name,color) in [("speech","Speech",JADE),("chat","Chat",BLUE),("donation","Alert",GOLD)]{
+    for (kind,name,color) in [("speech","Speech",JADE),("chat","Chat",BLUE),("donation","Tips",GOLD),("subscription","Subs",LILAC)]{
         if !rows.iter().any(|e|e["kind"]==kind){continue;}
-        d.label(name,x+300.+tracks as f64*80.,426.,13,color);
-        let y=441.+tracks as f64*16.;
+        d.label(name,x+280.+tracks as f64*66.,426.,13,color);
+        let y=440.+tracks as f64*14.;
         d.rect(BASE,x+12.,y,span+12.,13.,2.);
         for (i,e) in rows.iter().enumerate().filter(|(_,e)|e["kind"]==kind){
             let t=pos(e["frame"].as_u64().unwrap_or(0));
@@ -122,8 +127,8 @@ fn event_strip(d:&mut Canvas<'_>,s:&Studio,now:f64,x:f64){
     if tracks<3{
         let values=model::list(&s.score["avatar"]["capture"]["values"]);
         if !values.is_empty(){
-            let y=441.+tracks as f64*16.;
-            d.label("Jaw",x+300.+tracks as f64*80.,426.,13,LILAC);
+            let y=440.+tracks as f64*14.;
+            d.label("Jaw",x+280.+tracks as f64*66.,426.,13,LILAC);
             for (k,v) in values.iter().enumerate(){
                 if v[0].as_f64().unwrap_or(0.)<0.5{continue;}
                 let h=14.*v[10].as_f64().unwrap_or(0.).clamp(0.,1.);
@@ -138,6 +143,27 @@ fn event_strip(d:&mut Canvas<'_>,s:&Studio,now:f64,x:f64){
             key(d,Op::SourceFrame(frame as usize),label,1378.-dx,409.,90.,25.,DIM,false);
         }
     }
+}
+
+fn motion_map(d:&mut Canvas<'_>,s:&Studio,source:Option<u32>,motion:&[Value]){
+    let item=source.and_then(|i|motion.get(i as usize)).unwrap_or(&Value::Null);
+    d.label(&source.map_or("Source motion".into(),|i|format!("Motion   /   F {i:04}")),622.,105.,16,TEXT);
+    d.end(&format!("{:.1}% active",item["area"].as_f64().unwrap_or(0.)*100.),if s.deck.motion_view{862.}else{956.},105.,14,GOLD);
+    if let Some(heat)=item["heat"].as_str().filter(|v|v.is_ascii()&&v.len()==672){
+        let stops=["#202733","#283c52","#365975","#407f91","#42aeaa","#82e1c2","#e4dd91","#ff9964","#fff0ce"];
+        for (n,px) in heat.as_bytes().chunks_exact(2).enumerate(){
+            let val=u8::from_str_radix(std::str::from_utf8(px).unwrap_or("00"),16).unwrap_or(0) as usize;
+            d.rect(stops[(val/6).min(8)],620.+14.*(n%24) as f64,125.+14.*(n/24) as f64,13.,13.,1.);
+        }
+    }else{d.mid("No matching pair",788.,227.,16,DIM);}
+    let n=motion.len().max(1);
+    for j in 0..168{
+        let k=j*n/168;
+        let h=motion.get(k..((j+1)*n/168).max(k+1)).unwrap_or_default().iter()
+            .map(|x|x["mean"].as_f64().unwrap_or(0.)).fold(0.,f64::max).min(42.);
+        d.rect(if h>21.{RED}else{BLUE},620.+j as f64*2.,372.-h,1.8,1.+h,0.);
+    }
+    if let Some(ix)=source{d.rect(TEXT,620.+336.*(ix as f64/n as f64).min(1.),326.,2.,49.,0.);}
 }
 
 pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
@@ -180,24 +206,9 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     }
     d.rect(CARD,598.,76.,380.,315.,7.);
     let source=source_frame(s);
-    let item=source.and_then(|i|motion.get(i as usize)).unwrap_or(&Value::Null);
-    d.label(&source.map_or("Source motion".into(),|i|format!("Motion   /   F {i:04}")),622.,105.,16,TEXT);
-    d.end(&format!("{:.1}% active",item["area"].as_f64().unwrap_or(0.)*100.),956.,105.,14,GOLD);
-    if let Some(heat)=item["heat"].as_str().filter(|v|v.is_ascii()&&v.len()==672){
-        let stops=["#202733","#283c52","#365975","#407f91","#42aeaa","#82e1c2","#e4dd91","#ff9964","#fff0ce"];
-        for (n,px) in heat.as_bytes().chunks_exact(2).enumerate(){
-            let val=u8::from_str_radix(std::str::from_utf8(px).unwrap_or("00"),16).unwrap_or(0) as usize;
-            d.rect(stops[(val/6).min(8)],620.+14.*(n%24) as f64,125.+14.*(n/24) as f64,13.,13.,1.);
-        }
-    }else{d.mid("No matching pair",788.,227.,16,DIM);}
-    let n=motion.len().max(1);
-    for j in 0..168{
-        let k=j*n/168;
-        let h=motion.get(k..((j+1)*n/168).max(k+1)).unwrap_or_default().iter()
-            .map(|x|x["mean"].as_f64().unwrap_or(0.)).fold(0.,f64::max).min(42.);
-        d.rect(if h>21.{RED}else{BLUE},620.+j as f64*2.,372.-h,1.8,1.+h,0.);
+    if !source.is_some_and(|f|subject::draw(d,s,f)){
+        motion_map(d,s,source,motion);
     }
-    if let Some(ix)=source{d.rect(TEXT,620.+336.*(ix as f64/n as f64).min(1.),326.,2.,49.,0.);}
     d.rect(CARD,994.,76.,384.,315.,7.);
     d.label(if silent{"Silent source"}else if speech{"Programme audio"}else{"Estimated stems"},1016.,105.,16,TEXT);
     for (row,&k) in lanes.iter().enumerate(){
@@ -218,7 +229,7 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
         for (j,e) in events.iter().enumerate().skip(start).take(5){
             let y=197.+37.*(j-start) as f64;
             let col=match e["kind"].as_str(){
-                Some("speech")=>JADE,Some("donation")=>GOLD,_ if e["origin"]=="ocr"=>DIM,_=>BLUE
+                Some("speech")=>JADE,Some("donation")=>GOLD,Some("subscription")=>LILAC,_ if e["origin"]=="ocr"=>DIM,_=>BLUE
             };
             let hot=d.hit(Action::Deck(Op::Moment(j)),1008.,y,356.,35.);
             d.rect(if hot||j==current{"#293947"}else{BASE},1008.,y,356.,35.,4.);
@@ -226,10 +237,14 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
             let stamp=e["timecode"].as_str().unwrap_or("");
             d.label(stamp,1018.,y+21.,12,col);
             let name=e["author"].as_str().filter(|v|!v.is_empty()).unwrap_or("Unknown");
-            let tag=if e["origin"]=="ocr"{"OCR ?"}else if e["origin"]=="test"{"TEST"}else{e["kind"].as_str().unwrap_or("")};
+            let tag=if e["kind"]=="subscription"&&e["origin"]=="ocr"{"Sub OCR ?"}else if e["origin"]=="ocr"{"OCR ?"}else if e["origin"]=="test"{"TEST"}else{e["kind"].as_str().unwrap_or("")};
             d.label(&clip(&format!("{tag}   {name}"),30),1120.,y+13.,11,col);
             let line=if e["kind"]=="donation"{format!("{} {}   {}",e["amount"].as_str().unwrap_or("?"),e["currency"].as_str().unwrap_or(""),e["text"].as_str().unwrap_or(""))}
-                else{e["text"].as_str().unwrap_or("").to_string()};
+                else if e["kind"]=="subscription"{
+                    let label=e["months"].as_u64().map(|n|format!("{n} mo")).unwrap_or_else(||
+                        e["subscription"].as_str().unwrap_or("membership").to_owned());
+                    format!("{label}   {}",e["text"].as_str().unwrap_or(""))
+                }else{e["text"].as_str().unwrap_or("").to_string()};
             d.label(&clip(&line,30),1120.,y+27.,12,TEXT);
         }
     }else if speech{
@@ -270,11 +285,11 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
         d.label("Listen",23.,531.,15,TEXT);
         if tracks.len()<=7{
             let x=154.+tracks.len() as f64*101.;
-            let tip=events.iter().rev().find(|e|e["kind"]=="donation"&&e["source_s"].as_f64().is_some_and(|v|v<=now+1./30.));
+            let tip=events.iter().rev().find(|e|(e["kind"]=="donation"||e["kind"]=="subscription")&&e["source_s"].as_f64().is_some_and(|v|v<=now+1./30.));
             if let Some(alert)=tip{
                 let name=clip(alert["author"].as_str().unwrap_or("Alert"),14);
                 let read=&alert["readAlong"];
-                let status=if read.is_object(){"speech match"}else{"text only"};
+                let status=if alert["kind"]=="subscription"{"subscription"}else if read.is_object(){"speech match"}else{"text only"};
                 d.label(&format!("{name}   /   {status}"),x+14.,528.,14,GOLD);
                 if let Some(frame)=alert["responseCandidate"]["frame"].as_u64(){
                     key(d,Op::SourceFrame(frame as usize),"Possible reply  >",1208.,509.,169.,27.,JADE,false);

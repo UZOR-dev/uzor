@@ -32,6 +32,24 @@ def region(text):
     return x,y,w,h
 
 
+def camera_boxes(report,text):
+    """Map an inset on the padded review frame to a crop on the original video."""
+    stream=next(s for s in report["source"]["streams"] if s["index"]==report["video"]["stream"])
+    w,h=stream["width"],stream["height"]
+    rotation=next((float(v["rotation"]) for v in stream.get("side_data_list",[]) if "rotation" in v),0)
+    if round(rotation/90)%2:w,h=h,w
+    scale=min(640/w,360/h)
+    a,b=w*scale/640,h*scale/360
+    left,top=(1-a)/2,(1-b)/2
+    if text=="auto":
+        x,y,c,d=report["scene"]["cameraCandidate"]["box"]
+        x0,y0=max(0.,(x-left)/a),max(0.,(y-top)/b)
+        x1,y1=min(1.,(x+c-left)/a),min(1.,(y+d-top)/b)
+        text=",".join(map(str,(x0,y0,x1-x0,y1-y0)))
+    x,y,c,d=box=region(text)
+    return box,(left+x*a,top+y*b,c*a,d*b)
+
+
 def decode(args, index, start, count, box, run):
     if not 1 <= count <= 900:
         raise ValueError("face capture expects 1 to 900 frames")
@@ -168,7 +186,7 @@ def capture(out, opts, report, args, origin, segment, run):
     folder.mkdir()
     first,pcm=segment
     count=report["project"]["project_frames"]
-    box=region(opts.face_box)
+    box,display_box=camera_boxes(report,opts.face_box)
     images=decode(args,report["video"]["stream"],max(0.,first/RATE-float(origin)),count,box,run)
     try:
         pts,raw=observe(opts.face_model,images)
@@ -181,7 +199,7 @@ def capture(out, opts, report, args, origin, segment, run):
     lines=[[ids.index(k) for k in chain] for chain in LINES]
     wire=np.rint(pts[:,ids,:2].clip(0,1)*1023).astype(np.int32).reshape(count,-1).tolist()
     motion=dict(rate=RATE,hop=HOP,channels=CHANNELS,values=values,lines=lines,mesh=wire,
-                sourceSample=first,box=box,neutral=neutral)
+                sourceSample=first,box=box,displayBox=display_box,neutral=neutral)
     if opts.face_profile:
         import eyelids
         if opts.face_profile.stat().st_size>65536:

@@ -38,7 +38,7 @@ pub(super) const ROOT:usize=NAMES.len();
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Op{
     Avatar(usize), Cut(usize), Strike(usize), Erase(usize),
-    Steer(usize), Slice(usize), Shot(usize), Moment(usize), SourceFrame(usize), Listen(usize), Delivery(usize), Stem(usize), Map(usize),
+    Steer(usize), Slice(usize), Shot(usize), Moment(usize), SourceFrame(usize), Observer, Listen(usize), Delivery(usize), Stem(usize), Map(usize),
     Desk, Stage, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
     Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
     Shift(i8), Step(usize), Voice(usize), Page(i8), Edge(usize,bool),
@@ -61,6 +61,7 @@ impl Op{
             Self::Moment(i)=>format!("media/event/{i}"),
             Self::SourceFrame(i)=>format!("media/source/{i}"),
             Self::Delivery(i)=>format!("media/delivery/{i}"),
+            Self::Observer=>"media/observer".into(),
             Self::Listen(i)=>format!("media/listen/{i}"),
             Self::Stem(i)=>format!("media/stem/{}",CHANNELS[i]),
             Self::Focus(i)=>format!("focus/{}",NAMES[i]),
@@ -116,6 +117,7 @@ pub(super) struct Deck {
     pub output:Option<usize>,
     pub zoom:usize,
     pub channel:usize,
+    pub motion_view:bool,
     pub voice:usize,
     pub point:usize,
     pub editor:Option<(usize,String,bool)>,

@@ -104,6 +104,7 @@ fn moment(s:&Studio,p:&Value,review:&Value)->Result<Value,String>{
         "radius_s":radius,"motion":review["motion"].get(frame as usize),
         "cameraCandidate":review["scene"]["cameraCandidate"],"events":ev["events"],"eventCount":ev["total"],
         "command":{"id":format!("studio/media/source/{frame}"),"feed":"desk/media","revision":s.revision}});
+    result["subject"]=super::instruments::media_desk::subject::observe(s,frame as usize);
     for kind in ["turn","sound","scene"]{
         q["kind"]=json!(kind);
         let rows=observe(s,&q)?;

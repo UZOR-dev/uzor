@@ -29,7 +29,7 @@ for name,body in json.load(sys.stdin.buffer):
     while let Some(k)=extra.next(){
         match k.to_str(){
             Some("--open")=>open=true,
-            Some("--allow-network"|"--allow-loopback")=>{python.arg(k);}
+            Some("--allow-network"|"--allow-loopback"|"--auto-person")=>{python.arg(k);}
             Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
                  "--local-timeout"|"--audio-models"|"--vision-models"|"--sound-bank"|"--tip-box"|
                  "--chat-log"|"--chat-provider"|"--kick-chat"|"--window-utc"|

@@ -4,6 +4,12 @@ use super::{json,model,Studio,Value,Action,Op};
 use base64::{Engine,engine::general_purpose::STANDARD};
 
 #[path="upper_body.rs"] mod upper;
+
+pub(super) fn observed_body(c:&Value,frame:usize)->Option<Value>{
+    if frame>=model::list(&c["body"]["rows"]).len(){return None;}
+    let at=u32::try_from(frame).ok()?.checked_mul(1600)?;
+    upper::sample(c,at,[0.5;7],[1.;3]).map(|b|b.state())
+}
 #[path="face_motion.rs"] mod motion;
 pub use motion::{DIALS,ACTORS,correct};
 pub const AXES:[&str;12]=["yaw","pitch","roll","look-x","look-y","smile","brow","blink-l","blink-r","jaw","round","breath"];

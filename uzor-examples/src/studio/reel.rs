@@ -146,6 +146,12 @@ impl Reel {
         Ok(())
     }
 
+    pub(super) fn source_input(&self,frame:u32)->Option<(&[u8],u32,u32)>{
+        let spec=self.film.sources.get("source")?;
+        let image=self.images.get(&("source".into(),frame))?;
+        Some((image,spec.width,spec.height))
+    }
+
     pub(super) fn camera_input(&self,frame:u32)->Option<(&[u8],u32,u32)>{
         let spec=self.film.sources.get("actor_camera")?;
         let image=self.images.get(&("actor_camera".into(),frame))?;

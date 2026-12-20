@@ -16,7 +16,7 @@ impl Body{
     pub fn point(&self,i:usize)->[f32;3]{[self.raw[i],self.raw[i+1],self.raw[i+2]]}
     pub fn shoulder(&self,side:usize)->[f32;3]{self.point(1+side*3)}
     pub fn arm(&self,side:usize)->usize{7+side*69}
-    fn state(&self)->Value{
+    pub(super) fn state(&self)->Value{
         let side=|k:usize|{
             let i=self.arm(k);
             let measured=(self.raw[i+7]>0.5).then(||(0..21)

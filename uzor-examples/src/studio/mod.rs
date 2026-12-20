@@ -497,6 +497,7 @@ impl Studio{
                     prosody::configure(&mut next,i,patch)?;
                     sound=true;
                 }
+                Op::Observer=>self.deck.motion_view=!self.deck.motion_view,
                 Op::Listen(i)=>{
                     let key=self.score["review"]["acoustics"]["tracks"].get(i)
                         .and_then(|v|v["voice"].as_str()).ok_or("unknown voice gate")?;
@@ -998,6 +999,9 @@ impl Studio{
         // A whole shot list can exceed the monitor viewport. Address any
         // row through the director feed even while its page is off screen.
         if self.score["review"].is_object()&&matches!(feed,Some(55|27)|None)&&!id.contains('@'){
+            if id=="studio/media/observer"{
+                return self.commit(Action::Deck(Op::Observer),None,None,None);
+            }
             if let Some(ix)=id.strip_prefix("studio/media/delivery/"){
                 let i=ix.parse::<usize>().map_err(|_|"invalid delivery index")?;
                 return self.edit_action(Action::Deck(Op::Delivery(i)),None,None,None,v.get("value").filter(|p|!p.is_null()));
