@@ -28,7 +28,7 @@ smallvec = "1.10"
 thiserror = "1.0"
 
 # Native host (feature `native`) — F9.
-winit = { version = "0.30", optional = true }
+winit = { workspace = true, optional = true }
 uzor-window-desktop = { workspace = true, optional = true }
 uzor-render-hub = { workspace = true, optional = true }
 # Shared CPU drawing and straight-alpha PNG for the tray and automation.

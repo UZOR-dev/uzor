@@ -14,7 +14,11 @@ description = "Uzor rendering hub with URX software and GPU presentation and opt
 # Keep all enum variants available for saved preferences. Only requested
 # backends acquire a factory. Comparisons can opt into the previous full set.
 default = ["urx", "urx-3d"]
-all-backends = ["default", "tiny-skia", "vello-cpu", "vello-gpu", "vello-hybrid", "wgpu-instanced"]
+all-backends = [
+    "default", "tiny-skia", "vello-cpu", "vello-gpu", "vello-hybrid", "wgpu-instanced",
+    # Preserve the old Wayland client-side title bar for compatibility builds.
+    "winit/wayland-csd-adwaita",
+]
 # CPU rasterisers. On their own they present through `SurfaceMode::Software`
 # (a `SoftwarePresenter`); combined with `gpu` they can also upload into the
 # shared wgpu swapchain.
@@ -67,7 +71,7 @@ wgpu = { version = "29", optional = true }
 serde = { version = "1", features = ["derive"] }
 thiserror = "1"
 pollster = { version = "0.4", optional = true }
-winit = { version = "0.30", optional = true }
+winit = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 uzor-window-desktop = { workspace = true, optional = true }
