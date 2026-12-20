@@ -16,7 +16,9 @@ Supply an optional final integer argument to `--analyze` to lock the tempo
 in the range 40 to 240 BPM. Automatic detection tests 60 to 200 BPM by
 comparing attack recurrence over one, two and four beats. With no periodic
 evidence the editor uses a 120 BPM storage grid. The analysis returns
-`bpm: null`, `gridBpm: 120` and `tempoSource: "unresolved"`. A user-specified
+`bpm: null`, `gridBpm: 120` and `tempoSource: "unresolved"` in that case.
+Weak recurrence below 0.5 also leaves tempo unresolved. The storage grid
+may retain a candidate tempo for editing. A user-specified
 tempo is `fixed`. Read `confidence` as a recurrence score. It does not measure
 note accuracy. In a speech scan, `tempoSource` is `not_requested`, and the
 only channel is `source`. A film without audio has no channels and reports
@@ -50,10 +52,11 @@ edits never rewrite the source key or the original MIDI snapshot.
   `durationSamples` defines the edited end, including any longer video.
   The default linear master recombines the estimates at unity. A PCM16
   export clips samples outside ±1 and quantizes the result.
-* `sequence.mid` is the initial estimate at 480 ticks per quarter.
-  MIDI channel 1 carries the dominant line and channel 10 carries the four
-  onset classes. The file is a snapshot. Later manual overrides live in
-  the saved Studio score.
+* A new scan writes `sequence.mid` only when it finds a pitch or retains
+  percussion. The snapshot uses 480 ticks per quarter. MIDI channel 1
+  carries the dominant line. Channel 10 carries the retained kick, clap
+  and hat estimates. The fourth sequencer row marks tonal attacks and
+  stays out of channel 10. Later overrides live in the saved score.
 * A video adds `source.rgba` and an editable film clip. Studio decodes
   the first audio stream and the first video stream excluding cover art.
   The preview preserves framing at 30 fps, letterboxed to 768 × 432
@@ -69,6 +72,21 @@ stereo information. A low reconstruction error says the sum is faithful.
 The names describe the intended grouping. There can be leakage, wrong
 octaves, false onsets and missed notes, especially with voice, chords,
 slides, off-grid pickups and tempo changes.
+
+## Evidence for controls
+
+Read `studio-analysis.evidence` and `channels` before selecting controls.
+The five files remain available for additive reconstruction. The current
+Inspect view lists estimated bands above the energy floor and 2% of the
+total summed squared step levels. Percussion also requires at least three
+steps with a percussive onset, a power share of at least 5% and recurrence
+of at least 0.5. The kit control requires a hit in the current bar. A quiet
+or irregular part can be missed. These thresholds do not identify specific
+instruments or isolate dialogue. The stable channel IDs map to drums, low
+band, harmonics, pitch and residual in the UI. The source and analysis
+queries use the same order. Authored projects keep their instruments.
+
+See [Inspect](STUDIO-INSPECT.md) for speech, mixed audio and source events.
 
 ## Play, compare and correct
 

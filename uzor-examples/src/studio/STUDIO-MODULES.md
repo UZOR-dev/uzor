@@ -7,12 +7,12 @@ or published crates. The Rust host is [uzor-studio](../bin/uzor_studio.rs) in
 
 | Area | Owns | Handoff and current entry points |
 | --- | --- | --- |
-| **Inspect** | Source acquisition, clocks, frame and audio analysis, transcription and tracking | [Source scan](inspect_media.py), [editing import](media_window.py), [broadcast adapters](broadcast.py), [speech](speech.py), [face](face_capture.py), [hands and pose](gesture_capture.py), [music import](extract.rs). Use `studio-media` for source evidence and `studio-analysis` for the musical interpretation and meters. |
+| **Inspect** | Source acquisition, clocks, frame and audio analysis, transcription and tracking | [Source scan](inspect_media.py), [editing import](media_window.py), [broadcast adapters](broadcast.py), [speech](speech.py), [face](face_capture.py), [hands and pose](gesture_capture.py), [music import](extract.rs). Use [studio-events](STUDIO-INSPECT.md) for chat, alerts, timed speech and movement, `studio-media` for source evidence and `studio-analysis` for musical estimates and meters. |
 | **Edit** | The common project, clips, audio and picture edits, time mapping, undo, recording and assembly | [Arrange](arrange.rs), [reel](reel.rs), [timeline](timeline.rs), [assembly](assemble.rs), [capture](capture.rs). The live production surface [Air](air.rs) routes, nests and switches feeds. It can rehearse without devices. |
 | **Avatar** | Actor selection, retargeting observations to a rig, gaze, expression, hands, body, speech animation and direction | [Avatar](avatar.rs), [face motion](face_motion.rs), [upper body](upper_body.rs), [performance controls](STUDIO-FACE.md). Use `studio-avatar`. 3D is a renderer choice. The capture model and its raw measurements belong to Inspect. |
 | **Music** | Sounds, catalog metadata, synths, drums, sequencing, presets, metering, effects and musical parameters | [Bank](bank.rs), [composer](composer.rs), [mix](sound.rs), [live](live.rs), [instruments](instruments.rs). Own the playable behavior, mapping, units and response of a drum machine. Check output by replaying the same input and measuring PCM. |
 | **Art** | Visual identity, materials, 2D and 3D scenes, transitions, overlays, motion, reference and asset provenance | [Stage](stagecraft.rs), [gallery](gallery.rs), [directed studies](STUDIO-DIRECTION.md). Design multiple appearances of the same drum machine using Music's parameter IDs. Verify identity against references, legibility, interaction and timing in the cut. |
-| **Voice** (planned) | Reversible pitch, formant and timbre processing of speech | Retain a dry source, a processed monitor, latency, parameters, bypass and an explicit choice of which signal drives the lips. [Voice playback](avatar.rs) and ASR do not implement a voice morpher. |
+| **Voice** | Narration and voice playback | [Local narration](STUDIO-INSPECT.md#local-narration) creates a separate WAV. [Voice playback](avatar.rs) drives the lips. Reversible processing of pitch, formants and timbre remains planned. |
 
 Keep product policy in Studio. Promote reusable media algorithms into Framework
 when shared. Keep reusable drawing controls in Uzor. A future index of media,
@@ -28,7 +28,9 @@ python -B -P cicd/uzor/scripts/studio_inspect.py $source $musicDir --start 0 --d
 ~~~
 
 The workstation launcher supplies the local Vosk model for Russian or English
-speech. Direct `uzor-studio --inspect SOURCE NEW_DIR` accepts a timed caption
+speech. Use `--whisper` for offline Whisper. See [Inspect](STUDIO-INSPECT.md)
+for `--mode mixed`, source events and overlay recognition.
+Direct `uzor-studio --inspect SOURCE NEW_DIR` accepts a timed caption
 sidecar or an explicit ASR model. Public platform access needs `--allow-network`.
 A locator alone is not evidence that a stream was decoded. Check status and
 coverage for each track. See [production](STUDIO-PRODUCTION.md) for recording
@@ -73,8 +75,8 @@ The native input adapter for a human is independent of the automation path.
 | Work | Evidence required before advertising support |
 | --- | --- |
 | Longer recordings | Resolve adjacent overlapping windows by source PTS and audio sample. Test discontinuities, missing intervals and duplicate events at a boundary. |
-| Stream events | Import a permitted timed chat or donation log first. Use region OCR as a separate fallback. Preserve source, text, amount, currency, time uncertainty and the original frame. Deduplicate persistent overlays. |
-| Responses | Line up each event with before and after frames, transcript, speech energy and tracked expression or pose changes. Mark time adjacency as a candidate. Include counterexamples with unrelated motion and no reaction. |
+| Stream events | Compare the time index to an independent platform log. Measure missed emotes, wrapped lines, duplicate alerts and latency on new layouts. |
+| Responses | Evaluate the existing motion and speech windows against annotated responses. Include examples with unrelated motion, delayed changes, overlaps and no reaction. |
 | Voices | Test speaker turns, overlaps, source separation and ASR independently. Require labeled intervals for turns and isolated source recordings for a separation claim. |
 | Musical score | Test polyphony, octave errors, attacks, duration, changing tempo, key changes and ambiguous modes on previously unseen recordings. Compare MIDI against timed reference notes. Report misses and abstentions. |
 | Voice processing | Compare dry and processed samples, measured delay, bypass and lip alignment. Save settings as an edit and verify repeatable replay. |

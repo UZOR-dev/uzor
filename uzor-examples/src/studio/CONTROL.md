@@ -2,6 +2,15 @@
 
 The native page and the WebAssembly page use the same Rust `Studio`, `PageApp`, widget registrations, score, clock, mixer and receiver for edits. An inspector can read the entire desk without requesting pixels. A mounted instrument stays bound to its original state and input vocabulary. For the individual panels and the stage grammar see [Live widgets](LIVE.md).
 
+## Inspected media
+
+For a project imported with `--inspect`, call [studio-events](STUDIO-INSPECT.md)
+to find a chat line, alert or speech cue in source time. Pass its returned
+`command` as `cmd` to `app-command`. Read `studio-media` for nearby frame
+changes, `studio-avatar` for measured pose and `studio-analysis` for active
+audio channels and estimates. Absent controls indicate missing evidence
+in Inspect. Check coverage before interpreting an empty event list.
+
 ## Shot lists and geometry
 
 Use `studio-director` for the project brief, active index, current form, anchor

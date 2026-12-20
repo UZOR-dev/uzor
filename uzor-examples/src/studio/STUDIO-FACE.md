@@ -17,7 +17,7 @@ All output directories must be new. For a service archive already recorded to a 
 
 Use Python 3.11+ with NumPy and Pillow, FFmpeg and ffprobe. The optional face pass was exercised on Windows with Python 3.12 and MediaPipe 0.10.32, using the [float16 task bundle, version 1](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task). The native binary embeds the Python scripts. The model and runtime libraries are external. Inference is CPU video mode, one face per tile. The loader records the task SHA-256. Keep video, model weights, voice, landmarks, labels, output and generated scores in the local media library, outside Git.
 
-The box is normalized x, y, width, height in the displayed frame. Select a region with a single visible face and stable framing. The default is the entire frame. This version processes 1–900 frames of continuous speech-mode audio and video at 30 Hz. A recording without audio or a long recording needs a suitable review window. Music separation is off. A failed face pass reports an error, never a successful synthetic performance.
+The box is normalized x, y, width, height in the displayed frame. Select a region with a single visible face and stable framing. The default is the entire frame. Use a continuous interval of 1–900 frames at 30 Hz. The default speech mode preserves the programme. [Mixed mode](STUDIO-INSPECT.md) can also estimate musical parts. It uses camera mouth measurements and omits the duplicate mono soundtrack from the edit. A failed face pass reports an error, never a successful synthetic performance.
 
 ## Review and replay
 
