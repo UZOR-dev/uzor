@@ -284,6 +284,14 @@ fn raw_handle_for(window: &Arc<Window>) -> Option<uzor::layout::window::RawHandl
 /// chain: `UZOR_RENDER_FAMILY`, then `RenderFamily::default` (URX).
 pub fn build_hub(preferred: Option<RenderBackend>) -> RenderHub {
     match preferred {
+        Some(b) if !uzor_render_hub::is_backend_compiled(b)
+            && !b.is_urx() && b != RenderBackend::Canvas2d
+            && uzor_render_hub::is_backend_compiled(RenderBackend::UrxCpu) => {
+            // Preferences saved before the renderer split must still open a window.
+            let fallback = if b.is_cpu() { RenderBackend::UrxCpu } else { RenderBackend::UrxWgpu };
+            log::warn!("{b:?} was not compiled, using {fallback:?}");
+            RenderHub::fixed(fallback)
+        }
         Some(b) => RenderHub::fixed(b),
         None => RenderHub::autodetect(resolve_render_family_from_process_env(None)),
     }

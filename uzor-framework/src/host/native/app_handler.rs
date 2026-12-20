@@ -17,7 +17,7 @@ use winit::window::WindowId as WinitWindowId;
 use super::clipboard::NativeClipboard;
 use super::executor::{self, ExecutorFollowUp};
 use super::paint::paint_frame;
-use super::screenshot::{capture_screenshot, encode_png};
+use super::screenshot::{capture_screenshot, encode_window_png};
 use super::single_instance::{self, SingleInstanceGuard};
 use super::tray::{TrayBuilder, TrayEvent, TrayHandle, TraySpec};
 use super::tray_menu::{TrayMenu, TrayMenuHandle};
@@ -372,14 +372,8 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
         let Some(nw) = self.windows.get_mut(&wid) else {
             return;
         };
-        let Some((device, queue, surface)) = nw.render_state.as_mut().and_then(|rs| rs.gpu_handles()) else {
-            log::warn!("screenshot: no GPU surface for {id:?}");
-            return;
-        };
-        let Some((pixels, w, h)) = capture_screenshot(device, queue, surface, None) else {
-            return;
-        };
-        let Some(png) = encode_png(&pixels, w, h) else {
+        let Some((png, _, _)) = Self::window_png(nw) else {
+            log::warn!("screenshot: no frame for {id:?}");
             return;
         };
         self.push(
@@ -470,14 +464,18 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
     fn window_readback(&mut self, id: WindowId) -> Option<crate::automation::AutoShot> {
         let wid = *self.by_id.get(&id)?;
         let nw = self.windows.get_mut(&wid)?;
+        let (png, width, height) = Self::window_png(nw)?;
+        Some(crate::automation::AutoShot { window: id, png, width, height, source: "window" })
+    }
+
+    fn window_png(nw: &mut NativeWindow) -> Option<(Vec<u8>, u32, u32)> {
         let rs = nw.render_state.as_mut()?;
         let (pixels, w, h) = if let Some((device, queue, surface)) = rs.gpu_handles() {
             capture_screenshot(device, queue, surface, None)?
         } else {
             rs.software_readback()?
         };
-        let png = encode_png(&pixels, w, h)?;
-        Some(crate::automation::AutoShot { window: id, png, width: w, height: h, source: "window" })
+        Some((encode_window_png(pixels, w, h)?, w, h))
     }
 
     fn drain_tray(&mut self, el: &ActiveEventLoop) {
@@ -1146,7 +1144,7 @@ where
 
     let (runtime, _handle) = Runtime::new(app, cfg, waker);
     // With a startup thread the real hub arrives in `settle`.
-    let hub = if startup.is_some() { RenderHub::fixed(RenderBackend::TinySkia) } else { build_hub(native.render.backend) };
+    let hub = if startup.is_some() { RenderHub::fixed(RenderBackend::UrxCpu) } else { build_hub(native.render.backend) };
 
     let mut host = NativeHost {
         runtime,

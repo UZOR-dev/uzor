@@ -27,8 +27,6 @@
 // `color` is the crate vello re-exports as `vello::peniko::color`, so
 // `AlphaColor<Srgb>` here is the same type with or without the GPU stack.
 use color::{AlphaColor, Srgb};
-#[cfg(feature = "gpu")]
-use vello::wgpu;
 #[cfg(feature = "vello-gpu")]
 use vello::{AaConfig, RenderParams};
 
@@ -795,7 +793,7 @@ fn warn_backend_not_compiled(backend: RenderBackend) {
 /// the other CPU backends.
 #[cfg(feature = "gpu")]
 pub(crate) fn blit_and_present_urx(
-    surface: &mut vello::util::RenderSurface<'static>,
+    surface: &mut crate::RenderSurface<'static>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> bool {
@@ -815,7 +813,7 @@ fn reclaim_pending(device: &wgpu::Device, queue: &wgpu::Queue) {
 
 #[cfg(feature = "gpu")]
 fn blit_and_present(
-    surface: &mut vello::util::RenderSurface<'static>,
+    surface: &mut crate::RenderSurface<'static>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> bool {
@@ -827,13 +825,13 @@ fn blit_and_present(
             return false;
         }
         wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-            eprintln!("[render-hub] vello-gpu surface outdated/lost, reconfiguring");
+            eprintln!("[render-hub] surface outdated/lost, reconfiguring");
             surface.surface.configure(device, &surface.config);
             reclaim_pending(device, queue);
             return false;
         }
         wgpu::CurrentSurfaceTexture::Validation => {
-            eprintln!("[render-hub] vello-gpu surface validation error");
+            eprintln!("[render-hub] surface validation error");
             reclaim_pending(device, queue);
             return true;
         }
@@ -849,7 +847,7 @@ fn blit_and_present(
     surface.blitter.copy(device, &mut encoder, &surface.target_view, &surface_view);
     let submission = queue.submit([encoder.finish()]);
     surface_texture.present();
-    // TinySkia and VelloCpu upload a full-frame staging copy on this path
+    // CPU backends upload a full-frame staging copy on this path
     // every tick. Waiting is what makes wgpu drop that copy; Poll leaves
     // it queued on Metal.
     let _ = device.poll(wgpu::PollType::Wait {
@@ -1013,7 +1011,7 @@ mod tests {
             urx_physics:          None,
             #[cfg(feature = "urx-3d")]
             urx_particles:        std::collections::HashMap::new(),
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "vello-gpu")]
             scene:                vello::Scene::new(),
             #[cfg(feature = "vello-hybrid")]
             vello_hybrid_ctx:     uzor_render_vello_hybrid::VelloHybridRenderContext::new(1.0),
@@ -1198,7 +1196,7 @@ mod tests {
             urx_physics:          None,
             #[cfg(feature = "urx-3d")]
             urx_particles:        std::collections::HashMap::new(),
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "vello-gpu")]
             scene:                 vello::Scene::new(),
             #[cfg(feature = "vello-hybrid")]
             vello_hybrid_ctx:      uzor_render_vello_hybrid::VelloHybridRenderContext::new(1.0),

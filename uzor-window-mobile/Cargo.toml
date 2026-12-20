@@ -14,8 +14,8 @@ default = []
 # Android activity glue (pick one; GameActivity is the one with real text input).
 android-game-activity = ["uzor-framework/android-game-activity"]
 android-native-activity = ["uzor-framework/android-native-activity"]
-# Every render backend instead of the lean phone set (vello-gpu + tiny-skia).
-all-backends = ["uzor-framework/native"]
+# Include the optional comparison backends as well as URX.
+all-backends = ["uzor-framework/all-backends"]
 
 [dependencies]
 uzor-framework = { workspace = true, features = ["native-lean"] }

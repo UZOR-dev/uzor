@@ -359,7 +359,7 @@ fn earliest(
 /// [`HeadlessHost`] that serves `port` (feature `automation`, native
 /// only). Windows the app opens are auto-created at their spec size and
 /// `dpr`; frames paint into a recorder that is cleared each turn;
-/// screenshots are offscreen (tiny-skia). Returns when the app exits or
+/// screenshots are offscreen (URX CPU). Returns when the app exits or
 /// its last window closes.
 #[cfg(all(feature = "automation", not(target_arch = "wasm32")))]
 pub fn run_headless<S: Spec, A: App<Spec = S>>(

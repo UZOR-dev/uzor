@@ -64,15 +64,9 @@ fn submit_urx_cpu_scene(
     scene: &Scene,
     metrics: &mut RenderMetrics,
 ) -> bool {
-    // Determine surface size + kind without holding any borrow into state.surface.
-    enum SurfaceKind { Gpu, Software, #[cfg(target_arch = "wasm32")] Canvas2d }
-    let (width, height, kind) = match &state.surface {
-        SurfaceMode::Gpu { surface, .. } => (surface.config.width, surface.config.height, SurfaceKind::Gpu),
-        #[cfg(not(target_arch = "wasm32"))]
-        SurfaceMode::Software { width, height, .. } => (*width, *height, SurfaceKind::Software),
-        #[cfg(target_arch = "wasm32")]
-        SurfaceMode::Canvas2d { .. } => return false,
-    };
+    #[cfg(target_arch = "wasm32")]
+    if matches!(state.surface, SurfaceMode::Canvas2d { .. }) { return false; }
+    let (width, height) = state.surface_config_size();
     if width == 0 || height == 0 { return false; }
 
     // Lazy-init backend + sized pixmap (separate function takes &mut state alone).
@@ -96,61 +90,39 @@ fn submit_urx_cpu_scene(
     metrics.render_to_texture_us = r2t_t0.elapsed().as_micros() as u64;
 
     // Present (separate borrow scope of surface).
-    match kind {
-        SurfaceKind::Gpu => {
-            // Upload pixels then blit.
-            let (pix_ptr, pix_len, cw, ch) = {
-                let pixmap = state.urx_cpu_pixmap.as_ref().expect("pixmap inited above");
-                let pix = pixmap.pixels();
-                (pix.as_ptr(), pix.len(), pixmap.width(), pixmap.height())
-            };
-            if let SurfaceMode::Gpu { gpu_pool, surface, dev_id } = &mut state.surface {
-                let device = &gpu_pool.devices[*dev_id].device;
-                let queue  = &gpu_pool.devices[*dev_id].queue;
-                // SAFETY: pix_ptr/pix_len describe a borrow of state.urx_cpu_pixmap.
-                // We hold &mut state.surface, but pixmap and surface are disjoint
-                // fields — the slice is valid for this call.
-                let pix: &[u8] = unsafe { std::slice::from_raw_parts(pix_ptr, pix_len) };
-                if !pix.is_empty() && cw == width && ch == height {
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &surface.target_texture,
-                            mip_level: 0,
-                            origin: wgpu::Origin3d::ZERO,
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        pix,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(4 * cw),
-                            rows_per_image: Some(ch),
-                        },
-                        wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },
-                    );
-                }
-                let present_t0 = std::time::Instant::now();
-                let lost = crate::submit::blit_and_present_urx(surface, device, queue);
-                metrics.present_us = present_t0.elapsed().as_micros() as u64;
-                return lost;
-            }
-            false
+    present_urx_cpu(state, metrics)
+}
+
+/// Both immediate and retained CPU scenes present from the same readable pixmap.
+fn present_urx_cpu(state: &mut WindowRenderState, metrics: &mut RenderMetrics) -> bool {
+    let Some(frame) = state.urx_cpu_pixmap.as_ref() else { return false };
+    let (width, height) = (frame.width(), frame.height());
+    let start = std::time::Instant::now();
+    let lost = match &mut state.surface {
+        SurfaceMode::Gpu { gpu_pool, surface, dev_id } => {
+            let gpu = &gpu_pool.devices[*dev_id];
+            gpu.queue.write_texture(
+                surface.target_texture.as_image_copy(),
+                frame.pixels(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * width),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            );
+            crate::submit::blit_and_present_urx(surface, &gpu.device, &gpu.queue)
         }
         #[cfg(not(target_arch = "wasm32"))]
-        SurfaceKind::Software => {
-            // Re-borrow disjoint fields.
-            let (pix_ptr, pix_len, cw, ch) = {
-                let pixmap = state.urx_cpu_pixmap.as_ref().expect("pixmap inited above");
-                (pixmap.pixels().as_ptr(), pixmap.pixels().len(), pixmap.width(), pixmap.height())
-            };
-            if let SurfaceMode::Software { presenter, .. } = &mut state.surface {
-                let pix: &[u8] = unsafe { std::slice::from_raw_parts(pix_ptr, pix_len) };
-                presenter.present(pix, cw, ch);
-            }
+        SurfaceMode::Software { presenter, .. } => {
+            presenter.present(frame.pixels(), width, height);
             false
         }
         #[cfg(target_arch = "wasm32")]
-        SurfaceKind::Canvas2d => false,
-    }
+        SurfaceMode::Canvas2d { .. } => return false,
+    };
+    metrics.present_us = start.elapsed().as_micros() as u64;
+    lost
 }
 
 fn ensure_urx_cpu_resources(state: &mut WindowRenderState, width: u32, height: u32) {
@@ -282,8 +254,7 @@ fn submit_urx_wgpu_scene(
         // `surface.target_view`/`target_texture` are guaranteed
         // `Rgba8Unorm` + `RENDER_ATTACHMENT` on every GPU-backed
         // surface regardless of active backend
-        // (`factory.rs::recreate_target_with_cpu_usage`, unconditional
-        // on every `resize_surface`) — the same guarantee Wave 5a
+        // (`gpu::frame_target` at creation and on resize) — the same guarantee Wave 5a
         // leaned on.
         if let Err(e) = renderer.render_retained_into_encoder(
             scene,
@@ -415,49 +386,8 @@ pub fn submit_urx_regions(
     };
     metrics.render_to_texture_us = r2t_t0.elapsed().as_micros() as u64;
 
-    // 3. Present — same upload/blit path as submit_urx_cpu.
-    let (pix_ptr, pix_len, cw, ch) = {
-        let pixmap = state.urx_cpu_pixmap.as_ref().expect("inited above");
-        let pix = pixmap.pixels();
-        (pix.as_ptr(), pix.len(), pixmap.width(), pixmap.height())
-    };
-    match &mut state.surface {
-        SurfaceMode::Gpu { gpu_pool, surface, dev_id } => {
-            let device = &gpu_pool.devices[*dev_id].device;
-            let queue  = &gpu_pool.devices[*dev_id].queue;
-            // SAFETY: disjoint fields — pixmap outlives this borrow of surface.
-            let pix: &[u8] = unsafe { std::slice::from_raw_parts(pix_ptr, pix_len) };
-            if !pix.is_empty() && cw == width && ch == height {
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &surface.target_texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    pix,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * cw),
-                        rows_per_image: Some(ch),
-                    },
-                    wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },
-                );
-            }
-            let present_t0 = std::time::Instant::now();
-            let lost = crate::submit::blit_and_present_urx(surface, device, queue);
-            metrics.present_us = present_t0.elapsed().as_micros() as u64;
-            RegionSubmitOutcome { skipped: false, surface_lost: lost, dirty_regions }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        SurfaceMode::Software { presenter, .. } => {
-            let pix: &[u8] = unsafe { std::slice::from_raw_parts(pix_ptr, pix_len) };
-            presenter.present(pix, cw, ch);
-            RegionSubmitOutcome { skipped: false, surface_lost: false, dirty_regions }
-        }
-        #[cfg(target_arch = "wasm32")]
-        SurfaceMode::Canvas2d { .. } => RegionSubmitOutcome::default(),
-    }
+    let surface_lost = present_urx_cpu(state, metrics);
+    RegionSubmitOutcome { skipped: false, surface_lost, dirty_regions }
 }
 
 pub fn submit_urx_hybrid(
@@ -515,13 +445,13 @@ fn submit_urx_hybrid_scene(
 
     // Step 2: upsert the pixmap into the hybrid backend as one region.
     let region_id = uzor_urx_core::region::RegionId(0);
-    let pixmap_clone = state.urx_cpu_pixmap.as_ref().expect("inited above").clone();
+    let pixmap = state.urx_cpu_pixmap.as_ref().expect("inited above");
     if let Some(ref mut hb) = state.urx_hybrid_backend {
-        hb.upsert_region_pixmap(device, queue, region_id, &pixmap_clone);
+        hb.upsert_region_pixmap(device, queue, region_id, pixmap);
     }
     metrics.render_to_texture_us = r2t_t0.elapsed().as_micros() as u64;
 
-    // Step 3: composite the region onto the swapchain.
+    // Composite into the readable target, then present the same pixels.
     let surface_texture = match surface.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
         wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return false,
@@ -532,7 +462,7 @@ fn submit_urx_hybrid_scene(
         wgpu::CurrentSurfaceTexture::Validation => return false,
     };
     let surface_view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let format = surface_texture.texture.format();
+    let format = surface.target_texture.format();
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("urx-hybrid-encoder"),
@@ -549,10 +479,11 @@ fn submit_urx_hybrid_scene(
     ];
     if let Some(ref mut hb) = state.urx_hybrid_backend {
         hb.composite(
-            device, queue, &mut encoder, &surface_view, format,
+            device, queue, &mut encoder, &surface.target_view, format,
             width, height, &instances,
         );
     }
+    surface.blitter.copy(device, &mut encoder, &surface.target_view, &surface_view);
     queue.submit(std::iter::once(encoder.finish()));
     surface_texture.present();
     metrics.present_us = present_t0.elapsed().as_micros() as u64;
@@ -596,7 +527,7 @@ fn submit_urx_wgpu_full_scene(
 
     // Lazy-init.
     if state.urx_wgpu_full_backend.is_none() {
-        let surface_texture_format = surface.config.format;
+        let surface_texture_format = surface.target_texture.format();
         state.urx_wgpu_full_backend = Some(uzor_urx_wgpu_full::WgpuFullBackend::new(
             device.clone(), queue.clone(), surface_texture_format,
         ));
@@ -623,10 +554,11 @@ fn submit_urx_wgpu_full_scene(
 
     let r2t_t0 = std::time::Instant::now();
     if let Some(ref mut backend) = state.urx_wgpu_full_backend {
-        if let Err(e) = backend.submit(scene, &mut encoder, &surface_view) {
+        if let Err(e) = backend.submit(scene, &mut encoder, &surface.target_view) {
             eprintln!("[render-hub] urx_wgpu_full submit error: {:?}", e);
         }
     }
+    surface.blitter.copy(&device, &mut encoder, &surface.target_view, &surface_view);
     queue.submit(std::iter::once(encoder.finish()));
     metrics.render_to_texture_us = r2t_t0.elapsed().as_micros() as u64;
 
@@ -640,27 +572,27 @@ fn submit_urx_wgpu_full_scene(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(not(target_arch = "wasm32"))]
     use uzor::layout::window::SoftwarePresenter;
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(not(target_arch = "wasm32"))]
     use uzor::render::ShapeHelpers;
     use uzor_urx_core::math::{Affine, Brush, Color, Gradient};
     use uzor_urx_core::scene::{DrawCommand, Scene};
     use uzor_urx_core::Rect;
 
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(not(target_arch = "wasm32"))]
     struct NoopPresenter;
 
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(not(target_arch = "wasm32"))]
     impl SoftwarePresenter for NoopPresenter {
         fn present(&mut self, _pixels: &[u8], _width: u32, _height: u32) {}
         fn resize(&mut self, _width: u32, _height: u32) {}
     }
 
     #[test]
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(not(target_arch = "wasm32"))]
     fn with_urx_scene_restores_and_retains_submitted_scene() {
-        let mut state = crate::factory::WindowRenderState::new_cpu(64, 64, Box::new(NoopPresenter));
+        let mut state = crate::factory::WindowRenderState::new_urx_cpu(64, 64, Box::new(NoopPresenter));
         let mut context = uzor_render_urx::UrxRenderContext::new(1.0);
         context.begin_frame(64, 64);
         for x in 0..32 {
@@ -681,6 +613,29 @@ mod tests {
         assert_eq!(context.scene().len(), 32);
         assert_eq!(context.scene().commands.capacity(), capacity);
         assert_eq!(context.revision(), revision);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn software_urx_readback_tracks_size_scale_and_alpha() {
+        let mut state = super::WindowRenderState::new_urx_cpu(32, 20, Box::new(NoopPresenter));
+        assert!(state.gpu_handles().is_none());
+        for (width, height, scale) in [(32, 20, 2.0), (16, 10, 1.0)] {
+            state.resize_surface(width, height);
+            assert!(state.software_readback().is_none());
+            state.with_render_context_at_dpr(scale, |ctx| {
+                assert_eq!(ctx.dpr(), scale);
+                ctx.scale(scale, scale);
+                ctx.set_fill_color("#ff000080");
+                ctx.fill_rect(2.0, 2.0, 4.0, 4.0);
+            }).unwrap();
+            assert!(!super::submit_urx_cpu(&mut state, &mut Default::default()));
+            let (rgba, w, h) = state.software_readback().unwrap();
+            assert_eq!((w, h), (width, height));
+            let ink = ((4 * scale as usize) * (w as usize + 1)) * 4;
+            assert_eq!(&rgba[ink..ink + 4], &[128, 0, 0, 128]);
+            assert_eq!(&rgba[..4], &[0; 4]);
+        }
     }
 
     #[test]

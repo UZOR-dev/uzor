@@ -30,7 +30,20 @@ where
     // VelloGpu multi-scene branch is equivalent when regions.len() <= 1;
     // for multiple regions we still paint each into the same context so
     // every compiled backend works without a second Scene allocation.
-    let painted = render_state.with_render_context(|ctx| {
+    let urx = render_state.backend().is_urx();
+    let dpr = if req.dpr.is_finite() && req.dpr > 0.0 { req.dpr } else { 1.0 };
+    let painted = render_state.with_render_context_at_dpr(dpr, |ctx| {
+        if urx {
+            // URX clears to transparent. Paint the host background once in
+            // physical pixels before entering the kernel's logical viewport.
+            if req.background & 0xff != 0 {
+                ctx.save();
+                ctx.set_fill_color(&format!("#{:08x}", req.background));
+                ctx.fill_rect(0.0, 0.0, req.size.width as f64, req.size.height as f64);
+                ctx.restore();
+            }
+            ctx.scale(dpr, dpr);
+        }
         if req.regions.is_empty() {
             runtime.paint(req, ctx);
         } else {
@@ -72,5 +85,5 @@ fn color_from_u32(rgba: u32) -> AlphaColor<Srgb> {
     let g = ((rgba >> 16) & 0xff) as f32 / 255.0;
     let b = ((rgba >> 8) & 0xff) as f32 / 255.0;
     let a = (rgba & 0xff) as f32 / 255.0;
-    AlphaColor::new([r, g, b, if a == 0.0 { 1.0 } else { a }])
+    AlphaColor::new([r, g, b, a])
 }

@@ -19,4 +19,7 @@
 
 mod context;
 
+#[cfg(feature = "offscreen")]
+pub mod offscreen;
+
 pub use context::UrxRenderContext;

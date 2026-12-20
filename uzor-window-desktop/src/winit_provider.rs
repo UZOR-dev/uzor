@@ -52,9 +52,8 @@ pub struct SendSyncHandlePair(
     pub RawDisplayHandle,
     /// Live winit window, when the handle was minted from one.
     ///
-    /// The render hub uses this only after a GPU device request fails, so
-    /// TinySkia can present through [`WinitSoftbufferPresenter`] instead of
-    /// dropping the window. `None` keeps the raw-handle-only shape.
+    /// The render hub retains the window for the surface lifetime and
+    /// uses it for software presentation when there is no GPU device.
     pub Option<std::sync::Arc<Window>>,
 );
 

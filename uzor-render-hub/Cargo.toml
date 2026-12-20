@@ -8,28 +8,24 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "uzor-render-hub: unified rendering backend hub — auto-detects GPU, instantiates the right backend (vello-gpu / vello-hybrid / wgpu-instanced / vello-cpu / tiny-skia), submits frames, collects metrics."
+description = "Uzor rendering hub with URX software and GPU presentation and optional comparison backends."
 
 [features]
-# Every backend is compiled by default, so consumers that depend on this
-# crate without naming features keep the full backend set. Consumers that
-# only need a subset use `default-features = false` plus the backends they
-# want. `RenderBackend` / `RenderFamily` / `RecommendedBackend` keep every
-# variant regardless of features; requesting a backend that is not compiled
-# in yields no factory / no render context / a skipped frame.
-default = ["tiny-skia", "vello-cpu", "vello-gpu", "vello-hybrid", "wgpu-instanced", "urx", "urx-3d"]
+# Keep all enum variants available for saved preferences. Only requested
+# backends acquire a factory. Comparisons can opt into the previous full set.
+default = ["urx", "urx-3d"]
+all-backends = ["default", "tiny-skia", "vello-cpu", "vello-gpu", "vello-hybrid", "wgpu-instanced"]
 # CPU rasterisers. On their own they present through `SurfaceMode::Software`
 # (a `SoftwarePresenter`); combined with `gpu` they can also upload into the
 # shared wgpu swapchain.
 tiny-skia = ["dep:uzor-render-tiny-skia"]
 vello-cpu = ["dep:uzor-render-vello-cpu"]
 # GPU backends.
-vello-gpu = ["gpu", "dep:uzor-render-vello-gpu"]
+vello-gpu = ["gpu", "dep:vello", "dep:uzor-render-vello-gpu"]
 vello-hybrid = ["gpu", "dep:uzor-render-vello-hybrid", "dep:vello_hybrid"]
 wgpu-instanced = ["gpu", "dep:uzor-render-wgpu-instanced"]
 # URX family (UrxCpu / UrxWgpu / UrxHybrid / UrxWgpuFull + the retained
-# `UrxEngine` channel). Every URX backend presents through the wgpu
-# swapchain, so this implies `gpu`.
+# engine). UrxCpu can present through softbuffer without a device.
 urx = [
     "gpu",
     "dep:uzor-render-urx",
@@ -41,10 +37,8 @@ urx = [
 ]
 # URX 3D renderer, particles, physics and the composed 2D+3D submit path.
 urx-3d = ["urx", "dep:uzor-urx-3d", "dep:uzor-urx-physics"]
-# Shared GPU plumbing: wgpu device pool + swapchain (`GpuDevicePool` is
-# vello's `util::RenderContext`), adapter detection, winit raw-handle
-# surface creation. Implied by every GPU backend.
-gpu = ["dep:wgpu", "dep:vello", "dep:pollster", "dep:winit", "dep:uzor-window-desktop", "uzor-urx-core/pipeline-cache"]
+# Device selection, swapchain, upload and readback use wgpu directly.
+gpu = ["dep:wgpu", "dep:pollster", "dep:winit", "dep:uzor-window-desktop", "uzor-urx-core/pipeline-cache"]
 
 [dependencies]
 uzor = { workspace = true }
@@ -63,10 +57,6 @@ uzor-render-urx = { workspace = true, optional = true }
 uzor-urx-cpu = { workspace = true, features = ["glyph"], optional = true }
 uzor-urx-wgpu = { workspace = true, optional = true }
 uzor-urx-hybrid = { workspace = true, optional = true }
-# urx-wgpu-full has a different consumer API (encode → upload → dispatch +
-# blit) than the (Scene → render → bytes) shape of the other three. It will
-# be wired separately once the convenience wrapper lands. For now the
-# `UrxWgpuFull` enum variant exists but renders nothing (logged as TODO).
 uzor-urx-wgpu-full = { workspace = true, optional = true }
 uzor-urx-engine = { workspace = true, features = ["wgpu-backend", "hybrid-backend", "full-gpu-backend"], optional = true }
 uzor-urx-3d = { workspace = true, optional = true }

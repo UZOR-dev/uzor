@@ -14,11 +14,10 @@
 //!
 //! # Cargo features
 //!
-//! Every backend sits behind its own feature; `default` enables all of
-//! them. `tiny-skia` and `vello-cpu` are pure CPU (software presentation
-//! only, unless `gpu` is also on); `vello-gpu`, `vello-hybrid`,
-//! `wgpu-instanced`, `urx` and `urx-3d` each imply the internal `gpu`
-//! feature (wgpu + vello device pool + winit surface plumbing).
+//! The default includes URX 2D and 3D. Select only `urx` for 2D or
+//! `all-backends` for comparisons. The `gpu` feature provides a shared
+//! wgpu device pool and swapchain without selecting a renderer.
+//! URX CPU also supports a software presenter without a GPU device.
 //! [`RenderBackend`] keeps every variant in every build; use
 //! [`is_backend_compiled`] to ask whether a variant is usable.
 
@@ -27,6 +26,8 @@ pub mod detect;
 pub mod hub;
 pub mod metrics;
 pub mod factory;
+#[cfg(feature = "gpu")]
+mod gpu;
 pub mod submit;
 #[cfg(feature = "urx")]
 pub mod submit_urx;
@@ -57,7 +58,9 @@ pub use hub::{BackendPool, HubError, PerfSettings, RenderHub};
 pub use metrics::RenderMetrics;
 pub use factory::{BackendContext, Submit3DError, WindowRenderState};
 #[cfg(feature = "gpu")]
-pub use factory::GpuDevicePool;
+pub use gpu::{GpuDevicePool, RenderSurface};
+#[cfg(feature = "gpu")]
+pub use wgpu;
 #[cfg(feature = "urx-3d")]
 pub use factory::UrxCapture3D;
 pub use retained::RetainedCache;
