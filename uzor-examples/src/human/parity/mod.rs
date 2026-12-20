@@ -52,19 +52,32 @@ struct Session {
     report: Value,
     size: (u32,u32),
     manual: u64,
+    next_delta_ms: u64,
     blurred: Option<&'static str>,
 }
 
 impl Session {
-    fn new(open: &Mount, case: Value) -> Result<Self,String> {
+    fn new(open: &Mount, mut case: Value) -> Result<Self,String> {
+        // The guest receives the original portable file. Use the same
+        // Framework translation for the viewer's timeline and seek IDs.
+        let load = json!({"op":"load","case":case});
+        if let Some(recording) = case.get("recording") {
+            if case.get("steps").is_some() { return Err("choose steps or recording".into()); }
+            let steps = fw::parity::recorded_steps(recording,&case["selectors"])?;
+            case.as_object_mut().unwrap().remove("recording");
+            case["steps"] = steps;
+        }
         if case["version"] != 1 || !case["id"].is_string() || !case["steps"].is_array() {
             return Err("expected a v1 case with id and steps".into());
         }
         let length = |field: &str| case["viewport"][field].as_f64()
             .filter(|v| v.is_finite() && *v > 0.0).ok_or("invalid logical viewport");
         let viewport = [length("width")?,length("height")?];
-        let mut session = Self { guest: open()?, case, viewport, report: Value::Null, size:(0,0), manual:0, blurred:None };
-        session.execute(json!({"op":"load","case":session.case}))?;
+        let mut session = Self {
+            guest:open()?, case, viewport, report:Value::Null, size:(0,0),
+            manual:0, next_delta_ms:0, blurred:None,
+        };
+        session.execute(load)?;
         if !session.report["a"].is_object() || !session.report["b"].is_object() {
             return Err(format!("cannot mount pair: {}",session.report["missing"]));
         }
@@ -82,17 +95,18 @@ impl Session {
         }
         self.size = guest::dimensions(&reply)?;
         self.report = reply;
-        if reset { self.manual = 0; self.blurred = None; }
+        if reset { self.manual = 0; self.next_delta_ms = 0; self.blurred = None; }
         Ok(())
     }
 
     fn position(&self) -> usize { self.report["position"].as_u64().unwrap_or(0) as usize }
     fn total(&self) -> usize { self.report["total"].as_u64().unwrap_or(0) as usize }
 
-    // A mismatch may occur on key down, while the case checks its
-    // expectation at key up. Preserve both facts and the original report.
+    // Framework reports the expectation even when the mismatch precedes
+    // the assertion. Keep compatibility with earlier v1 adapters.
     fn step_expectation(&self) -> Option<&Value> {
         let first = &self.report["first"];
+        if first["has_expectation"]==true { return first.get("expected"); }
         let step = self.case["steps"].as_array()?.iter().find(|step|step["id"]==first["step_id"])?;
         step["expect"].get(first["field"].as_str()?)
     }
@@ -272,6 +286,8 @@ impl Viewer {
             "problem":self.problem,"playing":self.playing,"linked":self.linked,
             "selected":self.selected.id(),"capture":self.pointer.owner.map(|o|o.lane.id()),
             "tab":self.tab.id(),"manual":self.session.manual,"viewport":self.session.viewport,
+            "clocks":r["clocks"],"next_delta_ms":self.session.next_delta_ms,
+            "missing":r["missing"],"interactive":r["interactive"],
             "size":self.session.size,"layers":guest::LAYERS.map(|s|self.frame(s).is_some()),
             "panels":self.panels.map(rect),"a":r["a"],"b":r["b"]
         })
@@ -280,6 +296,25 @@ impl Viewer {
     fn frame(&self, layer: &str) -> Option<&[u8]> {
         let (w,h) = self.session.size;
         self.session.guest.rgba(layer).filter(|b| b.len() == (w*h*4) as usize)
+    }
+
+    // Expose the guest planes at their original resolution, without the
+    // preview transform, selection outlines or a second dispatch to the Lab.
+    fn captured_report(&self, images:bool) -> Result<Value,String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut report = self.session.report.clone();
+        if images {
+            let (w,h) = self.session.size;
+            let mut size = 0;
+            for layer in guest::LAYERS {
+                let pixels = self.frame(layer).ok_or_else(||format!("missing guest plane {layer}"))?;
+                let png = fw::offscreen::encode_rgba_png(pixels,w,h)?;
+                size += png.len();
+                if size > 45 << 20 { return Err("guest images exceed the v1 transport budget".into()); }
+                report["images"][layer] = Value::String(STANDARD.encode(png));
+            }
+        }
+        Ok(report)
     }
 }
 
@@ -342,9 +377,9 @@ impl fw::App for Viewer {
         vec![("hus-controls".into(),true),("hus-report".into(),true),("app-command".into(),false)]
     }
 
-    fn dev_rpc(&self, method:&str,_:&Value) -> Option<Result<Value,String>> {
+    fn dev_rpc(&self, method:&str,params:&Value) -> Option<Result<Value,String>> {
         Some(Ok(match method {
-            "hus-report" => self.session.report.clone(),
+            "hus-report" => return Some(self.captured_report(params["images"]==true)),
             "hus-controls" => json!({
                 "panels":self.panels.map(rect),"viewport":self.session.viewport,
                 "items":self.controls.iter().map(|(a,r)|json!({"id":a.id(),"rect":rect(*r)})).collect::<Vec<_>>(),
@@ -356,6 +391,13 @@ impl fw::App for Viewer {
     fn automation_command(&mut self, cmd:&Value) -> Option<Result<Value,String>> {
         Some((|| {
             let id = cmd["id"].as_str().ok_or("missing control id")?;
+            if id == "next-delta" {
+                // This arms the next guest input only. It never advances a
+                // guest or changes the recorded case by itself.
+                self.session.next_delta_ms = cmd["dt_ms"].as_u64().filter(|n|*n<=86_400_000)
+                    .ok_or("invalid dt_ms")?;
+                return Ok(self.state());
+            }
             if self.pointer.owner.is_some() { return Err("finish the active drag first".into()); }
             let (action,_) = self.controls.iter().find(|(a,_)|a.id()==id).ok_or("control unavailable")?;
             self.act(*action)?;

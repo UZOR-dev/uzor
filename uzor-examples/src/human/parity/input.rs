@@ -58,9 +58,10 @@ impl Viewer {
         self.playing = false;
         self.offset = 0;
         self.session.manual += 1;
+        let dt_ms = std::mem::take(&mut self.session.next_delta_ms);
         self.session.execute(json!({
             "op":"input","side":side,"step":{
-                "id":format!("manual-{}",self.session.manual),"dt_ms":0,"mode":"spatial",
+                "id":format!("manual-{}",self.session.manual),"dt_ms":dt_ms,"mode":"spatial",
                 "method":method,"params":params
             }
         }))
@@ -144,7 +145,13 @@ impl Viewer {
     }
 
     pub(super) fn key(&mut self, key: KeyInput) -> Result<(),String> {
-        if key.state == KeyState::Up || key.mods.ctrl || key.mods.meta || key.mods.alt { return Ok(()); }
+        if key.state == KeyState::Up || key.mods.alt { return Ok(()); }
+        if key.mods.ctrl || key.mods.meta {
+            if key.code == KeyCode::A && !key.mods.shift {
+                return self.manual(self.destination(),"key",json!({"key":"Ctrl+A"}));
+            }
+            return Ok(());
+        }
         use KeyCode::*;
         match key.code {
             Enter|Tab|Escape|Backspace|Delete|Home|End|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Space =>

@@ -2,6 +2,7 @@
 use super::{Action, Lane, PageSpec, Viewer, fw, guest};
 use fw::{HeadlessHost, InputEvent, Point, PointerInput, WindowInput};
 use fw::automation::{AutoCmd, AutoReply};
+use serde_json::json;
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -20,7 +21,11 @@ fn dispatch(host:&mut Host, cmd:AutoCmd) -> AutoReply {
 }
 
 fn open() -> Host {
-    let viewer = Viewer::new(guest::local(),guest::samples().unwrap()).unwrap();
+    open_cases(guest::samples().unwrap())
+}
+
+fn open_cases(cases:Vec<super::Source>) -> Host {
+    let viewer = Viewer::new(guest::local(),cases).unwrap();
     let config = viewer.config();
     let (mut h,_) = Host::new(viewer,config);
     for _ in 0..4 { h.advance(0.02); }
@@ -80,16 +85,80 @@ fn scaled_edge_isolation_and_capture() {
         let drag = InputEvent::Pointer(PointerInput::Moved{pos:outside,mods:Default::default()});
         input(&mut h,vec![InputEvent::Window(WindowInput::Focused(true)),down(handle),drag]);
         for side in ["a","b"] {
-            assert_eq!(h.runtime().app().session.report[side]["interaction"]["capture"],"drag");
+            let interaction = &h.runtime().app().session.report[side]["interaction"];
+            assert_eq!(interaction["capture"],"drag");
+            assert_eq!(interaction["cursor_icon"],"Grab");
+            assert_eq!(interaction["cursor_pressed"],true);
         }
         let finish = if blur { InputEvent::Window(WindowInput::Focused(false)) } else { up(outside) };
         input(&mut h,vec![finish]);
         let app = h.runtime().app();
         assert!(app.pointer.owner.is_none());
         for side in ["a","b"] {
-            assert!(app.session.report[side]["interaction"]["capture"].is_null());
+            let interaction = &app.session.report[side]["interaction"];
+            assert!(interaction["capture"].is_null());
+            assert_eq!(interaction["cursor_pressed"],false);
+            if blur { assert!(interaction["cursor"].is_null()); }
         }
     }
+}
+
+#[test]
+fn isolated_time_moves_with_delivery_only() {
+    let mut h = open();
+    let initial = h.runtime().app().session.report.clone();
+    tap(&mut h,Action::Link);
+    for (lane,delta,clocks) in [(Lane::B,37,[0,37]),(Lane::A,11,[11,37]),(Lane::A,9,[20,46])] {
+        let reply = dispatch(&mut h,AutoCmd::DevRpc {
+            method:"app-command".into(),params:json!({"cmd":{"id":"next-delta","dt_ms":delta}})
+        });
+        assert!(matches!(reply,AutoReply::DevRpc(Some(Ok(_)))));
+        if delta==9 { tap(&mut h,Action::Link); }
+        let previous = h.runtime().app().session.report.clone();
+        let point = at(&h,lane,57.,76.);
+        input(&mut h,vec![down(point),up(point)]);
+        let current = &h.runtime().app().session.report;
+        assert_eq!(current["clocks"],json!(clocks));
+        let events = current["events"].as_array().unwrap();
+        for event in events.iter().rev().take(2) {
+            assert_eq!(event["t_ms"],clocks[lane as usize]);
+            assert_eq!(event["clocks"],current["clocks"]);
+            if delta!=9 {
+                let other = if lane==Lane::A { "b" } else { "a" };
+                assert!(event["input"][other].is_null());
+                assert_eq!(event[other],previous[other]);
+            }
+        }
+    }
+    tap(&mut h,Action::Reset);
+    assert!(h.runtime().app().session.report==initial);
+}
+
+#[test]
+fn recording_replays_with_the_framework_selector_and_clock_mapping() {
+    let mut case = fw::parity::builtin("dialog_value_diverges").unwrap();
+    case.as_object_mut().unwrap().remove("steps");
+    case["selectors"] = json!({"#ui.value":"value"});
+    case["recording"] = json!([
+        {"t_ms":0,"method":"click","params":{"selector":"#ui.value"}},
+        {"t_ms":10,"method":"type","params":{"into":"#ui.value","clear":true,"text":"25"}},
+        {"t_ms":20,"method":"key","params":{"key":"Enter"}}
+    ]);
+    let mut h = open_cases(vec![super::Source::Embedded(case.clone())]);
+    tap(&mut h,Action::Seek(2));
+    let session = &h.runtime().app().session;
+    assert_eq!(session.report["a"]["state"]["draft"],"25");
+    assert_eq!(session.report["clocks"],json!([10,10]));
+    tap(&mut h,Action::Replay);
+    let r = &h.runtime().app().session.report;
+    assert_eq!(r["first"]["step_id"],"recorded-3");
+    assert_eq!(r["first"]["field"],"state.value");
+    assert_eq!(r["clocks"],json!([20,20]));
+    let mut lab = fw::parity::Lab::default();
+    lab.command(json!({"version":1,"op":"load","case":case}));
+    assert!(*r==lab.command(json!({"version":1,"op":"run"})));
+    case["selectors"] = json!({});
+    assert!(Viewer::new(guest::local(),vec![super::Source::Embedded(case)]).is_err());
 }
 
 #[test]
@@ -112,6 +181,7 @@ fn playback_moves_on_timers_and_freezes_on_pause() {
 
 #[test]
 fn paired_replay_matches_the_unattended_lab() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
     let mut h = open();
     for (i,id) in guest::CASES.iter().enumerate() {
         tap(&mut h,Action::Select(i));
@@ -124,11 +194,21 @@ fn paired_replay_matches_the_unattended_lab() {
         }, "{id}");
         let app = h.runtime().app();
         assert!(app.session.report == expected, "{id} differs from standalone");
+        let images = app.captured_report(true).unwrap();
         for layer in guest::LAYERS {
             assert!(app.frame(layer).is_some() && app.frame(layer)==lab.rgba(layer),"{id} {layer}");
+            let bytes = STANDARD.decode(images["images"][layer].as_str().unwrap()).unwrap();
+            assert!(bytes==lab.png(layer).unwrap(),"{id} encoded {layer}");
         }
+        assert!(app.captured_report(false).unwrap()==expected,"{id} readback changed the report");
         if *id=="dialog_value_diverges" {
-            assert_eq!(app.session.step_expectation(),Some(&serde_json::json!(25)));
+            let first = &app.session.report["first"];
+            assert_eq!(first["seq"],8);
+            assert_eq!(first["input"]["a"]["phase"],"down");
+            assert_eq!(first["has_expectation"],true);
+            assert_eq!(first["expected"],25);
+            assert_eq!(first["step_expectations"]["state.value"],25);
+            assert_eq!(app.session.step_expectation(),Some(&json!(25)));
         }
         if expected["status"]=="fail" {
             tap(&mut h,Action::First);

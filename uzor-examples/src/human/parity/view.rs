@@ -17,7 +17,8 @@ const HIGHLIGHT: &str = "#213b39";
 const FIELDS: &[&str] = &[
     "state.value","state.draft","state.selected","effects.counts","route.target",
     "interaction.focus","interaction.capture","interaction.press","interaction.hover",
-    "interaction.overlays","interaction.scroll","interaction.cursor","route.blocker",
+    "interaction.overlays","interaction.scroll","interaction.cursor_icon","interaction.cursor_pressed",
+    "interaction.cursor","route.blocker",
     "route.layer","route.widget","route.consumed","state.background","state.background_scroll",
     "state.theme","state.accent","effects.items","state","interaction",
 ];
@@ -193,7 +194,11 @@ impl Viewer {
         d.rect(if selected || hot {color} else {LINE},x+20.,73.,25.,24.,5.);
         d.mid(&id.to_uppercase(),x+32.,85.,14,if selected || hot {BG} else {INK});
         d.label(&show(&version["implementation"],18),x+56.,85.,15,INK);
-        d.label(&show(&version["revision"],22),x+226.,85.,12,DIM);
+        d.label(&show(&version["revision"],15),x+210.,85.,12,DIM);
+        let clocks = &self.session.report["clocks"];
+        if let Some(ms) = clocks[lane as usize].as_u64() {
+            d.end(&format!("{ms} мс"),x+w-99.,85.,12,if clocks[0]!=clocks[1] {color} else {DIM});
+        }
         let factor = [1.,0.8,0.6][self.zoom[lane as usize]];
         let r = fit(Rect::new(x+18.,112.,w-36.,bottom-130.),self.session.viewport,factor);
         let zoom = format!("{:.0} %",100.*r.width/self.session.viewport[0]);
@@ -332,9 +337,14 @@ impl Viewer {
                         d.rect("#392920",x,top,w-x-20.,25.,0.);
                         d.rect(DIFF,x,top,2.,25.,0.);
                     }
-                    d.label(&format!("#{}   {} ms",e["seq"],e["t_ms"]),x+10.,ty,12,DIM);
+                    let ms = e["clocks"][self.selected as usize].as_u64().unwrap_or_else(||e["t_ms"].as_u64().unwrap_or(0));
+                    d.label(&format!("#{}   {ms} ms",e["seq"]),x+10.,ty,12,DIM);
                     d.label(&show(&e["step_id"],22),x+152.,ty,13,INK);
                     d.label(&show(&e["mode"],12),x+342.,ty,12,DIM);
+                    if input.is_null() && matches!(e["input"]["side"].as_str(),Some("a"|"b")) {
+                        d.label("Без ввода",x+455.,ty,13,DIM);
+                        continue;
+                    }
                     d.label(&action,x+455.,ty,13,INK);
                     d.label(&format!("{}   /   {}",selected.to_uppercase(),show(&route["target"],19)),x+600.,ty,13,AQUA);
                     d.label(&show(&route["layer"],16),x+815.,ty,13,DIM);
