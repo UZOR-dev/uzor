@@ -1,10 +1,12 @@
 // Browser surface adapter for offline WASM hosts. The host owns the
 // simulation, its camera and geometry. No probing outside the canvas.
 const UzorPresentation=(()=>{
-function dimensions(width,height,limit,software){
+function dimensions(width,height,limit,software,detail=false){
  const x=Math.max(1,width||1),y=Math.max(1,height||1);
- const side=software?512:1440,area=software?152000:1350000;
- const ratio=Math.min(window.devicePixelRatio||1,Math.min(side,limit)/x,side/y,Math.sqrt(area/(x*y)));
+ // Larger software surfaces must be explicitly supported by the WASM core.
+ const side=software?(detail?832:512):(detail?2560:1440);
+ const area=software?(detail?832*480:152000):(detail?2560*1440:1350000);
+ const ratio=Math.min(window.devicePixelRatio||1,Math.min(side,limit)/x,(detail?Math.min(side,limit):side)/y,Math.sqrt(area/(x*y)));
  return [Math.max(1,Math.floor(x*ratio)),Math.max(1,Math.floor(y*ratio))];
 }
 function sizeCanvas(c,w,h){
@@ -54,12 +56,15 @@ function create(target,core,factory,policy=()=>null,invalidate=()=>{}){
  function present(packet,paint){
     const now=performance.now(),dt=now-last;last=now;
     // Use a sustained overload signal. Ignore idle intervals in the menus.
-    if(!packet.idle&&dt>0&&dt<350){
+    const floor=packet.minScale??.55;
+    const adapt=!packet.idle&&!packet.fixedSize&&dt>0&&dt<350;
+    if(!adapt)slow=fast=heavy=0;
+    if(adapt){
       slow=dt>40?slow+1:0;fast=dt<21?fast+1:0;
-      if(slow>=8){stats.scale=Math.max(.55,stats.scale-.15);slow=0}
+      if(slow>=(packet.detail?18:8)){stats.scale=Math.max(floor,stats.scale-.1);slow=0}
       if(fast>=140){stats.scale=Math.min(1,stats.scale+.05);fast=0}
     }
-    if(!packet.idle&&dt>78&&dt<350&&stats.scale<=.56&&stats.backend!=='cpu'&&requested==='auto'){
+    if(adapt&&dt>78&&stats.scale<=floor+.01&&stats.backend!=='cpu'&&requested==='auto'){
       if(++heavy>=12){fault='slow-device';select()}
     }else heavy=0;
     stats.frames++;stats.width=packet.w;stats.height=packet.h;
@@ -70,12 +75,15 @@ function create(target,core,factory,policy=()=>null,invalidate=()=>{}){
     if(!overlay){
        overlay=document.createElement('canvas');
        overlay.setAttribute('aria-hidden','true');overlay.style.pointerEvents='none';
-       overlay.className=target.className;overlay.style.imageRendering='pixelated';
+       overlay.className=target.className;
        ctx=overlay.getContext('2d',{alpha:false});
        if(!ctx)throw Error('Canvas 2D unavailable');
     }
     if(target.nextSibling!==overlay)target.after(overlay);
-    if(packet.w>512||packet.h>512||packet.w*packet.h>152000)[packet.w,packet.h]=dimensions(packet.w,packet.h,512,true);
+    overlay.style.imageRendering=packet.smooth?'auto':'pixelated';
+    const side=packet.detail?832:512;
+    if(packet.w>side||packet.h>side||packet.w*packet.h>(packet.detail?832*480:152000))
+       [packet.w,packet.h]=dimensions(packet.w,packet.h,side,true,packet.detail);
     const {w,h}=packet;stats.width=w;stats.height=h;
     sizeCanvas(overlay,w,h);
     const ptr=core.sw_frame(w,h,packet.mode);

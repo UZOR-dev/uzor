@@ -65,7 +65,7 @@ impl Props{
     }
     pub fn tick(&mut self,dt:f32){
         self.cleaner=(self.cleaner-dt).max(0.);
-        self.punch=(self.punch-dt).max(0.);
+        self.punch=if self.punch<=dt+f32::EPSILON{0.}else{self.punch-dt};
         for (i,b) in self.items.iter_mut().enumerate(){
             if !b.moved||b.asleep||self.held==Some(i){continue;}
             let radius=match i{2=>0.318,9=>0.293,10=>0.134,5=>0.045,13.. =>0.067,_=>0.037};

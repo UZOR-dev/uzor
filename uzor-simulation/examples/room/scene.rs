@@ -16,7 +16,139 @@ const DARK:u32=0x242239;
 const SHELL:u32=0xcebaa0;
 const GLOW:u32=0x1000000;
 
+
+// Arm angles are relative to the chest. The elbow and hand are downstream
+// of the shoulder, including during recoil, a slide and the first-person pass.
+pub(super) const STRIKE:f32=0.40;
+
+#[derive(Clone,Copy,Default)]
+struct Reach{remaining:f32,carrying:bool,pitch:f32}
+
+impl Reach{
+    fn from_room(room:&super::Room)->Self{
+        Self{remaining:room.props.punch,carrying:room.props.held.is_some(),pitch:room.pitch}
+    }
+    fn arm(self,d:f32,swing:f32,duck:f32)->[Vec3;3]{
+        let shoulder=v(d*0.205,1.173,0.);
+        let rest=-swing*0.63+duck*0.48;
+        let (mut raise,mut bend,mut spread,mut cross)=(rest,0.42,0.30*d,-0.10*d);
+        if d>0.&&self.carrying{
+            raise=0.67+duck*0.62;
+            bend=1.18;
+            spread=0.34;
+            cross=-0.16;
+        }else if self.remaining>0.{
+            let t=1.-self.remaining/STRIKE;
+            let smooth=|x:f32|{let a=x.clamp(0.,1.);a*a*(3.-2.*a)};
+            let guard=smooth(t/0.22)*smooth((1.-t)/0.38);
+            let reach=smooth((t-0.18)/0.25)*smooth((0.82-t)/0.34);
+            let aim=self.pitch.clamp(-0.65,0.65)+duck*0.87;
+            raise+=(0.29+aim*0.45-rest)*guard;
+            bend+=1.36*guard;
+            if d>0.{
+                raise+=(1.25+aim*0.55)*reach;
+                bend-=1.63*reach;
+                spread+=0.24*guard-0.64*reach;
+                cross-=0.20*reach;
+            }
+        }
+        let link=|a:f32,b:f32|v(b,-a.cos(),-a.sin()).normalize();
+        let elbow=shoulder+link(raise,spread)*0.274;
+        let hand=elbow+link(raise+bend,cross)*0.253;
+        [shoulder,elbow,hand]
+    }
+}
+
+fn swing(walk:f32,amount:f32,duck:f32,air:f32)->f32{
+    (walk.sin()*(1.-air)+air*0.86)*amount*(1.-duck)
+}
+fn body_y(height:f32,walk:f32,amount:f32,air:f32,duck:f32)->f32{
+    0.062+height-duck*0.556+amount*(walk*2.).cos()*0.022*(1.-air)
+}
+fn chest(duck:f32)->(Vec3,Quat){
+    (v(0.,0.74,0.),Quat::from_rotation_x(-duck*0.87))
+}
+
+fn third_person(room:&super::Room)->bool{room.out[10]>0.44}
+fn right_arm(room:&super::Room)->[Vec3;3]{
+    let m=&room.motion;
+    let air=if m.grounded{0.}else{1.};
+    let mut reach=Reach::from_room(room);
+    if !third_person(room){
+        let eye=Vec3::from_slice(&room.out[7..10]);
+        let turn=Quat::from_rotation_y(-room.yaw)*Quat::from_rotation_x(room.pitch);
+        reach.pitch=0.;
+        let [a,b,c]=reach.arm(1.,0.,0.);
+        let shoulder=eye+turn*v(0.223,-0.237,-0.072);
+        return [a,b,c].map(|p|shoulder+turn*(p-a));
+    }
+    let base=v(room.x,body_y(m.height,room.stride,room.moving,air,m.crouch),room.z);
+    let turn=Quat::from_rotation_y(-room.face);
+    let (pivot,tilt)=chest(m.crouch);
+    reach.arm(1.,swing(room.stride,room.moving,m.crouch,air),m.crouch)
+        .map(|p|base+turn*(pivot+tilt*(p-pivot)))
+}
+
+thread_local!{static ARM:RefCell<[f32;9]>=const{RefCell::new([0.;9])};}
+#[no_mangle]
+pub extern "C" fn room_arm()->*const f32{
+    super::ROOM.with(|state|ARM.with(|slot|{
+        let mut out=slot.borrow_mut();
+        for (xyz,p) in out.chunks_exact_mut(3).zip(right_arm(&state.borrow())){
+            xyz.copy_from_slice(&p.to_array());
+        }
+        out.as_ptr()
+    }))
+}
+
+#[cfg(test)]
+mod arm_tests{
+    use super::*;
+    #[test]
+    fn punch_recovers_on_the_48th_tick(){
+        let mut r=super::super::Room::default();
+        r.action(21,999);
+        for _ in 0..47{r.props.tick(1./120.);}
+        assert!(r.props.punch>0.);
+        r.props.tick(1./120.);
+        assert_eq!(r.props.punch,0.);
+        r.action(21,999);
+        assert_eq!(r.props.punch,STRIKE);
+    }
+    #[test]
+    fn shoulder_stays_on_chest_and_links_keep_length(){
+        let mut room=super::super::Room::default();
+        for third in [true,false]{
+            room.third=third;
+            for duck in [0.,0.5,1.]{
+                room.motion.crouch=duck;
+                room.face=0.63;
+                room.snapshot();
+                assert_eq!(third_person(&room),third);
+                let anchor=right_arm(&room)[0];
+                if third&&duck==0.{assert!((anchor.y-1.235).abs()<0.001);}
+                for frame in 0..=48{
+                    room.props.punch=STRIKE*(1.-frame as f32/48.);
+                    let [a,b,c]=right_arm(&room);
+                    assert!(a.distance(anchor)<1e-5);
+                    assert!((a.distance(b)-0.274).abs()<1e-5);
+                    assert!((b.distance(c)-0.253).abs()<1e-5);
+                    if frame==22{assert!(c.distance(a)>0.51);}
+                }
+            }
+        }
+    }
+}
+
 impl Mesh{
+    fn sleeve(&mut self,[shoulder,elbow,hand]:[Vec3;3],fist:bool){
+        self.oval(shoulder,Vec3::splat(0.108),0x459590);
+        self.rod(shoulder,elbow,0.111,0.093,0x459590);
+        self.oval(elbow,Vec3::splat(0.094),0x337984);
+        self.rod(elbow,hand,0.095,0.068,0x337984);
+        self.rod(elbow.lerp(hand,0.77),elbow.lerp(hand,0.93),0.077,0.074,0xf7a643);
+        self.oval(hand,Vec3::splat(if fist{0.088}else{0.072}),0xffc399);
+    }
     fn new()->Self{Self{data:vec![],origin:Vec3::ZERO,yaw:Quat::IDENTITY}}
     fn push(&mut self,p:Vec3,n:Vec3,c:u32,uv:[f32;2],kind:f32){
         self.data.extend((self.origin+self.yaw*p).to_array());
@@ -423,15 +555,17 @@ impl Mesh{
         }
     }
     #[allow(clippy::too_many_arguments)]
-    fn visitor(&mut self,x:f32,z:f32,yaw:f32,walk:f32,amount:f32,height:f32,duck:f32,air:f32){
+    fn visitor(&mut self,x:f32,z:f32,yaw:f32,walk:f32,amount:f32,height:f32,duck:f32,air:f32,reach:Reach){
         self.data.clear();
         self.yaw=Quat::from_rotation_y(-yaw);
         self.origin=v(x,0.062,z);
         if air==0.{self.contact(0.,0.,0.,0.33,0.26);}
-        let drop=duck*0.556;
-        self.origin.y+=height-drop+amount*(walk*2.).cos()*0.022*(1.-air);
-        // Hinge the upper body about the hips during slides.
-        let upper=self.data.len();
+        self.origin.y=body_y(height,walk,amount,air,duck);
+        let root=self.origin;
+        let heading=self.yaw;
+        let (pivot,tilt)=chest(duck);
+        self.origin+=heading*(pivot-tilt*pivot);
+        self.yaw*=tilt;
         let skin=0xffc399;
         let coat=0x459590;
         let hair=0x332139;
@@ -458,8 +592,12 @@ impl Mesh{
             self.rod(v(d*0.253,1.513,0.),v(d*0.26,1.513,0.),0.06,0.046,0xffcc79);
             self.rod(v(d*0.21,1.54,0.),v(d*0.07,1.79,0.),0.038,0.044,flame);
             self.rod(v(d*0.12,1.633,-0.09),v(d*0.164,1.374,-0.125),0.09,0.024,hair);
-            let swing=(walk.sin()*(1.-air)+air*0.86)*d*amount*(1.-duck);
-            let lift=walk.cos().max(0.)*amount;
+            self.sleeve(reach.arm(d,d*swing(walk,amount,duck,air),duck),reach.remaining>0.);
+        }
+        self.origin=root;
+        self.yaw=heading;
+        for d in [-1.,1.]{
+            let swing=d*swing(walk,amount,duck,air);
             let hip=v(d*0.119,0.742,0.);
             let knee=hip+v(d*0.01,-0.327+swing.abs()*0.045,-swing*0.169-0.037)
                 .lerp(v(d*0.035,0.045,-0.31),duck).lerp(v(0.,-0.15,-0.27*d),air*0.65);
@@ -469,24 +607,6 @@ impl Mesh{
             self.rod(knee,foot,0.103,0.070,0x433962);
             self.b(foot.x,foot.y-0.004,foot.z-0.037,0.186,0.179,0.293,shoe);
             self.b(foot.x,foot.y-0.074,foot.z-0.037,0.193,0.052,0.301,0xf7b570);
-            let shoulder=v(d*0.193,1.158,0.);
-            let elbow=shoulder+v(d*0.083,-0.212,swing*0.128);
-            let hand=elbow+v(d*0.01,-0.175+lift*0.03,swing*0.104-0.054);
-            self.rod(shoulder,elbow,0.109,0.093,coat);
-            self.rod(elbow,hand,0.095,0.074,0x337984);
-            self.oval(hand,Vec3::splat(0.070),skin);
-        }
-        if duck>0.001{
-            let pivot=self.origin+v(0.,0.74,0.);
-            let turn=self.yaw*Quat::from_rotation_x(-duck*0.87)*self.yaw.inverse();
-            for point in self.data[upper..].chunks_exact_mut(12){
-                let rel=Vec3::from_slice(point)-pivot;
-                if rel.y< -0.02{continue;}
-                let next=turn*rel+pivot;
-                let normal=turn*Vec3::from_slice(&point[3..]);
-                point[..3].copy_from_slice(&next.to_array());
-                point[3..6].copy_from_slice(&normal.to_array());
-            }
         }
     }
 }
@@ -510,10 +630,18 @@ pub extern "C" fn room_vertices(actor:u32)->usize{
     if actor==0{SET.with(|m|m.borrow().data.len()/12)}else{AVATAR.with(|m|m.borrow().data.len()/12)}
 }
 #[no_mangle]
-pub extern "C" fn room_actor(x:f32,z:f32,heading:f32,walk:f32,movement:f32,height:f32,duck:f32,air:f32)->*const f32{
+pub extern "C" fn room_actor(cover:u32)->*const f32{
     AVATAR.with(|a|{
         let mut m=a.borrow_mut();
-        m.visitor(x,z,heading,walk,movement,height,duck,air);
+        if cover!=0{
+            m.visitor(0.50,-0.45,-2.76,0.,0.,0.,0.,0.,Reach::default());
+        }else{
+            super::ROOM.with(|slot|{
+                let r=slot.borrow();
+                m.visitor(r.x,r.z,r.face,r.stride,r.moving,r.motion.height,r.motion.crouch,
+                    if r.motion.grounded{0.}else{1.},Reach::from_room(&r));
+            });
+        }
         m.data.as_ptr()
     })
 }
@@ -539,7 +667,7 @@ pub extern "C" fn room_object(index:u32)->*const f32{
                 }
             }
             9=>{
-                m.visitor(0.,0.,TAU/2.,0.,0.,0.,0.,0.);
+                m.visitor(0.,0.,TAU/2.,0.,0.,0.,0.,0.,Reach::default());
                 for point in m.data.chunks_exact_mut(12){
                     let pos=(Vec3::from_slice(point)-v(0.,1.,0.))*0.51;
                     point[..3].copy_from_slice(&pos.to_array());
@@ -663,15 +791,11 @@ pub extern "C" fn room_extras(cover:u32)->*const f32{
             let mut scale=match id{1=>0.81,2=>0.708,9=>0.598,10=>0.321,_=>0.529};
             let mut q=if item.moved&&cover==0{Quat::from_rotation_y(item.yaw)}else if id==1||id==10{Quat::IDENTITY}else{Quat::from_rotation_y(TAU*0.25)};
             if held{
-                q=Quat::from_rotation_y(-state.yaw);
-                if state.third{
-                    center=v(state.x,state.motion.height+0.97-state.motion.crouch*0.51,state.z)+q*v(0.315,0.,-0.448);
-                    scale*=0.68;
-                }else{
-                    q*=Quat::from_rotation_x(state.pitch);
-                    center=Vec3::from_slice(&state.out[7..10])+q*v(0.278,-0.219,-0.57);
-                    scale=0.246;
-                }
+                let third=third_person(&state);
+                q=if third{Quat::from_rotation_y(-state.face)}
+                    else{Quat::from_rotation_y(-state.yaw)*Quat::from_rotation_x(state.pitch)};
+                center=right_arm(&state)[2]+q*v(-0.038,0.085,-0.051);
+                scale=if third{scale*0.68}else{0.246};
                 q*=Quat::from_rotation_y(-0.39);
             }else if id==1||id==5&&item.moved{
                 q*=Quat::from_rotation_x(-TAU/4.);
@@ -680,7 +804,7 @@ pub extern "C" fn room_extras(cover:u32)->*const f32{
                 mesh.origin=center;
                 mesh.yaw=if held{q*Quat::from_rotation_y(-TAU/4.)}
                     else if item.moved&&cover==0{q*Quat::from_rotation_x(TAU/4.)}else{Quat::IDENTITY};
-                let size=if held&&!state.third{size*0.61}else{size};
+                let size=if held&&!third_person(&state){size*0.61}else{size};
                 mesh.block(Vec3::ZERO,size,Quat::IDENTITY,color);
                 mesh.b(0.011,0.,0.,size.x-0.032,size.y-0.042,size.z+0.003,SHELL);
                 mesh.b(size.x*0.5+0.001,0.043,0.,0.008,0.029,size.z*0.7,0xf6d8a3);
@@ -697,16 +821,10 @@ pub extern "C" fn room_extras(cover:u32)->*const f32{
             }
             if !held{RANGES.with(|r|r.borrow_mut().push((start,mesh.data.len(),id as i32)));}
         }
-        if state.props.punch>0.&&cover==0{
-            let t=(state.props.punch*TAU/0.55).sin().max(0.);
-            let q=Quat::from_rotation_y(-state.yaw)*Quat::from_rotation_x(state.pitch);
-            mesh.origin=if state.third{v(state.x,state.motion.height+1.14,state.z)}
-                else{Vec3::from_slice(&state.out[7..10])};
-            mesh.yaw=q;
-            let hand=v(0.357-t*0.29,-0.318+t*0.252,-0.36-0.59*t);
-            mesh.rod(v(0.311,-0.39,-0.08),hand,0.121,0.093,0x378985);
-            mesh.oval(hand,v(0.115,0.104,0.139),0xe5a075);
-            for j in 0..4{mesh.b(hand.x-0.067+j as f32*0.046,hand.y+0.02,hand.z-0.086,0.042,0.121,0.075,0xffbb8a);}
+        if cover==0&&!third_person(&state)&&(state.props.punch>0.||state.props.held.is_some()){
+            mesh.origin=Vec3::ZERO;
+            mesh.yaw=Quat::IDENTITY;
+            mesh.sleeve(right_arm(&state),state.props.punch>0.);
         }
         mesh.data.as_ptr()
     })))

@@ -1,0 +1,38 @@
+{"op":"click","id":"play"}
+{"op":"expect","state":{"inside":true,"modal":"","virtualLocked":true,"pointerLocked":false}}
+{"op":"down","code":"Escape"}
+{"op":"repeat","code":"Escape"}
+{"op":"up","code":"Escape"}
+{"op":"expect","state":{"modal":"menu","virtualLocked":false,"pointerLocked":false}}
+{"op":"click","id":"settings"}
+{"op":"tap","code":"Escape"}
+{"op":"expect","state":{"modal":"menu","virtualLocked":false}}
+{"op":"tap","code":"Escape"}
+{"op":"expect","state":{"modal":"","virtualLocked":true,"pointerLocked":false}}
+{"op":"wait","ms":500}
+{"op":"record"}
+{"op":"relative","dx":-116,"dy":6}
+{"op":"wait","ms":310}
+{"op":"take","label":"Камера игрока"}
+{"op":"pause"}
+{"op":"orbit","angle":90}
+{"op":"take","label":"Плечо в покое"}
+{"op":"click","x":600,"y":340}
+{"op":"series","label":"Удар · сбоку","frames":8,"ticks":6}
+{"op":"orbit","angle":null}
+{"op":"tap","code":"KeyC"}
+{"op":"step","ticks":3}
+{"op":"click","x":620,"y":323}
+{"op":"series","label":"Удар · от первого лица","frames":5,"ticks":10}
+{"op":"tap","code":"KeyC"}
+{"op":"down","code":"KeyW"}
+{"op":"series","label":"Разгон","frames":4,"ticks":10}
+{"op":"tap","code":"Space"}
+{"op":"series","label":"Прыжок","frames":5,"ticks":14}
+{"op":"up","code":"KeyW"}
+{"op":"step","ticks":48}
+{"op":"take","label":"Приземление"}
+{"op":"stop"}
+{"op":"export","name":"Physics-v08"}
+{"op":"storyboard","name":"Floor207-v08"}
+{"op":"replay","verify":true}

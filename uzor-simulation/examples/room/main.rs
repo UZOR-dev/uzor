@@ -163,7 +163,7 @@ impl Room{
             }
             20=>self.seen|=v&127,
             21 if self.props.punch==0.&&self.props.held.is_none()=>{
-                self.props.punch=0.275;
+                self.props.punch=scene::STRIKE;
                 if !self.hall&&props::portable(v as usize){
                     let i=v as usize;
                     let b=&mut self.props.items[i];
@@ -219,7 +219,7 @@ impl Room{
         self.x=p.x;self.z=p.y;
         let speed=self.motion.velocity.length();
         self.stride+=speed*dt*3.17;
-        let heading=if speed<0.24{self.yaw}else{self.motion.velocity.x.atan2(-self.motion.velocity.y)};
+        let heading=if speed<0.24||self.props.punch>0.||self.props.held.is_some(){self.yaw}else{self.motion.velocity.x.atan2(-self.motion.velocity.y)};
         self.face+=angle(heading-self.face)*(dt*12.).min(1.);
         self.moving+=((speed*0.26).min(1.)-self.moving)*(dt*12.).min(1.);
         if let Some(course)=route{

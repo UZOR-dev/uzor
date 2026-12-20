@@ -10,11 +10,11 @@ button:hover,button:focus-visible{background:#ffffff23;outline:1px solid #fff3}
 button.on,.primary{color:var(--ink);background:var(--accent);box-shadow:0 3px 20px #ffba3517}
 button.on:hover,.primary:hover{background:#ffdf89}button:disabled{opacity:.5;pointer-events:none}
 canvas,#art,#shade,#lines,#lobby,#panel,#game{position:fixed;inset:0;width:100%;height:100%}
-canvas{image-rendering:pixelated}#spin{cursor:grab}#spin:active{cursor:grabbing}
+canvas{image-rendering:pixelated}#view{image-rendering:auto}body.crt #view{image-rendering:pixelated}#spin{cursor:grab}#spin:active{cursor:grabbing}
 #art{background-position:center;background-size:cover}
 #shade,#lines{pointer-events:none}
 #shade{background:radial-gradient(ellipse at center,transparent 58%,#0703145e)}
-#lines{background:repeating-linear-gradient(#0000 0 2px,#0b001c22 2px 3px);opacity:.7}
+#lines{background:repeating-linear-gradient(#0000 0 2px,#0b001c22 2px 3px);opacity:.46}
 #lobby{background:linear-gradient(90deg,#090b1bf7 0%,#0b1021b8 24%,#10132429 63%),linear-gradient(0deg,#0c1022 3%,#101427dd 18%,transparent 50%,transparent 74%,#060715cd);display:flex;flex-direction:column;padding:0 var(--gap) calc(var(--gap)*.68)}
 .row,header,nav,.actions,.meta,.bar,.entry,.split,.brand,.controls{display:flex;align-items:center;gap:12px}
 header,.bar{justify-content:space-between}
@@ -432,7 +432,80 @@ const hall=()=>s[48]===1;
 const doorAvailable=i=>i===4?s[47]<6:i===8?s[47]>0:true;
 // DevControl records the actual input applied to each frame, never text or OS input.
 __DEV_POINTER__
+__DEV_SCOPE__
+const scope=createUzorScope();
 const devPointer=createUzorPointer();
+
+// Only the player's trusted gestures may cross the browser boundary.
+// A DevControl session owns a different cursor for its whole lifetime.
+let devSession=new URLSearchParams(location.search).has('uzor-dev');
+const playing=()=>inside&&!modal&&!child&&!pc;
+const playerLocked=()=>document.pointerLockElement===canvas;
+let owned=false,pendingLock=false,lockFailed=false,touchPlay=false,lockFromKey=false;
+function beginDev(){
+ if(!devSession){
+   if(owned||pendingLock||document.pointerLockElement||document.fullscreenElement)throw Error('Use a separate Uzor Dev session');
+   devSession=true;
+   clearInput();
+   syncDev();
+ }
+}
+function syncDev(){
+ devPointer.lock(devSession&&playing()&&!touchPlay&&settings.mouse==='lock'?canvas:null);
+}
+function releaseLook(){
+ devPointer.lock(null);
+ if(devSession)return;
+ owned=false;
+ if(playerLocked())document.exitPointerLock();
+}
+function requestLook(event){
+ if(devSession){syncDev();return}
+ if(!event?.isTrusted||devPointer.isInjected(event)||!playing()||touchPlay||
+    settings.mouse!=='lock'||pendingLock||document.pointerLockElement)return;
+ if(!canvas.requestPointerLock){lockFailed=true;return}
+ lockFailed=false;pendingLock=true;lockFromKey=event.type==='keydown';
+ const failed=()=>{pendingLock=false;lockFailed=!lockFromKey};
+ try{canvas.requestPointerLock()?.catch(failed)}catch{failed()}
+}
+document.addEventListener('pointerlockerror',()=>{
+ if(!devSession&&pendingLock){pendingLock=false;lockFailed=!lockFromKey}
+});
+document.addEventListener('pointerlockchange',()=>{
+ if(devSession)return;
+ pendingLock=false;
+ if(playerLocked()){
+   if(!playing()||settings.mouse!=='lock'){releaseLook();return}
+   owned=true;lockFailed=false;releaseGesture();
+ }else if(owned){
+   owned=false;
+   if(playing())pauseMenu();
+ }
+});
+function displayMode(){
+ if(devSession||!document.fullscreenEnabled)return;
+ try{
+   const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+   p?.catch(()=>{});
+ }catch{}
+}
+document.addEventListener('fullscreenchange',()=>{
+ if(!devSession&&modal==='settings')options()
+});
+function devInput(m){
+ beginDev();
+ if(m.op==='down'){touchPlay=!!m.touch;syncDev()}
+ return devPointer.input(m);
+}
+function devControl(m){
+ beginDev();
+ const result=devAction(m);syncDev();return result
+}
+function afterNavigation(e,wasPlaying){
+ if(!playing()){releaseLook();return}
+ if(!wasPlaying)requestLook(e);
+}
+
 const debugRun={capture:false,paused:false,clock:0,log:[],model:'walk',roll:[],samples:0};
 // The browser host records time at dispatch. Tick measurements come from
 // the Rust solver, including short contacts between consecutive frames.
@@ -440,7 +513,7 @@ const physical={ticks:[],recent:[],inputs:[],pending:[],clock:0,replaying:false,
 function scopeInput(e){
  if(!e.isTrusted&&!devPointer.isInjected(e)||!inside&&child!=='ring'||pc&&child!=='ring'||modal&&!pc||
     !debugRun.capture||physical.replaying)return;
- if(e.type==='pointermove'&&!gesture)return;
+ if(e.type==='pointermove'&&!gesture&&!devPointer.locked&&!playerLocked())return;
  if(e.type==='keydown'&&e.repeat)return;
  const keyboard=e.type==='keyup'||e.type==='keydown';
  const entry={synthetic:devPointer.isInjected(e),t:physical.clock/120,kind:e.type,code:keyboard?e.code:e.pointerType||'mouse',
@@ -494,7 +567,7 @@ function physicsStats(){
 function telemetryDump(){
  const d=debugRun,ticks=physical.ticks.length?physical.ticks:physical.recent;
  return {version:'uzor.simulation.trace.v1',hz:120,model:d.model,render:renderStats(),stats:{...statistics(d.log.length?d.log:d.roll),...physicsStats()},
-   inputs:physical.inputs,frames:d.log.length?d.log:d.roll,ticks};
+   inputs:physical.inputs,frames:d.log.length?d.log:d.roll,ticks,display:scope.read(),quality:scope.summary()};
 }
 function drawContactMap(canvas,selected){
  const g=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
@@ -520,13 +593,15 @@ function drawContactMap(canvas,selected){
  g.beginPath();g.arc(...pos(selected),10,0,Math.PI*2);g.stroke();
 }
 function telemetryView(){
- const d=debugRun,trace=telemetryDump(),m=trace.stats;
+ const d=debugRun,trace=telemetryDump(),m=trace.stats,q=trace.quality;
  const html='<div class="scope"><canvas id="graph" width="980" height="340"></canvas><canvas id="heat" width="365" height="220"></canvas></div>'+
  '<div class="tele">'+
  '<span>Ускорение до '+m.peakPlanarAcceleration.toFixed(1)+' м/с²</span><span>Пик '+m.maxSpeed.toFixed(2)+' м/с</span>'+
  '<span>Контакты '+m.contacts+'  ·  Δv '+m.maxContactDeltaV.toFixed(2)+' м/с</span>'+
  '<span>В полёте до '+Math.round(m.airtimeMs)+' мс</span><span>Ввод → физика p95 '+(m.inputP95Ms==null?'—':m.inputP95Ms.toFixed(1)+' мс')+'</span></div>'+
- '<input id="scrub" aria-label="Такт" type="range" min="0" max="'+Math.max(0,trace.ticks.length-1)+'" style="width:100%" value="'+Math.max(0,trace.ticks.length-1)+'"><div id="moment"></div>'+
+ '<div class="tele"><span>Кадр p95 '+(q.frameP95?.toFixed(1)??'—')+' мс</span><span>Дольше 50 мс · '+q.slow+'</span><span>Потеря времени · '+q.clamps+'</span>'+
+  '<span>Звук · '+(q.audio?Math.round(q.peak*100)+'%  /  клиппинг '+q.clips:'нет замера')+'</span></div>'+
+  '<input id="scrub" aria-label="Такт" type="range" min="0" max="'+Math.max(0,trace.ticks.length-1)+'" style="width:100%" value="'+Math.max(0,trace.ticks.length-1)+'"><div id="moment"></div>'+
  '<div class="actions">'+btn('trace',d.capture?'Завершить запись':'Записать ввод','primary')+(d.log.length?btn('replay','Сверить повтор')+btn('seek','К кадру'):'')+btn('export','Сохранить JSON')+'</div><p id="replayResult"></p>';
  show('dev','DevControl   /   '+(d.model==='ring'?'Ring':'Walk')+'  •  120 Hz','Телеметрия',html);
  function scrub(){
@@ -564,6 +639,7 @@ function metrics(racing,dt,input,pan=0,tilt=0,cmd=0,val=0){
  }
 }
 function beginTrace(model){
+ probeOrbit=null;scope.reset();
  const d=debugRun;
  Object.assign(physical,{ticks:[],recent:[],inputs:[],pending:[],clock:0});
  d.model=model;d.clock=0;d.log=[];d.roll=[];d.capture=true;
@@ -647,7 +723,7 @@ function exitDiagnostics(){
  debugRun.paused=false;
  if(debugDesk){
     debugDesk=false;close();if(!direct)modal='terminal';showDesktop(direct);launch('ring');
- }else{close()}
+ }else if(cameFromPause&&inside){pauseMenu()}else{close()}
 }
 function diagnostics(){
  debugDesk=pc;
@@ -660,6 +736,31 @@ function exportTrace(){
  const link=document.createElement('a');link.download='Uzor-'+d.model+'-'+Date.now()+'.json';
  link.href=URL.createObjectURL(file);link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
+
+let probeOrbit=null;
+function devSnapshot(){
+ beginDev();
+ const racing=child==='ring';
+ if(!racing&&!playing())throw Error('Select a live 3D scene');
+ const stats=racing?graphics.ring:graphics.room;
+ const surface=racing?ringDraw.output():draw.output();
+ const raw=scope.snapshot(surface);
+ const xyz=racing?[]:Array.from(new Float32Array(wasm.memory.buffer,wasm.room_arm(),9));
+ const joints=[];
+ for(let i=0;i<xyz.length;i+=3){
+    const p=xyz.slice(i,i+3);
+    const [x,y,z]=draw.project(p);
+    joints.push({p,uv:[x/innerWidth,y/innerHeight,z]});
+ }
+ const camera=racing?ringDraw.camera:draw.camera;
+ return {...raw,tick:physical.clock,seconds:debugRun.clock,frame:stats.frames,backend:stats.backend,
+   width:surface.width,height:surface.height,losses:stats.losses,drawMs:stats.frameMs,
+   floor:207+s[47],scene:racing?'ring':hall()?'hall':'room',pov:racing?'ride':s[10]>.44?'third':'first',
+   x:racing?raceState[0]:s[0],z:racing?raceState[1]:s[1],speed:racing?raceState[2]:s[49],
+   camera,joints,punch:s[85],held:s[67],track:musicId,offset:music?.currentTime||0,sound:scope.measure(),
+   buttons:devPointer.input({op:'cursor'}).buttons,virtualLocked:devPointer.locked,hostLocked:playerLocked(),
+   input:physical.inputs.at(-1)?.code||'',bytes:wasm.memory.buffer.byteLength}
+}
 function devAction(event){
  const d=debugRun,model=event.model||d.model;
  switch(event.op){
@@ -667,11 +768,29 @@ function devAction(event){
   case 'seek':return replayTrace(Math.max(1,event.index|0));
   case 'mark':beginTrace(model);d.paused=true;clearInput();break;
   case 'pause':d.paused=true;break;
-  case 'resume':d.paused=false;clearInput();break;
+  case 'resume':probeOrbit=null;d.paused=false;clearInput();break;
   case 'stop':d.capture=false;break;
   case 'replay':return replayTrace();
   case 'trace':return (d.log.length?d.log:d.roll).map(p=>({...p}));
   case 'metrics':return telemetryDump().stats;
+  case 'orbit':{
+    if(!devSession||!playing()||s[10]<=.44||!d.paused)throw Error('Pause DevControl in third person to inspect the rig');
+    probeOrbit=event.angle==null?null:Math.max(-180,Math.min(180,+event.angle||0));
+    draw(s,sceneTime,false);
+    break;
+  }
+  case 'step':{
+    if(!devSession||(!playing()&&child!=='ring'))throw Error('Select a live DevControl scene');
+    d.paused=true;
+    const count=Math.max(1,Math.min(600,event.ticks|0));
+    for(let i=0;i<count;i++){
+      if(model==='walk'){step(0,0,1/120);checkRoute()}
+      else{ringStep(1/120,raceKeys|racePulse);racePulse=0}
+    }
+    sceneTime+=count/120;
+    if(model==='walk')draw(s,sceneTime,false);else drawRace();
+    break;
+  }
   case 'advance':{
     d.paused=true;
     for(let i=0;i<Math.max(1,Math.min(3600,event.ticks|0));i++){
@@ -792,7 +911,7 @@ function makeCircuit(c){
  });
  const road={key:0,ptr:wasm.ring_mesh(0),count:wasm.ring_vertices(0)};
  let seq=0;
- return r=>{
+ function circuit(r){
    const cpu=port.select();
    const [w,h]=dimensions(c.clientWidth||640,c.clientHeight||360,(cpu?480:1060)*port.stats.scale,cpu);
    const theta=r[1]/48,yaw=-theta-.064-r[4]*.009,pitch=-.168;
@@ -803,10 +922,13 @@ function makeCircuit(c){
    const fy=1.48-.2*r[6];
 
    const riders={key:++seq,ptr:wasm.ring_mesh(1),count:wasm.ring_vertices(1),dynamic:true};
+   circuit.camera={eye,yaw,pitch};
    port.present({mode:2,w,h,eye,view:[...a,...b,...f],fx:fy*h/w,fy,road,riders},p=>{
      softwareParams(p);wasm.sw_layer(3);wasm.sw_layer(4)
    });
- };
+ }
+ circuit.output=port.output;
+ return circuit;
 }
 let raceSurface=null;
 function raceApp(){
@@ -843,6 +965,26 @@ function tickRace(dt){
  ringStep(dt,raceKeys|racePulse);racePulse=0;drawRace();
 }
 
+// The private file driver supplies only local soundtrack bytes. Blob sources
+// keep Web Audio within this origin without changing browser security flags.
+function devMix(){
+ audio??=new AudioContext();
+ if(audio.state==='suspended')audio.resume().catch(()=>{});
+ return scope.output(audio);
+}
+function makeTrack(id){
+ const encoded=devSession&&window.__uzorTracks?.[id];
+ const path='audio/'+id+'.mp3';
+ if(!devSession||(!encoded&&location.protocol==='file:'))return new Audio(path);
+ try{
+   devMix();
+   const bytes=encoded&&(Uint8Array.fromBase64?Uint8Array.fromBase64(encoded):Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)));
+   const url=bytes?URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'})):path;
+   const player=new Audio(url);
+   scope.attach(audio,player);
+   return player;
+ }catch{return new Audio(path)}
+}
 let music=null,musicId='',userStarted=false,lastSync=-1;
 function playMusic(){
  if(!userStarted||!s)return;
@@ -853,10 +995,10 @@ function playMusic(){
  if(next!==musicId){
    const old=music;
    musicId=next;
-   music=new Audio('audio/'+next+'.mp3');
+   music=makeTrack(next);
    music.loop=true;music.volume=0;
    if(old){
-     const down=setInterval(()=>{old.volume=Math.max(0,old.volume-.035);if(old.volume<.01){old.pause();clearInterval(down)}},35);
+     const down=setInterval(()=>{old.volume=Math.max(0,old.volume-.035);if(old.volume<.01){old.pause();scope.detach(old);if(old.src.startsWith('blob:'))URL.revokeObjectURL(old.src);clearInterval(down)}},35);
    }
  }
  if(music.paused)music.play().catch(()=>{});
@@ -867,7 +1009,7 @@ function musicTick(dt){
  music.volume+=Math.min(1,dt*4.4)*(target-music.volume);
 }
 document.addEventListener('visibilitychange',playMusic);
-document.addEventListener('pointerdown',()=>{userStarted=true;playMusic()},{capture:true});
+document.addEventListener('pointerdown',e=>{touchPlay=e.pointerType==='touch';userStarted=true;playMusic()},{capture:true});
 function checkRoute(){
  const key=s[47]*2+s[48];
  if(key===lastSync)return;
@@ -889,7 +1031,7 @@ function routePause(){
  const i=s[47],[name,text,move]=lessons[i],elapsed=s[56].toFixed(2);
  show('menu','Переход  0'+(i+1)+' / 06   •   '+stops[i+1][0],name,
    '<div class="pauseDeck"><div class="station"><div class="monitor"><img src="'+draw.output().toDataURL('image/jpeg',.84)+'"><span class="tape">'+elapsed+' SEC</span></div><div class="mission"><span class="stamp">'+move+'</span><p>'+text+'</p></div></div>'+
-   '<div class="menuKeys">'+btn('resume','Продолжить','primary')+btn('retry','С начала   ·   R')+btn('camera',s[18]?'От первого лица   ·   C':'Из-за спины   ·   C')+btn('return','Вернуться в комнату')+btn('progress','Результаты')+btn('keys','Управление')+btn('settings','Настройки')+btn('dev','Телеметрия · F8')+btn('home','В каталог')+'</div></div>'+
+   '<div class="menuKeys">'+btn('resume','Продолжить   ·   Esc','primary')+btn('retry','С начала   ·   R')+btn('camera',s[18]?'От первого лица   ·   C':'Из-за спины   ·   C')+btn('return','Вернуться в комнату')+btn('progress','Результаты')+btn('keys','Управление')+btn('settings','Настройки')+btn('dev','Телеметрия · F8')+btn('home','В каталог')+'</div></div>'+
    '<div class="rack">Скорость '+s[49].toFixed(1)+' м/с    •    Серия '+s[54]+'    •    Падения '+s[55]+'    •    Лучшее время '+(times[i]?times[i].toFixed(2)+' с':'—')+'</div>')
 }
 function makeAtlas(theme=0,running=false,compact=false){
@@ -1086,7 +1228,7 @@ function roomGraphics(g,stats,v2){
      }
      vec2 v=gl_FragCoord.xy;
      float noise=bayer(v)+bayer(v*.5)*.25-.46;
-     float palette=mix(64.,24.,vintage);
+     float palette=mix(255.,24.,vintage);
      rgb=floor(clamp(rgb*level,0.,1.)*palette+noise*vintage+.45)/palette;
      pixel=vec4(rgb,1.);
    }`,['coord','norm','col','uvKind']);
@@ -1095,7 +1237,7 @@ function roomGraphics(g,stats,v2){
  g.bindTexture(g.TEXTURE_2D,g.createTexture());
 
  const buffers=meshBuffers(g,stats,v2),set=buffers.create(),props=buffers.create(),actor=buffers.create(),model=buffers.create();
- let current=-1;
+ let current=-1,filter=0;
  function camera(p){
    g.uniform1f(u.objectPass,p.mode===3?1:0);g.uniform1f(u.level,p.light);g.uniform3fv(u.eye,p.eye);
    g.uniform2f(u.lens,p.fx,p.fy);g.uniformMatrix3fv(u.view,false,p.view)
@@ -1107,8 +1249,12 @@ function roomGraphics(g,stats,v2){
      g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,p.atlas);
      g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);
      g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
-     g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.NEAREST);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.NEAREST);
-     checkGL(g);current=p.world;
+     current=p.world;filter=0;
+   }
+   const next=settings.retro?g.NEAREST:g.LINEAR;
+   if(filter!==next){
+     g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,next);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,next);
+     checkGL(g);filter=next;
    }
    g.viewport(0,0,w,h);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
    camera(p);
@@ -1181,18 +1327,27 @@ function makeRenderer(wasm){
    if(set.atlasKey!==world||oldCpu!==cpu){
      atlas=makeAtlas(theme,!!running,cpu);set.atlasKey=world;oldCpu=cpu;
    }
-   const [w,h]=dimensions(innerWidth,innerHeight,(cpu?Math.min(settings.res,480):settings.res)*port.stats.scale,cpu);
+   const auto=settings.res===0;
+   const limit=auto?(cpu?640:1920)*port.stats.scale:settings.res;
+   const [w,h]=dimensions(innerWidth,innerHeight,limit,cpu,true);
    const portrait=w/h<.94;
    const distance=Math.max(1.02,1.56/(w/h));
    const reach=Math.min(1.77,Math.max(.94,2.014*h/w));
    const phase=instrument?1-Math.pow(Math.max(0,1-(performance.now()-leanStart)/430),3):0;
    const lean=(from,to)=>from+(to-from)*phase;
    const eye=instrument?[lean(s[7],1.86),lean(s[8],1.22+reach),lean(s[9],-2.945+.52*reach)]:monitor&&!inspecting?[-.88-distance*.175,1.47+distance*.124,-2.572+distance]:cover?(portrait?[1.21,1.53,2.57]:[2.62,1.52,2.62]):[s[7],s[8],s[9]];
-   const yaw=instrument?lean(s[2],0):monitor&&!inspecting?Math.atan(.175):cover?(portrait?-.34:-.758)+.019*sin(time*.27):s[2];
-   const pitch=instrument?lean(s[3],-1.128):monitor&&!inspecting?-Math.atan(.124/Math.hypot(1,.175)):cover?(portrait?-.13:-.061):s[3]-(s[10]>.45?.15:0);
+   let yaw=instrument?lean(s[2],0):monitor&&!inspecting?Math.atan(.175):cover?(portrait?-.34:-.758)+.019*sin(time*.27):s[2];
+   let pitch=instrument?lean(s[3],-1.128):monitor&&!inspecting?-Math.atan(.124/Math.hypot(1,.175)):cover?(portrait?-.13:-.061):s[3]-(s[10]>.45?.15:0);
+   const orbit=probeOrbit!==null&&devSession&&debugRun.paused&&!cover&&!monitor&&s[10]>.44;
+   if(orbit){
+     yaw=s[4]-probeOrbit*Math.PI/180;pitch=-.06;
+     eye[0]=s[0]+sin(s[4])*.18-sin(yaw)*1.58;
+     eye[1]=1.20+s[50]-.59*s[51];
+     eye[2]=s[1]-cos(s[4])*.18+cos(yaw)*1.58;
+   }
    const r=[cos(yaw),0,sin(yaw)],f=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
    const up=[-sin(yaw)*sin(pitch),cos(pitch),cos(yaw)*sin(pitch)];
-   if(!cover&&!monitor&&!running&&s[10]>.44){
+   if(!orbit&&!cover&&!monitor&&!running&&s[10]>.44){
      const offset=Math.min(.57,s[10]*.36,Math.max(0,4.42-Math.abs(eye[0])),Math.max(0,3.54-Math.abs(eye[2]))+.34);
      eye[0]=Math.max(-4.42,Math.min(4.42,eye[0]+r[0]*offset));eye[2]=Math.max(-3.48,Math.min(3.48,eye[2]+r[2]*offset));
    }
@@ -1201,7 +1356,7 @@ function makeRenderer(wasm){
    const fy=instrument?Math.min(1.56,reach*1.56*w/(2.014*h)):monitor&&!inspecting?2.16:cover?(portrait?1.12:1.75):Math.min(1,Math.sqrt((w/h)/1.34))/Math.tan((settings.fov*(1-.35*kick)+zoom)*Math.PI/360);
    const fx=fy*h/w;
 
-   const bank=running?s[87]*.103:0;
+   const bank=running&&!orbit?s[87]*.103:0;
    const view=bank?[...r.map((v,i)=>v*cos(bank)+up[i]*sin(bank)),...up.map((v,i)=>v*cos(bank)-r[i]*sin(bank)),...f]:[...r,...up,...f];
    // A resting shelf is immutable until a pickup, throw, punch or transition.
    const rest=cover||(!s[68]&&!s[85]&&s[67]<0&&s[84]===s[71]);
@@ -1212,9 +1367,9 @@ function makeRenderer(wasm){
    const showActor=!monitor&&(cover||s[10]>.44);
    if(showActor){
      objectId=-1;
-     const idle=cover||s[6]<.001&&s[49]<.001&&s[58]&&s[51]<.001;
+     const idle=cover||!s[85]&&s[67]<0&&s[6]<.001&&s[49]<.001&&s[58]&&s[51]<.001;
      if(!idle||!standStill||actor.cover!==cover||actor.x!==s[0]||actor.z!==s[1]||Math.abs(actor.face-s[4])>.002){
-       const ptr=cover?wasm.room_actor(.50,-.45,-2.76,0,0,0,0,0):wasm.room_actor(s[0],s[1],s[4],s[5],s[6],s[50],s[51],s[58]?0:1);
+       const ptr=wasm.room_actor(cover?1:0);
        actor={ptr,count:wasm.room_vertices(1),key:++generation,dynamic:true,cover,x:s[0],z:s[1],face:s[4]};
        standStill=idle;
      }
@@ -1222,25 +1377,27 @@ function makeRenderer(wasm){
    const light=(inspecting?.19:instrument?.87:1)*settings.light/100*(lightSwitch||running||cover?1:.48);
    const packet={w,h,eye,view,fx,fy,mode:running,world,atlas,set,props,actor:showActor?actor:null,
      object:inspecting?objectPass():null,notes:[...pressedNotes,0,0,0,0].slice(0,4),hover:hoverKey,
-     tint,time,light,beat:track[2]/60,idle:cover||monitor===true};
+     tint,time,light,beat:track[2]/60,idle:!!(cover||monitor||modal||debugRun.paused),
+     detail:true,smooth:!settings.retro,fixedSize:!auto,minScale:cpu?.75:.80};
    // Raster lighting is static. Retain the last software image on idle
    // frames while the 120 Hz clock and all input processing stay live.
-   const signature=cpu&&!cover&&!monitor&&rest?[w,h,set.key,props.key,packet.actor?.key,
+   const signature=cpu&&!cover&&!monitor&&rest?[w,h,settings.retro,set.key,props.key,packet.actor?.key,
      ...eye,...view,fx,fy,light]:null;
    if(!signature||!cached||signature.some((v,i)=>v!==cached[i])){
       port.present(packet,softwareScene);
       cached=signature;
    }
-   if(!monitor&&!cover)lastRay=[...eye,...f];
+   if(!monitor&&!cover&&!orbit)lastRay=[...eye,...f];
    const project=point=>{
      const d=minus(point,eye),z=dot(d,f);
-     return [(1+dot(d,r)*fx/z)*.5*innerWidth,(1-dot(d,up)*fy/z)*.5*innerHeight,z];
+     return [(1+dot(d,view.slice(0,3))*fx/z)*.5*innerWidth,(1-dot(d,view.slice(3,6))*fy/z)*.5*innerHeight,z];
    };
 
    if(instrument){
      keyboardMesh=keyFaces.map(({id,tri})=>({id,tri:tri.map(project)}));
      projectPanel(project);
    }
+   frame.project=project;frame.camera={eye,yaw,pitch,fx,fy,bank,orbit:orbit?probeOrbit:null};
    return project;
  }
  frame.output=port.output;
@@ -1267,19 +1424,25 @@ const btn=(a,t,c='')=>'<button class="'+c+'" data-act="'+a+'">'+t+'</button>';
 let wasm,draw,s,selected='room',group='Все',inside=false,child='',modal='',timer,sceneTime=0;
 let aimed=-1,nearby=-1,keys=0,pan=0,tilt=0,drag=null,bookPage=0,bookId=0;
 let audio;
-const defaults={renderer:'auto',res:832,retro:true,light:114,fov:66,look:100,volume:32,monitor:true};
+const defaults={renderer:'auto',mouse:'lock',detailVersion:2,res:0,retro:false,light:114,fov:66,look:100,volume:32,monitor:true};
 let settings={...defaults};
 let propEpoch=0;
 const saveId='uzor.arcade.207.v1';
 let saved=0,third=true,unlocked=0,times=Array(6).fill(0),savedStop=0,queued=0;
 try{
  const old=JSON.parse(localStorage.getItem(saveId)||'{}');
- settings={...settings,...old.settings};saved=old.bits||0;third=old.third!==false;
+ settings={...settings,...old.settings};
+ // Upgrade the old untouched CRT preset without changing progress or custom presets.
+ if(!old.settings?.detailVersion&&old.settings?.res===832&&old.settings.retro===true){
+    settings.res=0;settings.retro=false;
+ }
+ saved=old.bits||0;third=old.third!==false;
  unlocked=Math.max(0,Math.min(6,old.unlocked|0));
  savedStop=Math.max(0,Math.min(unlocked,old.floor|0));
  times=times.map((_,i)=>Math.max(0,Number(old.times?.[i])||0));
 }catch{}
-if(![512,832,1280].includes(settings.res))settings.res=832;
+if(![0,512,832,1280,2560].includes(settings.res))settings.res=0;
+if(!['lock','drag'].includes(settings.mouse))settings.mouse='lock';
 if(!['auto','cpu'].includes(settings.renderer))settings.renderer='auto';
 for(const [id,min,max] of [['light',70,160],['look',30,180],['fov',50,85],['volume',0,90]]){
  const v=settings[id];settings[id]=Number.isFinite(v)?Math.max(min,Math.min(v,max)):defaults[id];
@@ -1295,7 +1458,7 @@ function note(n=0){
    const a=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;
    a.frequency.value=[523.25,293.66,349.23,440,587.33][n];a.type='triangle';
    v.gain.setValueAtTime(.001,t);v.gain.exponentialRampToValueAtTime(settings.volume*.0013,t+.013);
-   v.gain.exponentialRampToValueAtTime(.0001,t+.32);a.connect(v).connect(audio.destination);a.start(t);a.stop(t+.34);
+   v.gain.exponentialRampToValueAtTime(.0001,t+.32);a.connect(v).connect(devSession?devMix():audio.destination);a.start(t);a.stop(t+.34);
  }catch{}
 }
 function step(cmd=0,value=0,dt=0){
@@ -1332,9 +1495,10 @@ function choose(id){
 function close(){
  cameFromPause=false;clearInput();
  $('flash').hidden=true;
- modal='';$('panel').hidden=true;keys=0;pan=0;tilt=0;drag=null;
+ modal='';$('panel').hidden=true;keys=0;pan=0;tilt=0;drag=null;syncDev();
 }
 function show(id,tag,title,html){
+ releaseLook();
  if(modal==='menu'&&id!=='menu')cameFromPause=true;
  clearInput();$('flash').hidden=true;
  $('close').hidden=id==='menu';$('close').textContent=cameFromPause?'← В меню':'Закрыть ×';
@@ -1345,11 +1509,11 @@ function show(id,tag,title,html){
  $('panel').hidden=false;$('card').scrollTop=0;
 }
 function openRoom(){
- inside=true;close();$('lobby').hidden=true;$('art').hidden=true;
+ inside=true;close();syncDev();$('lobby').hidden=true;$('art').hidden=true;
  step(3);updateTask();playMusic();
 }
 function home(){
- inside=false;close();$('lobby').hidden=false;
+ releaseLook();inside=false;close();$('lobby').hidden=false;
  selected='room';group='Все';gallery();playMusic()
 }
 function updateTask(){persist()}
@@ -1593,7 +1757,7 @@ function deskMode(){
  settings.monitor=!settings.monitor;persist();deskLayout();lastVisible?.frame?.focus();
 }
 function showDesktop(fromApp){
- pc=true;direct=fromApp;minimized=true;
+ releaseLook();pc=true;direct=fromApp;minimized=true;
  clearInput();$('game').inert=false;$('game').classList.remove('dormant');
  wallpaper();deskLayout();focusApp();
 }
@@ -1778,7 +1942,7 @@ function playKey(n){
    const t=audio.currentTime,freq=440*Math.pow(2,(n-69)/12);
    const env=audio.createGain(),low=audio.createBiquadFilter();
    low.type='lowpass';low.frequency.setValueAtTime(4200,t);low.frequency.exponentialRampToValueAtTime(540,t+.82);
-   low.connect(env);env.connect(audio.destination);
+   low.connect(env);env.connect(devSession?devMix():audio.destination);
    env.gain.setValueAtTime(.0001,t);env.gain.exponentialRampToValueAtTime(settings.volume*.00155,t+.014);
    env.gain.exponentialRampToValueAtTime(.0001,t+1.5);
    for(const [type,detune] of [['triangle',-4],['sawtooth',4]]){
@@ -1810,8 +1974,8 @@ function journal(){
 }
 function controls(){
  show('keys','Справка    /    Этаж 207','Управление',
- [['Бег и шаг','W A S D   /   Shift — идти'],['Прыжок и банихоп','Пробел  /  зажми для серии'],['От стены','Прижмись в прыжке · пробел ещё раз'],['Слайд с разбега','W, затем Ctrl или X'],['Рывок','Пробел во время слайда'],['К началу коридора','R'],['Осмотр','Перетащи   /   ← →'],['Вид от лица или за спиной','C или V'],['Взаимодействие по прицелу','E'],['Удар и прицеливание','ЛКМ и ПКМ'],['Осмотреть в руке','F'],['Взять или положить','G'],['Бросить','ЛКМ или Q'],['DevControl','F8'],['Автоматически подойти','M → Подойти'],['Пластинка комнаты','J'],['Пауза','Esc'],['Рабочий стол','Пуск · F2 — вид · Esc — назад']].map(([a,b])=>'<div class="entry">'+a+'<kbd>'+b+'</kbd></div>').join('')+
- '<p>Слайд включается с 5,75 м/с. Шаг даёт 3,45 м/с. Бег включён по умолчанию. Если браузер перехватывает Ctrl, используй X. В компьютере F2 переключает вид. На сенсорном экране тяни слева для шага, справа для поворота. Коснись для действия, удерживай для паузы.</p>');
+ [['Бег и шаг','W A S D   /   Shift — идти'],['Прыжок и банихоп','Пробел  /  зажми для серии'],['От стены','Прижмись в прыжке · пробел ещё раз'],['Слайд с разбега','W, затем Ctrl или X'],['Рывок','Пробел во время слайда'],['К началу коридора','R'],['Осмотр','Мышь   /   ← →'],['Вид от лица или за спиной','C или V'],['Взаимодействие по прицелу','E'],['Удар и прицеливание','ЛКМ и ПКМ'],['Осмотреть в руке','F'],['Взять или положить','G'],['Бросить','ЛКМ или Q'],['DevControl','F8'],['Автоматически подойти','M → Подойти'],['Пластинка комнаты','J'],['Пауза и возврат','Esc'],['Рабочий стол','Пуск · F2 — вид · Esc — назад']].map(([a,b])=>'<div class="entry">'+a+'<kbd>'+b+'</kbd></div>').join('')+
+ '<p>Клик по игре включает захват мыши. Esc освобождает курсор и открывает паузу. Ещё одно нажатие возвращает в игру. Если курсор остался свободным, кликни по сцене. В настройках можно выбрать обзор перетаскиванием.</p><p>Слайд включается с 5,75 м/с. Шаг даёт 3,45 м/с. Бег включён по умолчанию. Если браузер перехватывает Ctrl, используй X. В компьютере F2 переключает вид. На сенсорном экране тяни слева для шага, справа для поворота. Коснись для действия, удерживай для паузы.</p>');
 }
 function options(){
  const backend=graphics.room?.backend||'';
@@ -1819,7 +1983,11 @@ function options(){
  const slider=(k,n,min,max)=>'<label class="entry">'+n+'<span class="row"><input type="range" min="'+min+'" max="'+max+'" value="'+settings[k]+'" data-set="'+k+'"><output>'+settings[k]+'</output></span></label>';
  show('settings','Uzor Arcade    /    Комната','Настройки',
  '<div class="entry">Графика  ·  '+label+'<div class="row">'+btn('renderer:auto','Авто',settings.renderer==='auto'?'on':'')+btn('renderer:cpu','CPU',settings.renderer==='cpu'?'on':'')+'</div></div>'+
- '<div class="entry">Детализация<div class="row">'+[512,832,1280].map((x,i)=>btn('res:'+x,['PS1','PS2','Чётко'][i],settings.res===x?'on':'')).join('')+'</div></div>'+
+ '<div class="entry">Разрешение  ·  '+graphics.room.width+' × '+graphics.room.height+'<div class="row">'+
+  [0,512,832,1280,2560].map((x,i)=>btn('res:'+x,['Авто','PS1','PS2','HD','Макс.'][i],settings.res===x?'on':'')).join('')+'</div></div>'+
+  '<div class="entry">Мышь'+(devSession?' · Uzor Dev':lockFailed?' · захват недоступен':'')+'<div class="row">'+
+  btn('mouse:lock','Захват',settings.mouse==='lock'?'on':'')+btn('mouse:drag','Перетаскивание',settings.mouse==='drag'?'on':'')+'</div></div>'+
+  (!devSession&&document.fullscreenEnabled?'<div class="entry">Экран'+btn('display',document.fullscreenElement?'В окно':'На весь экран')+'</div>':'')+
  slider('light','Яркость',70,160)+slider('look','Скорость обзора',30,180)+slider('fov','Поле зрения',50,85)+slider('volume','Музыка и пэды',0,90)+
  '<div class="entry">Эффекты старого экрана'+btn('toggle:retro',settings.retro?'Вкл':'Выкл')+'</div>'+
  '<div class="actions">'+btn('close','Готово','primary')+btn('default','По умолчанию')+btn('restart','Новая игра')+'</div>');
@@ -1854,10 +2022,12 @@ function act(action){
  case 'resume':close();break;
  case 'keys':controls();break;
  case 'settings':options();break;
+ case 'mouse':settings.mouse=val==='drag'?'drag':'lock';lockFailed=false;options();break;
  case 'renderer':settings.renderer=val==='cpu'?'cpu':'auto';draw(s,sceneTime,!inside);options();break;
- case 'res':settings.res=+val;settings.retro=+val!==1280;options();break;
+ case 'res':settings.res=+val;settings.retro=[512,832].includes(+val);
+  graphics.room.scale=1;draw(s,sceneTime,!inside);options();break;
  case 'toggle':settings[val]=!settings[val];options();break;
- case 'default':settings={...defaults};draw(s,sceneTime,!inside);options();break;
+ case 'default':settings={...defaults};graphics.room.scale=1;draw(s,sceneTime,!inside);options();break;
  case 'restart':show('restart','Этаж 207','Начать заново?','<p>Будут сброшены открытые этажи, времена переходов и находки. Настройки останутся прежними.</p><div class="actions">'+btn('fresh','Начать','primary')+btn('close','Отмена')+'</div>');break;
  case 'fresh':unlocked=0;times.fill(0);step(11);checkRoute();openRoom();break;
  case 'guide':guide();break;
@@ -1899,7 +2069,7 @@ function act(action){
    $('replayResult').textContent=result.frames+' кадров  /  отклонение '+result.maxError;break;
  }
  }
- $('lines').hidden=!settings.retro;persist();playMusic();
+ $('lines').hidden=!settings.retro;document.body.classList.toggle('crt',!!settings.retro);persist();playMusic();
 }
 let cameFromPause=false,gesture=null,touchKeys=0;
 function releaseGesture(){
@@ -1928,7 +2098,7 @@ function pixelTitle(title){
 function pauseMenu(){
  cameFromPause=false;
  if(hall())return routePause();
- const options=[['resume','Продолжить','↵'],
+ const options=[['resume','Продолжить','Esc'],
    ...(s[67]>=0?[['inspect','Осмотреть предмет','F'],['throw','Бросить','Q']]:[]),
    ['guide','План квартиры','M'],['progress','Этажи и музыка',unlocked+' / 6'],
    ['camera',s[18]?'От первого лица':'Из-за спины','C'],['settings','Настройки',''],['keys','Управление',''],['dev','Телеметрия','F8'],['home','В каталог','']];
@@ -1937,7 +2107,7 @@ function pauseMenu(){
    '<div class="pauseDeck"><div class="station"><div class="monitor"><img src="'+draw.output().toDataURL('image/jpeg',.84)+'"><span class="tape">Ⅱ &nbsp; HOLD</span></div>'+
    '<div class="mission"><span class="stamp">'+(s[67]>=0?'В руках':stops[s[47]][1])+'</span><p>'+(s[67]>=0?handName()+'   ·   F — осмотреть, ЛКМ — бросить, G — положить.':s[47]===6?'Здесь только входная дверь. Снаружи уже светает.':'За дверью — '+lessons[s[47]][0].toLowerCase()+'.')+'</p></div></div>'+
    '<div class="menuKeys">'+list+'</div></div>'+
-   '<div class="rack"><span>Потяни для обзора. E — действие. Esc — пауза.</span><span class="address">UZR / '+(207+s[47])+'</span></div>');
+   '<div class="rack"><span>Esc — продолжить игру &nbsp; · &nbsp; E — действие</span><span class="address">UZR / '+(207+s[47])+'</span></div>');
 }
 function guide(){
  const pos=(x,z)=>'left:'+Math.min(96,Math.max(4,50+100*x/9.2))+'%;top:'+Math.min(94,Math.max(6,50+100*z/7.3))+'%';
@@ -2014,6 +2184,14 @@ function useObject(){
 const walkKeys={KeyW:0,ArrowUp:0,KeyS:1,ArrowDown:1,KeyA:2,KeyD:3,ArrowLeft:4,ArrowRight:5,ShiftLeft:6,ShiftRight:6,Space:7,ControlLeft:8,ControlRight:8,KeyX:8};
 function held(bit,on){if(on)keys|=1<<bit;else keys&=~(1<<bit)}
 document.addEventListener('keydown',e=>{
+ if(e.code==='Escape'){
+   e.preventDefault();
+   if(e.repeat)return;
+ }
+ const wasPlaying=playing();
+ try{gameKey(e)}finally{afterNavigation(e,wasPlaying)}
+});
+function gameKey(e){
  if(!wasm||e.metaKey||e.altKey)return;
  if(e.code==='F8'&&!e.repeat&&(inside&&!pc||child==='ring'||modal==='dev')){
    e.preventDefault();if(modal==='dev')exitDiagnostics();else diagnostics();return;
@@ -2037,11 +2215,8 @@ document.addEventListener('keydown',e=>{
  if(e.ctrlKey&&(!inside||modal||!(e.code in walkKeys)&&e.code!=='KeyC'))return;
  if(!userStarted){userStarted=true;playMusic()}
  if(e.code==='Escape'){
-   if(!e.repeat){
-     if(!inside)close();
-     else if(modal&&modal!=='menu'){close();}
-     else if(!modal)pauseMenu();
-   }
+   if(modal)dismiss();
+   else if(inside)pauseMenu();
    return;
  }
  if(modal){
@@ -2072,18 +2247,30 @@ document.addEventListener('keydown',e=>{
    return;
  }
  if(!e.repeat){const a={KeyV:'camera',KeyC:'camera',KeyJ:'journal',KeyE:'use',KeyM:'guide',KeyQ:'throw',KeyG:'grab',KeyF:'inspect'}[e.code];if(a)act(a)}
-});
+}
 window.addEventListener('keyup',e=>{if(e.code in controlsRace)raceKeys&=~controlsRace[e.code];if(modal==='synth')liftKey(pianoKey(e.code));if(e.code in walkKeys)held(walkKeys[e.code],false)});
 window.addEventListener('blur',()=>{raceKeys=0;racePulse=0;clearInput();if(inside&&!child&&!modal&&!pc)setTimeout(()=>{
    if(!inside||child||pc||modal||document.hasFocus())return;
    if(document.activeElement instanceof HTMLIFrameElement){canvas.focus({preventScroll:true});return}
    pauseMenu()
  },75)});
-// A drag rotates the camera. Leaving the view cancels the gesture.
-// Neither activation nor dismissal changes the host cursor.
+// A failed lock leaves drag controls available. Retry on double-click.
+canvas.addEventListener('dblclick',e=>{if(playing()&&!touchPlay)requestLook(e)});
+function relativeLook(e){
+ return devPointer.isInjected(e)?devPointer.locked:!devSession&&playerLocked()&&e.isTrusted
+}
 canvas.addEventListener('pointerdown',e=>{
  if(!inside||modal||child||pc||gesture||!(e.button===0||e.button===2))return;
  const touch=e.pointerType==='touch';
+ if(!touch){
+   touchPlay=false;
+   if(relativeLook(e)){
+     e.preventDefault();if(e.button===2)aiming=true;else hit();return
+   }
+   if(settings.mouse==='lock'&&!lockFailed){
+      requestLook(e);if(!lockFailed)return;
+   }
+ }
  if(e.button===2){aiming=true;e.preventDefault()}
  drag=[e.clientX,e.clientY];
  gesture={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,touch,right:aiming,
@@ -2091,6 +2278,10 @@ canvas.addEventListener('pointerdown',e=>{
  if(touch)gesture.timer=setTimeout(()=>{if(gesture&&!gesture.moved)pauseMenu()},620)
 });
 canvas.addEventListener('pointermove',e=>{
+ if(playing()&&relativeLook(e)){
+   pan+=e.movementX*.000041*settings.look;tilt-=e.movementY*.000038*settings.look;
+   return;
+ }
  if(!drag||gesture?.id!==e.pointerId)return;
  if(!e.buttons&&!gesture.touch){releaseGesture();return}
  const x=e.clientX-gesture.x,y=e.clientY-gesture.y;
@@ -2103,6 +2294,7 @@ canvas.addEventListener('pointermove',e=>{
  drag=[e.clientX,e.clientY]
 });
 canvas.addEventListener('pointerup',e=>{
+ if(relativeLook(e)){if(e.button===2)aiming=false;return}
  if(gesture?.id!==e.pointerId)return;
  const tap=!gesture.moved&&!gesture.right,touch=gesture.touch;
  releaseGesture();
@@ -2115,7 +2307,13 @@ for(const event of ['pointerleave','pointercancel']){
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-act]');if(!b)return;
- b.blur();act(b.dataset.act);
+ const wasPlaying=playing();
+ b.blur();
+ if(b.dataset.act==='display'){
+   if(e.isTrusted&&!devSession&&!devPointer.isInjected(e))displayMode();
+   return;
+ }
+ act(b.dataset.act);afterNavigation(e,wasPlaying);
 
 });
 document.addEventListener('input',e=>{
@@ -2141,6 +2339,9 @@ function tick(now){
      if(s[15]>=0)interact(s[15]);
    }
  }
+ if(debugRun.capture&&(playing()||child==='ring'||modal==='synth')){
+   scope.frame(physical.clock,child==='ring'?graphics.ring:graphics.room,music,musicId,wasm.memory.buffer.byteLength)
+ }
  requestAnimationFrame(tick);
 }
 async function boot(){
@@ -2150,13 +2351,13 @@ async function boot(){
  wasm=core.instance.exports;draw=makeRenderer(wasm);
  step(10,saved);if(savedStop)step(17,savedStop);step(20,(1<<(unlocked+1))-1);if(!third)step(1);checkRoute();
  draw(s,0,true);ART.room=draw.output().toDataURL('image/jpeg',.92);
- $('lines').hidden=!settings.retro;$('play').disabled=false;
+ $('lines').hidden=!settings.retro;document.body.classList.toggle('crt',!!settings.retro);$('play').disabled=false;
  gallery();
  desktopSetup();warmApps();
  const deep=location.hash.slice(1);
  if(Object.hasOwn(list,deep))launch(deep);
- window.arcade={state:()=>({x:s[0],z:s[1],flags:s[11],destination:s[17],third:s[18],modal,child,inside,selected,yaw:s[2],pitch:s[3],pointerLocked:!!document.pointerLockElement,floor:207+s[47],hall:hall(),speed:s[49],height:s[50],slide:s[52],dash:s[53],chain:s[54],attempts:s[55],time:s[56],unlocked,times,musicId,pc,monitor:!!(pc&&!direct&&settings.monitor),ready:[...prepared.values()].filter(e=>e.ready).map(e=>e.id)}),action:act};
- window.uzorDev={input:devPointer.input,control:devAction,dump:telemetryDump,observe:()=>({
+ window.arcade={state:()=>({x:s[0],z:s[1],flags:s[11],destination:s[17],third:s[18],modal,child,inside,selected,yaw:s[2],pitch:s[3],pointerLocked:playerLocked(),virtualLocked:devPointer.locked,inputMode:devSession?"virtual":settings.mouse,fullscreen:!!document.fullscreenElement,lockFailed,floor:207+s[47],hall:hall(),speed:s[49],height:s[50],slide:s[52],dash:s[53],chain:s[54],attempts:s[55],time:s[56],unlocked,times,musicId,pc,monitor:!!(pc&&!direct&&settings.monitor),ready:[...prepared.values()].filter(e=>e.ready).map(e=>e.id)}),action:act};
+ window.uzorDev={snapshot:devSnapshot,input:devInput,control:devControl,dump:telemetryDump,observe:()=>({
     ...window.arcade.state(),render:renderStats(),cursor:devPointer.input({op:'cursor'}),held:s[67],sight:pick(),wall:s[87],wallJumps:s[88],loose:s[84],ghost:s[68],moved:s[70],settled:s[71],elapsed:debugRun.clock,
     race:child==='ring'?Array.from(raceState.slice(0,21)):null,
     targets:[...document.querySelectorAll('button[data-act]')].filter(el=>el.offsetWidth&&!el.closest('[inert]')).map(el=>{

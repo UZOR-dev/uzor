@@ -109,6 +109,7 @@ pub fn write(source:&Path,out:&Path)->Result<()> {
     let template=include_str!("live/room/Index.html");
     let html=template.replace("__PRESENTATION__",PRESENTATION)
         .replace("__DEV_POINTER__",include_str!("../../../uzor-devtools/tools/web-cursor.js"))
+        .replace("__DEV_SCOPE__",include_str!("../../../uzor-devtools/tools/web-scope.js"))
         .replace("__ROOM__",&STANDARD.encode(code))
         .replace("__ART__",&serde_json::to_string(&art).map_err(err)?);
     let mut output=fs::File::create_new(out).map_err(err)?;

@@ -4,7 +4,7 @@
 use glam::{Vec2, Vec3};
 
 const NEAR: f32 = 0.055;
-const PIXEL_LIMIT: usize = 512 * 512;
+const PIXEL_LIMIT: usize = 832 * 480;
 
 #[derive(Clone, Copy, Default)]
 pub struct Vertex {
@@ -146,6 +146,8 @@ mod tests {
     fn clips_near_and_keeps_front_fragments() {
         let mut s = Surface::default();
         assert!(!s.begin(usize::MAX, 2, [0; 4]));
+        assert!(s.begin(832, 480, [0; 4]));
+        assert!(!s.begin(832, 481, [0; 4]));
         assert!(s.begin(16, 16, [0,0,0,255]));
         let v = |x,y,z| Vertex { position: Vec3::new(x,y,z), uv: Vec2::ZERO };
         s.triangle([v(-1.,-1.,1.), v(1.,-1.,1.), v(0.,1.,-0.1)], Vec2::ONE, Vec3::X, &[], false);
