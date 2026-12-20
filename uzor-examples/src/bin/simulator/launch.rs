@@ -13,7 +13,8 @@ pub struct Options{
 }
 
 impl Options{
-    pub fn parse(human:bool,template:&str,help:&str)->Result<Option<Self>,String>{
+    pub fn parse(human_bindings:Option<fn(String)->Result<String,String>>,template:&str,help:&str)->Result<Option<Self>,String>{
+        let human=human_bindings.is_some();
         let mut options=Self::default();
         let mut args=std::env::args_os().skip(1);
         while let Some(arg)=args.next(){
@@ -30,6 +31,7 @@ impl Options{
                     let output=args.next().ok_or("missing html path")?;
                     if args.next().is_some(){return Err("unexpected pack arguments".into());}
                     let bindings=std::fs::read_to_string(bindings).map_err(|e|e.to_string())?;
+                    let bindings=if let Some(pack)=human_bindings{pack(bindings)?}else{bindings};
                     let wasm=std::fs::read(wasm).map_err(|e|e.to_string())?;
                     if let Some(data)=options.source.as_deref(){Boring::open(Some(data))?;}
                     let html=uzor_export::html::standalone(template,&bindings,&wasm,&[

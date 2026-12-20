@@ -93,9 +93,14 @@ fn studio_observation_reports_real_changes_and_is_read_only(){
     assert!(after["areas"].as_array().unwrap().iter().any(|r|r["controls"].to_string().contains("bs/work/panel/")));
     assert_eq!(state,p.state());
     assert!(p.vision(&json!({"previous":[]})).is_err());
-    let mut scene=uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(900,600,1.);
     let viewport=p.work.viewport.get();
-    let map=p.paint_project(&mut scene,Rect::new(50.,40.,820.,540.));
+    let mut map=Vec::new();
+    uzor_export::render_to_rgba(&take::spec(900,600),|scene|{
+        map=p.paint_project(scene,Rect::new(50.,40.,820.,540.));
+    }).unwrap();
+    let (png,hits)=p.png(Rect::new(0.,0.,900.,600.),None).unwrap();
+    assert_eq!(&png[..8],b"\x89PNG\r\n\x1a\n");
+    assert!(!hits.is_empty());
     assert!(map.iter().all(|(id,r)|id.starts_with("bs/work/")&&r.x>=50.&&r.right()<=870.));
     assert_eq!(p.work.viewport.get(),viewport);
 }

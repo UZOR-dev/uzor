@@ -7,6 +7,11 @@ use uzor_framework::widgets::simulator::Layout;
 const WHITE:&str="#ffffff";
 const INK:&str="#172333";
 
+#[cfg(not(target_arch="wasm32"))]
+pub(super) struct Wallpaper{
+    os:usize,theme:usize,image:uzor_export::RgbaImage,
+}
+
 // Stacked folds with a bright edge. Gradients are anchored to the virtual display.
 fn folds(d:&mut Draw<'_>,w:f64,h:f64,os:usize,theme:usize){
     let palette=match os {
@@ -68,18 +73,49 @@ impl Human{
             d.mid(["H","M","M","J"][i-HATCH],x+s/2.,y+s/2.,(s*0.5) as i32,WHITE);
         }
     }
+    fn wallpaper(&self,d:&mut Draw<'_>,w:f64,h:f64){
+        let (os,theme)=(self.recipe.os,self.sys.theme);
+        let paint=|surface:&mut Draw<'_>|{
+            if os==1{self.landscape(surface,w,h);}else{folds(surface,w,h,os,theme);}
+            if os==0{
+                let shade=(w*0.35).clamp(170.,465.);
+                surface.c.begin_path();surface.c.rect(0.,0.,shade,h);
+                surface.c.fill_linear_gradient(&[(0.,"#03225298"),(0.35,"#063c7745"),(1.,"#0d4c8800")],0.,0.,shade,0.);
+            }
+        };
+        // The native take draws both the live scene and a sequence of PNGs.
+        // Retain just the static layer at the actual output resolution.
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            let mut slot=self.wallpaper.borrow_mut();
+            if !self.app.take.active{*slot=None;}
+            else if w.fract()==0.&&h.fract()==0.&&w*h<=8_388_608.&&d.c.dpr()==1.{
+                if let Some(target)=d.c.image_painter(){
+                    let size=(w as u32,h as u32);
+                    if !slot.as_ref().is_some_and(|v|v.os==os&&v.theme==theme&&(v.image.width,v.image.height)==size){
+                        let spec=crate::boring::take::spec(size.0,size.1);
+                        *slot=uzor_export::render_to_rgba(&spec,|c|{
+                            paint(&mut Surface{c,x:0.,y:0.,scale:1.,hot:None,hits:vec![],geometry:None});
+                        }).ok().map(|image|Wallpaper{os,theme,image});
+                    }
+                    if let Some(Wallpaper{image,..})=slot.as_ref(){
+                        target.draw_image_rgba(&image.rgba,image.width,image.height,0.,0.,w,h);
+                        return;
+                    }
+                }
+            }
+        }
+        paint(d);
+    }
+
     pub(super) fn desktop(&self,d:&mut Draw<'_>,w:f64,h:f64){
         let os=self.recipe.os;
         let active=if self.screen==HOME{HOME}else if self.recipe.web{4}else if self.screen==0&&self.app.work.active&&self.app.work.edit{1}else if self.screen==HQ{self.guest.product.index()}else{self.screen};
         let p=self.sys.palette();
-        if os==1{self.landscape(d,w,h);}else{folds(d,w,h,os,self.sys.theme);}
+        self.wallpaper(d,w,h);
         let linux=os==2;
         let mac=os==1;
         if os==0{
-            // A shaded edge keeps the shortcut labels readable against the bright sky.
-            let shade=(w*0.35).clamp(170.,465.);
-            d.c.begin_path();d.c.rect(0.,0.,shade,h);
-            d.c.fill_linear_gradient(&[(0.,"#03225298"),(0.35,"#063c7745"),(1.,"#0d4c8800")],0.,0.,shade,0.);
             // The desktop shortcuts occupy only exposed space.
             let safe=self.sim.layout(self.device_area(Rect::new(0.,0.,w,h))).map(|l|l.body.x).unwrap_or(w);
             if self.screen==HOME||safe>99.{

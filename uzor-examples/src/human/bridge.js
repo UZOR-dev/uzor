@@ -7,9 +7,9 @@ function route(args,importing){
 const pages=new Map();
 const guestDocuments=new Map([
     ["workspace",["human-hq.html","Мультиапп"]],
-    ["market",["mlc-desktop.html","MyLittleChart"]],
+    ["market",["hus-mlc-desktop.html","MyLittleChart"]],
     ["oasis",["oasis-surface.html","Mirage"]],
-    ["office",["mlc-journal.html","Журнал"]]
+    ["office",["hus-mlc-journal.html","Журнал"]]
 ]);
 function installGuestInput(window,document){
     /* PEER_BRIDGE */
@@ -35,20 +35,15 @@ window.uzorHumanInput=(x,y,inside,down,dx,dy,context)=>{
     devDocument()?.defaultView.uzorPeerPointer?.(x,y,inside,down,dx,dy,context);
 };
 window.uzorHumanKey=(phase,key)=>devDocument()?.defaultView.uzorPeerKey?.(phase,key);
-window.uzorHumanFrame=()=>{
-    const doc=devDocument();
-    if(!doc)return workspaceDev&&location.protocol!=="file:"?"pending":"";
-    const data=doc.body.dataset;
-    const targets=[];
-    const key=suite.dataset.product;
-    if(key!=="workspace")targets.push(["peer:"+key,suite.title,[0,0,doc.documentElement.clientWidth,doc.documentElement.clientHeight]]);
-    for(const node of doc.querySelectorAll('#uzor-a11y [role]')){
-        if(node.getAttribute("aria-disabled")==="true")continue;
-        const r=node.getBoundingClientRect();
-        if(r.width>0&&r.height>0)targets.push([node.id,node.getAttribute("aria-label")||"",[r.x,r.y,r.width,r.height]]);
+window.uzorHumanDev=()=>workspaceDev&&location.protocol!=="file:";
+window.uzorHumanDocument=key=>suite?.dataset.product===key?devDocument():undefined;
+window.uzorHumanCursor=()=>devDocument()?.defaultView.uzorPeerCursor?.()||"default";
+function sendCaption(frame){
+    if(frame.dataset.ready==="1"&&["market","office"].includes(frame.dataset.product)){
+        frame.contentWindow.postMessage({type:"uzor:caption",desktop:frame.dataset.desktop==="true"},
+            location.protocol==="file:"?"*":location.origin);
     }
-    return JSON.stringify([key==="workspace"?data.app||"hq":key,key==="workspace"&&data.layout==="side",doc.defaultView.uzorPeerCursor?.()||"default",targets]);
-};
+}
 function sendSelection(){
     if(!ready||!selection||!suite||suite.hidden||suite.dataset.product!=="workspace")return;
     suite.contentWindow.postMessage(selection,location.protocol==="file:"?"*":location.origin);
@@ -126,6 +121,7 @@ window.uzorHumanWorkspace=(x,y,w,h,scale,desktop,key,phone)=>{
         if(key!=="workspace")frame.addEventListener("load",()=>{
             if(workspaceDev&&location.protocol!=="file:")installGuestInput(frame.contentWindow,frame.contentDocument);
             frame.dataset.ready="1";
+            sendCaption(frame);
             if(suite===frame)ready=true;
         });
         frame.src="./"+file;
@@ -133,6 +129,10 @@ window.uzorHumanWorkspace=(x,y,w,h,scale,desktop,key,phone)=>{
         document.body.insertBefore(frame,caption);
     }
     suite=pages.get(file);
+    if(suite.dataset.desktop!==String(desktop)){
+        suite.dataset.desktop=String(desktop);
+        sendCaption(suite);
+    }
     ready=suite.dataset.ready==="1";
     fullPeer=suite.dataset.full==="true";
     const bounds=canvas.getBoundingClientRect();

@@ -42,8 +42,38 @@ extern "C"{
     fn pointer(x:f64,y:f64,inside:bool,down:bool,dx:f64,dy:f64,context:bool);
     #[wasm_bindgen(js_name=uzorHumanKey)]
     fn key_event(phase:&str,key:&str);
-    #[wasm_bindgen(js_name=uzorHumanFrame)]
-    fn frame()->String;
+    #[wasm_bindgen(js_name=uzorHumanDev)]
+    fn dev_enabled()->bool;
+    #[wasm_bindgen(js_name=uzorHumanDocument)]
+    fn dev_document(key:&str)->Option<web_sys::Document>;
+    #[wasm_bindgen(js_name=uzorHumanCursor)]
+    fn dev_cursor()->String;
+}
+
+// Accessibility nodes belong to the embedded document. Limit the Dev map to
+// the visible part of each control before the host projects it into the device.
+fn surface_targets(doc:&web_sys::Document,product:Product)->Vec<WorkspaceTarget>{
+    let mut targets=Vec::new();
+    let Some(root)=doc.document_element() else{return targets;};
+    let (w,h)=(root.client_width() as f64,root.client_height() as f64);
+    if product.peer(){
+        targets.push(WorkspaceTarget{id:format!("peer:{}",product.key()),name:product.name().into(),rect:Rect::new(0.,0.,w,h)});
+    }
+    let Ok(nodes)=doc.query_selector_all("#uzor-a11y [role]") else{return targets;};
+    for i in 0..nodes.length(){
+        let Some(node)=nodes.item(i) else{continue;};
+        // querySelectorAll returns elements in a different JS realm.
+        let el:web_sys::Element=node.unchecked_into();
+        if el.get_attribute("aria-disabled").as_deref()==Some("true")||el.get_attribute("aria-hidden").as_deref()==Some("true"){continue;}
+        let r=el.get_bounding_client_rect();
+        let (x,y)=(r.left().max(0.),r.top().max(0.));
+        let (right,bottom)=(r.right().min(w),r.bottom().min(h));
+        if x<right&&y<bottom{
+            targets.push(WorkspaceTarget{id:el.id(),name:el.get_attribute("aria-label").unwrap_or_default(),
+                rect:Rect::new(x,y,right-x,bottom-y)});
+        }
+    }
+    targets
 }
 
 struct Web{
@@ -70,18 +100,19 @@ impl Workspace for Web{
             self.point=i.point;
             self.held=i.down;
         }
-        type Frame=(String,bool,String,Vec<(String,String,[f64;4])>);
-        let data=frame();
-        if data.is_empty(){return WorkspaceOutput::default();}
-        if data=="pending"{return WorkspaceOutput{state:serde_json::json!({"dev":true}),..Default::default()};}
-        let Ok((app,paired,icon,items))=serde_json::from_str::<Frame>(&data)else{return WorkspaceOutput::default();};
-        let cursor=match icon.as_str(){
+        if !dev_enabled(){return WorkspaceOutput::default();}
+        let Some(doc)=dev_document(i.product.key()) else{
+            return WorkspaceOutput{state:serde_json::json!({"dev":true}),..Default::default()};
+        };
+        let attr=|name:&str|doc.body().and_then(|b|b.get_attribute(name));
+        let app=if i.product==Product::Multi{attr("data-app").unwrap_or_else(||"hq".into())}else{i.product.key().into()};
+        let paired=i.product==Product::Multi&&attr("data-layout").as_deref()==Some("side");
+        let cursor=match dev_cursor().as_str(){
             "pointer"=>Icon::PointingHand,"text"=>Icon::Text,"move"=>Icon::Move,
             "grab"=>Icon::Grab,"grabbing"=>Icon::Grabbing,"crosshair"=>Icon::Crosshair,
             "ew-resize"=>Icon::ResizeHorizontal,"ns-resize"=>Icon::ResizeVertical,_=>Icon::Default,
         };
-        let targets=items.into_iter().map(|(id,name,[x,y,w,h])|
-            WorkspaceTarget{id,name,rect:Rect::new(x,y,w,h)}).collect();
+        let targets=surface_targets(&doc,i.product);
         WorkspaceOutput{state:serde_json::json!({"app":app,"paired":paired,"dev":true}),cursor,targets,command:None}
     }
     fn flyout(&mut self,c:&mut dyn RenderContext,i:WorkspaceInput)->Vec<WorkspaceTarget>{

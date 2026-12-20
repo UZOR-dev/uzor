@@ -108,12 +108,18 @@ impl Boring{
         let pinned:Vec<_>=s.doc.panels.iter().filter(|p|p.pinned).collect();
         if s.doc.dock&&(!s.phone.get()||s.visible().count()<=1)&&!pinned.is_empty()&&h-top>165.{
             bottom-=42.;
-            d.rect(PAPER,left,bottom,w-left,42.,0.);
+            d.rect(if flat{"#191a20"}else{PAPER},left,bottom,w-left,42.,0.);
             let cell=((w-left-8.)/pinned.len() as f64).min(149.);
             for (j,p) in pinned.iter().enumerate(){
                 let x=left+4.+cell*j as f64;
                 let label=if cell<61.{format!("{}",j+1)}else{short(&p.name,cell-10.,12.)};
-                text(d,W::Dock(p.id),x,bottom+5.,cell-3.,&label,s.focus==p.id);
+                if flat{
+                    let active=s.focus==p.id;
+                    let hot=d.hit(A::Work(W::Dock(p.id)),x,bottom+5.,cell-3.,31.);
+                    if active||hot{d.rect(if hot{"#31343e"}else{"#272931"},x,bottom+5.,cell-3.,31.,6.);}
+                    if active{d.rect("#76d9fa",x+5.,bottom+34.,(cell-13.).max(1.),2.,1.);}
+                    d.mid(&label,x+(cell-3.)/2.,bottom+20.,13,if active||hot{PAPER}else{"#b4b8c5"});
+                }else{text(d,W::Dock(p.id),x,bottom+5.,cell-3.,&label,s.focus==p.id);}
             }
         }
         let mut left=left;
@@ -247,7 +253,8 @@ impl Boring{
             else if z!=3&&r.width<7.{Rect::new(r.center_x()-3.5,r.y,7.,r.height)}else{r};
         let hot=d.hit(A::Work(W::Ratio(z)),hit.x,hit.y,hit.width,hit.height);
         if self.work.doc.line(z){
-            d.rect(if hot{BLUE}else{"#bfc9d5"},r.x,r.y,r.width,r.height,0.);return;
+            let flat=self.work.doc.style[0]==3&&!self.work.edit;
+            d.rect(if hot&&flat{"#76d9fa"}else if hot{BLUE}else if flat{"#474a54"}else{"#bfc9d5"},r.x,r.y,r.width,r.height,0.);return;
         }
         let c=if hot{BLUE}else{"#a7aec6"};
         if z==3{d.rect(c,r.center_x()-21.,r.y+3.,42.,3.,1.5);}
@@ -259,7 +266,7 @@ impl Boring{
         let tabs:Vec<_>=s.visible().filter(|p|z.is_none_or(|v|p.zone==v)).collect();
         if let Some(zone)=z.filter(|v|*v!=0&&s.tabs.iter().filter(|i|**i!=0).count()>1){
             if r.width<=41.||r.height<=35.{
-                d.rect("#eef1f7",r.x,r.y,r.width,r.height,0.);
+                d.rect(if !s.edit&&s.doc.style[0]==3{"#24252e"}else{"#eef1f7"},r.x,r.y,r.width,r.height,0.);
                 let op=if s.doc.style[1]==1{W::RestoreZone(zone)}else{W::Side(zone)};
                 let hot=d.hit(A::Work(op),r.x,r.y,r.width,r.height);
                 if let Some(panel)=s.doc.get(active){mark(d,panel.kind,r.center_x()-11.,r.center_y()-11.);}
@@ -283,21 +290,27 @@ impl Boring{
             self.panel_body(d,p,r);return;
         }
         let rad=if s.doc.style[3]==1{0.}else{6.};
-        let dark=!s.edit&&s.doc.style[0]==1&&tabs.iter().any(|q|q.kind==9);
-        d.rect(if dark{"#161c29"}else{PAPER},r.x,r.y,r.width,r.height,rad);
-        d.rect(if dark{"#161c29"}else{"#f9faff"},r.x,r.y,r.width,34.,rad);
+        let flat=!s.edit&&s.doc.style[0]==3;
+        let dark=flat||!s.edit&&s.doc.style[0]==1&&tabs.iter().any(|q|q.kind==9);
+        let bar=if flat{"#191a20"}else if dark{"#161c29"}else{"#f9faff"};
+        d.rect(if dark{bar}else{PAPER},r.x,r.y,r.width,r.height,rad);
+        d.rect(bar,r.x,r.y,r.width,34.,rad);
         let step=(r.width-if side{32.}else{0.})/tabs.len() as f64;
         if side{
-            btn(d,W::Side(zone),Rect::new(r.right()-31.,r.y+1.,30.,31.),["","‹","›","−"][zone],SOFT,INK);
+            btn(d,W::Side(zone),Rect::new(r.right()-31.,r.y+1.,30.,31.),["","‹","›","−"][zone],
+                if dark{bar}else{SOFT},if dark{PAPER}else{INK});
         }
         for (i,tab) in tabs.iter().enumerate(){
             let x=r.x+step*i as f64;
             let act=if s.edit&&s.zoom.is_none(){W::Move(tab.id)}else{W::Focus(tab.id)};
             let hot=d.hit(A::Work(act),x,r.y,step,34.);
             if hot||tab.id==active{
-                d.rect(if dark{"#252e40"}else if focused&&tab.id==active{"#edebff"}else{SOFT},x,r.y,step,34.,rad);
+                d.rect(if flat{if hot{"#30323b"}else{"#23252d"}}else if dark{"#252e40"}else if focused&&tab.id==active{"#edebff"}else{SOFT},x,r.y,step,34.,rad);
             }
-            if tab.id==active{d.rect(if dark{MINT}else if focused{BLUE}else{LINE},x,r.y+32.,step,2.,0.);}
+            if tab.id==active{
+                let accent=if flat{if focused{"#76d9fa"}else{"#444751"}}else if dark{MINT}else if focused{BLUE}else{LINE};
+                d.rect(accent,x,r.y+32.,step,2.,0.);
+            }
             if step>=94.{mark(d,tab.kind,x+7.,r.y+5.);}
             let offset=if step>=94.{37.}else{6.};
             let t=if step<47.{format!("{}",i+1)}else{short(&tab.name,step-offset-if step>=143.&&s.edit{21.}else{7.},13.)};

@@ -2,12 +2,30 @@
 mod offscreen;
 #[path="../bin/simulator/launch.rs"]
 mod launch;
+
+// HqApp uses an ES-module animation recorder. Inline that one known build
+// dependency without rewriting the generated exports or fetching a script.
+fn inline_module(bindings:String)->Result<String,String>{
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    let module=|data:&str|format!("data:text/javascript;base64,{}",STANDARD.encode(data));
+    let mut imports=bindings.lines().filter(|l|l.starts_with("import "));
+    let path=imports.next().and_then(|line|line.split('\'').nth(1))
+        .filter(|s|s.starts_with("./snippets/uzor-anim-js-")&&s.ends_with("/js/prelude.js"))
+        .ok_or("Expected wasm-bindgen --target web and the Uzor animation prelude")?;
+    if imports.next().is_some(){return Err("Unexpected extra web module".into());}
+    let js=bindings.replace(path,&module(uzor_anim_js::PRELUDE_JS));
+    Ok(format!("import * as wasm_bindgen from '{}';",module(&js)))
+}
 use uzor_examples::human::Human;
 
 fn main()->Result<(),String>{
     let help="uzor-human [--boring | --workspace] [--project PROJECT.json | --example] [--play] [--frames NEW_DIR] [--dev | --headless]";
     let mut template=include_str!("../boring/boring.html")
+        .replace("\r\n","\n")
+        .replace("<script>\n@BINDINGS@\n</script>\n<script>","<script type=\"module\">\n@BINDINGS@")
+        .replace("await wasm_bindgen(","await wasm_bindgen.default(")
         .replace("Uzor Boring · Разработка и тестирование интерфейсов","Uzor HUS · Human User Simulator")
+        .replace("aria-label=\"Uzor Boring\"","aria-label=\"Uzor HUS\"")
         .replace("/* HOST_BRIDGE */",include_str!("../human/bridge.js"))
         .replace("/* PEER_BRIDGE */",include_str!("peer.js"))
         .replace("wasm_bindgen.open_boring(project,example,play);","wasm_bindgen.open_human(project,example,play,route(args,importing),humanMark('HAT_BYTES'),humanMark('PALM_BYTES'));");
@@ -33,8 +51,17 @@ fn main()->Result<(),String>{
         if page.matches(mount).count()!=1{return Err("Unsupported HQ mount".into());}
         let page=page.replacen(mount,include_str!("market.js"),1);
         std::fs::write(output.join("human-hq.html"),page).map_err(|e|e.to_string())?;
+        // Keep the original documents available for the combined workspace.
+        // A separate launch only needs an inset for the desktop caption.
+        for file in ["mlc-desktop.html","mlc-journal.html"]{
+            let doc=std::fs::read_to_string(output.join(file)).map_err(|e|e.to_string())?;
+            let end=doc.find("</head>").ok_or("Missing document head")?;
+            let prelude=include_str!("caption.js");
+            let single=format!("{}<script>{prelude}</script>{}",&doc[..end],&doc[end..]);
+            std::fs::write(output.join(format!("hus-{file}")),single).map_err(|e|e.to_string())?;
+        }
     }
-    let Some(options)=launch::Options::parse(true,&template,help)? else{return Ok(());};
+    let Some(options)=launch::Options::parse(Some(inline_module),&template,help)? else{return Ok(());};
     hq_app::with_native_animations(||{
     let mut page=Human::open(options.source.as_deref())?;
     page.install_workspace(Box::new(offscreen::Local::new()?));

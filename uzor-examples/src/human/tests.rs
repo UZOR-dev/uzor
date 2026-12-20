@@ -816,6 +816,24 @@ fn separate_apps_keep_geometry_and_widget_selection_does_not_replace_the_window(
 }
 
 #[test]
+#[cfg(not(target_arch="wasm32"))]
+fn recording_reuses_only_an_unchanged_desktop(){
+    let mut scene=Human::open(None).unwrap();
+    let frame=|p:&Human,w:f64|p.png(Rect::new(0.,0.,w,340.),None).unwrap().0;
+    let still=frame(&scene,490.);
+    assert!(scene.wallpaper.borrow().is_none());
+    scene.app.take.active=true;
+    assert_eq!(frame(&scene,490.),still);
+    assert!(scene.wallpaper.borrow().is_some());
+    scene.sys.theme=1;
+    assert_ne!(frame(&scene,490.),still);
+    let wider=frame(&scene,502.);
+    scene.app.take.active=false;
+    assert_eq!(frame(&scene,502.),wider);
+    assert!(scene.wallpaper.borrow().is_none());
+}
+
+#[test]
 fn phone_launchers_resolve_each_product_directly(){
     for os in [3,4]{
         let mut h=open(Human::open(None).unwrap());

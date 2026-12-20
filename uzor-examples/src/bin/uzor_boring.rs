@@ -5,7 +5,7 @@ use uzor_examples::boring::Boring;
 
 fn main()->Result<(),String>{
     let help="uzor-boring [--project PROJECT.json | --example] [--play] [--frames NEW_DIR] [--dev | --headless]";
-    let Some(options)=launch::Options::parse(false,include_str!("../boring/boring.html"),help)? else{return Ok(());};
+    let Some(options)=launch::Options::parse(None,include_str!("../boring/boring.html"),help)? else{return Ok(());};
     let mut page=Boring::open(options.source.as_deref())?;
     if options.example{page.example();}
     if options.play{page.play();}

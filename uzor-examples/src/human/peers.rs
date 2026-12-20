@@ -12,7 +12,30 @@ use windows::{core::w,Win32::{
 use wry::{WebView,WebViewBuilder,WebViewExtWindows,NewWindowResponse,
     raw_window_handle::{HandleError,HasWindowHandle,RawWindowHandle,Win32WindowHandle,WindowHandle}};
 use webview2_com::{CapturePreviewCompletedHandler,Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG};
-use tiny_skia::Pixmap;
+use uzor_export::RgbaImage;
+
+// CapturePreview supplies a PNG. A frame belongs to this WebView only. Release
+// the temporary URX handle immediately, including when a newer capture wins.
+fn decode_preview(bytes:&[u8])->Option<RgbaImage>{
+    if bytes.get(..8)?!=b"\x89PNG\r\n\x1a\n"||bytes.get(12..16)?!=b"IHDR"{return None;}
+    let w=u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
+    let h=u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
+    if w==0||h==0||w.checked_mul(h)?>16_777_216{return None;}
+    let id=uzor_urx_image::decode_and_register(bytes).ok()?;
+    let data=uzor_urx_image::lookup_image(id);
+    uzor_urx_image::unregister_image(id);
+    let image=Arc::into_inner(data?)?;
+    if (image.width,image.height)!=(w,h){return None;}
+    // ImagePainter accepts straight alpha. Most WebView pixels are opaque.
+    let mut rgba=image.bytes;
+    for pixel in rgba.chunks_exact_mut(4){
+        let alpha=u32::from(pixel[3]);
+        if (1..255).contains(&alpha){
+            for v in &mut pixel[..3]{*v=((u32::from(*v)*255+alpha/2)/alpha).min(255) as u8;}
+        }
+    }
+    Some(RgbaImage{width:w,height:h,rgba})
+}
 
 fn slot(s:Surface)->i32{s.dock.map_or(0,|r|r.width.round() as i32)}
 #[derive(Clone,Copy,PartialEq)]
@@ -37,7 +60,7 @@ fn owned(s:Surface,p:(f64,f64))->bool{inside(s.bounds,p)&&!holes(s).any(|r|insid
 enum Task{Mount(Option<Mount>),Script(String)}
 #[derive(Default)]
 struct Output{
-    frame:Option<(&'static str,Pixmap)>,
+    frame:Option<(&'static str,RgbaImage)>,
     cursor:CursorIcon,
     drag:bool,
     window:Option<WindowRequest>,
@@ -52,7 +75,7 @@ pub(super) struct Pages{
     last:Option<(f64,f64)>,
     held:bool,
     multiple:bool,
-    image:Option<Pixmap>,
+    image:Option<RgbaImage>,
 }
 impl Pages{
     pub fn new(root:PathBuf,port:Arc<SurfacePort>)->Self{
@@ -105,7 +128,7 @@ impl Pages{
         let bounds=Rect::new(0.,0.,i.viewport.width,i.viewport.height);
         let s=Surface{key:i.product.key(),bounds,anchor:Rect::default(),beside:false,menu:false,
             menu_serial:0,picker:None,dock:None,popup:None,theme:"system",
-            chrome:i.desktop.then_some(Rect::new(bounds.width-138.,0.,138.,32.))};
+            chrome:i.desktop.then_some(Rect::new(bounds.width-214.,0.,214.,32.))};
         self.paint(c,Some(s),i,&mut out.state,&mut out.targets,&mut out.cursor,&mut out.command);
     }
     pub fn paint(&mut self,c:&mut dyn RenderContext,s:Option<Surface>,i:WorkspaceInput,
@@ -125,12 +148,13 @@ impl Pages{
         if let Some(action)=output.window.take(){*command=Some(action);}
         if let Some((_,mut image))=output.frame.take().filter(|(key,_)|*key==document(mount)){
             // Cut the three HQ-owned regions out of the peer texture, in its pixel grid.
-            let (w,h)=(image.width() as usize,image.height() as usize);
+            let (w,h)=(image.width as usize,image.height as usize);
             let col=|x:f64|((x-b.x)/b.width*w as f64).round().clamp(0.,w as f64) as usize;
             let row=|y:f64|((y-b.y)/b.height*h as f64).round().clamp(0.,h as f64) as usize;
-            for r in holes(s){
+            // A standalone title bar supplies its own background under the controls.
+            for r in holes(s).filter(|_|!mount.standalone){
                 for y in row(r.y)..row(r.bottom()){
-                    image.data_mut()[4*(y*w+col(r.x))..4*(y*w+col(r.right()))].fill(0);
+                    image.rgba[4*(y*w+col(r.x))..4*(y*w+col(r.right()))].fill(0);
                 }
             }
             self.image=Some(image);
@@ -153,7 +177,7 @@ impl Pages{
         }
         if let Some(image)=&self.image{
             if let Some(painter)=c.image_painter(){
-                painter.draw_image_rgba(image.data(),image.width(),image.height(),b.x,b.y,b.width,b.height);
+                painter.draw_image_rgba(&image.rgba,image.width,image.height,b.x,b.y,b.width,b.height);
             }
         }
         targets.push(WorkspaceTarget{id:format!("peer:{}",s.key),name:s.key.into(),rect:b});
@@ -177,6 +201,10 @@ fn init(s:Surface)->String{
     let (right,height)=s.chrome.map_or((0.,0.),|r|(r.width,r.height));
     format!("window.hqMounted=true;window.hqChrome={{right:{right},height:{height}}};window.hqDockWidth={};window.hqOwnMark={};",slot(s),slot(s)==48)
 }
+fn standalone_chrome(s:Surface)->String{
+    let (right,height)=s.chrome.map_or((0.,0.),|r|(r.width,r.height));
+    format!("window.hqChrome={{right:{right},height:{height}}};")
+}
 impl Page{
     fn create(path:PathBuf,mount:Mount,port:Arc<SurfacePort>,shared:Arc<Mutex<Output>>)->Result<Self,String>{
         let owner=Owner(unsafe{
@@ -186,7 +214,8 @@ impl Page{
         let data=std::fs::read(path).map_err(|e|e.to_string())?;
         let s=mount.surface;
         let key=s.key;
-        let boot=if mount.standalone{include_str!("peer.js").to_owned()}else{format!("window.hqMultipleWindows={};",port.multiple())+&init(s)+include_str!("peer.js")};
+        let host=if mount.standalone{standalone_chrome(s)}else{format!("window.hqMultipleWindows={};",port.multiple())+&init(s)};
+        let boot=host+include_str!("peer.js");
         let web=WebViewBuilder::new().with_incognito(true).with_devtools(false).with_focused(false).with_clipboard(false)
             .with_custom_protocol("uzorpage".into(),move|_,req|{
                 let ok=req.uri().path()=="/"&&req.method()=="GET";
@@ -211,7 +240,8 @@ impl Page{
         let size=wry::dpi::PhysicalSize::new(b.width.round().max(1.) as u32,b.height.round().max(1.) as u32);
         let _=self.web.set_bounds(wry::Rect{position:wry::dpi::PhysicalPosition::new(0,0).into(),size:size.into()});
         if mount.standalone{
-            let _=self.web.evaluate_script("window.hqParked=false;dispatchEvent(new Event('resize'));");
+            let js=standalone_chrome(s)+"window.hqParked=false;dispatchEvent(new Event('hq-chrome'));dispatchEvent(new Event('resize'));";
+            let _=self.web.evaluate_script(&js);
             return;
         }
         let mut js=init(s);
@@ -235,7 +265,7 @@ impl Page{
                 let mut bytes=vec![0u8;len as usize];
                 let mut used=0;
                 read.Read(bytes.as_mut_ptr().cast(),len as u32,Some(&mut used)).ok()?;
-                if let Ok(p)=Pixmap::decode_png(&bytes[..used as usize]){
+                if let Some(p)=decode_preview(&bytes[..used as usize]){
                     shared.lock().unwrap().frame=Some((key,p));
                 }
             }

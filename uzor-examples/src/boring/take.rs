@@ -102,7 +102,41 @@ impl Boring{
 
 }
 
+impl Workshop{
+    /// Drawing a thumbnail or an observation must not move the next drag in the editor.
+    pub(super) fn projected<R>(&self,draw:impl FnOnce()->R)->R{
+        let layout=(self.viewport.get(),self.compact.get(),self.phone.get());
+        let panels:Vec<_>=self.live.values().map(|p|(p,p.board.get(),p.scroll_max.get())).collect();
+        let result=draw();
+        self.viewport.set(layout.0);
+        self.compact.set(layout.1);
+        self.phone.set(layout.2);
+        for (panel,board,max) in panels{
+            panel.board.set(board);
+            panel.scroll_max.set(max);
+        }
+        result
+    }
+}
+
+pub(crate) fn spec(width_px:u32,height_px:u32)->uzor_export::ExportSpec{
+    uzor_export::ExportSpec{width_px,height_px,dpr:1.,background:None}
+}
+
 pub(crate) trait Capture:Scene{
+    /// Keep hit geometry and the exported frame on the same draw pass.
+    fn png(&self,b:Rect,cursor:Option<CursorFrame>)->Result<(Vec<u8>,Vec<(A,Rect)>),String>{
+        let (w,h)=(b.width.ceil() as u32,b.height.ceil() as u32);
+        if w==0||h==0||u64::from(w)*u64::from(h)>16_777_216{return Err("invalid viewport".into());}
+        let mut hits=Vec::new();
+        let bytes=uzor_export::render_to_png(&spec(w,h),|ctx|{
+            ctx.translate(-b.x,-b.y);
+            hits=self.model().work.projected(||self.draw(ctx,b));
+            if let Some(frame)=cursor{frame.draw(ctx);}
+        }).map_err(|e|e.to_string())?;
+        Ok((bytes,hits))
+    }
+
     fn capture(&mut self,now:u64,point:Option<(f64,f64)>,down:bool,c:&mut dyn RenderContext){
         let shot=std::mem::take(&mut self.model_mut().take.shot);
         if !self.model().take.active&&!shot{return;}
@@ -129,15 +163,7 @@ pub(crate) trait Capture:Scene{
         #[cfg(not(target_arch="wasm32"))]
         if shot||changed&&(self.model().take.frames==0||ms.saturating_sub(self.model().take.last)>=180){
             let result=(||->Result<(),String>{
-                use uzor::render::Painter;
-                use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
-                let b=self.model().area;
-                if b.width*b.height>16_777_216.{return Err("frame too large".into());}
-                let mut ctx=TinySkiaCpuRenderContext::new(b.width.ceil() as u32,b.height.ceil() as u32,1.);
-                ctx.translate(-b.x,-b.y);
-                self.draw(&mut ctx,b);
-                if let Some(frame)=cursor{frame.draw(&mut ctx);}
-                let data=ctx.pixmap().encode_png().map_err(|e|e.to_string())?;
+                let (data,_)=self.png(self.model().area,cursor)?;
                 let (dir,name)=if self.model().take.active{
                     (self.model().take.dir.clone(),format!("frame-{:04}.png",self.model().take.frames))
                 }else{(directory()?,"screen.png".to_string())};
@@ -162,8 +188,6 @@ pub(crate) trait Capture:Scene{
     /// changed tiles so an observer can test the visible effect of an input.
     fn vision(&self,params:&Value)->Result<Value,String>{
         use uzor_framework::production::observation::{Grid,COLS,ROWS};
-        use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
-        use uzor::render::Painter;
         let b=self.model().area;
         let w=b.width.ceil() as usize;
         let h=b.height.ceil() as usize;
@@ -174,10 +198,12 @@ pub(crate) trait Capture:Scene{
             let tiles:Vec<[u8;4]>=serde_json::from_value(v.clone()).map_err(|_|"invalid grid")?;
             tiles.try_into().map(Grid).map_err(|_|"invalid grid size")
         }).transpose()?;
-        let mut ctx=TinySkiaCpuRenderContext::new(w as u32,h as u32,1.);
-        ctx.translate(-b.x,-b.y);
-        let targets=self.draw(&mut ctx,b);
-        let grid=Grid::from_rgba(ctx.pixmap().data(),w,h).ok_or("invalid frame")?;
+        let mut targets=Vec::new();
+        let image=uzor_export::render_to_rgba(&spec(w as u32,h as u32),|ctx|{
+            ctx.translate(-b.x,-b.y);
+            targets=self.model().work.projected(||self.draw(ctx,b));
+        }).map_err(|e|e.to_string())?;
+        let grid=Grid::from_rgba(&image.rgba,w,h).ok_or("invalid frame")?;
         let heat=if let Some(prev)=&previous{grid.difference(prev)}else{grid.0.map(|p|p[3])};
         let regions=Grid::regions(&heat,threshold);
         let areas:Vec<_>=regions.iter().take(24).map(|region|{

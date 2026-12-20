@@ -59,6 +59,8 @@ impl Recipe {
 
 pub struct Human{
     app:Boring,
+    #[cfg(not(target_arch="wasm32"))]
+    wallpaper:std::cell::RefCell<Option<shell::Wallpaper>>,
     guest:suite::Guest,
     running:bool,
     caption_delta:(f64,f64),
@@ -74,6 +76,8 @@ impl Human{
         let (mut app,recipe,study_only)=Boring::load(source)?;
         app.work.standalone=false;
         let mut page=Self{app,guest:suite::Guest::default(),running:false,caption_delta:(0.,0.),
+            #[cfg(not(target_arch="wasm32"))]
+            wallpaper:Default::default(),
             recipe,sys:System::default(),history:vec![],saved:None,sim:recipe.simulator(),parked:recipe.workspace_simulator(),
             screen:HOME,active_rows:false,detail:false,forward:false,bounds:None,desc:false,primary:None,
             scroll:0,preview:None,pending_ratio:None,pending_dock:None,inspect:false,probe:None,step:None};
@@ -112,7 +116,6 @@ impl Human{
     }
     /// Author a contact sequence with the same renderer and reducer as the interactive page.
     pub fn frames(&mut self,dir:&std::path::Path)->Result<(),String>{
-        use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
         let err=|e:std::io::Error|e.to_string();
         std::fs::create_dir(dir).map_err(err)?;
         let mut index=Vec::new();
@@ -141,10 +144,9 @@ impl Human{
         ]{
             for a in actions {self.activate(a);}
             let (w,h)=(1440,940);
-            let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
             self.app.area=Rect::new(0.,0.,w as f64,h as f64);
-            self.app.hits=self.draw(&mut ctx,self.app.area);
-            let png=ctx.pixmap().encode_png().map_err(|e|e.to_string())?;
+            let (png,hits)=self.png(self.app.area,None)?;
+            self.app.hits=hits;
             std::fs::write(dir.join(format!("{name}.png")),png).map_err(err)?;
             index.push(json!({"frame":name,"state":self.state(),"map":self.controls()}));
         }

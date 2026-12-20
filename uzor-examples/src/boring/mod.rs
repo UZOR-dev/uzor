@@ -96,12 +96,10 @@ impl Boring{
     }
     /// Paint only the app into a parent scene. Preserve the interactive host's drop coordinates.
     pub fn paint_project(&self,c:&mut dyn RenderContext,b:Rect)->Vec<(String,Rect)>{
-        let old=(self.work.viewport.get(),self.work.compact.get(),self.work.phone.get());
         c.save();c.clip_rect(b.x,b.y,b.width,b.height);c.translate(b.x,b.y);
         let mut d:Draw=Surface{c,x:b.x,y:b.y,scale:1.,hot:None,hits:vec![],geometry:None};
-        self.work_view(&mut d,b.width,b.height,0.,true);
+        self.work.projected(||self.work_view(&mut d,b.width,b.height,0.,true));
         d.c.restore();
-        self.work.viewport.set(old.0);self.work.compact.set(old.1);self.work.phone.set(old.2);
         d.hits.into_iter().map(|(a,r)|(a.id(self),r)).collect()
     }
     pub(crate) fn inside(j:&Job,b:Bounds)->bool{
@@ -147,15 +145,13 @@ impl Boring{
             json!({"revision":e.rev,"ms":e.at,"channel":e.channel,"id":e.id,"value":e.value})).collect::<Vec<_>>()})
     }
     pub fn frames(&mut self,dir:&std::path::Path)->Result<(),String>{
-        use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
         let err=|e:std::io::Error|e.to_string();
         std::fs::create_dir(dir).map_err(err)?;
         let mut index=Vec::new();
         for (name,w,h) in [("wide",1440,940),("compact",744,1024),("narrow",393,852)]{
-            let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
             self.area=Rect::new(0.,0.,w as f64,h as f64);
-            self.hits=self.draw(&mut ctx,self.area);
-            let png=ctx.pixmap().encode_png().map_err(|e|e.to_string())?;
+            let (png,hits)=self.png(self.area,None)?;
+            self.hits=hits;
             std::fs::write(dir.join(format!("{name}.png")),png).map_err(err)?;
             index.push(json!({"frame":name,"state":self.state(),"map":self.controls()}));
         }

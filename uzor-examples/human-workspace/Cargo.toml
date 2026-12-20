@@ -17,6 +17,13 @@ name = "human_web"
 path = "../src/human/web.rs"
 crate-type = ["cdylib"]
 
+# Local dual builds share one Canvas2D dependency graph. This is the same
+# standalone Boring entry point as the one in the portable examples workspace.
+[[example]]
+name = "boring_web"
+path = "../src/boring/web.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 hq-client-core = { path = "../../../../haddock/hatchery/crates/hq-uzor/client-core", version = "0.2.1", default-features = false }
 uzor = { path = "../../uzor", version = "1.5.59", default-features = false }
@@ -27,6 +34,7 @@ uzor-examples = { path = "..", version = "1.5.59", features = ["human-web"] }
 uzor-framework = { path = "../../uzor-framework", version = "1.5.59", features = ["web","dev-control"] }
 hq-app = { path = "../../../../haddock/hatchery/crates/hq-uzor/app", version = "0.2.1", default-features = false }
 wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Document", "DomRect", "Element", "HtmlElement", "Node", "NodeList"] }
 zip = { version = "2.6", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
@@ -39,4 +47,4 @@ wry = { version = "0.57.4", default-features = false, features = ["os-webview"] 
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation","Win32_System_Com","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
 base64 = "0.22"
-tiny-skia = "0.11"
+uzor-urx-image = { path = "../../uzor-urx-image", version = "1.5.59", features = ["image-decode"] }

@@ -2,6 +2,22 @@ use super::*;
 use uzor_framework::widgets::simulator::{Layout,Skin};
 
 const PAPER:&str="#ffffff";
+
+// Draw a falloff along the outside edge. Full translucent fills under a large
+// opaque window would blend millions of invisible pixels on every pointer move.
+fn shadow(d:&mut Draw<'_>,r:Rect,radius:f64,offset:f64){
+    d.c.save();
+    for (i,color) in ["#080c2056","#080c204a","#080c203d","#080c202e","#080c201f","#080c200d"].iter().enumerate(){
+        // Extend the innermost ring inward to meet both rounded lower corners.
+        let overlap=if i==0{offset}else{0.};
+        d.c.set_stroke_width(2.+overlap);
+        let spread=(2*i+1) as f64-overlap/2.;
+        let q=r.inset(-spread);
+        d.c.set_stroke_color(color);
+        d.c.stroke_rounded_rect(q.x,q.y+offset,q.width,q.height,(radius+spread).max(0.));
+    }
+    d.c.restore();
+}
 const CAP:&str="#20213d";
 const NAMES:[&str;6]=["Весь набор","Отбор рамкой","По времени","Выбор строки","Первоисточник","Возврат"];
 const POLICIES:[&str;4]=["График","По фокусу","Общие","Локально"];
@@ -134,10 +150,7 @@ impl Human {
                 if self.sys.flags[3]{"#ffcc42"}else{"#e6f4f4"}
             }else if !self.custom_title()&&self.recipe.os==0&&self.sys.theme!=1{"#192437"}else{"#fc7056"},title:name};
             if let Some(l)=self.sim.layout(area){
-                for n in (1..=12).rev(){
-                    let r=l.body.inset(-(n as f64));
-                    d.rect("#080c2009",r.x,r.y+6.,r.width,r.height,l.radius+n as f64);
-                }
+                shadow(&mut d,l.body,l.radius,6.);
                 d.geometry=Some(l.screen);
                 let s=l.scale;
                 let mut top=l.status_or_caption();
@@ -286,10 +299,7 @@ impl Human {
         let (w,h)=(r.width/k,r.height/k);
         d.geometry=Some(r);
         let radius=if self.sim.state()==State::Maximized{0.}else{8.*k};
-        for n in (1..=12).rev(){
-            let q=r.inset(-(n as f64));
-            d.rect("#080c2009",q.x,q.y+5.,q.width,q.height,radius+n as f64);
-        }
+        shadow(d,r,radius,5.);
         d.c.save();
         d.c.begin_path();d.c.rounded_rect(r.x,r.y,r.width,r.height,radius);d.c.clip();
         d.c.translate(r.x,r.y);d.c.scale(k,k);
@@ -307,9 +317,9 @@ impl Human {
             d.hits.push((A::Frame(8+i as u8),button));
             if cfg!(target_arch="wasm32")||!self.guest.linked()||self.guest.product.peer(){
                 let hover=self.app.hot==Some(A::Frame(8+i as u8));
-                d.rect(if hover&&i==2{"#c42b1c"}else if hover{"#353535"}else{"#121212"},
+                d.rect(if hover&&i==2{"#c42b1c"}else if hover{"#ffffff29"}else{"#00000022"},
                     button.x,button.y,button.width,button.height,0.);
-                d.mid(["−","□","×"][i],button.center_x(),button.center_y(),(16.*k).round().max(7.) as i32,if hover{PAPER}else{"#a8a8aa"});
+                d.mid(["−","□","×"][i],button.center_x(),button.center_y(),(16.*k).round().max(7.) as i32,if hover{PAPER}else{"#e6e9ed"});
             }
         }
         // Expose an empty grip in the sidebar. The app handles its other drag regions.
