@@ -6,6 +6,68 @@ from pathlib import Path
 
 
 class StreamEventTests(unittest.TestCase):
+    def test_recover_only_uncovered_turns_on_source_clock(self):
+        from inspect_audio import recover
+        from types import SimpleNamespace
+        def decode(segment,*args):
+            start,samples=segment
+            self.assertEqual((start,len(samples)),(96000,96000))
+            return dict(cues=[dict(start_s=2.,end_s=4.,words=[dict(confidence=.8)]*3)])
+        text=dict(engine="faster-whisper",cues=[],withheld=[dict(start_s=4.,end_s=6.)])
+        turns=[dict(sourceSample=i*96000,endSample=(i+1)*96000,voice="speaker_1") for i in [1,2]]
+        opts=SimpleNamespace(asr_model="model",lang="en",query=None)
+        for _ in range(2):recover(text,turns,96000,bytes(192000),opts,decode)
+        self.assertEqual(len(text["cues"]),1)
+        self.assertEqual(len(text["rescanned"]),1)
+
+    def test_chat_clocks_offsets_dedup_and_public_contributions(self):
+        from inspect_chat import normalize,stamp
+        anchor=stamp("2026-01-15T11:00:00Z")
+        k=dict(created_at="2026-01-15T11:00:01.250Z",id="first",sender=dict(username="sender"),content="hello")
+        rows,skipped=normalize([k,k,dict(k,id="last",created_at="2026-01-15T11:00:02Z")],"kick",100,102,anchor)
+        self.assertEqual((len(rows),skipped,rows[0]["source_s"]),(1,0,101.25))
+        self.assertEqual(normalize([k],"kick",100,102,None),([],1))
+        t=dict(content_offset_seconds=101.4,message=dict(bits_spent=50,body="wow"))
+        rows,_=normalize([t],"twitch",100,102,None)
+        self.assertEqual((rows[0]["currency"],rows[0]["amount"]),("bits","50"))
+        y=dict(snippet=dict(publishedAt=k["created_at"],superChatDetails=dict(amountMicros="2500000",currency="USD")))
+        rows,_=normalize([y],"youtube",100,102,anchor)
+        self.assertEqual((rows[0]["kind"],rows[0]["amount"]),("donation","2.5"))
+        item=dict(liveChatTextMessageRenderer=dict(message=dict(runs=[dict(text="three")])))
+        log=dict(replayChatItemAction=dict(videoOffsetTimeMsec="101001",actions=[dict(addChatItemAction=dict(item=item))]))
+        rows,_=normalize([log],"youtube",100,102,anchor)
+        self.assertEqual((rows[0]["source_s"],rows[0]["text"]),(101.001,"three"))
+
+    def test_word_votes_respect_overlap_and_prior_labels(self):
+        from inspect_audio import attribute
+        labels=["rest","speaker_1","speaker_1","overlap","overlap","speaker_2","speaker_2"]
+        words=[dict(start_s=a,end_s=b,text=str(i)) for i,(a,b) in enumerate(
+            [(10.,10.02),(10.02,10.06),(10.06,10.1),(10.1,10.14)])]
+        verified=dict(speaker="reviewed",start_s=10.,end_s=10.14,words=[dict(words[1])])
+        data=dict(cues=[dict(words=words),verified])
+        attribute(data,labels,480000)
+        self.assertEqual([x.get("voice") for x in data["cues"]],["unknown","speaker_1","overlap","speaker_2",None])
+        self.assertNotIn("voice",verified["words"][0])
+
+    def test_spoken_alert_requires_text_evidence_not_just_proximity(self):
+        from stream_events import associate
+        alert=dict(kind="donation",source_s=3.,text="please check the archive")
+        speech=dict(kind="speech",voice="speaker_1",cue=0,frame=90,source_s=3.,text="please check the archive",
+                    words=[dict(text="please check the archive",start_s=3.,end_s=5.)])
+        answer=dict(kind="speech",voice="speaker_2",cue=1,frame=156,source_s=5.2,text="I did")
+        other=dict(alert,text="another unrelated question")
+        associate([alert,other,speech,answer])
+        self.assertEqual(alert["readAlong"]["voice"],"speaker_1")
+        self.assertEqual(alert["responseCandidate"]["causality"],"unknown")
+        self.assertNotIn("responseCandidate",other)
+
+    def test_object_tracks_do_not_reuse_one_face_twice(self):
+        from inspect_people import assign
+        old=[dict(box=[0.,0.,.2,.2],id=7,**{"class":"face"})]
+        items=[dict(box=old[0]["box"],**{"class":k}) for k in ("person","face","face")]
+        self.assertEqual(assign(items,old,7),9)
+        self.assertEqual([x["id"] for x in items],[8,7,9])
+
     def test_currency_alone_or_a_mention_is_not_an_alert(self):
         for text in ["HP 100", "$9", "donated", "score 5:2"]:
             self.assertIsNone(parse_line("donation",text))

@@ -8,7 +8,7 @@ use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 fn inspect(args:Vec<std::ffi::OsString>)->Result<(),String>{
     use std::{io::Write,process::{Command,Stdio}};
     let [source,out,opts @ ..]=args.as_slice() else{
-        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music|mixed] [--events FILE] [--chat-box X,Y,W,H --chat-rows N --ocr-model ONNX] [--alert-box X,Y,W,H] [--asr-model DIR] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--start S --duration S] [--open]".into());
+        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music|mixed] [--audio-models DIR] [--vision-models DIR] [--events FILE] [--chat-log FILE] [--kick-chat ID] [--tip-box X,Y,W,H] [--chat-box X,Y,W,H --chat-rows N --ocr-model ONNX] [--alert-box X,Y,W,H] [--asr-model DIR] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--start S --duration S] [--open]".into());
     };
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let root=PathBuf::from(out);
@@ -31,6 +31,8 @@ for name,body in json.load(sys.stdin.buffer):
             Some("--open")=>open=true,
             Some("--allow-network"|"--allow-loopback")=>{python.arg(k);}
             Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
+                 "--local-timeout"|"--audio-models"|"--vision-models"|"--sound-bank"|"--tip-box"|
+                 "--chat-log"|"--chat-provider"|"--kick-chat"|"--window-utc"|
                  "--events"|"--chat-box"|"--chat-rows"|"--alert-box"|"--alert-rows"|"--ocr-model"|
                  "--pose-model"|"--hand-model"|"--face-model"|"--face-profile"|"--face-box"|"--face-actor"|"--mode"|"--asr-model"|"--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
                 python.arg(k).arg(extra.next().ok_or("missing inspect argument")?);
@@ -47,6 +49,10 @@ for name,body in json.load(sys.stdin.buffer):
         ("gesture_capture",include_str!("../studio/gesture_capture.py")),
         ("face_capture",include_str!("../studio/face_capture.py")),
         ("broadcast",include_str!("../studio/broadcast.py")),("speech",include_str!("../studio/speech.py")),
+        ("inspect_delivery",include_str!("../studio/inspect_delivery.py")),
+        ("inspect_audio",include_str!("../studio/inspect_audio.py")),
+        ("inspect_people",include_str!("../studio/inspect_people.py")),
+        ("inspect_chat",include_str!("../studio/inspect_chat.py")),
         ("stream_events",include_str!("../studio/stream_events.py")),
         ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
     let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
@@ -206,7 +212,7 @@ fn main()->Result<(),String>{
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--mode speech|music|mixed] [--events FILE] [--chat-box X,Y,W,H --chat-rows N --ocr-model ONNX] [--alert-box X,Y,W,H] [--allow-network] [--captions FILE] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass|volt|onair [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--mode speech|music|mixed] [--audio-models DIR] [--vision-models DIR] [--events FILE] [--chat-log FILE] [--kick-chat ID] [--tip-box X,Y,W,H] [--chat-box X,Y,W,H --chat-rows N --ocr-model ONNX] [--alert-box X,Y,W,H] [--allow-network] [--captions FILE] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass|volt|onair [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
         }
     }
     if [board.is_some(),movie.is_some(),pipe.is_some(),live].iter().filter(|v|**v).count()>1 {

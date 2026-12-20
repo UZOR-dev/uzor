@@ -268,6 +268,50 @@ def cue_owner(speakers, start, end):
     return name
 
 
+def associate(events):
+    """Match spoken wording to the visible alert, then find a later different voice.
+
+    Timing alone cannot establish that the next speaker answered the donor.
+    """
+    speech=[x for x in events if x["kind"]=="speech" and "cue" in x]
+    clean=lambda s:"".join(c for c in s.casefold() if c.isalnum())
+    for tip in (x for x in events if x["kind"]=="donation"):
+        target=clean(tip.get("text",""))
+        if len(target)<10:continue
+        groups={}
+        for line in speech:
+            key=line.get("voice")
+            if not key or not key.startswith("speaker_"):continue
+            for w in line.get("words",[]):
+                if tip["source_s"]-1<=w["start_s"]<tip["source_s"]+25:
+                    groups.setdefault(key,[]).append((w,line["cue"]))
+        best=None
+        for voice,words in groups.items():
+            spans=[clean(w["text"]) for w,_ in words]
+            indices=[i for i,chunk in enumerate(spans) for _ in chunk]
+            blocks=SequenceMatcher(None,target,"".join(spans),autojunk=False).get_matching_blocks()
+            matches=[p for p in blocks if p.size>=5]
+            coverage=sum(p.size for p in matches)/len(target)
+            if coverage<.32 or max((p.size for p in matches),default=0)<9:continue
+            if best and best["matchedFraction"]>=coverage:continue
+            first=indices[matches[0].b]
+            last=indices[matches[-1].b+matches[-1].size-1]
+            best=dict(voice=voice,matchedFraction=round(coverage,3),
+                      start_s=words[first][0]["start_s"],end_s=words[last][0]["end_s"],
+                      cues=sorted({c for _,c in words[first:last+1]}))
+        if not best:continue
+        tip["readAlong"]=best
+        for line in speech:
+            if line["cue"] in best["cues"]:line["matchesAlert"]=tip["source_s"]
+            key=line.get("voice","")
+            if (not key.startswith("speaker_") or key==best["voice"] or
+                    not best["end_s"]-.2<=line["source_s"]<=best["end_s"]+3.5):continue
+            if "responseCandidate" not in tip:
+                tip["responseCandidate"]=dict(voice=key,cue=line["cue"],source_s=line["source_s"],
+                    frame=line["frame"],text=line["text"],delay_s=round(line["source_s"]-best["end_s"],4),
+                    basis="nearby different voice after a text match",causality="unknown")
+
+
 def index_events(out, opts, report, args, origin, run):
     project = report["project"]
     start, end = report["window"]["start_s"],report["window"]["end_s"]
@@ -278,7 +322,22 @@ def index_events(out, opts, report, args, origin, run):
     supplied = rows(opts.events,start,end)
     speakers = [x for x in supplied if x["kind"]=="speaker"]
     events = [x for x in supplied if x["kind"]!="speaker"]
+    from inspect_chat import connect, tips
     meta = {}
+    try:
+        log,meta["platform"]=connect(opts,report,out)
+        events.extend(log)
+        if meta["platform"]["status"] in ("partial","error"):
+            report["issues"].append("platform chat coverage incomplete")
+    except (ValueError,OSError,KeyError) as exc:
+        meta["platform"]=dict(status="error",error=type(exc).__name__)
+        report["issues"].append("platform chat failed")
+    try:
+        cards,meta["tips"]=tips(out,opts,report,args,origin,run)
+        events.extend(cards)
+    except (ValueError,OSError,KeyError,ImportError) as exc:
+        meta["tips"]=dict(status="error",error=type(exc).__name__)
+        report["issues"].append("contribution overlay failed")
     for kind in ("chat","donation"):
         try:
             meta[kind], found = overlay(out,opts,report,args,origin,run,kind)
@@ -294,6 +353,16 @@ def index_events(out, opts, report, args, origin, run):
             if match:
                 match.update(proof=row["proof"],raw=row["raw"],score=row["score"],end_s=max(match["end_s"],row["end_s"]))
             else:
+                if kind=="chat":
+                    # Preserve both clocks for a matching platform and overlay line.
+                    norm=lambda s:"".join(c for c in s.casefold() if c.isalnum())
+                    candidates=[item for item in events if item["origin"]=="platform" and item["kind"]=="chat"
+                                and not item.get("screen") and abs(item["source_s"]-row["source_s"])<7 and
+                                norm(item["author"])==norm(row["author"]) and
+                                SequenceMatcher(None,norm(item["text"]),norm(row["text"])).ratio()>=.8]
+                    if len(candidates)==1:
+                        candidates[0]["screen"]={k:row[k] for k in ("proof","raw","source_s","end_s","score")}
+                        continue
                 events.append(row)
     for i,c in enumerate(report["text"]["cues"]):
         a,b = c["start_s"],c["end_s"]
@@ -301,6 +370,10 @@ def index_events(out, opts, report, args, origin, run):
         event = dict(kind="speech",source_s=a,end_s=b,author=speaker,text=c["text"][:1000],cue=i,
                      speakerSource="caption" if c.get("speaker") else "supplied" if speaker else "unknown",
                      origin=report["text"].get("engine") or report["text"].get("origin","caption"))
+        if c.get("voice"):
+            event["voice"]=c["voice"]
+            if not speaker and c["voice"].startswith("speaker_"):
+                event.update(author=c["voice"],speakerSource="diarization")
         words = c.get("words",[])
         if words:
             event["words"]=words
@@ -317,6 +390,13 @@ def index_events(out, opts, report, args, origin, run):
             ev["speechNearby"] = [s.get("cue") for s in speech if "cue" in s and s["end_s"]>ev["source_s"] and s["source_s"]<ev["source_s"]+1.][:4]
         if capture:
             ev["movement"] = actor_near(capture,ev["frame"])
+    associate(events)
+    if capture and report.get("acoustics",{}).get("status")=="available":
+        from inspect_delivery import camera_evidence
+        camera_evidence(report["acoustics"],capture)
+        detail=json.loads((out/"audio-index.json").read_bytes())
+        for key in ("turns","tracks"):detail[key]=report["acoustics"][key]
+        write(out/"audio-index.json",detail)
     header = dict(schema="uzor.studio.events.v1",originSample=first,rate=RATE,hop=HOP,
                   clock="source seconds [start,end), project frame relative to originSample",
                   counts=dict(Counter(x["kind"] for x in events)),truncated=total>len(events),
@@ -327,6 +407,9 @@ def index_events(out, opts, report, args, origin, run):
     write(out/"events.json",dict(header,items=events))
     if score:
         score["review"].update(eventIndex=header,events=events)
+        for key in ("acoustics","scene"):
+            if report.get(key,{}).get("status")=="available":
+                score["review"][key]=report[key]
         if len(json.dumps(score,ensure_ascii=False).encode())>8*1024**2:
             raise ValueError("event index exceeds project limit, shorten window")
         path.write_text(json.dumps(score,ensure_ascii=False,allow_nan=False),encoding="utf-8")

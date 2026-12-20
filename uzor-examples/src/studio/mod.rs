@@ -19,6 +19,7 @@ mod reel;
 mod assemble;
 mod extract;
 mod inspector;
+mod prosody;
 mod deck;
 mod instruments;
 mod controls;
@@ -492,6 +493,16 @@ impl Studio{
             Action::Deck(op)=>match op{
                 Op::Slice(_)|Op::Shot(_)=>unreachable!(),
                 Op::Moment(i)=>seek=Some(inspector::locate(self,i)?),
+                Op::Delivery(i)=>{
+                    prosody::configure(&mut next,i,patch)?;
+                    sound=true;
+                }
+                Op::Listen(i)=>{
+                    let key=self.score["review"]["acoustics"]["tracks"].get(i)
+                        .and_then(|v|v["voice"].as_str()).ok_or("unknown voice gate")?;
+                    next["monitorVoice"]=if self.score["monitorVoice"]==key{Value::Null}else{json!(key)};
+                    sound=true;
+                }
                 Op::SourceFrame(i)=>seek=Some(inspector::locate_source(self,i,None)?),
                 Op::Avatar(31)=>avatar::correct(&mut next,self.sample()/1600,patch.ok_or("expected camera row or null")?)?,
                 Op::Avatar(k)=>avatar::write(self,&mut next,k,param)?,
@@ -987,6 +998,14 @@ impl Studio{
         // A whole shot list can exceed the monitor viewport. Address any
         // row through the director feed even while its page is off screen.
         if self.score["review"].is_object()&&matches!(feed,Some(55|27)|None)&&!id.contains('@'){
+            if let Some(ix)=id.strip_prefix("studio/media/delivery/"){
+                let i=ix.parse::<usize>().map_err(|_|"invalid delivery index")?;
+                return self.edit_action(Action::Deck(Op::Delivery(i)),None,None,None,v.get("value").filter(|p|!p.is_null()));
+            }
+            if let Some(ix)=id.strip_prefix("studio/media/listen/"){
+                let i=ix.parse::<usize>().map_err(|_|"invalid voice gate index")?;
+                return self.commit(Action::Deck(Op::Listen(i)),None,None,None);
+            }
             if let Some(ix)=id.strip_prefix("studio/media/source/"){
                 let i=ix.parse::<usize>().map_err(|_|"invalid source frame")?;
                 return self.commit(Action::Deck(Op::SourceFrame(i)),None,None,None);
@@ -1052,7 +1071,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-events","studio-ride","studio-air","studio-avatar"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-events","studio-inspect","studio-voice","studio-ride","studio-air","studio-avatar"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -1062,6 +1081,8 @@ impl Page for Studio{
             "studio-live"=>Some(Ok(self.live_state())),
             "studio-media"=>Some(instruments::media_desk::report(self,p)),
             "studio-events"=>Some(inspector::events(self,p)),
+            "studio-inspect"=>Some(inspector::observe(self,p)),
+            "studio-voice"=>Some(prosody::packet(p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
             "studio-avatar"=>Some(Ok(avatar::state(self))),
             "studio-air"=>Some(air::state(self)),

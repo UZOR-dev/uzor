@@ -105,7 +105,11 @@ def transcript(out, text):
     (out/"transcript.json").write_text(json.dumps(text,ensure_ascii=False,indent=2),encoding="utf-8")
     lines=["WEBVTT",""]
     for row in text["cues"]:
-        lines += [stamp(max(0,row["start_s"]))+" --> "+stamp(row["end_s"]),html.escape(row["text"]),""]
+        quote=html.escape(row["text"])
+        voice=row.get("voice")
+        if voice and voice.startswith("speaker_"):
+            quote="<v "+html.escape(voice)+">"+quote+"</v>"
+        lines += [stamp(max(0,row["start_s"]))+" --> "+stamp(row["end_s"]),quote,""]
     (out/"transcript.vtt").write_text("\n".join(lines)+"\n",encoding="utf-8")
 
 

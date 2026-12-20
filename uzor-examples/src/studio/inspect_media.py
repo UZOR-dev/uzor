@@ -143,7 +143,14 @@ def captions(path, start, end, offset, language, kind, query):
                 coverage=[[max(sec(start), c["start_s"]), min(sec(end), c["end_s"])] for c in rows])
 
 
+# A congested local media volume can take longer than network requests.
+# Keep the network watchdog independent of the local decoding budget.
+LOCAL_TIMEOUT = 0
+
+
 def run(cmd, timeout=60):
+    if LOCAL_TIMEOUT and "-protocol_whitelist" in cmd and cmd[cmd.index("-protocol_whitelist")+1]=="file":
+        timeout=max(timeout,LOCAL_TIMEOUT)
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -661,12 +668,14 @@ def brief(out, report, hot):
                 event["speech"].append(item)
                 if len(event["speech"]) == 3:
                     break
-    files = ("report.json","events.json","board.jpg","story.json","changes.jpg","changes.json","Frames/index.json",
+    files = ("report.json","events.json","audio-index.json","scene-index.json","platform.json","board.jpg","story.json","changes.jpg","changes.json","Frames/index.json",
              "transcript.json","transcript.vtt","mix.wav","Samples/index.json","music.json","Project/sequence.mid",
              "Project/score.json")
     return dict(schema="uzor.studio.brief.v1", status=report["status"], mode=report["mode"],
                 window=report["window"], clock="source seconds, [start,end)", source_time_base=video.get("time_base"),
-                capabilities=report["capabilities"], event_index=report.get("events"), files=[name for name in files if (out/name).is_file()],
+                capabilities=report["capabilities"], event_index=report.get("events"),
+                speakerTracks=report.get("acoustics",{}).get("tracks",[]),
+                cameraCandidate=report.get("scene",{}).get("cameraCandidate"), files=[name for name in files if (out/name).is_file()],
                 frames=video.get("frame_count",0), frame_limit_reached=video.get("frame_limit_reached",False),
                 proxy_px=video.get("proxy"), changed_pairs_measured=changes.get("pairs",0),
                 audio_coverage=audio["coverage"], mix_origin_sample=project.get("source_origin_sample") if project.get("mix") else None,
@@ -704,6 +713,8 @@ def inspect(opts, source, start, end):
         report["text"].update(status="error", reason=issue(error))
     frames = []
     report["events"]=dict(status="unavailable")
+    report["acoustics"]=dict(status="unavailable" if opts.audio_models else "not_requested")
+    report["scene"]=dict(status="unavailable" if opts.vision_models else "not_requested")
     report["face"]=dict(status="unavailable" if opts.face_model else "not_requested")
     report["project"]=dict(status="unavailable" if opts.extract else "not_requested")
     if source["provider"] in ("youtube","kick","twitch") and not opts.attach and not opts.allow_network:
@@ -747,6 +758,14 @@ def inspect(opts, source, start, end):
                                 report["text"]=recognize(segment,opts.asr_model,opts.lang,opts.query)
                             except ERRORS as error:
                                 report["text"].update(status="error",reason=issue(error))
+                        if kind=="audio" and segment is not None and opts.audio_models:
+                            try:
+                                from inspect_audio import analyze
+                                report["acoustics"]=dict(status="available",**analyze(out,opts,segment,report["text"]))
+                            # Native model providers use distinct error types.
+                            # A failed optional model must preserve the input mix.
+                            except Exception as error:
+                                report["acoustics"].update(status="error",reason=issue(error))
                         if kind=="audio" and not musical and opts.extract:
                             try:
                                 if segment is None:
@@ -778,8 +797,18 @@ def inspect(opts, source, start, end):
                             report["project"]=project(out,segment,report,frames,args,origin,run)
                         except ERRORS as error:
                             report["project"].update(status="error",reason=issue(error))
+                    if opts.vision_models and report["project"]["status"]=="available" and frames:
+                        try:
+                            from inspect_people import scene
+                            report["scene"]=scene(out,opts.vision_models,report)
+                            tile=report["scene"].get("cameraCandidate")
+                            if opts.face_box=="auto" and tile:
+                                opts.face_box=",".join(str(x) for x in tile["box"])
+                        except ERRORS+(RuntimeError,) as error:
+                            report["scene"].update(status="error",reason=issue(error))
                     if opts.face_model and report["project"]["status"]=="available" and frames:
                         try:
+                            if opts.face_box=="auto":raise ValueError("no reliable camera tile, select a face region")
                             from face_capture import capture
                             report["face"]=capture(out,opts,report,args,origin,segment,run)
                         except ERRORS as error:
@@ -819,7 +848,7 @@ def inspect(opts, source, start, end):
     if report["text"]["status"]=="available" or report["text"].get("withheld"):
         from speech import transcript
         transcript(out, report["text"])
-    tracks = ("video", "audio", "text", "music", "board", "vector","project","face","events")
+    tracks = ("video", "audio", "text", "music", "board", "vector","project","face","events","scene","acoustics")
     states = {k: report[k]["status"] for k in tracks}
     if states["video"] == "available" or states["audio"] == "available":
         status = "partial" if "error" in states.values() or report["issues"] else "observed"
@@ -833,7 +862,7 @@ def inspect(opts, source, start, end):
     save(out / "brief.json", brief(out, report, opts.hot))
     print(json.dumps(dict(status=status, report=str(out / "report.json"), brief=str(out / "brief.json"), capabilities=states)))
     return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available")
-               or states["events"]=="error" or any(v["status"]=="error" for v in report["events"].get("overlays",{}).values()))
+               or any(states[k]=="error" for k in ("events","scene","acoustics")) or any(v["status"]=="error" for v in report["events"].get("overlays",{}).values()))
 
 
 def main():
@@ -847,6 +876,14 @@ def main():
     parser.add_argument("--allow-network", action="store_true", help="permit the specified HTTP(S), HLS or public platform source")
     parser.add_argument("--allow-loopback", action="store_true", help="also permit a local test server")
     parser.add_argument("--events",type=Path,help="Local source-time chat, donation and speaker sidecar")
+    parser.add_argument("--audio-models",type=Path,help="Local segmentation, speech embedding and sound model folder")
+    parser.add_argument("--vision-models",type=Path,help="Local object and face detector folder")
+    parser.add_argument("--sound-bank",type=Path,help="Folder of PCM16 reference WAVs for sound comparisons")
+    parser.add_argument("--chat-log",type=Path,help="Local platform JSON or JSONL")
+    parser.add_argument("--chat-provider",choices=["youtube","twitch","kick"])
+    parser.add_argument("--kick-chat",help="Numeric chat room for Kick replay")
+    parser.add_argument("--window-utc",help="UTC instant of the requested start (ISO-8601)")
+    parser.add_argument("--tip-box",help="Normalized two-block name and price alert area")
     parser.add_argument("--chat-box",help="Normalized chat strip x,y,width,height excluding the camera")
     parser.add_argument("--chat-rows",type=int,default=5,help="Number of complete chat lines")
     parser.add_argument("--alert-box",help="Normalized contribution alert strip x,y,width,height")
@@ -875,8 +912,18 @@ def main():
     parser.add_argument("--vectorizer", type=Path, help="Uzor vectorizer executable for a comparison of one proxy frame")
     parser.add_argument("--trace-at", help="absolute seconds for SVG comparison, defaults to strongest change")
     parser.add_argument("--extract", action="store_true",help="retain native project, MIDI, audio slices and source frames")
+    parser.add_argument("--local-timeout",type=int,default=0,help="Local file decode timeout floor in seconds, up to 900")
     opts = parser.parse_args()
-    if (opts.chat_box or opts.alert_box) and (not opts.extract or not opts.ocr_model):
+    if not 0<=opts.local_timeout<=900:parser.error("expected a local timeout between 0 and 900")
+    global LOCAL_TIMEOUT
+    LOCAL_TIMEOUT = opts.local_timeout
+    if opts.kick_chat and (not opts.allow_network or opts.chat_log):
+        parser.error("select either a chat log or public Kick replay with --allow-network")
+    if opts.tip_box and opts.alert_box:parser.error("select one alert recognizer")
+    if opts.sound_bank and not opts.audio_models:parser.error("sound references require --audio-models")
+    if opts.vision_models and not opts.extract:parser.error("object detection requires --extract")
+    if opts.face_box=="auto" and not opts.vision_models:parser.error("auto camera requires --vision-models")
+    if (opts.chat_box or opts.alert_box or opts.tip_box) and (not opts.extract or not opts.ocr_model):
         parser.error("overlay OCR needs --extract and --ocr-model")
     if (opts.pose_model or opts.hand_model) and not (opts.pose_model and opts.hand_model and opts.face_model):
         parser.error("upper body needs --face-model, --pose-model and --hand-model together")

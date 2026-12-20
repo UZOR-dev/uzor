@@ -77,6 +77,7 @@ fn read_part(bytes:&[u8],n:usize)->Result<Vec<[f32;2]>,String>{
 /// move together, while trim, fader automation and the bus stay in project time.
 struct Lane {
     spans:Vec<[u32;3]>,
+    delivery:super::prosody::Schedule,
     gain:f64,
     line:Vec<(u32,f64)>,
     ride:Vec<(u32,f64)>,
@@ -103,6 +104,7 @@ impl Lane {
             *p=[left,right,src+(left-a)];
             true
         });
+        super::inspector::monitor(score,&mut spans);
         let mut ride=vec![];
         for row in super::model::list(&score["rides"][name]){
             if let (Some(b),Some(v))=(row[0].as_f64(),row[1].as_f64()){
@@ -112,6 +114,7 @@ impl Lane {
         Self{
             spatial:super::ride::gains(score,t,k),
             loop_voice:super::air::layer(score,t,k),
+            delivery:super::prosody::Schedule::new(score,k),
             spans,trim,ride,end,hop:t.hop() as usize,line:lines(score,t,name),
             gain:score["mix"][name].as_f64().unwrap_or(1.).clamp(0.,2.),
             silent:score["mute"][name]==true||score["solo"].as_str().is_some_and(|s|s!=name),
@@ -150,7 +153,7 @@ impl Lane {
                     if fade_in{g*=((i-left) as f32/120.).min(1.);}
                     if fade_out{g*=((right-i) as f32/120.).min(1.);}
                     let ix=source as usize+(i-left);
-                    let mut p=dry[ix];
+                    let mut p=self.delivery.read(dry,ix);
                     if let Some(add)=extra.get(ix){
                         p[0]+=add[0];
                         p[1]+=add[1];

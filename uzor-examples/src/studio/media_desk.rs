@@ -47,7 +47,7 @@ pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
     let f=at.unwrap_or(frames.len() as u64);
     if p.get("frame").is_some() && f>=frames.len() as u64{return Err("frame outside source scan".into());}
     let mut result=review.clone();
-    if let Some(fields)=result.as_object_mut(){fields.remove("motion");fields.remove("events");}
+    if let Some(fields)=result.as_object_mut(){fields.remove("motion");fields.remove("events");fields.remove("acoustics");fields.remove("scene");}
     if let Some(count)=p.get("count"){
         let size=count.as_u64().filter(|n|(1..=64).contains(n)).ok_or("expected 1..64 motion frames")?;
         result["stack"]=json!(frames.iter().skip(f as usize).take(size as usize).collect::<Vec<_>>());
@@ -69,6 +69,10 @@ pub(in crate::studio) fn report(s:&Studio,p:&Value)->Result<Value,String>{
         "studio/range/select","studio/range/loop","studio/range/sample"])}else{json!(["studio/media/shot/{i}","studio/media/stem/{lane}","studio/media/slice/{i}",
         "studio/range/select","studio/range/loop","studio/range/sample","studio/media/map/{voice}"])};
     if !speech&&!silent&&!model::analysis_lanes(&s.score).contains(&0){result["commands"].as_array_mut().unwrap().pop();}
+    if !model::list(&review["acoustics"]["tracks"]).is_empty(){
+        result["commands"].as_array_mut().unwrap().push(json!("studio/media/listen/{i}"));
+        result["monitorVoice"]=s.score["monitorVoice"].clone();
+    }
     if !model::list(&review["events"]).is_empty(){
         result["commands"].as_array_mut().unwrap().extend([json!("studio/media/event/{i}"),json!("studio/media/source/{frame}")]);
     }
@@ -106,7 +110,10 @@ fn event_strip(d:&mut Canvas<'_>,s:&Studio,now:f64,x:f64){
             let t=pos(e["frame"].as_u64().unwrap_or(0));
             let to=pos(((e["end_s"].as_f64().unwrap_or(0.)-origin)*30.).ceil() as u64);
             let w=(to-t).max(5.);
-            let accent=if e["origin"]=="ocr"{DIM}else{color};
+            let accent=match e["voice"].as_str(){
+                Some("speaker_2")=>LILAC,Some("speaker_3")=>GOLD,
+                Some("overlap")=>RED,Some("unknown")=>DIM,_ if e["origin"]=="ocr"=>DIM,_=>color
+            };
             let over=d.hit(Action::Deck(Op::Moment(i)),t-2.,y,w+3.,13.);
             d.rect(if over||i==current{TEXT}else{accent},t,y+2.,w,9.,2.);
         }
@@ -152,6 +159,14 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     for (j,(ix,name)) in [(27,"Notes"),(11,"Timeline"),(18,"Sampler"),(0,"Mixer")].into_iter().enumerate(){
         if (speech&&ix==27)||(silent&&ix!=11){continue;}
         key(d,Op::Focus(ix),name,644.+117.*j as f64,15.,110.,40.,TEXT,false);
+    }
+    if speech{
+        for (slot,(i,t)) in model::list(&r["acoustics"]["tracks"]).iter().enumerate()
+            .filter(|(_,t)|t["delivery"]["f0HzP10P50P90"].is_array()).take(2).enumerate(){
+            let name=t["voice"].as_str().unwrap_or("");
+            let n=name.trim_start_matches("speaker_");
+            key(d,Op::Delivery(i),&format!("Shape {n}"),522.+117.*slot as f64,15.,110.,40.,LILAC,s.score["delivery"][name].is_object());
+        }
     }
     button(d,Action::Prev,"<",1126.,15.,54.,40.,TEXT,false);
     button(d,Action::Play,if s.playing{"Pause"}else{"Play"},1187.,15.,130.,40.,JADE,true);
@@ -249,14 +264,39 @@ pub(super) fn draw(d:&mut Canvas<'_>,s:&Studio){
     if silent{
         d.label(if r["audio"]==false{"No audio stream"}else{"No signal detected"},23.,549.,16,DIM);
     }else{
-    d.label(&format!("Slices  {}",samples.len()),23.,535.,15,TEXT);
+    let tracks=model::list(&r["acoustics"]["tracks"]);
+    let gates=!tracks.is_empty();
+    if gates{
+        d.label("Listen",23.,531.,15,TEXT);
+        if tracks.len()<=7{
+            let x=154.+tracks.len() as f64*101.;
+            let tip=events.iter().rev().find(|e|e["kind"]=="donation"&&e["source_s"].as_f64().is_some_and(|v|v<=now+1./30.));
+            if let Some(alert)=tip{
+                let name=clip(alert["author"].as_str().unwrap_or("Alert"),14);
+                let read=&alert["readAlong"];
+                let status=if read.is_object(){"speech match"}else{"text only"};
+                d.label(&format!("{name}   /   {status}"),x+14.,528.,14,GOLD);
+                if let Some(frame)=alert["responseCandidate"]["frame"].as_u64(){
+                    key(d,Op::SourceFrame(frame as usize),"Possible reply  >",1208.,509.,169.,27.,JADE,false);
+                }
+            }else if let Some(turn)=model::list(&r["acoustics"]["turns"]).iter().find(|v|
+                v["source_s"].as_f64().unwrap_or(0.)<=now&&now<v["end_s"].as_f64().unwrap_or(0.)){
+                d.label(&format!("Now  /  {}",turn["voice"].as_str().unwrap_or("?")),x+14.,528.,14,DIM);
+            }
+        }
+        for (j,t) in tracks.iter().enumerate().take(12){
+            let name=t["voice"].as_str().unwrap_or("?");
+            let label=name.replace("speaker_","Voice ");
+            key(d,Op::Listen(j),&label,154.+j as f64*101.,509.,97.,27.,JADE,s.score["monitorVoice"]==name);
+        }
+    }else{d.label(&format!("Slices  {}",samples.len()),23.,535.,15,TEXT);}
     d.label(&if speech{"SOURCE".to_owned()}else{model::band_label(lane).to_uppercase()},23.,558.,13,INKS[lane]);
     if aligned(s){
         let first=i.saturating_sub(12).min(samples.len().saturating_sub(28));
         for (j,t) in samples.iter().enumerate().skip(first).take(28){
             let x=154.+44.*(j-first) as f64;
-            let h=(t["rms"][if speech{0}else{lane}].as_f64().unwrap_or(0.)*230.).min(43.);
-            key(d,Op::Slice(j),&format!("{:02}",j+1),x,517.,39.,32.,INKS[lane],i==j);
+            let h=(t["rms"][if speech{0}else{lane}].as_f64().unwrap_or(0.)*230.).min(if gates{24.}else{43.});
+            key(d,Op::Slice(j),&format!("{:02}",j+1),x,if gates{542.}else{517.},39.,if gates{26.}else{32.},INKS[lane],i==j);
             d.rect(INKS[lane],x,598.-h,39.,h+1.,2.);
         }
     }else{d.label("Stem edited. Use Timeline for new boundaries or Undo to restore onset selection.",155.,551.,17,GOLD);}
