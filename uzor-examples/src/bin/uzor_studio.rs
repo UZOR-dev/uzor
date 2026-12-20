@@ -30,7 +30,7 @@ for name,body in json.load(sys.stdin.buffer):
         match k.to_str(){
             Some("--open")=>open=true,
             Some("--allow-network"|"--allow-loopback"|"--auto-person")=>{python.arg(k);}
-            Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
+            Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|"--work-root"|
                  "--local-timeout"|"--audio-models"|"--vision-models"|"--sound-bank"|"--tip-box"|
                  "--chat-log"|"--chat-provider"|"--kick-chat"|"--window-utc"|
                  "--events"|"--chat-box"|"--chat-rows"|"--alert-box"|"--alert-rows"|"--ocr-model"|
@@ -54,6 +54,7 @@ for name,body in json.load(sys.stdin.buffer):
         ("inspect_people",include_str!("../studio/inspect_people.py")),
         ("inspect_chat",include_str!("../studio/inspect_chat.py")),
         ("stream_events",include_str!("../studio/stream_events.py")),
+        ("source_blocks",include_str!("../studio/source_blocks.py")),
         ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
     let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
     let mut child=python.stdin(Stdio::piped()).spawn().map_err(|e|format!("Python 3.11+ required: {e}"))?;

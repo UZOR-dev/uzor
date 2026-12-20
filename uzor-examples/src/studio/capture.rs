@@ -1,6 +1,6 @@
 //! Native editor capture, including the host-resolved presentation cursor.
 //! The recording clock follows displayed changes, not simulated film frames.
-use super::{Action, Rect, Studio, TinySkiaCpuRenderContext, Value, W, H, err, json, save};
+use super::{Action, Rect, Studio, FrameOutput, Value, W, H, err, json, save};
 use std::cell::Cell;
 use std::io::{Cursor, Write};
 use uzor::render::RenderContext;
@@ -75,9 +75,7 @@ impl Studio{
     }
 
     fn png(&self,feed:Option<usize>,w:u32,h:u32)->Result<Vec<u8>,String>{
-        let mut c=TinySkiaCpuRenderContext::new(w,h,1.);
-        self.picture(&mut c,feed);
-        c.pixmap().encode_png().map_err(err)
+        FrameOutput::draw(w,h,|c|self.picture(c,feed)).png()
     }
 
     pub(super) fn vision_query(&self,p:&Value)->Result<Value,String>{
@@ -92,9 +90,8 @@ impl Studio{
             if data.len()!=COLS*ROWS*4{return Err("invalid grid token".into());}
             Ok(Grid(std::array::from_fn(|i|std::array::from_fn(|j|data[4*i+j]))))
         }).transpose()?;
-        let mut c=TinySkiaCpuRenderContext::new(w,h,1.);
-        self.picture(&mut c,feed);
-        let grid=Grid::from_rgba(c.pixmap().data(),w as usize,h as usize).ok_or("invalid bitmap size")?;
+        let frame=FrameOutput::draw(w,h,|c|self.picture(c,feed));
+        let grid=Grid::from_rgba(frame.pixels(),w as usize,h as usize).ok_or("invalid bitmap size")?;
         let token=STANDARD.encode(grid.0.as_flattened());
         let heat=match &previous{
             Some(other)=>grid.difference(other),

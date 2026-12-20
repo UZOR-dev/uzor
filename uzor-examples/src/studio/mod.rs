@@ -33,6 +33,8 @@ use serde_json::{json,Value};
 use uzor::{Rect,WidgetId,input::{WidgetKind,Sense},render::RenderContext,ui::widgets::universal::performance::fraction};
 use uzor_framework::{PanelCx,production::Timeline};
 use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+mod frame_output;
+use frame_output::FrameOutput;
 use std::{io::{Read,Seek,SeekFrom,Write},fs::{self,File},path::{Path,PathBuf}};
 use model::{CHANNELS,TRACKS,VIEWS,WALLS,Shot};
 use paint::{W,H};
@@ -280,7 +282,7 @@ impl Studio{
         if self.reel.is_some()&&!self.workspace_output&&!receipt{(reel::WIDTH,reel::HEIGHT)}
         else{(W as u32,H as u32)}
     }
-    fn output(&self,ctx:&mut TinySkiaCpuRenderContext,receipt:bool)->(Vec<(Action,Rect)>,Vec<String>){
+    fn output(&self,ctx:&mut dyn RenderContext,receipt:bool)->(Vec<(Action,Rect)>,Vec<String>){
         if receipt{return self.editor_capture(ctx);}
         if !receipt{if let Some(id)=self.deck.output{return self.feed_draw(ctx,id);}}
         if let Some(r)=self.reel.as_ref().filter(|_|!self.workspace_output&&!receipt){
@@ -393,9 +395,8 @@ impl Studio{
         let write=(||->Result<(),String>{
             for f in start..end{
                 self.seek(f)?;
-                let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
-                self.output(&mut ctx,false);
-                pipe.write_all(ctx.pixmap().data()).map_err(err)?;
+                let frame=FrameOutput::draw(w,h,|c|{self.output(c,false);});
+                pipe.write_all(frame.pixels()).map_err(err)?;
             }
             Ok(())
         })();

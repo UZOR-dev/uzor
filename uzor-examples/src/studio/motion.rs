@@ -1,7 +1,6 @@
 //! Beat windows use the project's pinned clock. A timed child contributes
 //! pixels and hit rectangles over the same half-open interval.
 use super::*;
-use uzor::render::Painter;
 
 pub(super) struct Cue {
     beats: Option<[f64;2]>,
@@ -63,13 +62,14 @@ pub(super) fn filtered(d:&mut Canvas<'_>,s:&Studio,shot:&Shot,id:usize,effect:Ef
     let (w,h)=s.deck.size(id);
     let scale=match effect{Effect::Glitch=>1.,Effect::Crush=>0.25,Effect::Ascii=>0.5};
     let (u,v)=((w as f64*scale).ceil() as u32,(h as f64*scale).ceil() as u32);
-    let mut buffer=TinySkiaCpuRenderContext::new(u,v,1.);
-    buffer.scale(scale,scale);
-    let mut sub=Surface{c:&mut buffer,scale:d.scale,x:d.x,y:d.y,hits:vec![],hot:d.hot,geometry:None};
-    super::layer(&mut sub,s,shot,id);
-    d.hits.extend(sub.hits);
-    if let Some(paths)=sub.geometry{d.geometry.get_or_insert_with(Vec::new).extend(paths);}
-    let pixels=buffer.pixmap().data();
+    let buffer=FrameOutput::draw(u,v,|c|{
+        c.scale(scale,scale);
+        let mut sub=Surface{c,scale:d.scale,x:d.x,y:d.y,hits:vec![],hot:d.hot,geometry:None};
+        super::layer(&mut sub,s,shot,id);
+        d.hits.extend(sub.hits);
+        if let Some(paths)=sub.geometry{d.geometry.get_or_insert_with(Vec::new).extend(paths);}
+    });
+    let pixels=buffer.pixels();
     let (cols,rows)=(u as usize,v as usize);
     let mut out=vec![0u8;pixels.len()];
     let drum=s.mix.levels[s.frame as usize][0];

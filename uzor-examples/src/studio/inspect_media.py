@@ -20,7 +20,7 @@ Use --face-model with --extract for an editable recorded performance.
 
 import argparse
 from bisect import bisect_right
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from fractions import Fraction
 import hashlib
 import html
@@ -33,7 +33,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 import threading
 import time
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -149,7 +149,8 @@ LOCAL_TIMEOUT = 0
 
 
 def run(cmd, timeout=60):
-    if LOCAL_TIMEOUT and "-protocol_whitelist" in cmd and cmd[cmd.index("-protocol_whitelist")+1]=="file":
+    if LOCAL_TIMEOUT and "-protocol_whitelist" in cmd and (cmd[cmd.index("-protocol_whitelist")+1]=="file"
+            or any(str(v).startswith("http://127.0.0.1:") for v in cmd)):
         timeout=max(timeout,LOCAL_TIMEOUT)
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
@@ -220,6 +221,7 @@ class Remote:
     def direct(self, value):
         # FFmpeg sees only an ephemeral loopback file, never the delivery URL.
         remote = self
+        route = getattr(remote, "route", "/source")
 
         class Gate(BaseHTTPRequestHandler):
             timeout = 8
@@ -229,7 +231,7 @@ class Remote:
 
             def do_GET(self):
                 span = self.headers.get("Range", "bytes=0-")
-                if self.path != "/source" or not re.fullmatch(r"bytes=\d+-\d*", span):
+                if self.path != route or not re.fullmatch(r"bytes=\d+-\d*", span):
                     self.send_error(400)
                     return
                 try:
@@ -254,7 +256,7 @@ class Remote:
             thread = threading.Thread(target=gate.serve_forever, args=(0.1,), daemon=True)
             thread.start()
             try:
-                yield f"http://127.0.0.1:{gate.server_port}/source"
+                yield f"http://127.0.0.1:{gate.server_port}{route}"
             finally:
                 gate.shutdown()
                 thread.join()
@@ -314,13 +316,32 @@ def input_args(opts, source, start, end, work):
         path = Path(opts.attach or opts.source).resolve(strict=True)
         if not path.is_file():
             raise ValueError("attachment must be a regular file")
+        fmt = FORMATS.get(path.suffix.lower().lstrip("."))
+        root = getattr(opts, "work_root", None)
+        if fmt and root and path.drive.casefold() != root.drive.casefold():
+            from source_blocks import LocalBlocks
+            blocks = LocalBlocks(path, root)
+            source.update(bytes=blocks.size, head_tail_sha256=blocks.fingerprint(), access="local")
+            try:
+                with Remote.direct(blocks, None) as local:
+                    # MOV probes can keep the first connection open during a
+                    # seek to the tail. Bound each local GET so the serial
+                    # gate finishes that request before serving the seek.
+                    yield ["-protocol_whitelist", "http,tcp", "-request_size", "262144",
+                           "-initial_request_size", "65536", "-f", fmt, "-i", local], origin
+            finally:
+                try:
+                    source["localBlocks"] = blocks.receipt()
+                except (ValueError, OSError):
+                    source["localBlocksError"] = True
+                    raise
+            return
         with path.open("rb") as f:
             size = path.stat().st_size
             prefix = f.read(65536)
             f.seek(max(0, size - 65536))
             digest = hashlib.sha256(prefix + f.read(65536)).hexdigest()
         source.update(bytes=size, head_tail_sha256=digest, access="local")
-        fmt = FORMATS.get(path.suffix.lower().lstrip("."))
     else:
         if not opts.allow_network:
             raise ValueError("network disabled, use --allow-network for an authorized direct source")
@@ -722,7 +743,15 @@ def inspect(opts, source, start, end):
                       "Use --allow-network or attach permitted local media with --attach and timed text with --captions.")
     else:
         try:
-            with TemporaryDirectory(dir=out) as directory:
+            # A managed review keeps scratch outside both the published packet
+            # and the source archive. Its owner controls retention and cleanup.
+            if opts.work_root:
+                scratch = opts.work_root / "scratch"
+                scratch.mkdir(parents=True, exist_ok=True)
+                workspace = nullcontext(mkdtemp(dir=scratch, prefix="review-"))
+            else:
+                workspace = TemporaryDirectory(dir=out)
+            with workspace as directory:
                 work = Path(directory)
                 with input_args(opts, source, start, end, work) as (args, origin):
                     meta = probe(args)
@@ -866,7 +895,8 @@ def inspect(opts, source, start, end):
     save(out / "brief.json", brief(out, report, opts.hot))
     print(json.dumps(dict(status=status, report=str(out / "report.json"), brief=str(out / "brief.json"), capabilities=states)))
     optional_skip=opts.auto_person and states["face"] in ("no_inset","no_video","window_too_long")
-    return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available" and not optional_skip)
+    return int(status=="unavailable" or source.get("localBlocksError",False)
+               or (opts.face_model is not None and states["face"]!="available" and not optional_skip)
                or any(states[k]=="error" for k in ("events","scene","acoustics")) or any(v["status"]=="error" for v in report["events"].get("overlays",{}).values()))
 
 
@@ -874,6 +904,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", help="local file, authorized direct URL, YouTube watch link or ID")
     parser.add_argument("--out", type=Path, required=True, help="new review directory")
+    parser.add_argument("--work-root", type=Path, help="local scratch and bounded source blocks")
     parser.add_argument("--start", help="source seconds or HH:MM:SS.mmm, defaults to link time or zero")
     parser.add_argument("--duration", default="10", help="review length in seconds, up to 30")
     parser.add_argument("--attach", type=Path, help="permitted local media for a platform link")
@@ -923,6 +954,10 @@ def main():
     if not 0<=opts.local_timeout<=900:parser.error("expected a local timeout between 0 and 900")
     global LOCAL_TIMEOUT
     LOCAL_TIMEOUT = opts.local_timeout
+    if opts.work_root:
+        opts.work_root = opts.work_root.resolve()
+        if opts.out.resolve().drive.casefold() != opts.work_root.drive.casefold():
+            parser.error("process the review on the work volume before archiving")
     if opts.kick_chat and (not opts.allow_network or opts.chat_log):
         parser.error("select either a chat log or public Kick replay with --allow-network")
     if opts.tip_box and opts.alert_box:parser.error("select one alert recognizer")

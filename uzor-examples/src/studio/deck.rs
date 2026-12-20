@@ -3,7 +3,7 @@
 use super::{Action, Studio, Shot, Value, json, model, err, CHANNELS, TRACKS};
 use crate::surface::Surface;
 use uzor::{Rect,render::RenderContext,ui::widgets::universal::performance::{Mount,FrameWindow}};
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+use super::FrameOutput;
 #[path="motion.rs"]
 mod motion;
 
@@ -297,10 +297,9 @@ impl Studio {
         if live.last==Some(stamp){return;}
         let id=live.route;
         let (w,h)=self.deck.size(id);
-        let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
-        self.feed_draw(&mut ctx,id);
+        let frame=FrameOutput::draw(w,h,|c|{self.feed_draw(c,id);});
         let live=self.deck.live.as_mut().unwrap();
-        match live.sender.try_send(ctx.pixmap().data().to_vec()){
+        match live.sender.try_send(frame.pixels().to_vec()){
             Ok(())=>live.last=Some(stamp),
             Err(std::sync::mpsc::TrySendError::Disconnected(_))=>self.deck.live=None,
             Err(_)=>{}
@@ -324,9 +323,8 @@ impl Studio {
         let mut out=std::io::stdout().lock();
         for f in start..end{
             self.seek(f)?;
-            let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
-            self.feed_draw(&mut ctx,id);
-            out.write_all(ctx.pixmap().data()).map_err(err)?;
+            let frame=FrameOutput::draw(w,h,|c|{self.feed_draw(c,id);});
+            out.write_all(frame.pixels()).map_err(err)?;
         }
         out.flush().map_err(err)
     }

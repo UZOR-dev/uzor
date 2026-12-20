@@ -97,10 +97,11 @@ impl Reel {
                 images:BTreeMap::new(),selected:0,thumbnails:RefCell::default()};
             for (id,file) in &self.files{reader.files.insert(id.clone(),file.try_clone().map_err(err)?);}
             reader.seek(frame)?;
-            let mut ctx=super::TinySkiaCpuRenderContext::new(192,108,1.);
-            reader.draw(&mut ctx,frame,fps,Rect::new(0.,0.,192.,108.));
+            let thumb=super::FrameOutput::draw(192,108,|c|{
+                reader.draw(c,frame,fps,Rect::new(0.,0.,192.,108.));
+            });
             if cache.len()>=96{cache.clear();}
-            cache.insert(frame,ctx.pixmap().data().to_vec());
+            cache.insert(frame,thumb.pixels().to_vec());
         }
         let fit=uzor::ui::widgets::universal::performance::Mount::fit(b,192.,108.).bounds;
         c.image_painter().ok_or("no picture renderer")?.draw_image_rgba(

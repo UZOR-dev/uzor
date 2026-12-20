@@ -14,6 +14,30 @@ from media_window import project
 
 
 class WindowTests(unittest.TestCase):
+    def test_seek_cache_copies_only_touched_blocks_and_preserves_bytes(self):
+        from source_blocks import BLOCK, LocalBlocks
+        import hashlib
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "original.mov"
+            original = b"abc" * BLOCK
+            path.write_bytes(original)
+            cold = LocalBlocks(path, folder, 2 * BLOCK)
+            self.assertEqual(cold.fingerprint(), hashlib.sha256(original[:65536]+original[-65536:]).hexdigest())
+            self.assertEqual(cold.receipt()["archiveBytesRead"], 2 * BLOCK)
+            warm = LocalBlocks(path, folder, 2 * BLOCK)
+            with warm.open(None, "bytes=900-1000") as span:
+                self.assertEqual(span.getheader("Content-Range"), f"bytes 900-1000/{len(original)}")
+                self.assertEqual(b"".join(warm.chunks(span)), original[900:1001])
+            self.assertEqual(warm.receipt()["archiveBytesRead"], 0)
+            with self.assertRaisesRegex(ValueError, "cache limit"):
+                with warm.open(None, f"bytes={BLOCK}-") as span:
+                    list(warm.chunks(span))
+            with path.open("ab") as file:
+                file.write(b"x")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                warm.receipt()
+            self.assertNotEqual(warm.folder, LocalBlocks(path, folder).folder)
+
     def test_platform_links_have_distinct_live_and_vod_clocks(self):
         for url, name, mode, start in [
             ("https://kick.com/desk", "kick", "live", 0),
