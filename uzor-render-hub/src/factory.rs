@@ -39,8 +39,8 @@ use uzor_render_wgpu_instanced::{InstancedRenderContext, InstancedRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 use uzor::layout::window::SoftwarePresenter;
 #[cfg(feature = "gpu")]
-use vello::util::{RenderContext as VelloRenderContext, RenderSurface};
-#[cfg(feature = "gpu")]
+pub use crate::gpu::{GpuDevicePool, RenderSurface};
+#[cfg(feature = "vello-gpu")]
 use vello::Scene;
 #[cfg(feature = "vello-gpu")]
 use vello::Renderer as VelloRenderer;
@@ -50,13 +50,6 @@ use crate::backend::RenderBackend;
 #[cfg(target_arch = "wasm32")]
 use uzor_render_canvas2d::Canvas2dRenderContext;
 
-/// Local alias for vello's GPU device pool.
-///
-/// vello calls this type `RenderContext`, but that name collides with our
-/// public `uzor::render::RenderContext` (the widget draw trait).
-#[cfg(feature = "gpu")]
-pub type GpuDevicePool = VelloRenderContext;
-
 // ── SurfaceMode ───────────────────────────────────────────────────────────────
 
 /// How the window surface is presented.
@@ -65,15 +58,14 @@ pub type GpuDevicePool = VelloRenderContext;
 /// — CPU backends upload their pixels via `queue.write_texture` into the same
 /// `target_texture`, then the blitter copies to the swapchain (mlc pattern).
 ///
-/// On machines with no GPU the `Software` variant is used instead: only
-/// `TinySkia` and `VelloCpu` can run in this mode.  The `Software` variant is
-/// not available on `wasm32` (softbuffer is desktop-only).
+/// Without a GPU device, URX CPU and the optional CPU comparison
+/// backends use a software presenter on desktop.
 ///
 /// On `wasm32` the `Canvas2d` variant is used for DOM canvas rendering.
 pub enum SurfaceMode {
     /// wgpu swapchain — used by all backends when a GPU adapter is available.
     ///
-    /// CPU backends (VelloCpu, TinySkia) write their pixels via
+    /// CPU backends write their pixels via
     /// `queue.write_texture` into `surface.target_texture`, then the blitter
     /// copies the target texture to the swapchain (mlc gpu_submit.rs pattern,
     /// lines 235–258).
@@ -91,7 +83,7 @@ pub enum SurfaceMode {
     },
     /// softbuffer software surface — only valid when no GPU is present.
     ///
-    /// Only `TinySkia` and `VelloCpu` can render in this mode.
+    /// Supported by URX CPU and the optional CPU comparison backends.
     /// The `presenter` is called once per frame to push the CPU-rasterized
     /// pixel buffer to the OS window.
     #[cfg(not(target_arch = "wasm32"))]
@@ -279,8 +271,8 @@ pub struct WindowRenderState {
     pub(crate) canvas2d_ctx: Option<Canvas2dRenderContext>,
 
     // ── Shared vello scene ────────────────────────────────────────────────────
-    /// Per-frame vello scene, reset each frame.  Shared by GPU and Hybrid.
-    #[cfg(feature = "gpu")]
+    /// Per-frame scene for the optional Vello GPU renderer.
+    #[cfg(feature = "vello-gpu")]
     pub(crate) scene: Scene,
 
     // ── VelloHybrid per-frame context ─────────────────────────────────────────
@@ -577,7 +569,7 @@ impl WindowRenderState {
             vello_fragment_store: Default::default(),
             #[cfg(target_arch = "wasm32")]
             canvas2d_ctx: None,
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "vello-gpu")]
             scene: Scene::new(),
             #[cfg(feature = "vello-hybrid")]
             vello_hybrid_ctx: VelloHybridRenderContext::new(dpr),
@@ -602,12 +594,8 @@ impl WindowRenderState {
         state
     }
 
-    /// Build a GPU-mode state with the swapchain ready but no vello
-    /// renderer yet.  Used by the cold-start skeleton path: the
-    /// `WindowRenderState` is built when the device is ready (~600ms),
-    /// and the renderer is slotted in later via
-    /// [`Self::attach_vello_renderer`] once `vello::Renderer::new`
-    /// finishes on the background thread.
+    /// Create a state before renderer initialization. With the optional
+    /// Vello GPU backend the caller can attach its renderer later.
     #[cfg(feature = "gpu")]
     pub fn new_gpu_skeleton(
         gpu_pool: GpuDevicePool,
@@ -616,7 +604,7 @@ impl WindowRenderState {
     ) -> Self {
         Self::blank(
             SurfaceMode::Gpu { gpu_pool, surface, dev_id },
-            RenderBackend::VelloGpu,
+            if cfg!(feature = "vello-gpu") { RenderBackend::VelloGpu } else { RenderBackend::UrxWgpu },
             1.0,
         )
     }
@@ -655,7 +643,10 @@ impl WindowRenderState {
         match &self.surface {
             #[cfg(feature = "gpu")]
             SurfaceMode::Gpu { surface, .. } => (surface.config.width, surface.config.height),
+            #[cfg(not(target_arch = "wasm32"))]
             SurfaceMode::Software { width, height, .. } => (*width, *height),
+            #[cfg(target_arch = "wasm32")]
+            SurfaceMode::Canvas2d { canvas } => (canvas.width(), canvas.height()),
         }
     }
 
@@ -672,6 +663,16 @@ impl WindowRenderState {
         dpr: f64,
     ) -> Self {
         Self::blank(SurfaceMode::Gpu { gpu_pool, surface, dev_id }, active, dpr)
+    }
+
+    /// Present URX CPU frames directly, including on machines without a GPU.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "urx"))]
+    pub fn new_urx_cpu(width: u32, height: u32, presenter: Box<dyn SoftwarePresenter>) -> Self {
+        Self::blank(
+            SurfaceMode::Software { presenter, width, height },
+            RenderBackend::UrxCpu,
+            1.0,
+        )
     }
 
     /// Build a CPU-only (tiny-skia) state with a software presenter.
@@ -710,45 +711,6 @@ impl WindowRenderState {
         state
     }
 
-    // (helper above the constructor)
-}
-
-/// Recreate `surface.target_texture` with the usage flags CPU
-/// backends and the screenshot path require: `COPY_SRC | COPY_DST |
-/// RENDER_ATTACHMENT` on top of the vello defaults.
-///
-/// Same shape as the `add_copy_src_to_target_texture` helper used by
-/// the screenshot endpoint — kept here so the swapchain comes up
-/// with the right usage from the very first frame, not lazily.
-#[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
-fn recreate_target_with_cpu_usage(
-    surface: &mut RenderSurface<'static>,
-    device: &wgpu::Device,
-    width: u32,
-    height: u32,
-) {
-    let size = wgpu::Extent3d {
-        width: width.max(1),
-        height: height.max(1),
-        depth_or_array_layers: 1,
-    };
-    let new_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("target_texture_cpu_swapchain"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let new_view = new_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    surface.target_texture = new_texture;
-    surface.target_view = new_view;
 }
 
 impl WindowRenderState {
@@ -759,15 +721,10 @@ impl WindowRenderState {
     #[cfg(all(feature = "gpu", feature = "tiny-skia"))]
     pub fn new_tiny_skia_gpu(
         gpu_pool: GpuDevicePool,
-        mut surface: RenderSurface<'static>,
+        surface: RenderSurface<'static>,
         dev_id: usize,
     ) -> Self {
         let (w, h) = (surface.config.width.max(1), surface.config.height.max(1));
-        // Vello creates `target_texture` with TEXTURE_BINDING | STORAGE_BINDING
-        // only; CPU upload needs COPY_DST and the screenshot path needs
-        // COPY_SRC.  Recreate the texture with the right usage flags
-        // BEFORE handing the surface to the new state.
-        recreate_target_with_cpu_usage(&mut surface, &gpu_pool.devices[dev_id].device, w, h);
         let mut state = Self::blank(
             SurfaceMode::Gpu { gpu_pool, surface, dev_id },
             RenderBackend::TinySkia,
@@ -782,12 +739,10 @@ impl WindowRenderState {
     #[cfg(all(feature = "gpu", feature = "vello-cpu"))]
     pub fn new_vello_cpu_gpu(
         gpu_pool: GpuDevicePool,
-        mut surface: RenderSurface<'static>,
+        surface: RenderSurface<'static>,
         dev_id: usize,
         dpr: f64,
     ) -> Self {
-        let (cw, ch) = (surface.config.width.max(1), surface.config.height.max(1));
-        recreate_target_with_cpu_usage(&mut surface, &gpu_pool.devices[dev_id].device, cw, ch);
         let mut state = Self::blank(
             SurfaceMode::Gpu { gpu_pool, surface, dev_id },
             RenderBackend::VelloCpu,
@@ -845,7 +800,7 @@ impl WindowRenderState {
     /// windows (TinySkia / VelloCpu in headless GPU mode) and on web.
     #[cfg(not(target_arch = "wasm32"))]
     #[cfg(feature = "gpu")]
-    pub fn gpu_handles(&self) -> Option<(&wgpu::Device, &wgpu::Queue, &vello::util::RenderSurface<'static>)> {
+    pub fn gpu_handles(&self) -> Option<(&wgpu::Device, &wgpu::Queue, &RenderSurface<'static>)> {
         match &self.surface {
             SurfaceMode::Gpu { gpu_pool, surface, dev_id } => {
                 let dh = gpu_pool.devices.get(*dev_id)?;
@@ -858,10 +813,9 @@ impl WindowRenderState {
         }
     }
 
-    /// The pixels a software-presented window (`SurfaceMode::Software`, a
-    /// GPU-less machine) last showed, as RGBA8 with its size: TinySkia hands
-    /// its pixmap back, VelloCpu re-rasterises the frame it recorded. `None`
-    /// for GPU surfaces (use [`Self::gpu_handles`]) or other backends.
+    /// Read the last software frame as premultiplied RGBA8. URX CPU and
+    /// TinySkia retain the pixmap. VelloCpu replays the recorded frame.
+    /// GPU surfaces use [`Self::gpu_handles`] instead.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn software_readback(&mut self) -> Option<(Vec<u8>, u32, u32)> {
         let SurfaceMode::Software { width, height, .. } = self.surface else {
@@ -871,6 +825,12 @@ impl WindowRenderState {
             return None;
         }
         match self.active {
+            #[cfg(feature = "urx")]
+            RenderBackend::UrxCpu => {
+                let frame = self.urx_cpu_pixmap.as_ref()?;
+                (frame.width() == width && frame.height() == height)
+                    .then(|| (frame.pixels().to_vec(), width, height))
+            }
             #[cfg(feature = "tiny-skia")]
             RenderBackend::TinySkia => {
                 let ctx = self.tiny_skia_ctx.as_ref()?;
@@ -899,7 +859,7 @@ impl WindowRenderState {
     #[cfg(feature = "gpu")]
     pub fn gpu_handles_mut(
         &mut self,
-    ) -> Option<(&wgpu::Device, &wgpu::Queue, &mut vello::util::RenderSurface<'static>)> {
+    ) -> Option<(&wgpu::Device, &wgpu::Queue, &mut RenderSurface<'static>)> {
         match &mut self.surface {
             SurfaceMode::Gpu { gpu_pool, surface, dev_id } => {
                 let dh = gpu_pool.devices.get(*dev_id)?;
@@ -1025,7 +985,7 @@ impl WindowRenderState {
     }
 
     /// Mutable reference to the vello `Scene` (used by VelloGpu / VelloHybrid).
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "vello-gpu")]
     pub fn scene_mut(&mut self) -> Option<&mut Scene> {
         match self.active {
             RenderBackend::VelloGpu | RenderBackend::VelloHybrid => Some(&mut self.scene),
@@ -1034,7 +994,7 @@ impl WindowRenderState {
     }
 
     /// Shared reference to the vello `Scene`.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "vello-gpu")]
     pub fn scene(&self) -> Option<&Scene> {
         match self.active {
             RenderBackend::VelloGpu | RenderBackend::VelloHybrid => Some(&self.scene),
@@ -1150,7 +1110,7 @@ impl WindowRenderState {
 
     /// Append a previously-built region scene into the main per-window
     /// scene.  No-op on non-vello backends.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "vello-gpu")]
     pub fn append_region_scene(&mut self, region_scene: &Scene) {
         if matches!(self.active, RenderBackend::VelloGpu | RenderBackend::VelloHybrid) {
             self.scene.append(region_scene, None);
@@ -1161,6 +1121,18 @@ impl WindowRenderState {
         &mut self,
         f: impl FnOnce(&mut dyn uzor::render::RenderContext) -> R,
     ) -> Option<R> {
+        self.with_render_context_at_dpr(1.0, f)
+    }
+
+    /// Set the URX painter's current display ratio without discarding its
+    /// scene, revision or image registry. Callers still own the transform.
+    pub fn with_render_context_at_dpr<R>(
+        &mut self,
+        dpr: f64,
+        f: impl FnOnce(&mut dyn uzor::render::RenderContext) -> R,
+    ) -> Option<R> {
+        #[cfg(not(feature = "urx"))]
+        let _ = dpr;
         match self.active {
             #[cfg(feature = "vello-gpu")]
             RenderBackend::VelloGpu => {
@@ -1238,19 +1210,12 @@ impl WindowRenderState {
             | RenderBackend::UrxWgpu
             | RenderBackend::UrxHybrid
             | RenderBackend::UrxWgpuFull => {
-                let (w, h) = match self.gpu_surface_size() {
-                    Some(size) => size,
-                    None => match &self.surface {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        SurfaceMode::Software { width, height, .. } => (*width, *height),
-                        _ => (1, 1),
-                    },
-                };
+                let (w, h) = self.paint_target_size();
                 if self.urx_ctx.is_none() {
                     self.urx_ctx = Some(uzor_render_urx::UrxRenderContext::new(1.0));
                 }
                 self.urx_ctx.as_mut().map(|c| {
-                    c.begin_frame(w, h);
+                    c.begin_frame_at_dpr(w, h, dpr);
                     f(c)
                 })
             }
@@ -1350,14 +1315,7 @@ impl WindowRenderState {
             | RenderBackend::UrxWgpu
             | RenderBackend::UrxHybrid
             | RenderBackend::UrxWgpuFull => {
-                let (w, h) = match self.gpu_surface_size() {
-                    Some(size) => size,
-                    None => match &self.surface {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        SurfaceMode::Software { width, height, .. } => (*width, *height),
-                        _ => (1, 1),
-                    },
-                };
+                let (w, h) = self.paint_target_size();
                 if self.urx_ctx.is_none() {
                     self.urx_ctx = Some(uzor_render_urx::UrxRenderContext::new(1.0));
                 }
@@ -1405,7 +1363,7 @@ impl WindowRenderState {
         }
         match &mut self.surface {
             #[cfg(feature = "gpu")]
-            SurfaceMode::Gpu { gpu_pool, surface, dev_id } => {
+            SurfaceMode::Gpu { gpu_pool, surface, .. } => {
                 gpu_pool.resize_surface(surface, width, height);
                 // VelloHybrid renderer caches the target dimensions when it
                 // was first created. After a swapchain resize we must drop
@@ -1416,19 +1374,6 @@ impl WindowRenderState {
                 if matches!(self.active, RenderBackend::VelloHybrid) {
                     self.vello_hybrid_renderer = None;
                 }
-                // Vello always recreates the target with
-                // STORAGE_BINDING | TEXTURE_BINDING only on resize.
-                // We need COPY_SRC (screenshot) and COPY_DST (live
-                // backend swap into a CPU rasteriser) on every
-                // GPU-backed surface regardless of which renderer is
-                // currently active — the user can flip at runtime.
-                // Pass the NEW size — `old.size()` would re-create
-                // the texture at the previous swapchain dimensions
-                // and the next frame's blit would scale / clip
-                // (visibly anchoring the scene to one corner when
-                // the swapchain grew).
-                let device = &gpu_pool.devices[*dev_id].device;
-                recreate_target_with_cpu_usage(surface, device, width, height);
             }
             #[cfg(not(target_arch = "wasm32"))]
             SurfaceMode::Software { presenter, width: w, height: h } => {

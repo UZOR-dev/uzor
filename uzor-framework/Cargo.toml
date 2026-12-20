@@ -31,18 +31,12 @@ thiserror = "1.0"
 winit = { version = "0.30", optional = true }
 uzor-window-desktop = { workspace = true, optional = true }
 uzor-render-hub = { workspace = true, optional = true }
-png = { version = "0.17", optional = true }
-# Offscreen screenshots for feature `automation`.
-uzor-render-tiny-skia = { workspace = true, optional = true }
-# The headless live-loop paint target (feature `automation`): URX scene
-# emission + the deterministic CPU rasteriser (uzor-urx family).
-uzor-render-urx = { workspace = true, optional = true }
+# Shared CPU drawing and straight-alpha PNG for the tray and automation.
+uzor-render-urx = { workspace = true, features = ["offscreen"], optional = true }
 uzor-urx-cpu = { workspace = true, optional = true, features = ["glyph"] }
 log = { version = "0.4", optional = true }
 # `SubmitParams::base_color` type (same as hub).
 color = { version = "0.3", optional = true }
-# Screenshot GPU readback uses vello's RenderSurface + wgpu.
-vello = { version = "0.9", optional = true }
 
 # Web host (feature `web`) — F10. Paint is canvas2d: uzor-render-hub does
 # not build for wasm32 (see host/native/mod.rs).
@@ -130,18 +124,12 @@ layout-blob = ["dep:postcard"]
 inspector = ["uzor/inspector"]
 # Web: mirror the accessibility tree into hidden ARIA DOM nodes after each frame.
 a11y-dom = ["web"]
-# Native (winit) host — brief F9 — with every render backend of the hub
-# (vello GPU / hybrid / CPU, wgpu-instanced, tiny-skia, URX 2D and 3D).
-native = ["native-lean", "uzor-render-hub/default"]
-# The native host with the two backends a phone needs: vello on the GPU
-# (Metal / Vulkan) and tiny-skia on the CPU when there is no compute-capable GPU
-# (GLES-only Android). The mobile features below build on this one; add
-# `native` for the full backend set.
-native-lean = [
-    "native-core",
-    "uzor-render-hub/vello-gpu",
-    "uzor-render-hub/tiny-skia",
-]
+# Ordinary windows use URX. Applications needing only 2D can omit 3D and physics.
+native = ["native-urx", "uzor-render-hub/urx-3d"]
+native-urx = ["native-core", "uzor-render-hub/urx"]
+native-lean = ["native-urx"]
+# Explicit opt-in for applications comparing or selecting historical backends.
+all-backends = ["native", "uzor-render-hub/all-backends"]
 # The host without any render backend chosen (pick them on uzor-render-hub).
 native-core = [
     "dep:winit",
@@ -154,11 +142,10 @@ native-core = [
     "dep:objc2",
     "dep:objc2-foundation",
     "dep:objc2-app-kit",
-    "dep:uzor-render-tiny-skia",
-    "dep:png",
+    "dep:uzor-render-urx",
+    "uzor-render-hub/gpu",
     "dep:log",
     "dep:color",
-    "dep:vello",
 ]
 # Android: winit needs one activity glue. Pick one; the app's `android_main` passes
 # its `AndroidApp` in `NativeOptions::android_app`.
@@ -176,8 +163,8 @@ web = [
 # Automation port (`automation`): a tool drives the app through the
 # accessibility tree, injected input and screenshots. Off by default; a build
 # without it carries none of that code. The live-loop paint target is URX
-# CPU (deterministic, no GPU); offscreen screenshots stay tiny-skia for now.
-automation = ["dep:uzor-render-tiny-skia", "dep:png", "dep:uzor-render-urx", "dep:uzor-urx-cpu", "dep:serde_json"]
+# CPU on both the live loop and offscreen screenshots.
+automation = ["dep:uzor-render-urx", "dep:uzor-urx-cpu", "dep:serde_json"]
 # Dev control: the one switch a builder turns on (`features = ["dev-control"]`).
 # The native host then serves `NativeOptions::dev_control` on loopback (see
 # `dev_control`); the RPC core, uzor-devtools and the automation port come with
@@ -185,6 +172,7 @@ automation = ["dep:uzor-render-tiny-skia", "dep:png", "dep:uzor-render-urx", "de
 dev-control = ["automation", "dep:uzor-devtools", "dep:base64"]
 
 [dev-dependencies]
+png = "0.17"
 # CPU context for goldens. F8 compares against the committed
 # uzor-render-tiny-skia widget PNGs. F11 stores its own synthetic
 # renders under tests/goldens/demo (not photographs).

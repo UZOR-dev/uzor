@@ -3,7 +3,7 @@
 
 use super::{DomInput, TrayDom, TrayDomAction};
 use crate::FrameworkError;
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+use uzor_render_urx::{offscreen, UrxRenderContext};
 use winit::{
     dpi::PhysicalPosition,
     event::{DeviceId, ElementState, MouseButton, WindowEvent},
@@ -29,24 +29,18 @@ impl TrayDomProbe {
         if u64::from(w) * u64::from(h) > 16_777_216 {
             return Err(FrameworkError::Host("tray probe exceeds pixel budget".into()));
         }
-        let mut ctx = TinySkiaCpuRenderContext::new(w, h, 1.0);
+        let mut ctx = UrxRenderContext::new(1.0);
+        ctx.begin_frame(w, h);
         self.height = self.input.paint(&mut ctx, &self.content, w.into(), h.into(), seconds, false) as u32;
         if !pixels {
             return Ok(None);
         }
-        // Tiny-skia stores premultiplied colours. Only encode the measured flyout.
-        let mut rgba = ctx.pixmap().data()[..(w * self.height * 4) as usize].to_vec();
-        for px in rgba.chunks_exact_mut(4) {
-            let a = u32::from(px[3]);
-            if a > 0 && a < 255 {
-                for c in &mut px[..3] {
-                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
-                }
-            }
-        }
-        super::super::encode_png(&rgba, w, self.height)
+        // Encode only the rows occupied by the flyout.
+        let mut frame = offscreen::rasterize(&ctx, [0; 4]).map_err(FrameworkError::Host)?;
+        offscreen::unpremultiply(frame.pixels_mut());
+        offscreen::encode_rgba_png(frame.pixels(), w, self.height)
             .map(Some)
-            .ok_or_else(|| FrameworkError::Host("tray PNG encoding failed".into()))
+            .map_err(FrameworkError::Host)
     }
 
     /// Logical height of the last rendered frame.

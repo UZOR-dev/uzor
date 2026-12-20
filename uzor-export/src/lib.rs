@@ -2,7 +2,7 @@
 //!
 //! Renders arbitrary uzor draw code into a PNG at a chosen pixel resolution
 //! with **no window and no GPU dependency**: the CPU backend
-//! (`uzor-render-tiny-skia`) rasterizes into an in-memory pixmap, which is
+//! (`uzor-render-urx`) rasterizes into an in-memory pixmap, which is
 //! then PNG-encoded and returned as bytes or written to disk.
 //!
 //! This is the first brick of the uzor data-viz / document engine space:
@@ -16,7 +16,7 @@
 //! (background rect painted first, `dpr` surfaced via `ctx.dpr()`), but
 //! serializing through `uzor-render-svg::SvgRenderContext` into a
 //! standalone, portable SVG document string instead of rasterizing into a
-//! `tiny-skia` pixmap. The SVG backend's design choices: outlined text,
+//! URX pixmap. The SVG backend's design choices: outlined text,
 //! transform-baked coordinates, base64-embedded raster images.
 //!
 //! # Example
@@ -42,7 +42,7 @@ use std::path::Path;
 
 use uzor::render::RenderContext;
 use uzor_render_svg::SvgRenderContext;
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+use uzor_render_urx::offscreen;
 
 pub mod html;
 pub mod pdf;
@@ -136,7 +136,7 @@ impl From<std::io::Error> for ExportError {
 
 /// Render `draw` headlessly and return encoded PNG bytes.
 ///
-/// Constructs a CPU (`tiny-skia`) render context of `spec.width_px` x
+/// Constructs a CPU (URX) render context of `spec.width_px` x
 /// `spec.height_px` pixels, fills the background (or leaves it fully
 /// transparent), invokes `draw` exactly once against it, then PNG-encodes
 /// the finished pixmap.
@@ -144,10 +144,7 @@ pub fn render_to_png(
     spec: &ExportSpec,
     draw: impl FnOnce(&mut dyn RenderContext),
 ) -> Result<Vec<u8>, ExportError> {
-    render_to_pixmap(spec, draw)?
-        .pixmap()
-        .encode_png()
-        .map_err(|e| ExportError::Encode(e.to_string()))
+    offscreen::encode_png(render_to_pixmap(spec, draw)?).map_err(ExportError::Encode)
 }
 
 /// A rendered sheet as pixels, not a file of them: straight-alpha RGBA, 4
@@ -170,7 +167,7 @@ pub fn render_to_rgba(
     let ctx = render_to_pixmap(spec, draw)?;
     let (width, height) = (ctx.width(), ctx.height());
     // The pixmap keeps its pixels premultiplied; an RGBA image is straight.
-    let rgba = ctx.pixels().chunks_exact(4).flat_map(straight).collect();
+    let rgba = offscreen::straight_rgba(&ctx);
     Ok(RgbaImage { width, height, rgba })
 }
 
@@ -197,50 +194,16 @@ pub fn render_to_jpeg(
         .ok_or_else(|| ExportError::Encode("the image is too large for a JPEG, which stops at 65535 pixels a side".into()))
 }
 
-/// One premultiplied pixel as a straight one, the way tiny-skia does it when
-
-/// it encodes a PNG, so the two cannot differ.
-fn straight(px: &[u8]) -> [u8; 4] {
-    let a = u32::from(px[3]);
-    if a == 255 {
-        [px[0], px[1], px[2], px[3]]
-    } else if a == 0 {
-        [0, 0, 0, 0]
-    } else {
-        [((u32::from(px[0]) * 255) / a) as u8, ((u32::from(px[1]) * 255) / a) as u8, ((u32::from(px[2]) * 255) / a) as u8, px[3]]
-    }
-}
-
 fn render_to_pixmap(
     spec: &ExportSpec,
     draw: impl FnOnce(&mut dyn RenderContext),
-) -> Result<TinySkiaCpuRenderContext, ExportError> {
+) -> Result<offscreen::Pixmap, ExportError> {
     if spec.width_px == 0 || spec.height_px == 0 {
         return Err(ExportError::ZeroSize);
     }
 
-    // `TinySkiaCpuRenderContext::new` silently falls back to a 1x1 pixmap
-    // when the backing `tiny_skia::Pixmap` allocation fails (e.g. absurd
-    // dimensions) — validate up front so callers get a real error instead
-    // of a silently wrong 1x1 image.
-    if tiny_skia::Pixmap::new(spec.width_px, spec.height_px).is_none() {
-        return Err(ExportError::Backend(format!(
-            "failed to allocate a {}x{} pixmap",
-            spec.width_px, spec.height_px
-        )));
-    }
-
-    let mut ctx = TinySkiaCpuRenderContext::new(spec.width_px, spec.height_px, spec.dpr);
-
-    let bg = match spec.background {
-        Some([r, g, b, a]) => tiny_skia::Color::from_rgba8(r, g, b, a),
-        None => tiny_skia::Color::TRANSPARENT,
-    };
-    ctx.clear(bg);
-
-    draw(&mut ctx);
-
-    Ok(ctx)
+    offscreen::render(spec.width_px, spec.height_px, spec.dpr, spec.background.unwrap_or([0; 4]), draw)
+        .map_err(ExportError::Backend)
 }
 
 /// Same as [`render_to_png`], but writes the encoded PNG straight to `path`.
@@ -421,6 +384,35 @@ mod tests {
             svg.contains("fill=\"#0a141e\""),
             "expected the background color as a fill, got: {svg}"
         );
+    }
+
+    #[test]
+    fn png_preserves_scaled_text_and_straight_alpha() {
+        for scale in [1, 2] {
+            let dpr = f64::from(scale);
+            let spec = ExportSpec { width_px: 100 * scale, height_px: 32 * scale, dpr, background: Some([0, 0, 255, 128]) };
+            let draw = |ctx: &mut dyn RenderContext| {
+                assert_eq!(ctx.dpr(), dpr);
+                ctx.scale(dpr, dpr);
+                ctx.set_font("16px sans-serif");
+                ctx.set_fill_color("#ffffff");
+                ctx.fill_text("Uzor", 4.0, 22.0);
+            };
+            let image = render_to_rgba(&spec, draw).unwrap();
+            assert_eq!(&image.rgba[..4], &[0, 0, 255, 128]);
+            let ink = image.rgba.chunks_exact(4).enumerate()
+                .filter(|(_, p)| p[0] > 200 && p[3] > 200)
+                .map(|(i, _)| i / spec.width_px as usize);
+            let (top, bottom) = ink.fold((usize::MAX, 0), |(lo, hi), y| (lo.min(y), hi.max(y)));
+            let middle = (22 * scale) as usize;
+            assert!(top < middle && bottom > middle && bottom < spec.height_px as usize,
+                "text at {scale}x spans rows {top}..{bottom}");
+            let png = render_to_png(&spec, draw).unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size()];
+            reader.next_frame(&mut pixels).unwrap();
+            assert_eq!(pixels, image.rgba);
+        }
     }
 
     /// `render_to_rgba` gives straight alpha: what is half there keeps its

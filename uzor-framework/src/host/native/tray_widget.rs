@@ -22,7 +22,7 @@ use uzor::render::RenderContext;
 use uzor::ui::style::Sheet;
 use uzor::ui::tray::{self, TrayLabels, TrayLook, TrayModel, TrayWidget};
 use uzor::{Rect, RgbaIcon};
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+use uzor_render_urx::offscreen;
 
 use super::tray::IconRect;
 use super::tray_dom::{DomInput, TrayDom, TrayDomAction};
@@ -265,46 +265,33 @@ pub fn render_rgba(w: TrayWidget, cfg: &TrayWidgetConfig, look: &TrayLook, scale
     let (wd, ht) = w.size_for(&cfg.model);
     let scale = if scale.is_finite() && scale > 0.05 { scale } else { 1.0 };
     let (pw, ph) = ((wd * scale).round().max(1.0) as u32, (ht * scale).round().max(1.0) as u32);
-    let mut ctx = TinySkiaCpuRenderContext::new(pw, ph, scale);
-    uzor::render::Painter::scale(&mut ctx, scale, scale);
     let drawn = guarded("tray widget", || {
-        SHEET.with(|sheet| {
-            tray::render(&mut ctx, sheet, w, &cfg.model, &cfg.labels, look, 0.0, 0.0, t);
+        offscreen::render(pw, ph, scale, [0; 4], |ctx| {
+            ctx.scale(scale, scale);
+            SHEET.with(|sheet| {
+                tray::render(ctx, sheet, w, &cfg.model, &cfg.labels, look, 0.0, 0.0, t);
+            })
         })
     });
-    if drawn.is_none() {
-        return static_card(pw, ph, cfg);
+    match drawn {
+        Some(Ok(frame)) => RgbaIcon::from_rgba(pw, ph, offscreen::straight_rgba(&frame)),
+        _ => static_card(pw, ph, cfg),
     }
-    let pm = ctx.pixmap();
-    // tiny-skia keeps premultiplied RGBA: unpremultiply for the icon contract.
-    let mut px = pm.data().to_vec();
-    for p in px.chunks_exact_mut(4) {
-        let a = p[3] as u32;
-        if a > 0 && a < 255 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-    RgbaIcon::from_rgba(pw, ph, px)
 }
 
 /// Draw anything into a `px`-square RGBA icon on the CPU (a tray or window icon from
 /// a vector mark): `draw` gets the context and the icon rect in logical px (`px`).
 pub fn rasterize_icon(px: u32, draw: impl FnOnce(&mut dyn RenderContext, Rect)) -> RgbaIcon {
     let px = px.max(1);
-    let mut ctx = TinySkiaCpuRenderContext::new(px, px, 1.0);
-    draw(&mut ctx, Rect::new(0.0, 0.0, px as f64, px as f64));
-    let mut data = ctx.pixmap().data().to_vec();
-    for p in data.chunks_exact_mut(4) {
-        let a = p[3] as u32;
-        if a > 0 && a < 255 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
+    match offscreen::render(px, px, 1.0, [0; 4], |ctx| {
+        draw(ctx, Rect::new(0.0, 0.0, px as f64, px as f64));
+    }) {
+        Ok(frame) => RgbaIcon::from_rgba(px, px, offscreen::straight_rgba(&frame)),
+        Err(e) => {
+            log::warn!("tray icon: {e}");
+            RgbaIcon::from_rgba(1, 1, vec![0; 4])
         }
     }
-    RgbaIcon::from_rgba(px, px, data)
 }
 
 /// Where the flyout goes, physical px: centred on the icon, above it when the icon

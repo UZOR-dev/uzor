@@ -53,7 +53,7 @@ pub enum ShotSource {
     Auto,
     /// Read back what the window last presented (GPU or software surface).
     Window,
-    /// Paint the window once more into a CPU (tiny-skia) pixmap.
+    /// Paint the window once more into a URX CPU pixmap.
     Offscreen,
 }
 
@@ -723,7 +723,7 @@ pub(crate) fn tree<S: Spec, A: App<Spec = S>>(rt: &Runtime<S, A>, win: WindowId)
     }
 }
 
-/// Paint `win` once more into a tiny-skia pixmap and encode it as PNG.
+/// Paint `win` once more into a URX CPU pixmap and encode it as PNG.
 /// `background` is the window clear colour (`0xRRGGBBAA`).
 pub(crate) fn offscreen_shot<S: Spec, A: App<Spec = S>>(
     rt: &mut Runtime<S, A>,
@@ -731,15 +731,11 @@ pub(crate) fn offscreen_shot<S: Spec, A: App<Spec = S>>(
     dpr: f64,
     background: u32,
 ) -> Result<AutoShot, AutoError> {
-    use uzor::render::{Painter, ShapeHelpers};
+    use uzor_render_urx::offscreen;
     let vp = rt.snapshot().window(win).map(|w| w.geometry.viewport).ok_or(AutoError::NoWindow)?;
-    let dpr = if dpr > 0.0 { dpr } else { 1.0 };
+    let dpr = if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 };
     let w = (vp.width * dpr).round().max(1.0) as u32;
     let h = (vp.height * dpr).round().max(1.0) as u32;
-    let mut ctx = uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(w, h, dpr);
-    let [r, g, b] = [(background >> 24) & 0xff, (background >> 16) & 0xff, (background >> 8) & 0xff];
-    ctx.set_fill_color(&format!("#{r:02x}{g:02x}{b:02x}"));
-    ctx.fill_rect(0.0, 0.0, vp.width, vp.height);
     let req = FrameRequest {
         window: win,
         size: SizePx::new(w, h),
@@ -748,26 +744,17 @@ pub(crate) fn offscreen_shot<S: Spec, A: App<Spec = S>>(
         regions: Default::default(),
         invalidations: Default::default(),
     };
-    rt.paint(&req, &mut ctx);
-    let png = encode_rgba_png(ctx.pixels(), ctx.width(), ctx.height())
-        .ok_or_else(|| AutoError::Failed("png encode failed".into()))?;
-    Ok(AutoShot { window: win, png, width: ctx.width(), height: ctx.height(), source: "offscreen" })
+    let frame = offscreen::render(w, h, dpr, background.to_be_bytes(), |ctx| {
+        ctx.scale(dpr, dpr);
+        rt.paint(&req, ctx);
+    }).map_err(AutoError::Failed)?;
+    let png = offscreen::encode_png(frame).map_err(AutoError::Failed)?;
+    Ok(AutoShot { window: win, png, width: w, height: h, source: "offscreen" })
 }
 
-/// Encode straight or premultiplied RGBA8 as an opaque-safe PNG.
+/// Encode straight RGBA8 as PNG. Convert premultiplied pixels before calling.
 pub fn encode_rgba_png(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
-    if pixels.len() < (width as usize) * (height as usize) * 4 {
-        return None;
-    }
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, width, height);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut wr = enc.write_header().ok()?;
-        wr.write_image_data(&pixels[..(width as usize) * (height as usize) * 4]).ok()?;
-    }
-    Some(out)
+    uzor_render_urx::offscreen::encode_rgba_png(pixels, width, height).ok()
 }
 
 /// Answer every non-input command against the runtime (the parts no OS is

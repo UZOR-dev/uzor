@@ -78,16 +78,10 @@ impl BackendPool {
         initialized.insert(RenderBackend::InstancedWgpu);
         initialized.insert(RenderBackend::VelloCpu);
         initialized.insert(RenderBackend::TinySkia);
-        // URX family — same caralog entry as the vello family. Phase A:
-        // UrxCpu actually renders; UrxWgpu/UrxHybrid/UrxWgpuFull are exposed
-        // so dropdowns / agent3l can pick them, but their submit path is a
-        // skeleton (see crate::submit_urx).
         initialized.insert(RenderBackend::UrxCpu);
         initialized.insert(RenderBackend::UrxWgpu);
         initialized.insert(RenderBackend::UrxHybrid);
         initialized.insert(RenderBackend::UrxWgpuFull);
-        // Drop backends whose Cargo feature is off (no-op with default
-        // features, where every native backend is compiled in).
         initialized.retain(|b| is_backend_compiled(*b));
         let recommended = compiled_or_fallback(
             recommended,
@@ -108,7 +102,7 @@ impl BackendPool {
 
     /// Build a pool when no GPU is available — software-only (native only).
     #[cfg(not(target_arch = "wasm32"))]
-    fn software_only() -> Self {
+    fn software_only(preferred: RenderBackend) -> Self {
         let mut initialized = HashSet::new();
         initialized.insert(RenderBackend::VelloCpu);
         initialized.insert(RenderBackend::TinySkia);
@@ -118,7 +112,7 @@ impl BackendPool {
             has_gpu: false,
             initialized,
             recommended: compiled_or_fallback(
-                RenderBackend::TinySkia,
+                preferred,
                 &[RenderBackend::TinySkia, RenderBackend::VelloCpu, RenderBackend::UrxCpu],
             ),
         }
@@ -139,8 +133,7 @@ impl BackendPool {
 
 /// `preferred` when its feature is compiled in, otherwise the first
 /// compiled backend of `fallbacks`, otherwise `preferred` unchanged (a
-/// build with no backend feature at all). Always `preferred` with default
-/// features.
+/// build with no backend feature at all).
 #[cfg(not(target_arch = "wasm32"))]
 fn compiled_or_fallback(preferred: RenderBackend, fallbacks: &[RenderBackend]) -> RenderBackend {
     if is_backend_compiled(preferred) {
@@ -251,7 +244,7 @@ impl RenderHub {
                 Some(rec) => (BackendPool::from_gpu(rec), rec),
                 None => {
                     let rec = no_adapter_backend_for_family(family);
-                    (BackendPool::software_only(), rec)
+                    (BackendPool::software_only(rec), rec)
                 }
             };
 
@@ -444,6 +437,14 @@ mod tests {
     fn autodetect_returns_nonempty_pool() {
         let hub = RenderHub::autodetect(RenderFamily::Vello);
         assert!(!hub.pool().initialized.is_empty(), "pool must have at least one backend");
+    }
+
+    #[test]
+    #[cfg(feature = "urx")]
+    fn software_pool_preserves_the_urx_family() {
+        let pool = BackendPool::software_only(no_adapter_backend_for_family(RenderFamily::Urx));
+        assert_eq!(pool.recommended, RenderBackend::UrxCpu);
+        assert!(pool.initialized.contains(&RenderBackend::UrxCpu));
     }
 
     #[test]

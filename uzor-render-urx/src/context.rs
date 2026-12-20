@@ -406,6 +406,12 @@ impl UrxRenderContext {
 
     /// Reset for a new frame. Discards any buffered draws + state.
     pub fn begin_frame(&mut self, width: u32, height: u32) {
+        self.begin_frame_at_dpr(width, height, self.dpr);
+    }
+
+    /// Begin a physical frame after a display scale or monitor change.
+    pub fn begin_frame_at_dpr(&mut self, width: u32, height: u32, dpr: f64) {
+        self.dpr = dpr;
         self.revision = self.revision.saturating_add(1);
         self.scene.reset();
         self.width  = width;
@@ -1445,6 +1451,12 @@ impl UrxRenderContext {
         let svg = uzor::shaper::text_to_path(text, font_str);
         if svg.is_empty() { return; }
         let Ok(path) = BezPath::from_svg(&svg) else { return; };
+        // The outline is relative to the shaper's line box. The caller
+        // already positioned the baseline, just like the GlyphRun path.
+        // Remove the first line offset in local units before the CTM scales it.
+        let lines = uzor::shaper::measure_glyphs_wrapped(text, font_str, f32::MAX as f64);
+        let baseline = lines.first().map_or(0.0, |line| line.baseline_y);
+        let transform = transform.pre_translate(Vec2::new(0.0, -baseline));
         self.scene.push(DrawCommand::FillPath { path, rule: FillRule::NonZero, brush, transform });
     }
 }

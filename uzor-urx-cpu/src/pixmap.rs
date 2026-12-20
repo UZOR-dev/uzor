@@ -32,26 +32,29 @@ const PIXMAP_ALIGN: usize = 32;
 
 impl AlignedBuf {
     fn new_zeroed(len: usize) -> Self {
+        Self::try_zeroed(len).unwrap_or_else(|| {
+            let layout = Layout::from_size_align(len, PIXMAP_ALIGN).expect("pixmap layout overflow");
+            std::alloc::handle_alloc_error(layout)
+        })
+    }
+
+    fn try_zeroed(len: usize) -> Option<Self> {
         // `Layout::from_size_align` errors if size + align would
         // overflow isize. We pre-checked size in `Pixmap::new`, but
         // belt-and-suspenders here. Empty len short-circuits to
         // dangling pointer (no alloc).
         if len == 0 {
-            return Self {
+            return Some(Self {
                 ptr: NonNull::dangling(),
                 len: 0,
                 layout: Layout::from_size_align(0, PIXMAP_ALIGN).unwrap(),
-            };
+            });
         }
-        let layout = Layout::from_size_align(len, PIXMAP_ALIGN)
-            .expect("pixmap layout overflow");
+        let layout = Layout::from_size_align(len, PIXMAP_ALIGN).ok()?;
         // SAFETY: layout has non-zero size; alloc_zeroed returns
         // either a 32-byte aligned zeroed pointer or null on OOM.
         let ptr = unsafe { alloc_zeroed(layout) };
-        let ptr = NonNull::new(ptr).unwrap_or_else(|| {
-            std::alloc::handle_alloc_error(layout)
-        });
-        Self { ptr, len, layout }
+        Some(Self { ptr: NonNull::new(ptr)?, len, layout })
     }
 
     #[inline]
@@ -124,6 +127,12 @@ pub struct Pixmap {
 }
 
 impl Pixmap {
+    /// Allocate a zeroed frame without aborting on an invalid layout or allocation failure.
+    pub fn try_new(width: u32, height: u32) -> Option<Self> {
+        let n = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        Some(Self { width, height, pixels: AlignedBuf::try_zeroed(n)? })
+    }
+
     /// Allocate a new pixmap, all-zero (transparent black).
     pub fn new(width: u32, height: u32) -> Self {
         let n = (width as usize)

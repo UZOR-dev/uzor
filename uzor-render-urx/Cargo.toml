@@ -10,7 +10,12 @@ description = "URX render adapter — implements uzor::RenderContext, emits urx_
 keywords    = ["graphics", "rendering", "urx", "adapter", "uzor"]
 categories  = ["graphics", "rendering"]
 
+[features]
+offscreen = ["dep:uzor-urx-cpu", "dep:png"]
+
 [dependencies]
+uzor-urx-cpu = { workspace = true, features = ["glyph"], optional = true }
+png = { version = "0.17", optional = true }
 uzor          = { workspace = true, features = ["shaper"] }
 uzor-urx-core = { workspace = true }
 uzor-urx-glyph = { workspace = true }

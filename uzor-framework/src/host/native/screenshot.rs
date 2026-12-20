@@ -4,12 +4,14 @@
 //! File-system save paths (`screenshot_save_dir`, timestamps) are deleted
 //! (L-D2): the host answers `WindowCommand::Screenshot` with PNG bytes only.
 
-use vello::util::RenderSurface;
-use vello::wgpu;
+use uzor_render_hub::{wgpu, RenderSurface};
 
 /// Recreate `surface.target_texture` with `COPY_SRC` and `RENDER_ATTACHMENT`.
 pub fn add_copy_src_to_target_texture(surface: &mut RenderSurface<'_>, device: &wgpu::Device) {
     let old = &surface.target_texture;
+    if old.usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT) {
+        return;
+    }
     let size = old.size();
 
     let new_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -32,7 +34,7 @@ pub fn add_copy_src_to_target_texture(surface: &mut RenderSurface<'_>, device: &
     surface.target_view = new_view;
 }
 
-/// Synchronous GPU readback of a vello render surface.
+/// Synchronous GPU readback of a hub render surface.
 ///
 /// Returns raw RGBA pixels (after optional crop) and `(width, height)`, or
 /// `None` on failure. `crop` is `Some((x, y, w, h))` in texture pixels.
@@ -163,31 +165,57 @@ pub fn capture_screenshot_texture(
     Some((pixels, out_width, out_height))
 }
 
-/// Encode raw RGBA8 pixels to PNG bytes.
+/// Both the GPU target and the CPU presenter hold premultiplied pixels.
+pub(super) fn encode_window_png(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    uzor_render_urx::offscreen::unpremultiply(&mut pixels);
+    encode_png(&pixels, width, height)
+}
+
+/// Encode straight RGBA8 pixels to PNG bytes.
 pub fn encode_png(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
-    let mut png_bytes: Vec<u8> = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut png_bytes, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = match encoder.write_header() {
-            Ok(w) => w,
-            Err(e) => {
-                log::warn!("screenshot: PNG header error: {e}");
-                return None;
-            }
-        };
-        if let Err(e) = writer.write_image_data(pixels) {
-            log::warn!("screenshot: PNG write error: {e}");
-            return None;
-        }
-    }
-    Some(png_bytes)
+    uzor_render_urx::offscreen::encode_rgba_png(pixels, width, height)
+        .map_err(|e| log::warn!("screenshot: PNG encoding failed: {e}")).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs a headless GPU adapter"]
+    fn cropped_window_png_preserves_alpha_across_padded_rows() {
+        let ready = uzor_render_hub::prewarm_device().expect("headless wgpu device");
+        let gpu = &ready.gpu_pool.devices[ready.dev_id];
+        let size = wgpu::Extent3d { width: 3, height: 2, depth_or_array_layers: 1 };
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("window-readback-test"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let data = [
+            0, 0, 0, 255, 128, 0, 0, 128, 0, 0, 0, 0,
+            0, 0, 0, 255, 0, 64, 0, 64, 0, 0, 255, 255,
+        ];
+        gpu.queue.write_texture(
+            texture.as_image_copy(), &data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(12), rows_per_image: Some(2) },
+            size,
+        );
+        let (pixels, w, h) = capture_screenshot_texture(
+            &gpu.device, &gpu.queue, &texture, Some((1, 0, 2, 2)),
+        ).expect("read cropped rows");
+        assert_eq!((w, h), (2, 2));
+        let png = encode_window_png(pixels, w, h).expect("encode window frame");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut rgba = [0; 16];
+        reader.next_frame(&mut rgba).unwrap();
+        assert_eq!(rgba, [255, 0, 0, 128, 0, 0, 0, 0, 0, 255, 0, 64, 0, 0, 255, 255]);
+    }
 
     #[test]
     fn encode_png_roundtrips_tiny() {

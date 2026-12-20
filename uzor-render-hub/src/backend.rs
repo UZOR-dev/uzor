@@ -7,8 +7,7 @@ pub use uzor::platform::types::{RenderBackend, RenderFamily};
 ///
 /// [`RenderBackend`] is defined in `uzor` and always carries every variant,
 /// so callers that pick a backend at run time can use this to skip variants
-/// whose feature is off. With default features every native backend
-/// returns `true`; `Canvas2d` is only ever `true` on `wasm32`.
+/// whose feature is off. The default family is URX. Canvas2d is available on wasm32.
 pub fn is_backend_compiled(backend: RenderBackend) -> bool {
     match backend {
         RenderBackend::VelloGpu => cfg!(feature = "vello-gpu"),
