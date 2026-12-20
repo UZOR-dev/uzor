@@ -1,9 +1,9 @@
 {"op":"click","id":"play"}
-{"op":"expect","state":{"inside":true,"modal":"","virtualLocked":true,"pointerLocked":false}}
+{"op":"expect","state":{"inside":true,"guestCount":0,"modal":"","virtualLocked":true,"pointerLocked":false}}
 {"op":"down","code":"Escape"}
 {"op":"repeat","code":"Escape"}
 {"op":"up","code":"Escape"}
-{"op":"expect","state":{"modal":"menu","virtualLocked":false,"pointerLocked":false}}
+{"op":"expect","state":{"modal":"menu","virtualLocked":false,"pointerLocked":false,"guestCount":0}}
 {"op":"click","id":"settings"}
 {"op":"click","id":"bind:camera0"}
 {"op":"tap","code":"KeyV"}
@@ -54,6 +54,6 @@
 {"op":"step","ticks":48}
 {"op":"take","label":"Приземление"}
 {"op":"stop"}
-{"op":"export","name":"Physics-v09"}
-{"op":"storyboard","name":"Floor207-v09"}
+{"op":"export","name":"Physics-v10"}
+{"op":"storyboard","name":"Floor207-v10"}
 {"op":"replay","verify":true}

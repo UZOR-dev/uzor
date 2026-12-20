@@ -163,6 +163,7 @@ impl Room{
                     glam::Vec3::new(sn*f,up,-cs*f),v!=0);
             }
             20=>self.seen|=v&127,
+            22 if self.hall=>self.finish_passage(2.75),
             21 if self.props.punch==0.&&self.props.held.is_none()=>{
                 self.props.punch=scene::STRIKE;
                 if !self.hall&&props::portable(v as usize){
@@ -191,6 +192,7 @@ impl Room{
         let rear=n>self.level;
         self.seen|=1<<n;
         self.props=props::Props{cleaner:if cleaned{5.6}else{0.},rear,..props::Props::default()};
+        self.event= -1;
         self.hall=false;self.level=n.min(6);
         for id in [4,8]{
             if let Some(d)=door(self.level,id==8){
@@ -198,6 +200,14 @@ impl Room{
             }
         }
         self.reset_run();self.z=1.88;self.yaw=-0.13;self.pitch=-0.105;
+    }
+    fn finish_passage(&mut self,reach:f32){
+        let end=motor::ROUTES[self.level].end();
+        if -self.z<end-reach || self.x.abs()>=1.25 || !self.motion.grounded{return;}
+        self.previous=self.seconds;
+        self.records[self.level]=self.records[self.level].min(self.seconds);
+        self.third=self.room_view;
+        self.enter(self.level+1);
     }
     fn corridor(&mut self){
         if self.level==6||self.hall{return;}
@@ -223,17 +233,12 @@ impl Room{
         let heading=if speed<0.24||self.props.punch>0.||self.props.held.is_some(){self.yaw}else{self.motion.velocity.x.atan2(-self.motion.velocity.y)};
         self.face+=angle(heading-self.face)*(dt*12.).min(1.);
         self.moving+=((speed*0.26).min(1.)-self.moving)*(dt*12.).min(1.);
-        if let Some(course)=route{
+        if self.hall{
             if self.seconds>0.||speed>0.1{self.seconds+=dt;}
             if self.motion.height< -2.8{
                 self.attempts+=1;
                 self.reset_run();
-            }else if -self.z>=course.end()-motor::END_ZONE && self.x.abs()<1.25 && self.motion.grounded{
-                self.previous=self.seconds;
-                self.records[self.level]=self.records[self.level].min(self.seconds);
-                self.third=self.room_view;
-                self.enter(self.level+1);
-            }
+            }else{self.finish_passage(motor::END_ZONE);}
         }else if door(self.level,false).is_some_and(|d|d.crossing(self.x,self.z,dx,dz)){
             self.corridor();
         }else if door(self.level,true).is_some_and(|d|d.crossing(self.x,self.z,dx,dz)){
@@ -411,6 +416,33 @@ mod tests{
                 }
             }
             r.event= -1;
+        }
+    }
+    #[test]
+    fn using_the_finish_door_and_running_through_it_share_one_silent_arrival(){
+        for (i,course) in motor::ROUTES.iter().enumerate(){
+            let end=course.end();
+            let mut r=Room::default();
+            r.enter(i);r.corridor();r.action(22,0);
+            assert!(r.hall);
+            r.z=1.92-end;r.seconds=12.5;
+            r.motion.grounded=false;r.action(22,0);assert!(r.hall);
+            r.motion.grounded=true;
+            ROOM.with(|state|*state.borrow_mut()=r.clone());
+            scene::room_mesh(i as u32,1);scene::room_extras(0);
+            assert_eq!(scene::room_pick(0.,1.61,r.z,0.,0.,-1.),214);
+            assert_ne!(scene::room_pick(0.,1.61,r.z,1.,0.,0.),214);
+            let mut walk=r.clone();
+            r.action(22,0);
+            walk.z=0.8-end;
+            walk.manual(1./120.,0,0.,0.);
+            for arrived in [&r,&walk]{
+                assert!(!arrived.hall && arrived.level==i+1);
+                assert!(arrived.third && arrived.previous>=12.5);
+                assert_eq!(arrived.records[i],arrived.previous);
+                assert_eq!(arrived.event,-1);
+                assert!(arrived.dest.is_none());
+            }
         }
     }
     #[test]

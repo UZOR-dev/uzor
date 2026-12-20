@@ -59,7 +59,7 @@ input[type=range]{accent-color:var(--accent);width:min(42vw,278px)}
 #game .bar{padding:7px 15px;flex-shrink:0;background:#151728}
 #game button{padding:8px 14px}
 #switcher{position:absolute;z-index:9;right:2%;top:60px;width:min(760px,96%);max-height:80vh;overflow-y:auto;padding:16px;background:#191c30;border:1px solid #fff3;border-radius:12px;box-shadow:0 12px 70px #080718bd}#switcher .bar{margin-bottom:14px}#screen{flex:1;min-height:0;position:relative}iframe{position:absolute;inset:0;width:100%;height:100%;display:block;border:none;background:#17192a}
-#flash{pointer-events:none;position:fixed;left:50%;top:6%;z-index:11;background:#fcce68;color:#191123;padding:12px 21px;transform:translateX(-50%);border-radius:9px;font-weight:600;max-width:80vw}
+#flash{pointer-events:none;position:fixed;left:50%;bottom:8%;z-index:11;background:#111426dd;color:#ffe4ae;padding:9px 16px;transform:translateX(-50%);font:600 16px/1.35 Consolas,monospace;width:max-content;max-width:82vw;border-left:3px solid #ffc06a}
 
 #pin{border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:24px;width:144px;letter-spacing:.2em;border-radius:6px;padding:9px 16px}
 @media(max-width:850px),(max-height:530px){
@@ -410,7 +410,7 @@ button,.actions .primary{padding:10px 12px;font-size:14px}
   <div id="shortcuts"></div>
   <div id="deskWindow" class="large inactive">
    <div id="winBar"><span id="winIcon"></span><strong id="running"></strong><small id="childstate"></small>
-    <button data-act="min" title="Свернуть">_</button><button data-act="size" title="Развернуть или восстановить">□</button><button data-act="back" title="Закрыть окно">×</button>
+    <button data-act="min" title="Свернуть">_</button><button data-act="size" title="Развернуть или восстановить">□</button><button data-act="back" title="Закрыть и выгрузить окно">×</button>
    </div>
    <div id="screen"><div id="local"></div><div id="waking" hidden></div></div>
   </div>
@@ -906,6 +906,7 @@ function softwareParams(p){
 function renderStats(){
  return {room:graphics.room,ring:graphics.ring,wasmBytes:wasm.memory.buffer.byteLength,
    guests:[...prepared.values()].filter(e=>e.frame).length,active:child||null,
+   windows:stack.map(e=>e.id),preparing:previewGuest?.id||null,musicPlayers:Number(!!music)+Number(!!tail),
    traceTicks:physical.ticks.length,pendingInputs:physical.pending.length}
 }
 function makeCircuit(c){
@@ -1031,13 +1032,23 @@ function makeTrack(id){
  }
 }
 let music=null,musicId='',userStarted=false,lastSync=-1,recordChoice=-1,turntableOn=true;
+let tail=null;
+function retireTail(){
+ if(!tail)return;
+ const {track,timer}=tail;
+ tail=null;clearInterval(timer);
+ track.pause();scope.detach(track);
+ const url=track.src;
+ track.removeAttribute('src');track.load();
+ if(url.startsWith('blob:'))URL.revokeObjectURL(url);
+}
 let acoustics={gain:0,pan:0,metres:0,stereo:false};
 const album=()=>recordChoice<0?s[47]:recordChoice;
 function playMusic(){
  if(!userStarted||!s)return;
  if((!inside||child)&&child!=='ring'||document.hidden||settings.music===0||
     (!hall()&&child!=='ring'&&!turntableOn)){
-    music?.pause();return;
+    music?.pause();retireTail();return;
  }
  const next=child==='ring'?'run-6':hall()?'run-'+place():'room-'+album();
  if(next!==musicId){
@@ -1045,15 +1056,13 @@ function playMusic(){
    musicId=next;
    music=makeTrack(next);
    music.loop=true;music.volume=0;
+   retireTail();
    if(old){
-     const down=setInterval(()=>{
+     const timer=setInterval(()=>{
        old.volume=Math.max(0,old.volume-.04);
-       if(old.volume<.01){
-         old.pause();scope.detach(old);
-         if(old.src.startsWith('blob:'))URL.revokeObjectURL(old.src);
-         clearInterval(down)
-       }
+       if(old.volume<.01)retireTail()
      },35);
+     tail={track:old,timer};
    }
  }
  if(music.paused)music.play().catch(()=>{});
@@ -1075,22 +1084,27 @@ function checkRoute(){
  const key=s[47]*2+s[48];
  if(key===lastSync)return;
  const prev=lastSync;
- if(prev>=0){clearInput();aimed=nearby=-1}
+ if(prev>=0){clearInput();aimed=nearby=-1;$('flash').hidden=true}
  lastSync=key;
  if(hall())openHalls|=1<<s[47];
  recordChoice=-1;turntableOn=true;
  if(prev>=0&&key%2===0&&prev===key-1&&s[57]>0){
     const i=s[47]-1;
+    lastRun[i]={seconds:s[57],falls:s[55]};
     times[i]=Math.min(times[i]||Infinity,s[57]);
     unlocked=Math.max(unlocked,s[47]);
  }
  persist();playMusic();
 }
-function makeAtlas(theme=0,running=false,compact=false){
+function makeAtlas(theme,running,compact,previous){
  const [album,title,bpm,neon,paint,shade,art]=stops[theme];
 
- const a=document.createElement('canvas'),p=a.getContext('2d');
- a.width=compact?1024:2048;a.height=compact?768:1536;if(compact)p.scale(.5,.5);
+ const width=compact?1024:2048;
+ const a=previous?.width===width?previous:document.createElement('canvas');
+ if(a!==previous){a.width=width;a.height=compact?768:1536}
+ const p=a.getContext('2d',{willReadFrequently:compact});
+ p.resetTransform();p.clearRect(0,0,a.width,a.height);
+ if(compact)p.scale(.5,.5);
  let seed=127+theme*741;
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
  function rect(c,x,y,w,h){p.fillStyle=c;p.fillRect(x,y,w,h)}
@@ -1156,9 +1170,16 @@ function makeAtlas(theme=0,running=false,compact=false){
      if(i===8&&running){
        rect('#46343b',0,0,512,512);
        type('№  '+(206+theme),256,350,236,'#f8e3b2');
+     }else if(running){
+       rect(neon,0,0,512,13);
+       type('КВАРТИРА',256,78,56);
+       type(String(207+theme),256,247,189,neon);
+       rect('#555775',26,280,460,5);
+       type('Дальше по коридору слышно',256,355,51,'#c7c9dd');
+       type(album,256,468,94,'#fff2cd');
      }else{
-       type((i===8?'← ':'')+(207+theme+(i===8?-1:running?0:1))+(i===6&&!running?' →':''),256,369,207,neon);
-       type(i===8?'ОБРАТНО':running?'КВАРТИРА':'ВЫХОД',256,116,69);
+       type(i===8?'← '+(206+theme):(208+theme)+' →',256,369,207,neon);
+       type(i===8?'ОБРАТНО':'ВЫХОД',256,116,69);
      }
    }
    if(i===4&&running){
@@ -1167,11 +1188,23 @@ function makeAtlas(theme=0,running=false,compact=false){
    }
    if(i===9){
      rect('#0e2634',0,0,512,512);rect(neon,0,0,512,14);
-     type('UZOR  /  '+(207+theme),24,103,71,neon);
-     type(album.toUpperCase(),27,182,52);
-     type('ПРЕДМЕТЫ   /   ПЛАН',27,272,37,'#8effd5');
-     for(let j=0;j<29;j++)rect(neon,28+j*16,387,10,-16-rand()*71);
-     type('[ E ]    ОТКРЫТЬ',26,475,42);
+     const leg=theme-1,last=lastRun[leg];
+     type('КВАРТИРА  '+(207+theme),24,91,60,neon);
+     type(leg>=0?lessons[leg][0].toUpperCase():album.toUpperCase(),26,155,43);
+     rect('#427381',26,186,455,3);
+     if(leg>=0&&times[leg]){
+       type('ЗАБЕГ',26,268,42,'#9cc8c9');
+       type('ЛУЧШИЙ',26,345,42,'#9cc8c9');
+       p.textAlign='right';
+       type(last?duration(last.seconds):'—',483,271,60);
+       type(duration(times[leg]),483,348,60,'#8effd5');
+       p.textAlign='left';
+     }else{
+       type('ПРЕДМЕТЫ   /   ПЛАН',27,265,40,'#8effd5');
+       for(let j=0;j<29;j++)rect(neon,28+j*16,375,10,-16-rand()*58);
+     }
+     rect('#427381',26,403,455,3);
+     type('[ '+keyName(settings.binding.use0)+' ]    ПОДРОБНЕЕ',26,474,39);
    }
    p.restore();
  }
@@ -1289,7 +1322,7 @@ function roomGraphics(g,stats,v2){
  g.bindTexture(g.TEXTURE_2D,g.createTexture());
 
  const buffers=meshBuffers(g,stats,v2),set=buffers.create(),props=buffers.create(),actor=buffers.create(),model=buffers.create();
- let current=-1,filter=0;
+ let current=-1,filter=0,textureWidth=0;
  function camera(p){
    g.uniform1f(u.objectPass,p.mode===3?1:0);g.uniform1f(u.level,p.light);g.uniform3fv(u.eye,p.eye);
    g.uniform2f(u.lens,p.fx,p.fy);g.uniformMatrix3fv(u.view,false,p.view)
@@ -1297,11 +1330,16 @@ function roomGraphics(g,stats,v2){
  return p=>{
    const {w,h}=p;
    sizeCanvas(canvas,w,h);
-   if(p.world!==current){
-     g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,p.atlas);
-     g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);
-     g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
-     current=p.world;filter=0;
+   if(p.set.atlasKey!==current){
+     if(p.atlas.width===textureWidth){
+       g.texSubImage2D(g.TEXTURE_2D,0,0,0,g.RGBA,g.UNSIGNED_BYTE,p.atlas);
+     }else{
+       g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,p.atlas);
+       g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);
+       g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
+       textureWidth=p.atlas.width;
+     }
+     current=p.set.atlasKey;
    }
    const next=settings.retro?g.NEAREST:g.LINEAR;
    if(filter!==next){
@@ -1329,15 +1367,18 @@ function makeRenderer(wasm){
  let cached=null,zoom=0,world=-1,set,props,actor,atlas,tint,objectId=-1,objectMesh;
  let generation=0,frozen=false,standStill=false,softwareAtlas=-1,oldCpu;
  function softwareScene(p){
-   if(softwareAtlas!==world){
-     // The software sampler uses a fixed half-resolution copy of the atlas.
-     const stage=document.createElement('canvas');
-     stage.width=1024;stage.height=768;
-     const ctx=stage.getContext('2d',{willReadFrequently:true});
-     ctx.drawImage(p.atlas,0,0,1024,768);
+   if(softwareAtlas!==p.set.atlasKey){
+     let ctx=p.atlas.getContext('2d');
+     // A GL failure can deliver one full-size atlas to the CPU presenter.
+     if(p.atlas.width!==1024){
+       const stage=document.createElement('canvas');
+       stage.width=1024;stage.height=768;
+       ctx=stage.getContext('2d',{willReadFrequently:true});
+       ctx.drawImage(p.atlas,0,0,1024,768);
+     }
      const address=wasm.sw_atlas();
      new Uint8Array(wasm.memory.buffer,address,1024*768*4).set(ctx.getImageData(0,0,1024,768).data);
-     softwareAtlas=world;
+     softwareAtlas=p.set.atlasKey;
    }
    softwareParams(p);
    wasm.sw_layer(0);
@@ -1376,8 +1417,9 @@ function makeRenderer(wasm){
      tint=theme?track[3].slice(1).match(/../g).map(x=>parseInt(x,16)/255):[.55,.55,.55];
      softwareAtlas=-1;
    }
-   if(set.atlasKey!==world||oldCpu!==cpu){
-     atlas=makeAtlas(theme,!!running,cpu);set.atlasKey=world;oldCpu=cpu;
+   if(set.boardKey!==settings.binding.use0||oldCpu!==cpu){
+     atlas=makeAtlas(theme,!!running,cpu,atlas);
+     set.atlasKey=++generation;set.boardKey=settings.binding.use0;oldCpu=cpu;
    }
    const auto=settings.res===0;
    const limit=auto?(cpu?640:1920)*port.stats.scale:settings.res;
@@ -1467,6 +1509,8 @@ let settings={...defaults};
 let propEpoch=0;
 const saveId='uzor.arcade.207.v1';
 let openHalls=0,saved=0,third=true,unlocked=0,times=Array(6).fill(0),savedStop=0,queued=0;
+const lastRun=Array(6).fill(null);
+const duration=seconds=>seconds.toFixed(2).replace('.',',')+' с';
 try{
  const old=JSON.parse(localStorage.getItem(saveId)||'{}');
  settings={...settings,...old.settings};
@@ -1515,7 +1559,7 @@ function close(){
  $('lobby').inert=false;
  cameFromPause=false;clearInput();
  $('flash').hidden=true;
- modal='';$('panel').hidden=true;keys=0;pan=0;tilt=0;drag=null;syncDev();
+ modal='';$('panel').hidden=true;$('body').replaceChildren();keys=0;pan=0;tilt=0;drag=null;syncDev();
 }
 function show(id,tag,title,html){
  releaseLook();$('lobby').inert=true;
@@ -1537,7 +1581,8 @@ function station(i){
  if(!inside)openRoom();
  if(hall())return;
  if(!doorAvailable(i))return;
- close();checkRoute();step(2,i)
+ close();checkRoute();step(2,i);
+ if(i===0)warmDesk()
 }
 function interact(i){
  if(hall()||!doorAvailable(i))return;
@@ -1569,7 +1614,7 @@ function examineHand(){
 }
 function heavy(i){
  const text=i===0?'Кинескоп весит больше двадцати килограммов. На столе ему самое место.':i===11?'Горшок с землёй слишком тяжёлый. На листьях видны капли дождя.':i===6?'Под клавишами проходит целая связка кабелей. Инструмент закреплён на тумбе.':'Предмет закреплён.';
- show('heavy','Осмотр',names[i],'<p>'+text+'</p>'+btn('close','Оставить на месте','primary'))
+ flash(text)
 }
 function grab(){
  if(hall())return;
@@ -1691,24 +1736,21 @@ function prepareApp(id){
  $('screen').append(frame);
  return entry;
 }
-function warmApps(){
- // Parse at most one guest at a time, outside gameplay. Open windows are
- // always retained. The budget limits speculative frames only.
- const limited=graphics.room.backend==='cpu'||(navigator.deviceMemory||8)<=4;
- const queue=['boring','studio','hatch','mirage','office','chart','courier','depth','night','miso','anchor'];
- function next(){
-   while(queue.length&&prepared.has(queue[0]))queue.shift();
-   if(!queue.length)return;
-   const pending=[...prepared.values()].some(e=>!e.ready&&performance.now()-e.start<25000);
-   const idleCount=[...prepared.values()].filter(e=>e.frame&&!stack.includes(e)).length;
-   const budget=limited?1:modal==='menu'?11:3;
-   if(document.hidden||pending||child||hall()||inside&&!pc&&modal!=='menu'||idleCount>=budget){
-     setTimeout(next,900);return;
-   }
-   prepareApp(queue.shift());
-   setTimeout(next,1100);
- }
- setTimeout(next,1300);
+// The only speculative window belongs to a visit to the desk. A hidden
+// iframe still owns its WASM heap and GPU resources until it is detached.
+let previewGuest=null;
+function warmDesk(){
+ if(!stack.length&&!prepared.has('boring'))previewGuest=prepareApp('boring')
+}
+function releaseGuest(entry){
+ if(!entry||stack.includes(entry))return;
+ if(previewGuest===entry)previewGuest=null;
+ prepared.delete(entry.id);
+ entry.frame?.remove();
+ entry.frame=null;
+}
+function trimDesk(){
+ if(previewGuest&&(child||(!pc&&(modal||s[17]!==0))))releaseGuest(previewGuest)
 }
 window.addEventListener('message',e=>{
  if(e.data?.kind!==guestKind)return;
@@ -1774,7 +1816,7 @@ function deskMode(){
 function showDesktop(fromApp){
  releaseLook();pc=true;direct=fromApp;minimized=true;
  clearInput();$('game').inert=false;$('game').classList.remove('dormant');
- wallpaper();deskLayout();focusApp();
+ wallpaper();deskLayout();focusApp();if(!fromApp)warmDesk()
 }
 function terminal(){
  if(!pc){close();modal='terminal';showDesktop(false)}
@@ -1802,6 +1844,7 @@ function focusApp(){
    if(lastVisible.frame){lastVisible.frame.inert=true;lastVisible.frame.hidden=lastVisible.ready}
  }
  lastVisible=top;child=top?.id||'';
+ trimDesk();
  $('switcher').hidden=true;
  const win=$('deskWindow');
  win.classList.toggle('inactive',!top);win.inert=!top;
@@ -1823,14 +1866,20 @@ function launch(id){
  if(!pc)showDesktop(true);
  const i=stack.findIndex(item=>item.id===id);
  if(i>=0)stack.splice(i,1);
- stack.push(prepareApp(id));minimized=false;focusApp();
+ const entry=prepareApp(id);
+ if(previewGuest===entry)previewGuest=null;
+ stack.push(entry);minimized=false;focusApp();
 }
-function back(){
+function back(closeWindow=false){
  if(!pc)return;
  if(!$('switcher').hidden){$('switcher').hidden=true;return}
  if(minimized){leaveDesk();return}
- stack.pop();if(!stack.length&&direct){leaveDesk();return}
- focusApp();updateTask();
+ // Escape leaves work on the taskbar. Only the window close button discards it.
+ if(!closeWindow){minimized=true;focusApp();return}
+ const closed=stack.pop();
+ minimized=stack.length===0;
+ if(!stack.length&&direct)leaveDesk();else focusApp();
+ releaseGuest(closed);updateTask();
 }
 window.addEventListener('message',e=>{
  const msg=e.data;
@@ -2063,13 +2112,15 @@ function options(tab=prefTab,keep=false){
  }else{
     const q=scope.summary();
     html=field('Рендерер',label)+field('Кадр',g.width+' × '+g.height)+
-      field('Память WASM',(wasm.memory.buffer.byteLength/1048576).toFixed(1)+' МиБ')+
+      field('WASM игры',(wasm.memory.buffer.byteLength/1048576).toFixed(1)+' МиБ')+
+      field('Буферы геометрии',(g.buffers/1048576).toFixed(1)+' МиБ')+
+      field('Окна компьютера',stack.length+(previewGuest?' + 1 в фоне':''))+
       field('Потери контекста',g.losses)+field('Отрисовано кадров',g.frames)+
       field('Интервал p95',q.frameP95==null?'—':q.frameP95.toFixed(1)+' мс')+
       field('Кадры дольше 50 мс',q.slow)+field('Такт физики','120 Гц')+
       (inside?btn('dev','Запись и анализ · F8','primary'):'<p class="subtle">Запись движения и анализ контактов доступны во время игры по F8.</p>');
  }
- show('settings','lvl 207','Настройки',head+html+'<div class="prefFoot">'+btn('close','Готово','primary')+
+ show('settings','lvl 207','Настройки',head+html+'<div class="prefFoot">'+
    btn('default','Сбросить настройки')+btn('restart','Новая игра')+'</div>');
  $('card').scrollTop=scroll;
 }
@@ -2090,7 +2141,6 @@ function act(action){
    if(!discovered(+val*2+1))break;
    close();if(hall())step(15);step(17,+val);step(13);checkRoute();break;
  }
- case 'light':lightSwitch=!lightSwitch;close();break;
  case 'grab':grab();break;
  case 'inspect':examineHand();break;
  case 'throw':case 'drop':
@@ -2115,8 +2165,8 @@ function act(action){
     settings[val]=!settings[val];draw(s,sceneTime,!inside);options(prefTab,true);break;
  case 'testSound':note(2);break;
  case 'default':settings={...defaults};listening='';rebuildBindings();graphics.room.scale=1;draw(s,sceneTime,!inside);options();break;
- case 'restart':show('restart','lvl 207','Начать заново?','<p>Будут сброшены открытые этажи, времена переходов и находки. Настройки останутся прежними.</p><div class="actions">'+btn('fresh','Начать','primary')+btn('close','Отмена')+'</div>');break;
- case 'fresh':unlocked=0;openHalls=0;lastSync=-1;times.fill(0);step(11);checkRoute();openRoom();break;
+ case 'restart':show('restart','lvl 207','Начать заново?','<p>Будут сброшены открытые этажи, времена переходов и находки. Настройки останутся прежними.</p><div class="actions">'+btn('fresh','Начать','primary')+'</div>');break;
+ case 'fresh':unlocked=0;openHalls=0;lastSync=-1;times.fill(0);lastRun.fill(null);step(11);checkRoute();openRoom();break;
  case 'guide':guide();break;
  case 'records':records();break;
  case 'album':if(+val>=0&&+val<=unlocked){recordChoice=+val;turntableOn=true;records()}break;
@@ -2125,7 +2175,7 @@ function act(action){
  case 'use':useObject();break;
  case 'camera':step(1);break;
  case 'close':dismiss();break;
- case 'back':back();break;
+ case 'back':back(true);break;
  case 'switch':switcher();break;
  case 'leave':leaveDesk();break;
  case 'view':deskMode();break;
@@ -2293,7 +2343,7 @@ function guide(area=liveArea()){
  if(area%2){
    detail='<div class="symbols"><span>Перепрыгнуть</span><span>Слайд</span><span>Провал</span><span>Колонка</span></div>'+
      '<div class="entry">'+Math.round(plan.end)+' м'+(times[i]?' · Рекорд '+times[i].toFixed(2)+' с':'')+
-     (current?btn('close','Продолжить','primary'):btn('course:'+i,'К началу перехода','primary'))+'</div>';
+     (current?'':btn('course:'+i,'К началу перехода','primary'))+'</div>';
  }else{
    const buttons=[4,8,0,6,12,1,2,5,7,3,9,10,11].filter(n=>doorAvailable(n)&&s[67]!==n)
      .map(n=>btn('go:'+n,n===4?'Выход к '+(208+i):n===8?'Назад в '+(206+i):n===3?'Постер «'+stops[i][1]+'»':names[n])).join('');
@@ -2327,13 +2377,16 @@ function hit(){
 function directory(){
  const shelf=88-s[86],level=s[47];
  const where=i=>!doorAvailable(i)?'—':objPoint(i)[0]<0?'У стеллажа':objPoint(i)[2]>3?'За столиком':'У постера';
- const records=[['На полке',shelf+' / 88'],['В руках',s[67]<0?'—':handName()],['Перемещено',s[84]],['Вход',where(8)],['Выход',where(4)]];
+ const previous=level-1,last=lastRun[previous];
+ const records=[...(last?[['Забег',duration(last.seconds)],['Падения',last.falls]]:[]),
+   ...(times[previous]?[['Рекорд',duration(times[previous])]]:[]),['На полке',shelf+' / 88'],['В руках',s[67]<0?'—':handName()],['Перемещено',s[84]],['Вход',where(8)],['Выход',where(4)]];
  show('directory','UZR  /  ROOM DIRECTORY','Квартира '+(207+level),
    '<div class="split"><div><img src="'+ART[stops[level][6]]+'"><p>'+stops[level][0]+'    /    '+stops[level][1]+'</p></div><div>'+
    records.map(([k,v])=>'<div class="entry">'+k+'<b>'+v+'</b></div>').join('')+
    '</div></div><div class="actions">'+btn('guide','План дома','primary')+'</div>');
 }
-function surfaceInfo(i){
+function surfaceInfo(i,activate=false){
+ if(i===206&&activate){lightSwitch=!lightSwitch;return}
  const parts={
   200:['Штукатурка','Краска на стене ложится слоями. Под ней проступает старый цвет.'],
   201:['Настил','Под ногами слышен глухой стук.'],
@@ -2345,18 +2398,21 @@ function surfaceInfo(i){
   207:['Тумба','Деревянный ящик заело от сырости.'],
   208:['Журнальный столик','Под лаком остались светлые круги от горячих кружек.'],
   209:['Диван','Пахнет шерстью и кофе. Между подушками застряла монета.'],
-  211:['Обложка','Студийный оттиск '+stops[s[47]][0]+'.'],
-  212:['Коридор','Дальше по коридору слышно '+stops[place()][0]+'.']
+  211:['Обложка','Студийный оттиск '+stops[s[47]][0]+'.']
  };
  const [name,desc]=parts[i]||parts[200];
- show('heavy','Материал   /   '+(207+place()),name,'<p>'+desc+'</p>'+(i===206?btn('light',lightSwitch?'Выключить':'Включить','primary'):btn('close','Закрыть','primary')))
+ flash(name+' · '+desc)
 }
 function useObject(){
  const i=pick();
  if(i<0)return;
+ if(hall()){
+   if(i===214){step(22);checkRoute()}
+   return
+ }
  if(i>=1000){flash('Слишком далеко');return}
  if(i===213)return records();
- if(i>=200)return surfaceInfo(i);
+ if(i>=200)return surfaceInfo(i,true);
  if(plainBook(i)){
     if(s[67]>=0)step(19,0);
     step(18,i);return;
@@ -2548,6 +2604,7 @@ function tick(now){
      if(s[15]>=0)interact(s[15]);
    }
  }
+ if(previewGuest)trimDesk();
  if(projected)projected();
  if(debugRun.capture&&(playing()||child==='ring'||modal==='synth')){
    scope.frame(physical.clock,child==='ring'?graphics.ring:graphics.room,music,musicId,wasm.memory.buffer.byteLength)
@@ -2563,11 +2620,11 @@ async function boot(){
  draw(s,0,true);
  $('lines').hidden=!settings.retro;document.body.classList.toggle('crt',!!settings.retro);$('play').disabled=false;
  $('preferences').disabled=false;$('desc').textContent='';
- desktopSetup();warmApps();
+ desktopSetup();
  if(location.hash==='#room')openRoom();
  window.arcade={state:()=>({x:s[0],z:s[1],flags:s[11],destination:s[17],third:s[18],modal,child,inside,selected:'room',projection:!!projected,openHalls,acoustics,yaw:s[2],pitch:s[3],pointerLocked:playerLocked(),virtualLocked:devPointer.locked,inputMode:devSession?"virtual":settings.mouse,fullscreen:!!document.fullscreenElement,lockFailed,floor:207+s[47],hall:hall(),speed:s[49],height:s[50],slide:s[52],dash:s[53],chain:s[54],attempts:s[55],time:s[56],unlocked,times,musicId,pc,monitor:!!(pc&&!direct&&settings.monitor),ready:[...prepared.values()].filter(e=>e.ready).map(e=>e.id)}),action:act};
  window.uzorDev={snapshot:devSnapshot,input:devInput,control:devControl,dump:telemetryDump,observe:()=>({
-    ...window.arcade.state(),render:renderStats(),cursor:devPointer.input({op:'cursor'}),held:s[67],sight:pick(),wall:s[87],wallJumps:s[88],loose:s[84],ghost:s[68],moved:s[70],settled:s[71],elapsed:debugRun.clock,
+    ...window.arcade.state(),guestCount:$('screen').querySelectorAll('iframe').length,render:renderStats(),cursor:devPointer.input({op:'cursor'}),held:s[67],sight:pick(),wall:s[87],wallJumps:s[88],loose:s[84],ghost:s[68],moved:s[70],settled:s[71],elapsed:debugRun.clock,
     race:child==='ring'?Array.from(raceState.slice(0,21)):null,
     targets:devTargets().map(el=>{
        const b=el.getBoundingClientRect();

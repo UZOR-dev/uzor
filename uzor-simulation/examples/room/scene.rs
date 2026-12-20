@@ -892,7 +892,13 @@ fn intersect(points:&[f32],eye:Vec3,dir:Vec3,best:&mut f32)->Option<usize>{
 
 fn fixture(p:Vec3,material:i32,level:usize,hall:bool)->i32{
     let [x,y,z]=p.to_array();
-    if hall{return if y<0.1{201}else if y>3.1{202}else{212};}
+    if hall{
+        let end=super::motor::ROUTES[level].end();
+        // Only the finish leaf, its sign and handle are actionable. The
+        // entrance behind the runner must never skip a passage.
+        if z< -end+0.36 && x.abs()<1.14 && (0.03..2.72).contains(&y){return 214;}
+        return if y<0.1{201}else if y>3.1{202}else{212};
+    }
     if material<= -100{return 6;}
     if material>=0{
         return match material{0=>204,1=>0,2=>3,3=>7,6=>4,7=>211,8=>8,9=>12,_=>200};

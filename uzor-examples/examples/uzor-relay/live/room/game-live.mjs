@@ -1,7 +1,7 @@
 // Uzor Dev drives only the in-page synthetic input adapter. The private
 // browser pipe is used for observations, viewport emulation and frames.
 // No global hooks, desktop cursor movement, public socket or arbitrary eval.
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -140,6 +140,36 @@ async function move(to,ms){
 async function mouseDown(down,clickCount=1,button='left'){
  await inject({op:down?'down':'up',...pos,right:button==='right',count:clickCount});
 }
+// Sample only the isolated browser that belongs to this run. Working set
+// includes shared pages. Never add WASM, V8 and process counters together.
+async function memorySample(){
+ const heap=await rpc('Runtime.getHeapUsage'),dom=await rpc('Memory.getDOMCounters');
+ const render=await observe('uzorDev.observe().render');
+ const result={wasmBytes:render.wasmBytes,meshBytes:render.room.buffers,guests:render.guests,
+   windows:render.windows,preparing:render.preparing,musicPlayers:render.musicPlayers,
+   jsHeapBytes:heap.usedSize,backingBytes:heap.backingStorageSize??null,documents:dom.documents,
+   nodes:dom.nodes,listeners:dom.jsEventListeners,processes:null};
+ if(process.platform!=='win32')return result;
+ const {processInfo}=await rpc('SystemInfo.getProcessInfo',{},'');
+ const ids=processInfo.map(p=>p.id).filter(id=>Number.isSafeInteger(id)&&id>0);
+ if(!ids.includes(chrome.pid))throw Error('Missing private browser process');
+ const ps='Get-Process -Id '+ids.join(',')+' -ErrorAction SilentlyContinue | '+
+   "ForEach-Object { Write-Output ($_.Id.ToString()+' '+$_.PrivateMemorySize64+' '+$_.WorkingSet64) }";
+ try{
+    const rows=execFileSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+       ['-NoProfile','-NonInteractive','-Command',ps],{stdio:['ignore','pipe','pipe'],windowsHide:true,encoding:'utf8',timeout:12000});
+    const samples=rows.trim().split(/\r?\n/).map(line=>line.split(' ').map(Number));
+    if(samples.some(([id,bytes,rss])=>!ids.includes(id)||!(bytes>=0&&rss>=0)))return result;
+    result.processes={count:samples.length,privateBytes:0,workingSetBytes:0,byType:{}};
+    for(const [id,bytes,rss] of samples){
+       const type=processInfo.find(p=>p.id===id).type;
+       result.processes.privateBytes+=bytes;result.processes.workingSetBytes+=rss;
+       const types=result.processes.byType;
+       types[type]=(types[type]||0)+bytes;
+    }
+ }catch{ /* Process counters are optional on restricted Windows hosts. */ }
+ return result
+}
 async function command(m){
  switch(m.op){
  case 'expect':{
@@ -231,6 +261,7 @@ async function command(m){
  }
  case 'metrics':case 'pause':case 'resume':case 'seek':
     return observe('uzorDev.control('+JSON.stringify({op:m.op,index:m.index|0})+')');
+ case 'memory':return memorySample();
  case 'render':return observe('uzorDev.observe().render');
  case 'observe':break;
  default:throw Error('unsupported live request');
@@ -253,6 +284,7 @@ try{
  let ready=false;
  for(let i=0;i<160&&!ready;i++){await nap(200);ready=await observe('!!window.uzorDev')}
  if(!ready)throw Error('DevControl unavailable');
+ await inject({op:'cursor',visible:true});
  const input=createInterface({input:script&&script!=='-'?fs.createReadStream(script):process.stdin,crlfDelay:Infinity});
  for await(const line of input){
    if(!line.trim())continue;
