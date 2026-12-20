@@ -355,10 +355,7 @@ impl fw::App for Viewer {
                 return;
             }
             Intent::Window(WindowIntent::FocusChanged{win,focused:false}) => (win,self.blur()),
-            Intent::Window(WindowIntent::FocusChanged{win,focused:true}) => {
-                let Some(side) = self.session.blurred.take() else { return; };
-                (win,self.manual(side,"focus",json!({})))
-            }
+            Intent::Window(WindowIntent::FocusChanged{win,focused:true}) => (win,self.refocus()),
             Intent::Unhandled(UnhandledInput::Pointer{win,pointer}) => (win,self.point(pointer)),
             Intent::Unhandled(UnhandledInput::Wheel{win,wheel}) => (win,self.wheel(wheel)),
             Intent::Unhandled(UnhandledInput::Key{win,key}) => (win,self.key(key)),

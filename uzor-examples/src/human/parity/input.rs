@@ -80,8 +80,16 @@ impl Viewer {
     pub(super) fn blur(&mut self) -> Result<(),String> {
         let side = self.destination();
         self.pointer = Pointer::default();
+        // A pressed window emits Cancelled before FocusChanged(false).
+        // They describe one loss of ownership, including its original lane.
+        if self.session.blurred.is_some() { return Ok(()); }
         self.session.blurred = Some(side);
         self.manual(side,"blur",json!({}))
+    }
+
+    pub(super) fn refocus(&mut self) -> Result<(),String> {
+        let Some(side) = self.session.blurred.take() else { return Ok(()) };
+        self.manual(side,"focus",json!({}))
     }
 
     pub(super) fn point(&mut self, event: PointerInput) -> Result<(),String> {
@@ -100,6 +108,9 @@ impl Viewer {
                 self.pointer.pressed = hot;
                 if hot.is_none() {
                     if let Some(owner) = self.lane_at(pos) {
+                        // A stand-alone cancellation may have no window
+                        // focus transition before the next gesture.
+                        self.refocus()?;
                         self.selected = owner.lane;
                         self.pointer.owner = Some(owner);
                         return self.spatial(owner,pos,"down");

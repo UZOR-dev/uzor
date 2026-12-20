@@ -101,6 +101,14 @@ fn scaled_edge_isolation_and_capture() {
             if blur { assert!(interaction["cursor"].is_null()); }
         }
     }
+    // Framework cancels an active drag and then notifies the same blur.
+    // The corresponding release may arrive late after focus returns.
+    input(&mut h,vec![InputEvent::Window(WindowInput::Focused(true)),up(outside)]);
+    let report = &h.runtime().app().session.report;
+    let verbs: Vec<_> = report["events"].as_array().unwrap().iter()
+        .map(|event|event["input"]["method"].as_str().unwrap()).collect();
+    assert_eq!(verbs,["down","move","up","down","move","blur","focus"]);
+    assert_eq!(report["missing"],json!([]));
 }
 
 #[test]
