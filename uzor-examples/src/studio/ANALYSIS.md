@@ -9,14 +9,34 @@ existing output directory.
 $studio = './bin\uzor-studio-dev.exe'
 $session = Join-Path $root 'Analysis'
 & $studio --analyze $session $inputFile
-& $studio --project $session --feed desk/analysis --library $root --dev
+& $studio --project $session --feed desk/analysis --library $root --dev --headless
 ~~~
 
 Supply an optional final integer argument to `--analyze` to lock the tempo
 in the range 40 to 240 BPM. Automatic detection tests 60 to 200 BPM by
 comparing attack recurrence over one, two and four beats. With no periodic
-evidence Studio falls back to 120 BPM with zero support. Read `confidence`
-as a recurrence score. It does not measure note accuracy.
+evidence the editor uses a 120 BPM storage grid. The analysis returns
+`bpm: null`, `gridBpm: 120` and `tempoSource: "unresolved"`. A user-specified
+tempo is `fixed`. Read `confidence` as a recurrence score. It does not measure
+note accuracy. In a speech scan, `tempoSource` is `not_requested`, and the
+only channel is `source`. A film without audio has no channels and reports
+`unavailable`. The top-level project BPM remains the editing clock.
+
+## Key and mode
+
+New musical scans include a [key estimate](tonality.rs) under
+`transcription.key`, exposed as `key` in `studio-analysis` and `music.json`.
+It counts the original dominant pitches by class from C, weighting by time
+on the sixteenth grid. It ranks twelve major and twelve natural minor scales
+using diatonic coverage, tonic, third, fifth and phrase boundaries. The two
+best fits and the margin are heuristic scores. They are not probabilities.
+
+Fewer than twelve pitched steps or five distinct classes gives
+`insufficient`. Low scale coverage, weak tonic or third, or two close
+candidates give `ambiguous`. Only `estimated` returns a tonic and mode.
+A short loop, a bass pedal, absent chord tones or a modulation can mislead
+the estimate. An old score without this field needs a fresh scan. Pitch
+edits never rewrite the source key or the original MIDI snapshot.
 
 ## What is in the session
 

@@ -1,5 +1,10 @@
 # Uzor Studio
 
+See [Studio work areas](STUDIO-MODULES.md) for Inspect, Edit, Avatar,
+Music, Art and the planned Voice processor. Start a source review with
+`uzor-studio --inspect SOURCE NEW_DIR`. Read `brief.json` first. The default
+keeps the original programme intact. Add `--mode music` for note estimates.
+
 ## Directed shorts and the object editor
 
 Press **I** for the shot list, **O** for the shape editor, **U** for the

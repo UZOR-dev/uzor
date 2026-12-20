@@ -1,5 +1,8 @@
 # Uzor Studio production map
 
+[Work areas and evidence](STUDIO-MODULES.md) explains how Inspect, Edit,
+Avatar, Music, Art and Voice share one source clock and project.
+
 Studio is the application in this directory. The Framework owns the port,
 input, animation clock and general primitives. Rust is the common native and
 WebAssembly state. Python prepares external media and compares exports.
@@ -118,8 +121,8 @@ Media, large outputs and review files belong under
   Use `--attach FILE --origin SECONDS` for a permitted copy with a known offset.
   Enable `--allow-network` for a bounded public YouTube section or a direct HTTP
   source. Direct HLS support is limited to unencrypted same-origin MPEG-TS
-  media playlists. Caption sidecars supply text. There is no automatic speech
-  recognition.
+  media playlists. Supply timed captions or select a local Vosk model
+  with `--asr-model DIR` for offline speech recognition.
 * Run analysis into each project's `Analysis` directory. Then run
   `audit.py PROJECTS RESEARCH REVIEWS NEW_DIR --font TTF` for the six-study
   encoded frame and audio comparison. Evaluate the frames and listen to
@@ -138,8 +141,8 @@ The six directed scenes are an initial quality check. The other rows remain
 plans. Work from the whole TSV. Group rows by the missing visual or musical
 action so each addition teaches the renderer a reusable operation.
 
-1. Connect the shot analyser to the editor. Show the previous and current
-   source image, region heat, text and attacks under the same time cursor.
+1. Extend the source desk with previous-frame comparison and attack overlays.
+   The current picture, region heat and timed text share a view.
    Preserve gaps, detector confidence and the original frame and sample.
    Keep the source tempo and half/double-time alternatives available.
 2. Profile each surface with moving content and occupied controls. Address
@@ -211,6 +214,10 @@ review. In music mode, estimated stems sum to the decoded mix within floating-po
 Do not treat bands or MIDI estimates as original instrument recordings.
 `Samples/index.json` describes contiguous stereo WAV slices of the mix.
 Silent footage uses silent editing buffers. Audio-only sources have no shots.
+
+Read `brief.json` for the event index. Local motion selections also appear
+on the board. In speech mode or without audio, A opens the same controls
+as the source desk. No estimated notes or musical tempo are reported.
 
 Use N to return to the source desk. T opens the timeline and W the sample
 editor. Click a shot to select its current picture interval. Choose a source or stem
