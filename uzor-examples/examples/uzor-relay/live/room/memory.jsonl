@@ -8,7 +8,7 @@
 {"op":"tap","code":"KeyM"}
 {"op":"click","id":"go:0"}
 {"op":"wait","ms":4800}
-{"op":"expect","state":{"pc":true,"guestCount":1}}
+{"op":"expect","state":{"pc":true,"guestCount":0}}
 {"op":"click","id":"app:boring"}
 {"op":"wait","ms":900}
 {"op":"expect","state":{"child":"boring","guestCount":1}}
@@ -18,6 +18,9 @@
 {"op":"click","id":"task:boring"}
 {"op":"click","id":"back"}
 {"op":"expect","state":{"child":"","guestCount":0}}
+{"op":"click","id":"app:boring"}
+{"op":"click","id":"min"}
+{"op":"expect","state":{"child":"","guestCount":1}}
 {"op":"tap","code":"Escape"}
 {"op":"expect","state":{"pc":false,"modal":"","guestCount":0,"virtualLocked":true}}
 {"op":"wait","ms":1800}

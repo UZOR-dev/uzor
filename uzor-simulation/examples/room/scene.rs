@@ -3,7 +3,7 @@
 use glam::{Vec3,Quat};
 use std::cell::RefCell;
 use std::f32::consts::TAU;
-
+#[path="shapes.rs"] mod shapes;
 struct Mesh{
     data:Vec<f32>,
     origin:Vec3,
@@ -15,6 +15,35 @@ const EDGE:u32=0x492f39;
 const DARK:u32=0x242239;
 const SHELL:u32=0xcebaa0;
 const GLOW:u32=0x1000000;
+
+// The CRT, its glass, the operator and the webcam all use one desk transform.
+#[derive(Clone,Copy)]
+struct Terminal{center:Vec3,turn:f32}
+fn desk()->Terminal{Terminal{center:v(-0.88,1.45,-3.),turn:0.}}
+impl Terminal{
+    const GLASS:Vec3=Vec3::new(0.,0.02,0.428);
+    const WIDTH:f32=0.995;
+    const HEIGHT:f32=0.68;
+    const PIVOT:Vec3=Vec3::new(0.,0.565,0.354);
+    const OPERATOR:Vec3=Vec3::new(0.,-0.045,1.53);
+    fn rotation(self)->Quat{Quat::from_rotation_y(self.turn)}
+    fn at(self,p:Vec3)->Vec3{self.center+self.rotation()*p}
+    fn axis()->Vec3{(Self::OPERATOR-Self::PIVOT).normalize()}
+    fn lens()->Vec3{Self::PIVOT+Self::axis()*0.096}
+    fn pose(self)->[f32;14]{
+        let mut data=[0.;14];
+        let q=self.rotation();
+        data[0..3].copy_from_slice(&self.at(Self::lens()).to_array());
+        data[3..6].copy_from_slice(&(q*Self::axis()).to_array());
+        data[6..9].copy_from_slice(&self.at(Self::GLASS).to_array());
+        data[9..12].copy_from_slice(&(q*Vec3::X).to_array());
+        data[12]=Self::WIDTH;data[13]=Self::HEIGHT;
+        data
+    }
+}
+thread_local!{static TERMINAL:[f32;14]=desk().pose();}
+#[no_mangle]
+pub extern "C" fn room_terminal()->*const f32{TERMINAL.with(|m|m.as_ptr())}
 
 
 // Arm angles are relative to the chest. The elbow and hand are downstream
@@ -282,6 +311,26 @@ impl Mesh{
         self.b(3.176,1.237,-2.69,0.027,0.024,0.041,0xe18c49);
         self.b(3.253,1.21,-2.616,0.029,0.011,0.032,GLOW+0xff9a5c);
     }
+    fn terminal(&mut self,desk:Terminal){
+        let restore=(self.origin,self.yaw);
+        self.origin=desk.center;self.yaw=desk.rotation();
+        self.b(0.,-0.48,0.,0.63,0.16,0.59,EDGE);
+        self.b(0.,0.,0.,1.22,0.93,0.73,SHELL);
+        self.b(0.,0.02,0.38,1.09,0.77,0.075,0x3c3942);
+        self.print(Terminal::GLASS,Vec3::X*Terminal::WIDTH,Vec3::Y*Terminal::HEIGHT,1);
+        self.b(0.38,-0.40,0.43,0.06,0.021,0.018,GLOW+0x9fff87);
+        // Hinge clamped to the top bezel. Both lens geometry and view use its axis.
+        let pivot=Terminal::PIVOT;
+        let axis=Terminal::axis();
+        let tilt=Quat::from_rotation_arc(Vec3::Z,axis);
+        self.b(0.,0.478,0.306,0.161,0.029,0.15,DARK);
+        self.b(0.,0.518,0.324,0.068,0.078,0.052,0x565374);
+        self.block(pivot,v(0.227,0.099,0.087),tilt,DARK);
+        self.rod(pivot+axis*0.042,pivot+axis*0.083,0.039,0.033,0x86819f);
+        self.block(Terminal::lens()-axis*0.014,v(0.047,0.047,0.008),tilt,0x1b274c);
+        self.block(pivot+axis*0.045+Vec3::X*0.081,v(0.014,0.012,0.007),tilt,GLOW+0xff5839);
+        (self.origin,self.yaw)=restore;
+    }
     fn studio(&mut self,level:usize){
         // Recessed floor, wall mouldings and a rug.
         self.b(0.,-0.09,0.,9.2,0.16,7.3,EDGE);
@@ -344,11 +393,7 @@ impl Mesh{
         self.b(-0.88,0.82,-2.89,3.28,0.14,1.34,WOOD);
         self.b(-0.88,0.76,-2.22,3.28,0.055,0.06,0xe29b6a);
         for x in [-2.27,0.53]{self.b(x,0.39,-2.84,0.18,0.78,1.18,EDGE);}
-        self.b(-0.88,0.97,-3.,0.63,0.16,0.59,EDGE);
-        self.b(-0.88,1.45,-3.,1.22,0.93,0.73,SHELL);
-        self.b(-0.88,1.47,-2.62,1.09,0.77,0.075,0x3c3942);
-        self.print(v(-0.88,1.47,-2.572),Vec3::X*0.995,Vec3::Y*0.68,1);
-        self.b(-0.5,1.05,-2.57,0.06,0.021,0.018,GLOW+0x9fff87);
+        self.terminal(desk());
         self.b(0.14,1.29,-3.,0.48,0.81,0.72,0xaf9d88);
         for j in 0..5{self.b(0.14,1.57-j as f32*0.068,-2.63,0.336,0.04,0.024,EDGE);}
         self.b(0.15,1.07,-2.62,0.05,0.05,0.026,GLOW+0xff7442);
@@ -407,12 +452,15 @@ impl Mesh{
             self.origin=Vec3::from_array(side.center());self.origin.y=0.;
             self.yaw=Quat::from_rotation_y(match side{Door::East=>-TAU/4.,Door::West=>TAU/4.,Door::Rear=>TAU/2.});
             self.b(0.,1.39,0.,1.543,2.78,0.14,EDGE);
-            self.b(0.,1.34,0.08,1.39,2.66,0.10,if back{0x45535e}else{0x795258});
-            self.print(v(0.,1.76,0.14),Vec3::X*0.91,Vec3::Y*0.45,if back{8}else{6});
-            self.b(-0.49,1.07,0.17,0.124,0.23,0.11,SHELL);
             self.b(0.,2.71,0.164,0.77,0.16,0.22,if back{GLOW+0x71d7ae}else{GLOW+0xff8766});
             self.origin=Vec3::ZERO;self.yaw=Quat::IDENTITY;
         }
+        // A brass lockbox beside the couch. Operated via the same shop as the board.
+        self.b(-3.29,0.29,2.95,0.74,0.55,0.63,DARK);
+        self.b(-3.29,0.625,2.95,0.76,0.16,0.65,0xaf5939);
+        for x in [-3.54,-3.04]{self.b(x,0.369,2.95,0.07,0.718,0.67,0xf2bb68);}
+        self.b(-3.29,0.494,2.61,0.149,0.143,0.063,GLOW+0xffca5e);
+        self.b(-3.29,0.494,2.568,0.05,0.075,0.036,DARK);
         // Physical directory between the print and the doorway.
         self.b(4.481,1.62,0.12,0.17,1.145,1.624,0x272337);
         self.print(v(4.384,1.64,0.12),Vec3::Z*1.52,Vec3::Y*0.99,9);
@@ -437,160 +485,7 @@ impl Mesh{
         self.print(v(-1.54,2.19,3.53),-Vec3::X*2.28,Vec3::Y*1.17,7);
     }
 
-    // Floor voids and low pipes use the motor's collision intervals.
-    fn hall(&mut self,level:usize){
-        let course=&super::motor::ROUTES[level];
-        for p in super::plan::speakers(level){
-            self.speaker(p,-p.x.signum()*TAU/4.);
-            self.b(p.x.signum()*3.678,p.y,p.z,0.188,0.31,0.165,EDGE);
-        }
-        let end=course.end();let mid=(end-3.)*0.5;let length=end+3.;
-        let industrial=level>=3;
-        let office=level==1;
-        let plaster=[0xd4b692,0xacc5c0,0x9caabd,0x958681,0x766873,0x7d8470][level];
-        let panel=[0x865447,0x477471,0x505973,0x494553,0x41384e,0x405352][level];
-        let floor=[0xb89269,0xb8beba,0x857374,0x89817f,0x7b7581,0x605a58][level];
-        let trim=if industrial{0xe0a14f}else{0xd6c6a7};
-        let light=GLOW+[0xffd692,0xbafadf,0xbcdfff,0xffac69,0xe29dff,0xeaffbb][level];
-        let ceiling=if industrial{4.6}else{3.42};
-        self.b(0.,-4.1,-mid,7.8,0.2,length,0x201e27);
-        self.b(0.,ceiling,-mid,7.8,0.16,length,plaster);
-        for side in [-1.,1.]{
-            self.b(side*3.86,0.2,-mid,0.15,9.3,length,plaster);
-            self.b(side*3.746,0.57,-mid,0.074,1.14,length,panel);
-            for h in [0.087,1.15,ceiling-0.18]{self.b(side*3.68,h,-mid,0.09,0.11,length,trim);}
-            for i in 0..(end/4.5).ceil() as i32{
-                let d=i as f32*4.5;
-                self.b(side*3.655,1.56,-d,0.218,3.98,0.21,if industrial{EDGE}else{panel});
-                if !industrial&&(!office||side<0.){
-                    // Numbered apartment doors and service cabinets.
-                    self.b(side*3.65,1.29,-d-1.6,0.13,2.61,1.55,EDGE);
-                    self.b(side*3.55,1.235,-d-1.6,0.095,2.48,1.36,if office{0x456567}else{0x92594a});
-                    self.b(side*3.46,1.02,-d-1.18,0.17,0.075,0.24,0xf5c777);
-                    self.print(v(side*3.493,1.83,-d-1.6),Vec3::Z*0.62*side,Vec3::Y*0.32,8);
-                    self.b(side*3.6,1.51,-d-2.77,0.21,0.33,0.17,SHELL);
-                    self.b(side*3.47,1.55,-d-2.77,0.043,0.064,0.078,light);
-                    if i%2==0{
-                        self.print(v(side*3.68,1.91,-d-3.49),Vec3::Z*0.71*side,Vec3::Y*0.97,2);
-                    }else{
-                        for n in 0..5{
-                            self.b(side*3.61,0.337+n as f32*0.106,-d-3.49,0.27,0.08,1.05,SHELL);
-                        }
-                    }
-                }else{
-                    self.b(side*3.684,2.11,-d-2.2,0.13,2.23,3.87,EDGE);
-                    self.print(v(side*3.605,2.11,-d-2.2),Vec3::Z*3.66*side,Vec3::Y*2.08,0);
-                    for k in -1..=1{self.b(side*3.57,2.13,-d-2.2+k as f32*0.91,0.09,2.16,0.06,DARK);}
-                    self.b(side*3.54,1.81,-d-2.2,0.083,0.07,3.72,DARK);
-                }
-                if industrial||level==2{
-                    for k in 0..3{
-                        let x=side*(3.28-k as f32*0.28);
-                        self.rod(v(x,ceiling-0.34,-d+0.03),v(x,ceiling-0.34,-d-4.54),0.104,0.104,[0xb35132,0xc0ad87,0x3c545c][k]);
-                    }
-                    self.b(side*3.55,0.81,-d-1.23,0.26,1.5,0.83,0x625e61);
-                    self.b(side*3.403,1.24,-d-1.23,0.034,0.092,0.251,light);
-                }
-                self.b(side*3.22,-2.62,-d-2.25,0.14,0.21,4.52,panel);
-                self.b(side*3.27,-1.7,-d-2.28,0.15,0.089,0.44,GLOW+0xfa6946);
-            }
-        }
-        for i in 0..=(end/4.5) as i32{
-            let d=i as f32*4.5;
-            self.b(0.,ceiling-0.15,-d,7.38,0.137,0.173,panel);
-            self.b(0.,ceiling-0.26,-d-1.6,1.66,0.16,0.41,EDGE);
-            self.b(0.,ceiling-0.35,-d-1.6,1.5,0.065,0.33,light);
-            for j in -2..=2{
-                self.b(j as f32*1.35,-2.47,-d,0.124,0.13,4.54,0x372b36);
-            }
-        }
-        for (i,pad) in course.pads.iter().enumerate(){
-            let z=-(pad.a+pad.b)*0.5;
-            let l=pad.b-pad.a;let w=2.*pad.half;
-            self.b(pad.x,-0.23,z,w,0.46,l,floor);
-            self.b(pad.x,-0.61,z,w*0.84,0.42,l*0.86,panel);
-            let tile=if industrial{0.87}else{0.58};
-            for j in 0..(l/tile) as i32{
-                self.b(pad.x,0.004,-pad.a-j as f32*tile-0.09,w-0.03,0.008,0.015,panel);
-            }
-            if level==0{
-                self.b(pad.x,0.012,z,w.min(2.45),0.013,l-0.44,0x85353d);
-                for side in [-1.,1.]{
-                    self.b(pad.x+side*1.12,0.023,z,0.045,0.013,l-0.54,0xe4aa67);
-                }
-            }else{
-                for j in -(pad.half/tile)as i32..=(pad.half/tile)as i32{
-                    self.b(pad.x+j as f32*tile,0.004,z,0.015,0.008,l,panel);
-                }
-            }
-            for side in [-1.,1.]{
-                self.b(pad.x+side*(pad.half-0.055),0.006,z,0.092,0.012,l,trim);
-            }
-            self.b(pad.x,-0.09,-pad.a,w,0.178,0.03,trim);
-            if i+1<course.pads.len(){
-                let next=course.pads[i+1].a;
-                let width=next-pad.b;
-                let center=-(pad.b+next)*0.5;
-                if !course.gaps.contains(&i){
-                    // The corridor floor continues under toppled furniture.
-                    self.b(0.,-0.18,center,7.36,0.356,width+0.02,floor);
-                    let paint=if level==0{0x8c5841}else if office{0x778387}else if level==2{0x64867e}else{0x905e41};
-                    for j in -2..=2{
-                        let x=j as f32*1.47;
-                        self.b(x,0.245,center,1.45,0.505,width-0.02,paint);
-                        self.b(x,0.504,center,1.41,0.034,width-0.064,if office{SHELL}else{trim});
-                        if industrial{
-                            for k in [-1.,1.]{
-                                self.block(v(x,0.25,-pad.b+0.009),v(1.43,0.073,0.032),Quat::from_rotation_z(k*0.26),trim);
-                                self.b(x+k*0.49,0.53,center,0.042,0.013,width,0x3e3546);
-                            }
-                        }else{
-                            self.b(x,0.25,-pad.b+0.013,1.27,0.387,0.047,panel);
-                            self.b(x,0.27,-pad.b+0.052,0.42,0.073,0.056,0xd1bb93);
-                            if office{
-                                self.b(x+0.401,0.341,-pad.b+0.058,0.253,0.101,0.018,0xf5edbd);
-                                for k in 0..4{self.b(x-0.46+k as f32*0.043,0.26,-pad.b+0.058,0.021,0.196,0.024,DARK);}
-                            }
-                        }
-                    }
-                }else if width>8.{
-                    for side in [-1.,1.]{
-                        self.b(side*3.636,1.365,center,0.125,2.74,width+3.,0x394659);
-                        for j in 0..13{
-                            self.block(v(side*3.55,1.354,-pad.b+1.-j as f32*0.91),v(0.06,2.41,0.235),Quat::from_rotation_x(0.315),0x6ab7a1);
-                        }
-                        self.b(side*3.534,2.722,center,0.07,0.07,width+3.,GLOW+0x8eeac8);
-                    }
-                }
-                let count=(w/0.28)as i32;
-                for j in 0..count{
-                    self.b(pad.x+(j as f32-count as f32*0.5+0.5)*0.28,0.017,-pad.b+0.096,0.28,0.03,0.17,if j%2==0{DARK}else{0xffbc53});
-                }
-                if course.gaps.contains(&i){
-                    for k in 0..3{self.b(pad.x,0.019,-pad.b+0.43+k as f32*0.16,1.48,0.022,0.07,0xff7c57);}
-                }
-            }
-        }
-        for &d in course.bars{
-            self.b(0.,(ceiling+1.24)*0.5,-d,7.34,ceiling-1.24,0.87,panel);
-            self.rod(v(-3.75,1.32,-d),v(3.75,1.32,-d),0.234,0.234,0xa65e3b);
-            for j in -8..=8{
-                self.b(j as f32*0.42,1.38,-d+0.202,0.15,0.37,0.071,trim);
-                self.b(j as f32*0.411,0.012,-d+2.27,0.21,0.023,0.071,0xf9bd69);
-            }
-            self.print(v(0.,2.15,-d+0.457),Vec3::X*1.37,Vec3::Y*0.67,4);
-        }
-        for (d,side) in [(-3.,-1.),(end,1.)]{
-            self.b(0.,1.15,-d,7.7,9.,0.14,plaster);
-            self.b(0.,1.42,-d+side*0.11,2.62,2.86,0.14,EDGE);
-            self.b(0.,1.37,-d+side*0.19,2.26,2.69,0.06,panel);
-            self.print(v(0.,1.61,-d+side*0.242),Vec3::X*1.18*side,Vec3::Y*0.56,6);
-            self.b(0.879,1.1,-d+side*0.27,0.24,0.085,0.138,trim);
-            self.b(0.,2.83,-d+side*0.23,2.54,0.12,0.11,light);
-        }
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn visitor(&mut self,x:f32,z:f32,yaw:f32,walk:f32,amount:f32,height:f32,duck:f32,air:f32,reach:Reach){
+    fn visitor(&mut self,x:f32,z:f32,yaw:f32,walk:f32,amount:f32,height:f32,duck:f32,air:f32,reach:Reach,style:usize,arms:Option<([u32;2],[f32;2])>){
         self.data.clear();
         self.yaw=Quat::from_rotation_y(-yaw);
         self.origin=v(x,0.062,z);
@@ -601,12 +496,15 @@ impl Mesh{
         let (pivot,tilt)=chest(duck);
         self.origin+=heading*(pivot-tilt*pivot);
         self.yaw*=tilt;
-        let skin=0xffc399;
-        let coat=0x459590;
-        let hair=0x332139;
-        let flame=0xff713b;
+        let skin=if style==1{0xede6cb}else{0xffc399};
+        let coat=crate::combat::SHADES[style];
+        let hair=if style==0{0x332139}else{coat};
+        let flame=if style==0{0xff713b}else{crate::combat::SHADES[(style+6)%12]};
         let shoe=0x492834;
-        self.rod(v(0.,0.72,0.),v(0.,1.22,0.),0.249,0.202,coat);
+        if style==1{
+            self.b(0.,0.96,0.,0.091,0.57,0.1,skin);
+            for j in 0..4{self.b(0.,0.83+0.094*j as f32,0.,0.345,0.052,0.208,skin)}
+        }else{        self.rod(v(0.,0.72,0.),v(0.,1.22,0.),0.249,0.202,coat);}
         self.rod(v(0.,0.69,0.),v(0.,0.76,0.),0.252,0.253,0x1d515e);
         self.rod(v(0.,1.16,0.),v(0.,1.31,0.),0.216,0.149,0xf7a643);
         self.oval(v(0.,1.10,0.16),v(0.21,0.155,0.118),0x235464);
@@ -615,19 +513,51 @@ impl Mesh{
         self.b(0.,1.01,0.302,0.26,0.063,0.019,0xe59a57);
         self.b(0.,0.912,0.309,0.126,0.052,0.014,0xffdb9c);
         self.oval(v(0.,1.49,-0.016),v(0.19,0.219,0.189),skin);
+        if style==1{
+            self.b(0.,1.54,0.,0.38,0.36,0.38,skin);
+            for d in [-1.,1.]{self.b(d*0.091,1.52,-0.192,0.119,0.099,0.04,DARK)}
+            for j in 0..5{self.b(j as f32*0.048-0.096,1.351,-0.153,0.035,0.09,0.066,skin)}
+        }else if style>1{
+            self.oval(v(0.,1.565,-0.007),v(0.25,0.248,0.235),coat);
+            self.b(0.,1.54,-0.207,0.363,0.107,0.072,DARK);
+            self.b(0.,1.552,-0.247,0.31,0.022,0.021,flame|GLOW);
+            for d in [-1.,1.]{
+                let h=0.07+0.056*(style%4) as f32;
+                self.rod(v(0.16*d,1.68,0.),v(d*(0.12+(style/4) as f32*0.087),1.72+h,-0.05),0.071,0.012,flame);
+            }
+        }else{
         self.oval(v(0.,1.561,0.031),v(0.227,0.227,0.196),hair);
         self.oval(v(0.,1.781,0.09),v(0.119,0.119,0.107),0x50283e);
         self.rod(v(0.,1.724,0.092),v(0.,1.763,0.092),0.12,0.118,flame);
         self.rod(v(0.,1.527,0.038),v(0.,1.348,0.076),0.209,0.187,hair);
         self.b(0.,1.425,-0.196,0.049,0.012,0.014,0xaa5247);
+        }
         for d in [-1.,1.]{
+            if style==0{
             self.oval(v(d*0.078,1.485,-0.19),v(0.027,0.038,0.01),0x342638);
             self.b(d*0.078,1.532,-0.185,0.076,0.015,0.018,hair);
             self.rod(v(d*0.20,1.513,0.),v(d*0.255,1.513,0.),0.113,0.10,flame);
             self.rod(v(d*0.253,1.513,0.),v(d*0.26,1.513,0.),0.06,0.046,0xffcc79);
             self.rod(v(d*0.21,1.54,0.),v(d*0.07,1.79,0.),0.038,0.044,flame);
             self.rod(v(d*0.12,1.633,-0.09),v(d*0.164,1.374,-0.125),0.09,0.024,hair);
-            self.sleeve(reach.arm(d,d*swing(walk,amount,duck,air),duck),reach.remaining>0.);
+            }
+            let mut arm=reach.arm(d,d*swing(walk,amount,duck,air),duck);
+            if let Some((guns,shots))=arms{
+                let j=usize::from(d>0.);
+                let dir=Quat::from_rotation_x(reach.pitch);
+                arm[1]=arm[0]+dir*v(0.08*d,-0.119,-0.265);
+                arm[2]=arm[1]+dir*v(-0.09*d,0.06,-0.33+shots[j]*0.27);
+                self.weapon(arm[2],guns[j],shots[j],d);
+            }
+            if style==1{
+                self.rod(arm[0],arm[1],0.057,0.042,skin);
+                self.rod(arm[1],arm[2],0.045,0.034,skin);
+                for at in arm{self.oval(at,Vec3::splat(0.065),skin)}
+            }else if style>1{
+                self.rod(arm[0],arm[1],0.114,0.096,coat);
+                self.rod(arm[1],arm[2],0.097,0.078,DARK);
+                self.oval(arm[2],Vec3::splat(0.096),flame);
+            }else{self.sleeve(arm,reach.remaining>0.);}
         }
         self.origin=root;
         self.yaw=heading;
@@ -638,8 +568,13 @@ impl Mesh{
                 .lerp(v(d*0.035,0.045,-0.31),duck).lerp(v(0.,-0.15,-0.27*d),air*0.65);
             let foot=v(d*0.128,0.105+(d*walk.cos()).max(0.)*amount*0.097,-swing*0.263)
                 .lerp(v(d*0.15,0.661,-0.542),duck)+v(0.,air*0.18,air*0.09);
-            self.rod(hip,knee,0.116,0.098,0x32304e);
-            self.rod(knee,foot,0.103,0.070,0x433962);
+            if style==1{
+                self.rod(hip,knee,0.068,0.057,skin);self.rod(knee,foot,0.06,0.045,skin);
+                self.oval(knee,Vec3::splat(0.074),skin);
+            }else{
+                self.rod(hip,knee,0.116,0.098,0x32304e);
+                self.rod(knee,foot,0.103,0.070,0x433962);
+            }
             self.b(foot.x,foot.y-0.004,foot.z-0.037,0.186,0.179,0.293,shoe);
             self.b(foot.x,foot.y-0.074,foot.z-0.037,0.193,0.052,0.301,0xf7b570);
         }
@@ -656,7 +591,10 @@ pub extern "C" fn room_mesh(level:u32,hall:u32)->*const f32{
     SET.with(|slot|{
         let mut m=slot.borrow_mut();
         m.data.clear();
-        if hall!=0{m.hall(level.min(5) as usize);}else{m.studio(level.min(6) as usize);}
+        if hall!=0{
+            let center=super::ROOM.with(|slot|{let r=slot.borrow();v(r.x,0.,r.z)});
+            m.hall(level.min(5) as usize,center);
+        }else{m.studio(level.min(6) as usize);}
         m.data.as_ptr()
     })
 }
@@ -668,13 +606,22 @@ pub extern "C" fn room_vertices(actor:u32)->usize{
 pub extern "C" fn room_actor(cover:u32)->*const f32{
     AVATAR.with(|a|{
         let mut m=a.borrow_mut();
-        if cover!=0{
-            m.visitor(0.50,-0.45,-2.76,0.,0.,0.,0.,0.,Reach::default());
+        if cover>=2{
+            let tick=(cover-2)as f32*0.001;
+            let phase=tick*TAU*(124./60.);
+            let style=super::ROOM.with(|slot|slot.borrow().battle.gear.0[0] as usize);
+            // The camera is mounted above the monitor glass. Stand at the keyboard.
+            let terminal=desk();
+            let seat=terminal.at(Terminal::OPERATOR);
+            m.visitor(seat.x,seat.z,-terminal.turn+0.062*(phase*0.25).sin(),phase,0.08,-0.04,0.07,0.,Reach::default(),style,None);
+        }else if cover!=0{
+            m.visitor(0.50,-0.45,-2.76,0.,0.,0.,0.,0.,Reach::default(),0,None);
         }else{
             super::ROOM.with(|slot|{
                 let r=slot.borrow();
                 m.visitor(r.x,r.z,r.face,r.stride,r.moving,r.motion.height,r.motion.crouch,
-                    if r.motion.grounded{0.}else{1.},Reach::from_room(&r));
+                    if r.motion.grounded{0.}else{1.},Reach::from_room(&r),r.battle.gear.0[0] as usize,
+                    r.hall.then_some(([r.battle.gear.0[1],r.battle.gear.0[2]],r.battle.firing)));
             });
         }
         m.data.as_ptr()
@@ -702,7 +649,7 @@ pub extern "C" fn room_object(index:u32)->*const f32{
                 }
             }
             9=>{
-                m.visitor(0.,0.,TAU/2.,0.,0.,0.,0.,0.,Reach::default());
+                m.visitor(0.,0.,TAU/2.,0.,0.,0.,0.,0.,Reach::default(),0,None);
                 for point in m.data.chunks_exact_mut(12){
                     let pos=(Vec3::from_slice(point)-v(0.,1.,0.))*0.51;
                     point[..3].copy_from_slice(&pos.to_array());
@@ -741,6 +688,35 @@ pub extern "C" fn room_object(index:u32)->*const f32{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn webcam_and_screen_follow_the_monitor_in_world_space(){
+        for d in [desk(),Terminal{center:v(1.7,1.45,0.2),turn:1.13}]{
+            let mut mesh=Mesh::new();
+            mesh.terminal(d);
+            let p=d.pose();
+            let eye=Vec3::from_slice(&p[..3]);
+            let axis=Vec3::from_slice(&p[3..6]);
+            let glass=Vec3::from_slice(&p[6..9]);
+            let right=Vec3::from_slice(&p[9..12]);
+            let face=d.at(Terminal::OPERATOR);
+            assert!(eye.y>glass.y+p[13]*0.5);
+            assert!(axis.dot((face-eye).normalize())>0.99999);
+            let mut corners=0;
+            let mut lens=false;
+            for vertex in mesh.data.chunks_exact(12){
+                let point=Vec3::from_slice(vertex);
+                if vertex[11]==1.{
+                    corners+=1;
+                    let delta=point-glass;
+                    assert!((delta.dot(right).abs()-p[12]*0.5).abs()<0.00001);
+                    assert!((delta.y.abs()-p[13]*0.5).abs()<0.00001);
+                    assert!((point-eye).dot(right.cross(Vec3::Y))<0.);
+                }
+                if point.distance(eye)<0.04{lens=true}
+            }
+            assert!(lens&&corners==6);
+        }
+    }
     #[test]
     fn inspectable_objects_and_all_stops_have_finite_triangles(){
         for n in 0..=6{
@@ -811,6 +787,8 @@ pub extern "C" fn room_extras(cover:u32)->*const f32{
         let state=state.borrow();
         mesh.data.clear();mesh.origin=Vec3::ZERO;mesh.yaw=Quat::IDENTITY;
         RANGES.with(|r|r.borrow_mut().clear());
+        mesh.doors(&state);
+        if state.hall&&cover==0{mesh.battle_fx(&state)}
         if state.props.cleaner>0.&&cover==0{
             let side=super::door(state.level,state.props.rear).or_else(||super::door(state.level,!state.props.rear));
             visitor_cleaning(&mut mesh,5.6-state.props.cleaner,side.unwrap_or(super::Door::East));
@@ -893,9 +871,9 @@ fn intersect(points:&[f32],eye:Vec3,dir:Vec3,best:&mut f32)->Option<usize>{
 fn fixture(p:Vec3,material:i32,level:usize,hall:bool)->i32{
     let [x,y,z]=p.to_array();
     if hall{
-        let end=super::motor::ROUTES[level].end();
-        // Only the finish leaf, its sign and handle are actionable. The
-        // entrance behind the runner must never skip a passage.
+        let end=crate::arena::Layout::bounds(level).1;
+        if z>2.65&&x.abs()<1.14&&(0.03..2.72).contains(&y){return 215;}
+
         if z< -end+0.36 && x.abs()<1.14 && (0.03..2.72).contains(&y){return 214;}
         return if y<0.1{201}else if y>3.1{202}else{212};
     }
@@ -909,6 +887,7 @@ fn fixture(p:Vec3,material:i32,level:usize,hall:bool)->i32{
             if (h.x-x).hypot(h.z-z)<0.81&&y<2.8{return if back{8}else{4};}
         }
     }
+    if (-3.72..-2.88).contains(&x)&&z>2.53&&z<3.32&&y<0.75&&y>0.035{return 216;}
     if y<0.08{return if x.abs()<2.7&&z> -1.26&&z<2.38{203}else{201};}
     if y>3.34{return 202;}
     if x>4.33&&z> -0.75&&z<0.98&&y>1.02&&y<2.23{return 12;}

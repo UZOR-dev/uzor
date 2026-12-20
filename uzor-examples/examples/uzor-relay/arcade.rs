@@ -54,6 +54,13 @@ fn guest(app:&str,mut html:String)->Result<String>{
     html.insert_str(end+ready.len(),"window.arcadePrepared?.();");
     if app=="boring"{
         html.insert_str(end,"if(window===parent)");
+        // Serialize the 40 MB guest only when the player exports a standalone app.
+        let snapshot=r"const template='<!doctype html>\n'+document.documentElement.outerHTML;";
+        let export="case 'html': {";
+        if html.contains(snapshot)&&html.contains(export){
+            html=html.replacen(snapshot,"",1)
+                .replacen(export,&format!("{export}\n        {snapshot}"),1);
+        }
         let start="const bytes=Uint8Array.from(atob('";
         let last="'),c=>c.charCodeAt(0));";
         if let Some(a)=html.rfind(start){
@@ -113,6 +120,8 @@ pub fn write(source:&Path,out:&Path)->Result<()> {
     }
     let template=include_str!("live/room/Index.html");
     let html=template.replace("__PRESENTATION__",PRESENTATION)
+        .replace("__COMBAT_JS__",include_str!("live/room/combat.js"))
+        .replace("__COMBAT_CSS__",include_str!("live/room/combat.css"))
         .replace("__DEV_POINTER__",include_str!("../../../uzor-devtools/tools/web-cursor.js"))
         .replace("__DEV_SCOPE__",include_str!("../../../uzor-devtools/tools/web-scope.js"))
         .replace("__ROOM__",&STANDARD.encode(code))

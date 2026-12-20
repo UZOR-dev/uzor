@@ -373,6 +373,7 @@ button,.actions .primary{padding:10px 12px;font-size:14px}
 #panel .sides>button{display:block;width:100%;margin-bottom:5px;text-align:left}
 #panel .sides .actions{flex-wrap:wrap}
 @media(max-width:670px){.recordView{grid-template-columns:1fr}.sleeve{width:42%;margin:4% 12%}}
+__COMBAT_CSS__
 </style>
 <canvas id="view" tabindex="-1" style="outline:none"></canvas><div id="lines"></div><div id="shade"></div>
 <section id="lobby" aria-label="lvl 207">
@@ -419,13 +420,20 @@ button,.actions .primary{padding:10px 12px;font-size:14px}
    <button id="switch" data-act="switch"><i></i>Пуск</button>
    <button data-act="min" title="Рабочий стол" aria-label="Рабочий стол" id="deskKey">▥</button>
    <div id="tasks"></div>
-   <button data-act="view" id="mode" title="Переключить вид · F2"></button>
+   <button id="air" data-act="radio" title="Открыть пульт эфира">● PIT RADIO</button>
+   <button data-act="view" id="mode" title="Переключить вид · C"></button>
    <span id="clock">03:17</span>
    <button data-act="leave" id="power">Встать</button>
   </div>
  </div>
 </section>
 <div id="cross" hidden></div><div id="flash" hidden></div>
+<div id="arenaHud" hidden>
+ <div><strong id="combatLife"></strong><span id="combatLoot"></span><i><b id="healthLine"></b></i><i><b id="xpLine"></b></i></div>
+ <div id="gunsBox"><span id="combatTime"></span><span id="combatGuns"></span></div>
+ <aside id="styleBar" hidden><b id="styleRank"></b><span id="styleCount"></span><small id="styleText"></small></aside>
+ <span id="combatHint"></span><span id="warden" hidden></span>
+</div>
 <script>
 'use strict';
 const ROOM='__ROOM__',ART=__ART__;
@@ -450,12 +458,12 @@ const stops=[
  ['Volt Run','Рассвет',174,'#edff70','#e87141','#793994','depth']
 ];
 const lessons=[
- ['Жилой этаж','Через шкаф — пробел, под трубой — Ctrl с разбега. Три полосы у края шахты обозначают прыжок из слайда.','ПРОБЕЛ   /   CTRL   /   CTRL + ПРОБЕЛ'],
- ['Бюро','В пролётах офиса можно менять направление в воздухе.','A   /   D    +    SPACE'],
- ['Прачечная','Беги без Shift. Нажми Ctrl на оранжевой линии. Удержание Ctrl без разгона даёт только приседание.','W     →     CTRL'],
- ['Недострой','У широкой шахты прыгни вдоль стены с бирюзовыми полосами. Отпусти пробел, скользи, нажми пробел ещё раз для отталкивания.','W   +   A или D   /   ПРОБЕЛ × 2'],
- ['Склад','Над шахтой с зелёной разметкой прыгни вдоль стены и нажми пробел ещё раз на спуске. Для рывка из скольжения нажми Ctrl, затем пробел.','CTRL     →     SPACE'],
- ['Турбинный зал','На широких шахтах используй скольжение по стене и второй прыжок. За низкими трубами прыгай прямо из слайда.','SLIDE  /  HOP  /  DASH']
+ ['Атриум','Прыгай второй раз в воздухе. С разбега уходи в слайд и прыгай для рывка.','ПРОБЕЛ × 2  /  CTRL + ПРОБЕЛ'],
+ ['Бюро','Удерживай крюк на стене, чтобы перелететь на ярус. Мелких противников можно подтянуть к себе.','ТРОС'],
+ ['Прачечная','Скользи по наклонным граням. На прямой стене разбегись и прыгни вдоль неё.','СКЛОН 45°'],
+ ['Литейная','На стене нажми прыжок для отскока или приседание для рывка.','БЕГ ПО СТЕНЕ'],
+ ['Склад','Соедини две светлые панели порталом. Чтобы пройти, зайди в кольцо.','ПАРА ПОРТАЛОВ'],
+ ['Турбинный зал','Отрази снаряд клинком в момент сближения. Направление задаёт прицел.','ОТРАЖЕНИЕ']
 ];
 const place=()=>s[47]+s[48];
 const hall=()=>s[48]===1;
@@ -472,6 +480,7 @@ let devSession=new URLSearchParams(location.search).has('uzor-dev');
 const playing=()=>inside&&!modal&&!child&&!pc;
 const playerLocked=()=>document.pointerLockElement===canvas;
 let owned=false,pendingLock=false,lockFailed=false,touchPlay=false,lockFromKey=false;
+let escapeDown=0,escapeUnlock=0;
 function beginDev(){
  if(!devSession){
    if(owned||pendingLock||document.pointerLockElement||document.fullscreenElement)throw Error('Use a separate Uzor Dev session');
@@ -492,7 +501,7 @@ function releaseLook(){
 function requestLook(event){
  if(devSession){syncDev();return}
  if(!event?.isTrusted||devPointer.isInjected(event)||!playing()||touchPlay||
-    settings.mouse!=='lock'||pendingLock||document.pointerLockElement)return;
+    event.code==='Escape'||settings.mouse!=='lock'||pendingLock||document.pointerLockElement)return;
  if(!canvas.requestPointerLock){lockFailed=true;return}
  lockFailed=false;pendingLock=true;lockFromKey=event.type==='keydown';
  const failed=()=>{pendingLock=false;lockFailed=!lockFromKey};
@@ -506,10 +515,10 @@ document.addEventListener('pointerlockchange',()=>{
  pendingLock=false;
  if(playerLocked()){
    if(!playing()||settings.mouse!=='lock'){releaseLook();return}
-   owned=true;lockFailed=false;releaseGesture();
+   owned=true;escapeUnlock=0;lockFailed=false;releaseGesture();
  }else if(owned){
    owned=false;
-   if(playing())pauseMenu();
+   if(playing()&&performance.now()>escapeDown){escapeUnlock=performance.now()+150;pauseMenu()}
  }
 });
 function displayMode(){
@@ -541,7 +550,10 @@ function devControl(m){
 }
 function afterNavigation(e,wasPlaying){
  if(!playing()){releaseLook();return}
- if(!wasPlaying)requestLook(e);
+ if(!wasPlaying){
+    if(e.code==='Escape'){syncDev();return}
+    requestLook(e)
+ }
 }
 
 const debugRun={capture:false,paused:false,clock:0,log:[],model:'walk',roll:[],samples:0};
@@ -561,7 +573,7 @@ function scopeInput(e){
  if(physical.pending.length>512)physical.pending.splice(0,128);
  if(physical.inputs.length>12000)physical.inputs.splice(0,3000);
 }
-for(const type of ['keydown','keyup','pointerdown','pointerup','pointermove'])addEventListener(type,scopeInput,true);
+for(const type of ['keydown','keyup','pointerdown','pointerup','pointermove','wheel'])addEventListener(type,scopeInput,true);
 function fixedSamples(){
  const d=debugRun,q=physical;
  if(q.replaying)return;
@@ -614,9 +626,9 @@ function drawContactMap(canvas,selected){
  g.fillStyle='#101522';g.fillRect(0,0,w,h);
  if(!samples.length)return;
  const racing=selected.area>=100,room=selected.area%2===0&&!racing;
- const limit=racing?2*Math.PI*48:room?7.3:[70,87,98,117,144,180][Math.floor(selected.area/2)];
+ const layout=room||racing?null:readLayout(selected.area);
  const pos=p=>racing?[w/2+Math.cos(p.z/48)*(48+p.x)*1.75,h/2-Math.sin(p.z/48)*(48+p.x)*1.75]:
-  [17+(room?p.x/9.2+.5:Math.max(0,-p.z)/limit)*(w-34),14+(room?p.z/7.3+.5:.5+p.x/7.72)*(h-28)];
+  [17+(room?p.x/9.2+.5:(3-p.z)/(layout.end+3))*(w-34),14+(room?p.z/7.3+.5:.5+p.x/(2*layout.blocks[0][3]))*(h-28)];
  g.lineWidth=1;g.strokeStyle='#36475e';g.beginPath();
  if(racing){g.arc(w/2,h/2,84,0,Math.PI*2)}else{g.rect(14,11,w-28,h-22)}
  g.stroke();
@@ -669,6 +681,11 @@ function metrics(racing,dt,input,pan=0,tilt=0,cmd=0,val=0){
    turn:racing?state[4]:state[2],slide:racing?state[5]:state[52],
    dash:racing?state[6]:state[53],chain:racing?state[7]:state[54],
    hits:racing?state[8]:state[55],floor:racing?state[9]:state[47],ground:racing?state[10]:state[58]};
+ if(!racing&&s[48])sample.battle={
+   health:combat[56],elapsed:combat[58],kills:combat[59],enemies:combat[60],projectiles:combat[61],
+   drops:combat[62],collected:combat[63],attacks:combat[64],parries:combat[65],events:combat[70],warps:combat[73],
+   hook:combat[76],surf:combat[77],doubleJump:combat[78],wallRun:combat[85],souls:combat[3],gold:combat[4],level:combat[6],choices:combat[7],headshots:combat[86],criticals:combat[87],headBursts:combat[88],finds:combat[14],style:combat[246],streak:combat[247],peak:combat[248],shatters:combat[253],boss:combat[256],fall:combat[258],climb:combat[259],guard:combat[260],left:combat[1],right:combat[2]
+ };
  d.roll.push(sample);
  if(d.roll.length>1200)d.roll.splice(0,200);
  if(d.capture){
@@ -700,6 +717,8 @@ function replayTrace(limit=Infinity){
  for(const a of frames){
    driveFrame(mode,a);
    const b=d.roll.at(-1);
+   if(!!a.battle!==!!b.battle)maxError=Math.max(maxError,1);
+   if(a.battle&&b.battle)for(const key of Object.keys(a.battle))maxError=Math.max(maxError,Math.abs(a.battle[key]-b.battle[key]));
    for(const k of ['x','z','v','y','turn','slide','dash','chain','hits','floor','ground'])maxError=Math.max(maxError,Math.abs(a[k]-b[k]));
  }
  physical.replaying=false;clearInput();
@@ -906,7 +925,7 @@ function softwareParams(p){
 function renderStats(){
  return {room:graphics.room,ring:graphics.ring,wasmBytes:wasm.memory.buffer.byteLength,
    guests:[...prepared.values()].filter(e=>e.frame).length,active:child||null,
-   windows:stack.map(e=>e.id),preparing:previewGuest?.id||null,musicPlayers:Number(!!music)+Number(!!tail),
+   windows:stack.map(e=>e.id),preparing:lastVisible&&!lastVisible.ready?lastVisible.id:null,musicPlayers:Number(!!music)+Number(!!tail),
    traceTicks:physical.ticks.length,pendingInputs:physical.pending.length}
 }
 function makeCircuit(c){
@@ -1088,7 +1107,7 @@ function checkRoute(){
  lastSync=key;
  if(hall())openHalls|=1<<s[47];
  recordChoice=-1;turntableOn=true;
- if(prev>=0&&key%2===0&&prev===key-1&&s[57]>0){
+ if(prev>=0&&key%2===0&&prev===key-1&&s[57]>0&&!s[91]){
     const i=s[47]-1;
     lastRun[i]={seconds:s[57],falls:s[55]};
     times[i]=Math.min(times[i]||Infinity,s[57]);
@@ -1175,7 +1194,7 @@ function makeAtlas(theme,running,compact,previous){
        type('КВАРТИРА',256,78,56);
        type(String(207+theme),256,247,189,neon);
        rect('#555775',26,280,460,5);
-       type('Дальше по коридору слышно',256,355,51,'#c7c9dd');
+       type('Эфир этого этажа',256,355,51,'#c7c9dd');
        type(album,256,468,94,'#fff2cd');
      }else{
        type(i===8?'← '+(206+theme):(208+theme)+' →',256,369,207,neon);
@@ -1257,7 +1276,9 @@ function roomGraphics(g,stats,v2){
       return (2.*m.x+3.*m.y-4.*m.x*m.y)*.25;
    }
    void main(){
-     norm=normalize(n);if(dot(norm,eye-p)<0.)norm=-norm;
+     // A triangular ramp end can have two coincident corners in the mesh.
+     norm=dot(n,n)>1e-8?normalize(n):vec3(0.,0.,1.);
+     if(dot(norm,eye-p)<0.)norm=-norm;
      float k=floor(tex.z+.5);
      vec3 c=ink;
      if(k>=0.){
@@ -1270,12 +1291,14 @@ function roomGraphics(g,stats,v2){
         }
      }
      vec3 light=vec3(.30,.30,.55)+.10*norm.y;
+     if(course==0.){
      light+=lamp(vec3(-1.72,1.72,-2.92),vec3(1.,.51,.21),2.18);
      light+=lamp(vec3(-.84,1.43,-2.39),vec3(.24,.91,1.),.86+.044*sin(t*9.));
      light+=lamp(vec3(2.38,2.38,.42),vec3(1.,.59,.23),3.12);
      light+=lamp(vec3(2.16,2.11,-3.04),vec3(.22,.54,1.),3.42);
      light+=lamp(vec3(-3.53,1.99,.51),vec3(1.,.52,.23),1.14);
      light+=lamp(vec3(4.,2.,1.9),vec3(.99,.33,.23),1.43);
+     }
      if(course>0.){
        float bank=abs(mod(p.z+2.5,5.)-2.5);
        float pulse=.5+.5*cos(t*beat*6.283+p.z*.6);
@@ -1296,7 +1319,7 @@ function roomGraphics(g,stats,v2){
      }
      if(course>0.){
        if(p.y<-.5)rgb*=mix(.18,1.,smoothstep(-2.8,-.4,p.y));
-       rgb=mix(rgb,vec3(.14,.11,.25)+tint*.08,smoothstep(5.,41.,length(eye-p))*.94);
+       rgb=mix(rgb,vec3(.14,.11,.25)+tint*.08,smoothstep(8.,40.,length(eye-p)));
      }else rgb=mix(rgb,vec3(.19,.16,.34),min(.32,length(eye-p)*.023));
      if(k==-5.){
        if(bayer(gl_FragCoord.xy)<.47)discard;
@@ -1363,6 +1386,11 @@ function roomGraphics(g,stats,v2){
 }
 function makeRenderer(wasm){
  const port=graphicsPort('room',canvas,roomGraphics);
+ // Copy once from the same Rust transform used to generate the terminal mesh.
+ const mount=Array.from(new Float32Array(wasm.memory.buffer,wasm.room_terminal(),14));
+ const lens=mount.slice(0,3),axis=mount.slice(3,6),glass=mount.slice(6,9),across=mount.slice(9,12);
+ const normal=[-across[2],0,across[0]];
+ const onDesk=(x,y,z)=>glass.map((g,i)=>g+x*across[i]+(i===1?y:0)+z*normal[i]);
  const keyFaces=[];
  let cached=null,zoom=0,world=-1,set,props,actor,atlas,tint,objectId=-1,objectMesh;
  let generation=0,frozen=false,standStill=false,softwareAtlas=-1,oldCpu;
@@ -1402,10 +1430,15 @@ function makeRenderer(wasm){
  }
  function frame(s,time,cover,monitor=false){
    const inspecting=monitor==='inspect',instrument=monitor==='synth';
-   const level=cover?0:s[47],running=cover?0:s[48],next=level*2+running;
+   const radio=monitor==='radio';
+   const level=cover&&!radio?0:s[47],running=cover?0:s[48],next=level*2+running;
    const theme=level+running,track=stops[theme],cpu=port.select();
+   const shift=running&&set&&(Math.abs(s[0]-set.cx)>8||Math.abs(s[1]-set.cz)>8);
+   if(next===world&&shift){
+     set={...set,key:++generation,ptr:wasm.room_mesh(level,running),count:wasm.room_vertices(0),cx:s[0],cz:s[1]};
+   }
    if(next!==world){
-     set={key:++generation,ptr:wasm.room_mesh(level,running),count:wasm.room_vertices(0)};
+     set={key:++generation,ptr:wasm.room_mesh(level,running),count:wasm.room_vertices(0),cx:s[0],cz:s[1]};
      if(!keyFaces.length&&!running){
        const points=new Float32Array(wasm.memory.buffer,set.ptr,set.count*12);
        for(let i=0;i<points.length;i+=36){
@@ -1422,16 +1455,18 @@ function makeRenderer(wasm){
      set.atlasKey=++generation;set.boardKey=settings.binding.use0;oldCpu=cpu;
    }
    const auto=settings.res===0;
-   const limit=auto?(cpu?640:1920)*port.stats.scale:settings.res;
+   // Apply adaptive scaling to the actual viewport even on a sub-1080p display.
+   const pixels=Math.max(innerWidth,innerHeight)*(window.devicePixelRatio||1);
+   const limit=auto?Math.min(cpu?640:1920,pixels)*port.stats.scale:settings.res;
    const [w,h]=dimensions(innerWidth,innerHeight,limit,cpu,true);
    const portrait=w/h<.94;
    const distance=Math.max(1.02,1.56/(w/h));
    const reach=Math.min(1.77,Math.max(.94,2.014*h/w));
    const phase=instrument?1-Math.pow(Math.max(0,1-(performance.now()-leanStart)/430),3):0;
    const lean=(from,to)=>from+(to-from)*phase;
-   const eye=instrument?[lean(s[7],1.86),lean(s[8],1.22+reach),lean(s[9],-2.945+.52*reach)]:monitor&&!inspecting?[-.88-distance*.175,1.47+distance*.124,-2.572+distance]:cover?(portrait?[1.21,1.53,2.57]:[2.62,1.52,2.62]):[s[7],s[8],s[9]];
-   let yaw=instrument?lean(s[2],0):monitor&&!inspecting?Math.atan(.175):cover?(portrait?-.34:-.758)+.019*sin(time*.27):s[2];
-   let pitch=instrument?lean(s[3],-1.128):monitor&&!inspecting?-Math.atan(.124/Math.hypot(1,.175)):cover?(portrait?-.13:-.061):s[3]-(s[10]>.45?.15:0);
+   const eye=instrument?[lean(s[7],1.86),lean(s[8],1.22+reach),lean(s[9],-2.945+.52*reach)]:radio?lens:monitor&&!inspecting?onDesk(-distance*.175,distance*.124,distance):cover?(portrait?[1.21,1.53,2.57]:[2.62,1.52,2.62]):[s[7],s[8],s[9]];
+   let yaw=instrument?lean(s[2],0):radio?Math.atan2(axis[0],-axis[2]):monitor&&!inspecting?Math.atan2(across[2],across[0])+Math.atan(.175):cover?(portrait?-.34:-.758)+.019*sin(time*.27):s[2];
+   let pitch=instrument?lean(s[3],-1.128):radio?Math.asin(axis[1]):monitor&&!inspecting?-Math.atan(.124/Math.hypot(1,.175)):cover?(portrait?-.13:-.061):s[3]-(s[10]>.45?.15:0);
    const orbit=probeOrbit!==null&&devSession&&debugRun.paused&&!cover&&!monitor&&s[10]>.44;
    if(orbit){
      yaw=s[4]-probeOrbit*Math.PI/180;pitch=-.06;
@@ -1447,32 +1482,32 @@ function makeRenderer(wasm){
    }
    zoom+=((running?Math.min(9,s[49]*.8)+s[53]*12:0)-zoom)*.17;
    kick+=(Number(aiming)-kick)*.32;
-   const fy=instrument?Math.min(1.56,reach*1.56*w/(2.014*h)):monitor&&!inspecting?2.16:cover?(portrait?1.12:1.75):Math.min(1,Math.sqrt((w/h)/1.34))/Math.tan((settings.fov*(1-.35*kick)+zoom)*Math.PI/360);
+   const fy=instrument?Math.min(1.56,reach*1.56*w/(2.014*h)):radio?1.78:monitor&&!inspecting?2.16:cover?(portrait?1.12:1.75):Math.min(1,Math.sqrt((w/h)/1.34))/Math.tan((settings.fov*(1-.35*kick)+zoom)*Math.PI/360);
    const fx=fy*h/w;
 
    const bank=running&&!orbit?s[87]*.103:0;
    const view=bank?[...r.map((v,i)=>v*cos(bank)+up[i]*sin(bank)),...up.map((v,i)=>v*cos(bank)-r[i]*sin(bank)),...f]:[...r,...up,...f];
    // A resting shelf is immutable until a pickup, throw, punch or transition.
-   const rest=cover||(!s[68]&&!s[85]&&s[67]<0&&s[84]===s[71]);
+   const rest=cover||(!running&&!s[89]&&!s[68]&&!s[85]&&s[67]<0&&s[84]===s[71]);
    if(!rest||!frozen||props.cover!==cover||props.moved!==s[84]||props.epoch!==propEpoch){
      props={key:++generation,ptr:wasm.room_extras(cover?1:0),count:wasm.room_extra_vertices(),dynamic:true,cover,moved:s[84],epoch:propEpoch};
      frozen=rest;
    }
-   const showActor=!monitor&&(cover||s[10]>.44);
+   const showActor=radio||!monitor&&(cover||s[10]>.44);
    if(showActor){
      objectId=-1;
-     const idle=cover||!s[85]&&s[67]<0&&s[6]<.001&&s[49]<.001&&s[58]&&s[51]<.001;
-     if(!idle||!standStill||actor.cover!==cover||actor.x!==s[0]||actor.z!==s[1]||Math.abs(actor.face-s[4])>.002){
-       const ptr=wasm.room_actor(cover?1:0);
-       actor={ptr,count:wasm.room_vertices(1),key:++generation,dynamic:true,cover,x:s[0],z:s[1],face:s[4]};
-       standStill=idle;
+     const idle=cover||!running&&!s[85]&&s[67]<0&&s[6]<.001&&s[49]<.001&&s[58]&&s[51]<.001;
+     if(radio||!idle||!standStill||actor.hero!==combat[0]||actor.cover!==cover||actor.x!==s[0]||actor.z!==s[1]||Math.abs(actor.face-s[4])>.002){
+       const ptr=wasm.room_actor(radio?2+Math.floor(time*1000)%3600000:cover?1:0);
+       actor={hero:combat[0],ptr,count:wasm.room_vertices(1),key:++generation,dynamic:true,cover,x:s[0],z:s[1],face:s[4]};
+       standStill=idle&&!radio;
      }
    }else standStill=false;
-   const light=(inspecting?.19:instrument?.87:1)*settings.light/100*(lightSwitch||running||cover?1:.48);
+   const light=(radio?.69:inspecting?.19:instrument?.87:1)*settings.light/100*(lightSwitch||running||cover?1:.48);
    const packet={w,h,eye,view,fx,fy,mode:running,world,atlas,set,props,actor:showActor?actor:null,
      object:inspecting?objectPass():null,notes:[...pressedNotes,0,0,0,0].slice(0,4),hover:hoverKey,
      tint,time,light,beat:track[2]/60,idle:!!(cover||monitor||modal||debugRun.paused),
-     detail:true,smooth:!settings.retro,fixedSize:!auto,minScale:cpu?.75:.80};
+     detail:true,smooth:!settings.retro,fixedSize:!auto,minScale:cpu?.75:running?.62:.80};
    // Raster lighting is static. Retain the last software image on idle
    // frames while the 120 Hz clock and all input processing stay live.
    const signature=cpu&&!cover&&!monitor&&rest?[w,h,settings.retro,set.key,props.key,packet.actor?.key,
@@ -1492,16 +1527,21 @@ function makeRenderer(wasm){
      projectPanel(project);
    }
    frame.project=project;frame.camera={eye,yaw,pitch,fx,fy,bank,orbit:orbit?probeOrbit:null};
+   if(radio&&devSession)frame.pitCamera={eye:[...eye],forward:[...f]};
    return project;
  }
+ frame.mount={eye:lens,forward:axis,glass,across};
+ // Extend by a few millimetres to meet the bezel without a texture seam.
+ frame.corner=(x,y)=>onDesk(x*(mount[12]*.5+.0055),y*(mount[13]*.5+.005),0);
  frame.output=port.output;
  return frame
 }
-const list={room:'lvl 207',courier:'Курьер',depth:'VOLT RUN',night:'PIT RADIO',miso:'Miso’s Home Page',
+const list={room:'lvl 207',courier:'Курьер',depth:'VOLT RUN',broadcast:'PIT RADIO',miso:'Miso’s Home Page',
  anchor:'Последний зонт',studio:'Uzor Studio',office:'Uzor Office',boring:'Boring Simulator',chart:'MyLittleChart',
  hatch:'Hatchery',mirage:'Mirage',ring:'Кольцо 207'};
 const btn=(a,t,c='')=>'<button class="'+c+'" data-act="'+a+'">'+t+'</button>';
 let wasm,draw,s,inside=false,child='',modal='',timer,sceneTime=0;
+__COMBAT_JS__
 let aimed=-1,nearby=-1,keys=0,pan=0,tilt=0,drag=null,bookPage=0,bookId=0;
 let audio;
 const defaults={renderer:'auto',mouse:'lock',detailVersion:2,res:0,retro:false,light:114,fov:66,look:100,volume:32,music:56,width:90,monitor:true,invert:false,swap:false};
@@ -1513,6 +1553,7 @@ const lastRun=Array(6).fill(null);
 const duration=seconds=>seconds.toFixed(2).replace('.',',')+' с';
 try{
  const old=JSON.parse(localStorage.getItem(saveId)||'{}');
+ if(Array.isArray(old.gear)&&[56,80,190].includes(old.gear.length))savedGear=old.gear;
  settings={...settings,...old.settings};
  // Upgrade the old untouched CRT preset without changing progress or custom presets.
  if(!old.settings?.detailVersion&&old.settings?.res===832&&old.settings.retro===true){
@@ -1532,7 +1573,7 @@ for(const [id,min,max] of [['light',70,160],['look',30,180],['fov',50,85],['volu
  const v=settings[id];settings[id]=Number.isFinite(v)?Math.max(min,Math.min(v,max)):defaults[id];
 }
 function persist(){
- try{localStorage.setItem(saveId,JSON.stringify({settings,bits:s[11]+s[12]*256,third:!!s[hall()?60:18],times,unlocked,openHalls,floor:s[47]}))}catch{}
+ try{localStorage.setItem(saveId,JSON.stringify({settings,gear:[...combat.subarray(0,56),...combat.subarray(112,246)],bits:s[11]+s[12]*256,third:!!s[hall()?60:18],times,unlocked,openHalls,floor:s[47]}))}catch{}
 }
 function flash(text){$('flash').textContent=text;$('flash').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('flash').hidden=true,2600)}
 function note(n=0){
@@ -1547,11 +1588,12 @@ function note(n=0){
 }
 function step(cmd=0,value=0,dt=0){
  if(cmd===11||cmd>=13&&cmd!==20)propEpoch++;
- const ptr=wasm.room_step(dt,dt?(keys|touchKeys|queued):0,dt?pan:0,dt?tilt:0,cmd,value);
+ const ptr=wasm.room_step(dt,dt?(keys|touchKeys|queued|heldFire):0,dt?pan:0,dt?tilt:0,cmd,value);
  s=new Float32Array(wasm.memory.buffer,ptr,96).slice();
- if(cmd||dt)metrics(false,dt,dt?(keys|touchKeys|queued):0,dt?pan:0,dt?tilt:0,cmd,value);
+ battleRead(dt);
+ if(cmd||dt)metrics(false,dt,dt?(keys|touchKeys|queued|heldFire):0,dt?pan:0,dt?tilt:0,cmd,value);
  if(dt){pan=0;tilt=0;queued=0}
- if(cmd&&cmd!==10)persist();
+ if(cmd&&cmd!==10&&!physical.replaying)persist();
  return s
 }
 const flag=b=>!!(s[11]&b);
@@ -1582,10 +1624,9 @@ function station(i){
  if(hall())return;
  if(!doorAvailable(i))return;
  close();checkRoute();step(2,i);
- if(i===0)warmDesk()
 }
 function interact(i){
- if(hall()||!doorAvailable(i))return;
+ if(hall()||s[89]||!doorAvailable(i))return;
  $('flash').hidden=true;keys=0;step(3);
  if(i===0)return terminal();
  if(looseObjects.includes(i)){
@@ -1594,8 +1635,8 @@ function interact(i){
    step(18,i);return;
  }
  if(i===3||i===7)return poster(i);
- if(i===4)return act('run');
- if(i===8)return act('prevstop');
+ if(i===4||i===8){clearInput();step(23,i===8?1:0);return}
+
  if(i===6)return synth();
  if(i===11)heavy(i);
  if(i===12)directory();
@@ -1705,7 +1746,7 @@ function icon(id){
  case 'office':glyph=box(5,2,22,27,paper)+r(7,5,18,4,'#246575')+Array.from({length:4},(_,j)=>r(7,11+j*4,18,3,j%2?'#8aaba4':'#c3d6c3')+r(15,10,1,16,paper)).join('')+box(2,15,11,12,'#238568')+path('M4 17H6L10 24H8ZM8 17H10L6 24H4Z',paper);break;
  case 'mirage':glyph=box(2,4,22,18,'#dcd5c1')+box(7,9,22,18,paper)+r(9,11,18,14,'#5b61a4')+r(20,13,4,4,gold)+path('M9 24L16 15L22 22L24 19L27 24Z',mint);break;
  case 'hatch':glyph=box(2,9,27,18,gold)+path('M2 9H29L15 21Z','#772f49')+path('M3 9H28L15 18Z',paper)+box(20,4,9,9,'#dd4649')+r(24,6,1,4,paper)+r(24,11,1,1,paper);break;
- case 'night':glyph=box(2,10,27,17,'#994469')+path('M6 10L22 1H25L9 10Z',paper)+r(5,14,12,10,dark)+r(7,16,8,6,'#604973')+r(20,14,7,3,gold)+r(21,19,4,4,red);break;
+ case 'broadcast':glyph=box(2,10,27,17,'#994469')+path('M6 10L22 1H25L9 10Z',paper)+r(5,14,12,10,dark)+r(7,16,8,6,'#604973')+r(20,14,7,3,gold)+r(21,19,4,4,red);break;
  case 'miso':glyph=path('M4 5L12 10H20L28 5V24H24V27H8V24H4Z',dark)+r(8,15,5,5,mint)+r(19,15,5,5,mint)+r(10,15,1,5,dark)+r(21,15,1,5,dark)+r(15,21,3,2,red);break;
  case 'anchor':glyph=path('M15 5V25H10V22H8V27H17V5Z',paper)+path('M1 17L6 9L12 6H21L28 11L31 17Z','#ce3751')+path('M10 17L16 6L22 17Z',red);break;
  case 'ring':glyph=disc+path('M5 11H10V6H22V10H27V20H22V25H10V20H5Z',red)+r(10,11,12,9,dark)+r(15,4,3,7,paper);break;
@@ -1714,10 +1755,10 @@ function icon(id){
  }
  return svg(glyph);
 }
-const desktopApps=['boring','studio','office','chart','hatch','mirage','ring','courier','depth','night','miso','anchor'];
+const desktopApps=['boring','studio','office','chart','hatch','mirage','ring','courier','depth'];
 const prepared=new Map(),stack=[];
 let pc=false,direct=false,minimized=false,monitorDirty=true,lastVisible=null;
-const localApp=id=>id==='ring';
+const localApp=id=>id==='ring'||id==='broadcast';
 const guestKind='uzor.arcade.guest.v1';
 function postGuest(entry,active){
  if(entry?.frame)entry.frame.contentWindow?.postMessage({kind:guestKind,active},'*');
@@ -1736,21 +1777,21 @@ function prepareApp(id){
  $('screen').append(frame);
  return entry;
 }
-// The only speculative window belongs to a visit to the desk. A hidden
-// iframe still owns its WASM heap and GPU resources until it is detached.
-let previewGuest=null;
-function warmDesk(){
- if(!stack.length&&!prepared.has('boring'))previewGuest=prepareApp('boring')
-}
+// A guest exists only between the first explicit launch and leaving the workstation.
 function releaseGuest(entry){
  if(!entry||stack.includes(entry))return;
- if(previewGuest===entry)previewGuest=null;
  prepared.delete(entry.id);
  entry.frame?.remove();
  entry.frame=null;
 }
-function trimDesk(){
- if(previewGuest&&(child||(!pc&&(modal||s[17]!==0))))releaseGuest(previewGuest)
+function unloadDesk(){
+ stack.length=0;
+ for(const entry of prepared.values())releaseGuest(entry);
+ $('tasks').replaceChildren();
+ if(raceSurface){
+    raceSurface.width=raceSurface.height=1;
+    raceSurface=null;ringDraw=null;raceState=null;raceStarted=false;
+ }
 }
 window.addEventListener('message',e=>{
  if(e.data?.kind!==guestKind)return;
@@ -1795,14 +1836,15 @@ function deskLayout(){
  const inScene=!direct&&settings.monitor;
  const desk=$('desktop');
  $('game').classList.toggle('crt',!!inScene);
- $('mode').textContent=inScene?'На весь экран':'За монитор';
+ $('mode').textContent=inScene?'Экран · C':'Монитор · C';
  $('mode').hidden=direct;
  $('power').textContent=direct?'Назад':'Встать';
+ $('power').title='Сохрани работу. При выходе с компьютера все приложения закроются.';
  if(!inScene){desk.removeAttribute('style');return}
  // Each corner carries its perspective denominator. The DOM follows the
  // same projective plane as the CRT glass, including native pointer picking.
  const project=draw(s,sceneTime,false,true);
- const w=1024,h=700,corner=(x,y)=>project([-.88+x*.503,1.47+y*.345,-2.572]);
+ const w=1024,h=700,corner=(x,y)=>project(draw.corner(x,y));
  const [x,y,z]=corner(-1,1);
  function axis([u,v,d],n){return [(u*d/z-x)/n,(v*d/z-y)/n,0,(d/z-1)/n]}
  desk.style.width=w+'px';desk.style.height=h+'px';
@@ -1816,7 +1858,7 @@ function deskMode(){
 function showDesktop(fromApp){
  releaseLook();pc=true;direct=fromApp;minimized=true;
  clearInput();$('game').inert=false;$('game').classList.remove('dormant');
- wallpaper();deskLayout();focusApp();if(!fromApp)warmDesk()
+ wallpaper();deskLayout();focusApp()
 }
 function terminal(){
  if(!pc){close();modal='terminal';showDesktop(false)}
@@ -1825,7 +1867,7 @@ function terminal(){
 function leaveDesk(){
  if(!pc)return;
  const inRoom=!direct;
- pc=false;minimized=true;focusApp();$('game').inert=true;$('game').classList.add('dormant');
+ pc=false;minimized=true;focusApp();unloadDesk();$('game').inert=true;$('game').classList.add('dormant');
  if(inRoom){close()}
  playMusic();
 }
@@ -1835,16 +1877,17 @@ function switcher(){
  box.innerHTML='<aside>Uzor Desk   207</aside><main>'+desktopApps.map((id,i)=>(i===4||i===6?'<hr>':'')+btn('app:'+id,icon(id)+list[id])).join('')+'<hr>'+(direct?btn('app:room',icon('room')+'Этаж 207'):'')+btn('leave',direct?'←  Назад':'⏻  Встать из-за стола')+'</main>';
  box.hidden=false;
 }
-function localWindow(id){if(id==='ring')raceApp()}
+function localWindow(id){if(id==='ring')raceApp();if(id==='broadcast')radioWindow()}
 function focusApp(){
  raceKeys=0;racePulse=0;
+ if(child==='broadcast')pitStop();
+ if(child==='ring'||child==='broadcast')$('local').replaceChildren();
  const top=pc&&!minimized?stack.at(-1):null;
  if(lastVisible&&top!==lastVisible){
    postGuest(lastVisible,false);
    if(lastVisible.frame){lastVisible.frame.inert=true;lastVisible.frame.hidden=lastVisible.ready}
  }
  lastVisible=top;child=top?.id||'';
- trimDesk();
  $('switcher').hidden=true;
  const win=$('deskWindow');
  win.classList.toggle('inactive',!top);win.inert=!top;
@@ -1862,12 +1905,11 @@ function focusApp(){
 }
 function launch(id){
  if(id==='room'){if(pc)leaveDesk();return openRoom()}
- if(!desktopApps.includes(id))return;
+ if(!desktopApps.includes(id)&&!['broadcast','anchor','miso'].includes(id))return;
  if(!pc)showDesktop(true);
  const i=stack.findIndex(item=>item.id===id);
  if(i>=0)stack.splice(i,1);
  const entry=prepareApp(id);
- if(previewGuest===entry)previewGuest=null;
  stack.push(entry);minimized=false;focusApp();
 }
 function back(closeWindow=false){
@@ -1924,9 +1966,9 @@ function checkSeal(){
 function poster(i){
  const themed=i===3&&s[47],track=stops[s[47]];
  const id=themed?track[6]:i===3?'studio':'depth';
- const desc=themed?'На трассе звучал трек '+track[0]+' со скоростью '+track[2]+' BPM. В комнате остались аккорды, бас и мелодия.':i===3?'Саксофон, большой город и последний поезд. Студийная серия про вечерний джаз.':'Кадр из первого заезда. Посмотри, как реагирует мотоцикл на ритм пэдов.';
+ const desc=themed?'На арене звучал трек '+track[0]+' со скоростью '+track[2]+' BPM. В комнате остались аккорды, бас и мелодия.':i===3?'Саксофон, большой город и последний поезд. Студийная серия про вечерний джаз.':'Кадр из первого заезда. Посмотри, как реагирует мотоцикл на ритм пэдов.';
  inspect(i,'poster','Печатная серия   /   '+(i===3?'01':'02'),themed?track[1]:i===3?'После пяти':'VOLT RUN',
-   '<p>'+desc+'</p>',btn('app:'+id,'Открыть оригинал','primary')+btn('app:mirage','В галерею'));
+   '<p>'+desc+'</p>',btn(id==='night'?'radio':'app:'+id,id==='night'?'Пульт PIT RADIO':'Открыть оригинал','primary')+btn('app:mirage','В галерею'));
 }
 function readBook(){
  const code=bookId===1;
@@ -2042,8 +2084,10 @@ const bindingRows=[
  ['walk','Шаг','ShiftLeft','ShiftRight'],['jump','Прыжок','Space'],
  ['slide','Присесть / слайд','ControlLeft','KeyX','ControlRight'],
  ['camera','Сменить вид','KeyC'],['use','Действие','KeyE'],
- ['inspect','Осмотреть','KeyF'],['grab','Взять / положить','KeyG'],['throw','Бросить','KeyQ'],
- ['guide','Открыть карту','KeyM'],['project','Проекция карты','Tab'],['retry','Повторить коридор','KeyR']
+ ['inspect','Осмотр / крюк','KeyF'],['grab','Взять / положить','KeyG'],['throw','Бросить','KeyQ'],
+ ['portal','Порталы','KeyT'],['gear','Арсенал','KeyB'],['boss','Вызвать Смотрителя','KeyY'],
+ ['guide','Открыть карту','KeyM'],['project','Проекция карты','Tab'],['retry','Повторить арену','KeyR'],
+ ...[1,2,3,4].map(n=>['slot'+(n-1),'Левая рука · '+n,'Digit'+n])
 ];
 const motionBits=Object.fromEntries(bindingRows.slice(0,9).map(([action],i)=>[action,i]));
 const keySlots=bindingRows.flatMap(([id,label,...codes])=>codes.map((code,i)=>[id+i,id,code]));
@@ -2094,12 +2138,12 @@ function options(tab=prefTab,keep=false){
    html='<div class="entry">Мышь'+(devSession?' · Uzor Dev':lockFailed?' · захват недоступен':'')+'<div class="row">'+
      btn('mouse:lock','Захват',settings.mouse==='lock'?'on':'')+btn('mouse:drag','Перетаскивание',settings.mouse==='drag'?'on':'')+'</div></div>'+
      slider('look','Скорость обзора',30,180)+toggle('invert','Инверсия по вертикали')+
-     '<div class="entry">Удар или бросок'+btn('toggle:swap',settings.swap?'ПКМ · прицел ЛКМ':'ЛКМ · прицел ПКМ')+'</div>'+
+     '<div class="entry">Удар или бросок в комнате'+btn('toggle:swap',settings.swap?'ПКМ · прицел ЛКМ':'ЛКМ · прицел ПКМ')+'</div>'+
      '<div class="keyHead"><span class="stamp">Клавиши</span>'+btn('resetKeys','Сбросить клавиши')+'</div>'+
      '<p id="bindHint" role="status">'+(listening?'Нажми клавишу. Esc — отмена.':'Выбери клавишу для замены. Занятые клавиши меняются местами.')+'</p>'+
      '<div class="bindings">'+bindingRows.map(([id,n,...codes])=>'<div class="keyRow"><span>'+n+'</span>'+
         codes.map((_,i)=>btn('bind:'+id+i,listening===id+i?'…':keyName(settings.binding[id+i]),listening===id+i?'on':'')).join('')+'</div>').join('')+'</div>'+
-     '<p class="subtle">Удерживай прыжок для серии. Для слайда нужен разбег. Прыжок из слайда даёт рывок. Удерживай проекцию, чтобы видеть путь на ходу.</p>';
+     '<p class="subtle">ЛКМ и ПКМ используют разные руки. Бей клинком навстречу снаряду, чтобы отразить его. Удерживай прыжок для серии или нажми повторно в воздухе. Разгон и приседание дают слайд, прыжок из него даёт рывок. На стене можно оттолкнуться или сделать рывок. Крюк работает при удержании. Порталы ставятся только на бирюзовые сетки.</p>';
  }else if(tab==='video'){
     html='<div class="entry">Рендерер · '+label+'<div class="row">'+btn('renderer:auto','Авто',settings.renderer==='auto'?'on':'')+btn('renderer:cpu','CPU',settings.renderer==='cpu'?'on':'')+'</div></div>'+
     '<div class="entry">Разрешение · '+g.width+' × '+g.height+'<div class="row">'+
@@ -2114,7 +2158,7 @@ function options(tab=prefTab,keep=false){
     html=field('Рендерер',label)+field('Кадр',g.width+' × '+g.height)+
       field('WASM игры',(wasm.memory.buffer.byteLength/1048576).toFixed(1)+' МиБ')+
       field('Буферы геометрии',(g.buffers/1048576).toFixed(1)+' МиБ')+
-      field('Окна компьютера',stack.length+(previewGuest?' + 1 в фоне':''))+
+      field('Окна компьютера',String(stack.length))+
       field('Потери контекста',g.losses)+field('Отрисовано кадров',g.frames)+
       field('Интервал p95',q.frameP95==null?'—':q.frameP95.toFixed(1)+' мс')+
       field('Кадры дольше 50 мс',q.slow)+field('Такт физики','120 Гц')+
@@ -2129,10 +2173,13 @@ function act(action){
  if(!wasm)return;
  const [id,val]=action.split(':');
  if(pc&&id==='go'){
-   pc=false;minimized=true;focusApp();$('game').inert=true;$('game').classList.add('dormant');close()
+   leaveDesk();close()
  }
  if(!['pad','app','testSound'].includes(id))note();
  switch(id){
+ case 'belt':case 'gear':case 'shelf':case 'unit':case 'equip':case 'stat':case 'buy':case 'draft':case 'smith':gearAction(id,val);break;
+ case 'radio':launch('broadcast');break;
+ case 'onAir':case 'recPit':case 'beat':radioAction(id,val);return;
  case 'play':launch('room');break;
  case 'app':launch(val);break;
  case 'menu':pauseMenu();break;
@@ -2165,8 +2212,13 @@ function act(action){
     settings[val]=!settings[val];draw(s,sceneTime,!inside);options(prefTab,true);break;
  case 'testSound':note(2);break;
  case 'default':settings={...defaults};listening='';rebuildBindings();graphics.room.scale=1;draw(s,sceneTime,!inside);options();break;
- case 'restart':show('restart','lvl 207','Начать заново?','<p>Будут сброшены открытые этажи, времена переходов и находки. Настройки останутся прежними.</p><div class="actions">'+btn('fresh','Начать','primary')+'</div>');break;
- case 'fresh':unlocked=0;openHalls=0;lastSync=-1;times.fill(0);lastRun.fill(null);step(11);checkRoute();openRoom();break;
+ case 'restart':show('restart','lvl 207','Начать заново?','<p>Будут сброшены открытые этажи, времена переходов, снаряжение и находки. Настройки останутся прежними.</p><div class="actions">'+btn('fresh','Начать','primary')+'</div>');break;
+ case 'fresh':{
+    unlocked=0;openHalls=0;lastSync=-1;times.fill(0);lastRun.fill(null);step(11);
+    const ptr=wasm.room_battle();
+    new Float32Array(wasm.memory.buffer,ptr,combat.length)[15]=1+Math.floor(Math.random()*15999999);
+    wasm.room_load_gear();step();checkRoute();openRoom();break
+ }
  case 'guide':guide();break;
  case 'records':records();break;
  case 'album':if(+val>=0&&+val<=unlocked){recordChoice=+val;turntableOn=true;records()}break;
@@ -2216,10 +2268,10 @@ function releaseGesture(){
 }
 function clearInput(){
  downKeys.clear();if(projected)projection(false);
- keys=0;queued=0;pressedNotes.clear();hoverKey=0;pan=0;tilt=0;
+ heldFire=0;keys=0;queued=0;pressedNotes.clear();hoverKey=0;pan=0;tilt=0;
  releaseGesture()
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&inside&&!modal&&!child&&!pc)pauseMenu()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&broadcast)pitStop();if(document.hidden&&inside&&!modal&&!child&&!pc)pauseMenu()});
 
 function pixelTitle(title){
  const node=$('heading');node.setAttribute('aria-label',title);
@@ -2238,7 +2290,7 @@ function pauseMenu(){
  cameFromPause=false;
  const room=207+s[47];
  const where=hall()?lessons[s[47]][0]+' · '+room+' → '+(room+1):'Квартира';
- const rows=[['resume','Продолжить','Esc'],...(hall()?[['retry','С начала',keyName(settings.binding.retry0)],['return','Вернуться в квартиру','']]:[]),['settings','Настройки','']];
+ const rows=[['resume','Продолжить','Esc'],...(hall()?[['retry','С начала',keyName(settings.binding.retry0)],['return','Вернуться в квартиру','']]:[]),['gear',hall()?'Снаряжение':'Арсенал',keyName(settings.binding.gear0)],['settings','Настройки','']];
  show('menu',where,'Пауза','<div class="menuKeys">'+rows.map(([id,n,hint])=>
     btn(id,n+(hint?'<span class="mono">'+hint+'</span>':''),id==='resume'?'primary':'')).join('')+'</div>');
 }
@@ -2274,8 +2326,9 @@ function routeLine(area,quick){
 }
 function diagram(area){
  const {blocks,end}=readLayout(area);
- const passage=!!(area%2),w=passage?780:540,h=passage?174:430;
- const map=(x,z)=>passage?[30+720*(3-z)/(end+3),82+10*x]:[270+x*54,215+z*54];
+ const passage=!!(area%2),w=passage?780:540,h=passage?425:430;
+ const scale=passage?Math.min(706/(end+3),349/(2*blocks[0][3])):1;
+ const map=(x,z)=>passage?[390+scale*((3-end)/2-z),209+scale*x]:[270+x*54,215+z*54];
  const rect=(x,z,b,d,fill,edge)=>{
    const [l,t]=map(x,z),[r,u]=map(b,d);
    return '<rect x="'+l+'" y="'+t+'" width="'+(r-l)+'" height="'+(u-t)+'" fill="'+fill+'" stroke="'+edge+'" stroke-width="2"/>'
@@ -2285,13 +2338,12 @@ function diagram(area){
  if(passage){
    for(const [kind,x,z,b,d] of blocks){
      if(kind===7)continue;
-     const [a,y]=map(x,z),[u]=map(b,d);
-     art+='<rect x="'+a+'" y="'+y+'" width="'+Math.max(3,u-a)+'" height="'+(b-x)*10+
-       '" fill="'+({3:'#28474f',4:'#ffc06a',5:'#100f22',6:'#fe7968'})[kind]+'" stroke="'+(kind===5?'#ce869a':'#6da69d')+'"/>';
-     if(kind===5)art+='<path d="M'+a+' '+y+'l'+(u-a)+' 71m0 -71l'+(a-u)+' 71" stroke="#92516a"/>';
+     const [a,y]=map(x,z),[u,v]=map(b,d);
+     const fill=({3:'#28474f',4:'#886154',5:'#23a898',6:'#efa660',8:'#fff9da'})[kind];
+     art+='<rect x="'+a+'" y="'+(y-(kind===8?3:0))+'" width="'+Math.max(3,u-a)+'" height="'+Math.max(6,v-y)+'" fill="'+fill+'" stroke="#bce6cf"/>';
+
    }
-   for(let d=0;d<end-6;d+=20)art+=text(map(0,-d)[0],140,d+' м','#9affdf');
-   art+=text(740,140,Math.round(end)+' м')+text(42,19,207+(area>>1))+text(740,19,208+(area>>1));
+   art+=text(390,404,Math.round(end)+' м')+text(map(0,3)[0],18,207+(area>>1))+text(map(0,-end)[0],18,208+(area>>1));
  }else{
    art+=rect(-4.6,-3.65,4.6,3.65,'#19303b','#9fd4c4');
    for(const [kind,x,z,b,d] of blocks){
@@ -2302,7 +2354,7 @@ function diagram(area){
        art+=text(a+(z>3?0:x>0?-36:36),y+(z>3?-28:0),207+(area>>1)+(kind===1?1:-1),kind===1?'#ffd282':'#9ed0ff');
      }
    }
-   for(const [x,z,label] of [[-.9,-2.9,'ПК'],[1.82,-2.95,'Синт'],[-4.18,.15,'Книги'],[1.71,.48,'Стол'],[-1.5,3.1,'Диван']]){
+   for(const [x,z,label] of [[-.9,-2.9,'ПК'],[1.82,-2.95,'Синт'],[-4.18,.15,'Книги'],[1.71,.48,'Стол'],[-1.5,3.1,'Диван'],[-3.29,2.95,'Сундук']]){
      const [a,y]=map(x,z);art+='<g transform="translate('+a+' '+y+') rotate('+(x< -4?-90:0)+')">'+text(0,0,label,'#b3dfdb')+'</g>';
    }
  }
@@ -2341,9 +2393,9 @@ function guide(area=liveArea()){
  const plan=diagram(area),current=area===liveArea(),i=area>>1;
  let detail;
  if(area%2){
-   detail='<div class="symbols"><span>Перепрыгнуть</span><span>Слайд</span><span>Провал</span><span>Колонка</span></div>'+
+   detail='<div class="symbols"><span>Ярус</span><span>Склон 45°</span><span>Портал</span><span>Колонка</span></div>'+
      '<div class="entry">'+Math.round(plan.end)+' м'+(times[i]?' · Рекорд '+times[i].toFixed(2)+' с':'')+
-     (current?'':btn('course:'+i,'К началу перехода','primary'))+'</div>';
+     (current?'':btn('course:'+i,'К началу арены','primary'))+'</div>';
  }else{
    const buttons=[4,8,0,6,12,1,2,5,7,3,9,10,11].filter(n=>doorAvailable(n)&&s[67]!==n)
      .map(n=>btn('go:'+n,n===4?'Выход к '+(208+i):n===8?'Назад в '+(206+i):n===3?'Постер «'+stops[i][1]+'»':names[n])).join('');
@@ -2360,7 +2412,7 @@ function guide(area=liveArea()){
 function dismiss(){
  if(modal==='dev'){exitDiagnostics();return}
  if(modal==='restart'){options();return}
- if(cameFromPause&&inside){pauseMenu();return}
+ if(modal!=='menu'&&cameFromPause&&inside){pauseMenu();return}
  close()
 }
 const plainBook=i=>i>=13&&i<121;
@@ -2378,12 +2430,12 @@ function directory(){
  const shelf=88-s[86],level=s[47];
  const where=i=>!doorAvailable(i)?'—':objPoint(i)[0]<0?'У стеллажа':objPoint(i)[2]>3?'За столиком':'У постера';
  const previous=level-1,last=lastRun[previous];
- const records=[...(last?[['Забег',duration(last.seconds)],['Падения',last.falls]]:[]),
+ const records=[...(last?[['Забег',duration(last.seconds)],['Потери',last.falls]]:[]),
    ...(times[previous]?[['Рекорд',duration(times[previous])]]:[]),['На полке',shelf+' / 88'],['В руках',s[67]<0?'—':handName()],['Перемещено',s[84]],['Вход',where(8)],['Выход',where(4)]];
  show('directory','UZR  /  ROOM DIRECTORY','Квартира '+(207+level),
    '<div class="split"><div><img src="'+ART[stops[level][6]]+'"><p>'+stops[level][0]+'    /    '+stops[level][1]+'</p></div><div>'+
    records.map(([k,v])=>'<div class="entry">'+k+'<b>'+v+'</b></div>').join('')+
-   '</div></div><div class="actions">'+btn('guide','План дома','primary')+'</div>');
+   '</div></div><div class="actions">'+btn('guide','План дома','primary')+btn('gear','Арсенал и мастерская')+'</div>');
 }
 function surfaceInfo(i,activate=false){
  if(i===206&&activate){lightSwitch=!lightSwitch;return}
@@ -2404,13 +2456,15 @@ function surfaceInfo(i,activate=false){
  flash(name+' · '+desc)
 }
 function useObject(){
+ if(s[89])return;
  const i=pick();
  if(i<0)return;
  if(hall()){
-   if(i===214){step(22);checkRoute()}
+   if(i===214||i===215){clearInput();step(i===214?22:24);checkRoute()}
    return
  }
  if(i>=1000){flash('Слишком далеко');return}
+ if(i===216)return gearMenu('perks');
  if(i===213)return records();
  if(i>=200)return surfaceInfo(i,true);
  if(plainBook(i)){
@@ -2422,15 +2476,23 @@ function useObject(){
 function readHeld(){
  keys=0;
  for(const code of downKeys){
-    const bit=motionBits[shortcuts[code]];
+    const bit=combatKeys(shortcuts[code]);
     if(bit!==undefined)keys|=1<<bit;
  }
 }
+window.addEventListener('wheel',e=>{
+ if(!playing()||!hall()||s[89]||!e.deltaY||e.ctrlKey||e.metaKey||physical.replaying)return;
+ if(devSession?!devPointer.isInjected(e):!e.isTrusted)return;
+ e.preventDefault();
+ step(36,Number(e.deltaY>0));
+},{passive:false});
 function gameMovement(e){
- const action=shortcuts[e.code],bit=motionBits[action];
+ const action=shortcuts[e.code],bit=combatKeys(action);
  if(!action)return;
  e.preventDefault();
- if(e.repeat)return;
+ if(e.repeat||s[89])return;
+ if(action==='boss'){if(hall()&&!combat[256])step(37);return}
+ if(action.startsWith('slot')){if(hall())step(35,Number(action.slice(4)));return}
  downKeys.add(e.code);
  if(bit!==undefined){
     if(bit>=7)queued|=1<<bit;
@@ -2438,9 +2500,10 @@ function gameMovement(e){
  }
  if(action==='project'){projection(true);return}
  if(action==='retry'){if(hall()){clearInput();step(14)}return}
- if(!hall()||['camera','use','guide'].includes(action))act(action)
+ if(!hall()||['camera','use','guide','gear'].includes(action))act(action)
 }
 window.addEventListener('keyup',e=>{
+ if(e.code==='Escape'){escapeDown=false;escapeUnlock=0}
  if(e.code in controlsRace)raceKeys&=~controlsRace[e.code];
  if(modal==='synth')liftKey(pianoKey(e.code));
  if(downKeys.delete(e.code)){
@@ -2451,7 +2514,8 @@ window.addEventListener('keyup',e=>{
 document.addEventListener('keydown',e=>{
  if(e.code==='Escape'){
    e.preventDefault();
-   if(e.repeat)return;
+   if(e.repeat||!devSession&&performance.now()<Math.max(escapeUnlock,escapeDown))return;
+   escapeDown=performance.now()+215;
  }
  const wasPlaying=playing();
  try{gameKey(e)}finally{afterNavigation(e,wasPlaying)}
@@ -2464,6 +2528,9 @@ function gameKey(e){
  }
  if(modal==='dev'&&e.code==='Escape'){exitDiagnostics();return}
  if(pc){
+   if(e.code==='KeyC'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat){
+     e.preventDefault();deskMode();return
+   }
    if(child==='ring'){
       if(e.code==='KeyR'&&!e.repeat){startRace(raceState[16]?0:1);return}
       if(e.code in controlsRace){
@@ -2513,7 +2580,7 @@ function gameKey(e){
  }
  gameMovement(e);
 }
-window.addEventListener('blur',()=>{raceKeys=0;racePulse=0;clearInput();if(inside&&!child&&!modal&&!pc)setTimeout(()=>{
+window.addEventListener('blur',()=>{escapeDown=false;raceKeys=0;racePulse=0;clearInput();if(inside&&!child&&!modal&&!pc)setTimeout(()=>{
    if(!inside||child||pc||modal||document.hasFocus())return;
    if(document.activeElement instanceof HTMLIFrameElement){canvas.focus({preventScroll:true});return}
    pauseMenu()
@@ -2524,11 +2591,16 @@ function relativeLook(e){
  return devPointer.isInjected(e)?devPointer.locked:!devSession&&playerLocked()&&e.isTrusted
 }
 canvas.addEventListener('pointerdown',e=>{
- if(!inside||modal||child||pc||gesture||!(e.button===0||e.button===2))return;
+ if(!playing()||s[89]||gesture||!(e.button===0||e.button===2))return;
  const touch=e.pointerType==='touch';
  const aimButton=settings.swap?0:2;
  if(!touch){
    touchPlay=false;
+   if(hall()&&(relativeLook(e)||settings.mouse==='drag'||lockFailed)){
+     e.preventDefault();const bit=e.button===aimButton?1024:512;
+     heldFire|=bit;queued|=bit;
+     if(relativeLook(e))return;
+   }
    if(relativeLook(e)){
      e.preventDefault();if(e.button===aimButton)aiming=true;else hit();return
    }
@@ -2536,7 +2608,7 @@ canvas.addEventListener('pointerdown',e=>{
       requestLook(e);if(!lockFailed)return;
    }
  }
- if(!touch&&e.button===aimButton){aiming=true;e.preventDefault()}
+ if(!hall()&&!touch&&e.button===aimButton){aiming=true;e.preventDefault()}
  drag=[e.clientX,e.clientY];
  gesture={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,touch,right:aiming,
    stick:touch&&e.clientX<innerWidth*.38,timer:0};
@@ -2564,7 +2636,19 @@ canvas.addEventListener('pointerup',e=>{
  const tap=!gesture.moved&&!gesture.right,touch=gesture.touch;
  releaseGesture();
  if(!inside||modal||child||pc)return;
+ if(hall()){if(tap&&touch)queued|=512;return}
  if(tap&&touch)useObject();else if(tap)hit()
+});
+window.addEventListener('pointerup',e=>{heldFire&=~(e.button===(settings.swap?0:2)?1024:512)},true);
+window.addEventListener('pointercancel',()=>{heldFire=0},true);
+window.addEventListener('mouseup',e=>{
+ if(!devSession&&e.isTrusted)heldFire&=~(e.button===(settings.swap?0:2)?1024:512)
+},true);
+canvas.addEventListener('pointermove',e=>{
+ if(hall()&&heldFire&&e.pointerType==='mouse'&&!devPointer.isInjected(e)){
+    const next=((e.buttons&1)?settings.swap?1024:512:0)|((e.buttons&2)?settings.swap?512:1024:0);
+    queued|=next&~heldFire;heldFire=next
+ }
 });
 for(const event of ['pointerleave','pointercancel']){
  canvas.addEventListener(event,e=>{if(gesture?.id===e.pointerId)releaseGesture()})
@@ -2594,7 +2678,7 @@ function tick(now){
  previous=now;musicTick(dt);
  $('cross').hidden=!inside||pc||!!modal||!!child;
  $('cross').classList.toggle('scopeOn',aiming);
- if(pc){if(child==='ring')tickRace(dt);if(!direct&&settings.monitor&&monitorDirty){sceneTime=now/1000;deskLayout()}}
+ if(pc){if(child==='ring')tickRace(dt);if(child==='broadcast')tickPit(now);if(!direct&&settings.monitor&&monitorDirty){sceneTime=now/1000;deskLayout()}}
  if(!pc&&(examining()||modal==='synth')){sceneTime+=dt;draw(s,sceneTime,false,modal==='synth'?'synth':'inspect')}
  if(!pc&&!child&&!modal){
    if(inside&&!debugRun.paused){step(0,0,dt);checkRoute()}
@@ -2604,7 +2688,7 @@ function tick(now){
      if(s[15]>=0)interact(s[15]);
    }
  }
- if(previewGuest)trimDesk();
+ battleHud();
  if(projected)projected();
  if(debugRun.capture&&(playing()||child==='ring'||modal==='synth')){
    scope.frame(physical.clock,child==='ring'?graphics.ring:graphics.room,music,musicId,wasm.memory.buffer.byteLength)
@@ -2616,6 +2700,17 @@ async function boot(){
  const core=await WebAssembly.instantiate(buffer,{});
  await Promise.all(Object.entries(ART).map(async([k,url])=>{const im=new Image();im.src=url;await im.decode();photos[k]=im}));
  wasm=core.instance.exports;draw=makeRenderer(wasm);
+ {
+    const ptr=wasm.room_battle(),record=new Float32Array(wasm.memory.buffer,ptr,combat.length);
+    if(savedGear){
+       if(savedGear.length<190)record[245]=0;
+       record.set(savedGear.slice(0,56));
+       if(savedGear.length>=80)record.set(savedGear.slice(56),112);
+       else record.fill(0,12,16);
+    }
+    if(!record[15])record[15]=1+Math.floor(Math.random()*15999999);
+    wasm.room_load_gear()
+ }
  step(10,saved);if(savedStop)step(17,savedStop);step(20,(1<<(unlocked+1))-1);if(!third)step(1);checkRoute();
  draw(s,0,true);
  $('lines').hidden=!settings.retro;document.body.classList.toggle('crt',!!settings.retro);$('play').disabled=false;
@@ -2623,8 +2718,17 @@ async function boot(){
  desktopSetup();
  if(location.hash==='#room')openRoom();
  window.arcade={state:()=>({x:s[0],z:s[1],flags:s[11],destination:s[17],third:s[18],modal,child,inside,selected:'room',projection:!!projected,openHalls,acoustics,yaw:s[2],pitch:s[3],pointerLocked:playerLocked(),virtualLocked:devPointer.locked,inputMode:devSession?"virtual":settings.mouse,fullscreen:!!document.fullscreenElement,lockFailed,floor:207+s[47],hall:hall(),speed:s[49],height:s[50],slide:s[52],dash:s[53],chain:s[54],attempts:s[55],time:s[56],unlocked,times,musicId,pc,monitor:!!(pc&&!direct&&settings.monitor),ready:[...prepared.values()].filter(e=>e.ready).map(e=>e.id)}),action:act};
- window.uzorDev={snapshot:devSnapshot,input:devInput,control:devControl,dump:telemetryDump,observe:()=>({
+ window.uzorDev={entities:()=>{
+    beginDev();
+    const ptr=wasm.room_population(),n=new Float32Array(wasm.memory.buffer,ptr,1)[0];
+    const rows=new Float32Array(wasm.memory.buffer,ptr+4,n*8);
+    return Array.from({length:n},(_,i)=>Array.from(rows.subarray(8*i,8*i+8)));
+ },snapshot:devSnapshot,input:devInput,control:devControl,dump:telemetryDump,observe:()=>({
     ...window.arcade.state(),guestCount:$('screen').querySelectorAll('iframe').length,render:renderStats(),cursor:devPointer.input({op:'cursor'}),held:s[67],sight:pick(),wall:s[87],wallJumps:s[88],loose:s[84],ghost:s[68],moved:s[70],settled:s[71],elapsed:debugRun.clock,
+    cameraMount:structuredClone(draw.mount),pitCamera:draw.pitCamera,
+    combat:Array.from(combat),roomCamera:pc&&settings.monitor,air:!!broadcast,liveBeat:broadcast?.beat??-1,
+    boss:combat[256],climbing:!!combat[259],fallDamage:combat[258],leftSlot:combat[243],rightSlot:combat[244],style:combat[246],streak:combat[247],styleRewards:combat[252],shatters:combat[253],
+    hero:combat[0],primary:combat[1],secondary:combat[2],souls:combat[3],gold:combat[4],pendingDraft:!!combat[13],statPoints:combat[7],attacks:combat[64],hook:combat[76]===1,doubleJump:combat[78]===1,portalMessage:combat[72],
     race:child==='ring'?Array.from(raceState.slice(0,21)):null,
     targets:devTargets().map(el=>{
        const b=el.getBoundingClientRect();

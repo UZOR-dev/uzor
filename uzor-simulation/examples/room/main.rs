@@ -4,6 +4,8 @@
 #[path="../common/software.rs"]
 mod software;
 mod scene;
+mod arena;
+mod combat;
 mod motor;
 mod plan;
 mod props;
@@ -28,11 +30,11 @@ const ITEMS:[[f32;3];13]=[
 ];
 const STOPS:[[f32;2];13]=[[-0.9,-1.48],[1.55,1.72],[-2.65,-0.44],[-2.93,-1.54],[3.22,1.91],
     [-2.65,1.22],[1.86,-1.72],[3.17,-1.52],[2.5,2.1],[-2.65,0.09],[2.46,1.64],[3.32,-1.7],[3.17,0.11]];
-const SOLIDS:[[f32;4];6]=[
+const SOLIDS:[[f32;4];7]=[
     [-2.52,-3.65,0.72,-2.18],[-4.6,-1.92,-3.79,2.38],
     [0.81,-0.12,2.60,1.07],[0.84,-3.65,3.31,-2.55],
     [3.41,-3.65,4.6,-2.5],
-    [-2.86,2.63,-0.22,3.65],
+    [-2.86,2.63,-0.22,3.65],[-3.67,2.63,-2.91,3.28],
 ];
 // Arrival and departure use the same centers for geometry, automation,
 // proximity and the map. The end rooms each have a single door.
@@ -96,6 +98,7 @@ fn route(start:[f32;2],end:[f32;2])->VecDeque<[f32;2]>{
 
 #[derive(Clone)]
 struct Room{
+    battle:combat::Battle,passage:f32,gate:i32,reverse:bool,
     props:props::Props,seen:u32,
     x:f32,z:f32,yaw:f32,pitch:f32,third:bool,
     stride:f32,moving:f32,face:f32,
@@ -106,14 +109,18 @@ struct Room{
 }
 impl Default for Room{
     fn default()->Self{
-        Self{props:props::Props::default(),seen:1,x:0.,z:1.88,yaw:-0.13,pitch:-0.105,third:true,stride:0.,moving:0.,face:-0.13,
+        Self{battle:combat::Battle::new(0,combat::Gear::default()),passage:0.,gate:0,reverse:false,props:props::Props::default(),seen:1,x:0.,z:1.88,yaw:-0.13,pitch:-0.105,third:true,stride:0.,moving:0.,face:-0.13,
             dest:None,path:VecDeque::new(),flags:0,pads:0,streak:0,best:0,event:-1,result:0,out:[0.;96],motion:motor::Motion::new(),hall:false,level:0,seconds:0.,attempts:0,room_view:true,previous:0.,records:[f32::INFINITY;6],remainder:0.,pending:0}
     }
 }
 
 impl Room{
     fn action(&mut self,cmd:u32,v:u32){
+        if self.passage!=0. && !matches!(cmd,0|1|3|11|13..=17){return}
         match cmd{
+            23=>self.open_gate(if v==0{1}else{-1}),
+            24 if self.hall&&self.z>0.15&&self.x.abs()<1.45=>self.open_gate(-2),
+            30..=37=>self.battle.change(cmd,v,self.hall),
             1=>self.third=!self.third,
             2 if !self.hall&&(v as usize)<ITEMS.len()&&(v!=4||self.level<6)&&(v!=8||self.level>0)=>{
                 self.motion=motor::Motion::new();
@@ -150,7 +157,7 @@ impl Room{
             12=>{self.streak=0;self.pads=0;}
             13=>self.corridor(),
             14 if self.hall=>self.reset_run(),
-            15 if self.hall=>{self.third=self.room_view;self.enter(self.level);}
+            15 if self.hall=>{self.third=self.room_view;self.enter(self.level);self.place_at_door(false);self.passage= -1.;self.gate= -2;}
             16 if !self.hall && self.level>0=>self.enter(self.level-1),
             17 if v<=6=>self.enter(v as usize),
             18 if !self.hall=>{
@@ -163,7 +170,7 @@ impl Room{
                     glam::Vec3::new(sn*f,up,-cs*f),v!=0);
             }
             20=>self.seen|=v&127,
-            22 if self.hall=>self.finish_passage(2.75),
+            22 if self.hall&&self.at_finish(2.75)=>self.open_gate(2),
             21 if self.props.punch==0.&&self.props.held.is_none()=>{
                 self.props.punch=scene::STRIKE;
                 if !self.hall&&props::portable(v as usize){
@@ -184,6 +191,9 @@ impl Room{
     fn reset_run(&mut self){
         self.x=0.;self.z=0.;self.yaw=0.;self.pitch=-0.16;self.face=0.;self.stride=0.;self.moving=0.;
         self.motion=motor::Motion::new();
+        self.passage=0.;self.gate=0;
+        let gear=self.battle.gear.clone();
+        self.battle=combat::Battle::new(self.level.min(5),gear);
         self.pending=0;self.remainder=0.;
         self.dest=None;self.path.clear();self.seconds=0.;
     }
@@ -201,25 +211,87 @@ impl Room{
         }
         self.reset_run();self.z=1.88;self.yaw=-0.13;self.pitch=-0.105;
     }
-    fn finish_passage(&mut self,reach:f32){
-        let end=motor::ROUTES[self.level].end();
-        if -self.z<end-reach || self.x.abs()>=1.25 || !self.motion.grounded{return;}
-        self.previous=self.seconds;
-        self.records[self.level]=self.records[self.level].min(self.seconds);
-        self.third=self.room_view;
-        self.enter(self.level+1);
+    fn at_finish(&self,reach:f32)->bool{
+        -self.z>=self.battle.scene.end-reach&&self.x.abs()<1.25&&self.motion.grounded
+    }
+    fn open_gate(&mut self,id:i32){
+        if self.passage!=0. || !self.motion.grounded{return}
+        if self.hall{
+            if id.abs()!=2{return}
+        }else if id.abs()!=1||door(self.level,id<0).is_none(){return}
+        self.dest=None;self.path.clear();
+        self.passage=0.001;self.gate=id;
+        self.motion.velocity=glam::Vec2::ZERO;
+    }
+    fn place_at_door(&mut self,back:bool){
+        if let Some(side)=door(self.level,back){
+            let [x,_,z]=side.center();
+            self.yaw=match side{Door::East=>-PI/2.,Door::West=>PI/2.,Door::Rear=>0.};
+            self.x=x+self.yaw.sin()*0.43;self.z=z-self.yaw.cos()*0.43;
+            self.face=self.yaw;
+        }
+    }
+    fn doorway(&mut self,dt:f32){
+        if self.passage<0.{
+            self.passage=(self.passage+dt*2.35).min(0.);
+            let (s,c)=self.yaw.sin_cos();
+            let x=self.x+s*dt*1.95;let z=self.z-c*dt*1.95;
+            if self.hall||free(x,z){self.x=x;self.z=z;}
+            self.stride+=dt*8.;self.moving=0.66;
+            if !self.hall&&self.passage> -0.56{
+                let target=match door(self.level,self.gate>0){
+                    Some(Door::West)=>2.39,Some(Door::East)=>-1.19,_=>-0.64,
+                };
+                self.yaw+=angle(target-self.yaw)*(dt*14.).min(1.);self.face=self.yaw;
+            }
+            if self.passage==0.{self.gate=0;}
+            return
+        }
+        let id=self.gate;
+        let (x,z)=if self.hall{(0.,if id>0{-self.battle.scene.end}else{3.})}
+            else{let [x,_,z]=door(self.level,id<0).unwrap().center();(x,z)};
+        let d=(x-self.x).hypot(z-self.z);
+        if d>0.09{
+            let target=(x-self.x).atan2(self.z-z);
+            self.yaw+=angle(target-self.yaw)*(dt*16.).min(1.);self.face=self.yaw;
+            let factor=(dt*4.8/d).min(1.);
+            self.x+=(x-self.x)*factor;self.z+=(z-self.z)*factor;
+        }
+        self.moving=0.78;self.stride+=dt*9.;
+        self.passage+=dt*2.45;
+        if self.passage<1.{return}
+        match id{
+            1=>{self.corridor();self.z=2.46;self.reverse=false;}
+            -1=>{self.level-=1;self.corridor();self.reverse=true;
+                self.z= -self.battle.scene.end+0.58;self.yaw=PI;self.face=PI;}
+            2=>{
+                self.previous=self.seconds;
+                if !self.reverse{self.records[self.level]=self.records[self.level].min(self.seconds);}
+                self.third=self.room_view;
+                self.enter(self.level+1);self.place_at_door(true);
+            }
+            _=>{self.third=self.room_view;self.enter(self.level);self.place_at_door(false);}
+        }
+        self.passage= -1.;self.gate=id;
     }
     fn corridor(&mut self){
         if self.level==6||self.hall{return;}
-        self.hall=true;self.attempts=0;self.props=props::Props::default();self.room_view=self.third;self.third=false;
+        self.hall=true;self.attempts=0;self.props=props::Props::default();self.room_view=self.third;self.third=false;self.reverse=false;
         self.reset_run();
     }
     fn manual(&mut self,dt:f32,keys:u32,dx:f32,dz:f32){
         let dir=glam::Vec2::new(dx,dz);
         let mut p=glam::Vec2::new(self.x,self.z);
-        let route=if self.hall{Some(&motor::ROUTES[self.level])}else{None};
         let before=probe::walk(&self.motion);
-        self.motion.tick(dt,keys,dir,&mut p,route);
+        if self.hall{
+            let mut feet=glam::Vec3::new(self.x,self.motion.height,self.z);
+            let back=self.arm_length();
+            let eye=self.arena_eye(back);
+            let (up,f)=(self.pitch-if back>0.44{0.15}else{0.}).sin_cos();
+            let aim=glam::Vec3::new(self.yaw.sin()*f,up,-self.yaw.cos()*f);
+            self.battle.tick(&mut self.motion,&mut feet,&mut self.yaw,dt,keys,dir,eye,aim);
+            p=glam::Vec2::new(feet.x,feet.z);
+        }else{self.motion.tick(dt,keys,dir,&mut p,None);}
         let m=&self.motion;
         probe::append(uzor_simulation::telemetry::Step{
             position:glam::Vec3::new(p.x,m.height,p.y),before,after:probe::walk(m),
@@ -230,22 +302,25 @@ impl Room{
         self.x=p.x;self.z=p.y;
         let speed=self.motion.velocity.length();
         self.stride+=speed*dt*3.17;
-        let heading=if speed<0.24||self.props.punch>0.||self.props.held.is_some(){self.yaw}else{self.motion.velocity.x.atan2(-self.motion.velocity.y)};
+        let heading=if self.hall||speed<0.24||self.props.punch>0.||self.props.held.is_some(){self.yaw}else{self.motion.velocity.x.atan2(-self.motion.velocity.y)};
         self.face+=angle(heading-self.face)*(dt*12.).min(1.);
         self.moving+=((speed*0.26).min(1.)-self.moving)*(dt*12.).min(1.);
         if self.hall{
-            if self.seconds>0.||speed>0.1{self.seconds+=dt;}
-            if self.motion.height< -2.8{
+            self.seconds+=dt;
+            if self.battle.hp<=0.{
                 self.attempts+=1;
                 self.reset_run();
-            }else{self.finish_passage(motor::END_ZONE);}
+                if self.reverse{self.z= -self.battle.scene.end+1.6;self.yaw=PI;self.face=PI;}
+            }else if self.at_finish(motor::END_ZONE)&&dz< -0.05{self.open_gate(2)}
+            else if self.z>2.12&&self.x.abs()<1.25&&dz>0.05{self.open_gate(-2)}
         }else if door(self.level,false).is_some_and(|d|d.crossing(self.x,self.z,dx,dz)){
-            self.corridor();
+            self.open_gate(1);
         }else if door(self.level,true).is_some_and(|d|d.crossing(self.x,self.z,dx,dz)){
-            self.enter(self.level-1);
+            self.open_gate(-1);
         }
     }
     fn advance(&mut self,dt:f32,keys:u32,look:f32,tilt:f32){
+        if self.passage!=0.{self.doorway(dt);return}
         self.props.tick(dt);
         let key=|bit:u32|if keys&(1<<bit)!=0{1.}else{0.};
         if keys&447!=0 || look!=0. || tilt!=0.{self.action(3,0);}
@@ -292,20 +367,50 @@ impl Room{
         self.moving+=((if walking{1.}else{0.})-self.moving)*(dt*12.).min(1.);
     }
 
-    fn snapshot(&mut self){
+    fn arena_eye(&self,back:f32)->glam::Vec3{
+        let (sn,cs)=self.yaw.sin_cos();
+        let lift=1.61+self.motion.height+back*0.23-self.motion.crouch*0.87;
+        let mut eye=glam::Vec3::new(self.x-sn*back,lift,self.z+cs*back);
+        if back>0.44{
+            // Side-step until the same collision hull used by the boom hits a wall.
+            for _ in 0..12{
+                let candidate=eye+glam::Vec3::new(cs,0.,sn)*0.052;
+                if !self.camera_free(candidate){break}
+                eye=candidate;
+            }
+        }
+        eye
+    }
+    fn camera_free(&self,p:glam::Vec3)->bool{
+        let scene=&self.battle.scene;
+        p.x.abs()<scene.w-0.43 && p.z<2.53 && p.z>0.47-scene.end
+            &&p.y<arena::HEIGHT-0.32&&p.y>scene.floor(p.x,p.z)+0.26
+    }
+    fn arm_length(&self)->f32{
         let (sn,cs)=self.yaw.sin_cos();
         let mut back=0.;
         if self.third{
             for i in 1..=34{
                 let k=i as f32*0.055;
                 let (x,z)=(self.x-sn*k,self.z+cs*k);
-                if self.hall{if x.abs()>3.42||z>2.65{break;} back=k;continue;}
-                if x.abs()>4.45||z.abs()>3.5||x< -3.72&&z.abs()<2.45||z< -2.35&&x<0.7{break;}
+                if self.hall{
+                    let eye=glam::Vec3::new(x,self.motion.height+1.61+k*0.23-self.motion.crouch*0.87,z);
+                    if !self.camera_free(eye){break}
+                    back=k;continue;
+                }
+                if x.abs()>4.18||z.abs()>3.23||x< -3.69&&(-2.01..2.45).contains(&z)
+                    ||z< -2.35&&(-2.59..0.7).contains(&x){break;}
                 back=k;
             }
         }
+        if back<0.71{0.}else{back}
+    }
+    fn snapshot(&mut self){
+        let (sn,cs)=self.yaw.sin_cos();
+        let back=self.arm_length();
+        self.out[89]=self.passage;self.out[90]=self.gate as f32;self.out[91]=self.reverse as u8 as f32;
         let height=1.61+self.motion.height+back*0.23-self.motion.crouch*0.87+self.moving*(self.stride*2.).sin()*0.022;
-        let camera=[self.x-sn*back,height,self.z+cs*back];
+        let camera=if self.hall{self.arena_eye(back).to_array()}else{[self.x-sn*back,height,self.z+cs*back]};
         self.out[..20].copy_from_slice(&[self.x,self.z,self.yaw,self.pitch,self.face,self.stride,self.moving,
             camera[0],camera[1],camera[2],back,self.flags as f32,self.best as f32,self.streak as f32,
             self.pads as f32,self.event as f32,self.result as f32,self.dest.map_or(-1.,|i|i as f32),
@@ -328,7 +433,7 @@ impl Room{
         self.out[47..61].copy_from_slice(&[
             self.level as f32, u8::from(self.hall) as f32,m.velocity.length(),m.height,m.crouch,m.slide,m.dash,
             m.chain as f32,self.attempts as f32,self.seconds,self.previous,u8::from(m.grounded) as f32,
-            if self.hall{motor::ROUTES[self.level].end()}else{0.},u8::from(self.room_view) as f32]);
+            if self.hall{self.battle.scene.end}else{0.},u8::from(self.room_view) as f32]);
         for(i,t) in self.records.iter().enumerate(){self.out[61+i]=if t.is_finite(){*t}else{0.};}
     }
 }
@@ -340,14 +445,14 @@ pub extern "C" fn room_step(dt:f32,keys:u32,pan:f32,tilt:f32,cmd:u32,value:u32)-
     ROOM.with(|cell|{
         let mut room=cell.borrow_mut();
         probe::begin();
-        room.event=-1;room.result=0;
+        room.event=-1;room.result=0;room.battle.events=0;
         room.action(cmd,value);
         // Keep jump windows and acceleration independent of the display rate.
         const TICK:f32=1./120.;
         room.remainder+=dt.clamp(0.,0.18);
         if dt>0. {
-            room.pending|=keys&(128|256);
-            if pan!=0.||tilt!=0.{
+            room.pending|=keys&(128|256|512|1024|2048|4096);
+            if (pan!=0.||tilt!=0.)&&room.passage==0.{
                 room.action(3,0);
                 room.yaw=angle(room.yaw+pan);
                 room.pitch=(room.pitch+tilt).clamp(-1.12,0.93);
@@ -420,8 +525,8 @@ mod tests{
     }
     #[test]
     fn using_the_finish_door_and_running_through_it_share_one_silent_arrival(){
-        for (i,course) in motor::ROUTES.iter().enumerate(){
-            let end=course.end();
+        for i in 0..6{
+            let end=arena::Layout::new(i).end;
             let mut r=Room::default();
             r.enter(i);r.corridor();r.action(22,0);
             assert!(r.hall);
@@ -435,15 +540,45 @@ mod tests{
             let mut walk=r.clone();
             r.action(22,0);
             walk.z=0.8-end;
-            walk.manual(1./120.,0,0.,0.);
+            walk.manual(1./120.,1,0.,-1.);
+            for _ in 0..108{r.advance(1./120.,0,0.,0.);walk.advance(1./120.,0,0.,0.);}
             for arrived in [&r,&walk]{
                 assert!(!arrived.hall && arrived.level==i+1);
                 assert!(arrived.third && arrived.previous>=12.5);
                 assert_eq!(arrived.records[i],arrived.previous);
+                let [x,_,z]=door(i+1,true).unwrap().center();
+                assert!((arrived.x-x).hypot(arrived.z-z)<1.5);
+                assert!(free(arrived.x,arrived.z));
                 assert_eq!(arrived.event,-1);
                 assert!(arrived.dest.is_none());
             }
         }
+    }
+    #[test]
+    fn camera_clears_the_door_and_the_aim_ray_clears_the_avatar(){
+        let mut r=Room::default();
+        for n in 0..6{
+            r.enter(n);r.corridor();r.third=true;r.z=1.63;
+            let eye=r.arena_eye(r.arm_length());
+            assert!(eye.z<2.54 && eye.x>0.54);
+            r.z=2.4;
+            assert_eq!(r.arm_length(),0.);
+        }
+    }
+    #[test]
+    fn backtrack_walks_through_both_thresholds(){
+        let mut r=Room::default();
+        r.enter(3);r.place_at_door(true);r.action(23,1);
+        let before=r.records;
+        assert!(r.passage>0.);
+        for _ in 0..110{r.advance(1./120.,0,0.,0.);}
+        assert!(r.hall&&r.reverse&&r.z< -30.);
+        r.z=1.84;r.action(24,0);
+        for _ in 0..110{r.advance(1./120.,0,0.,0.);}
+        assert!(!r.hall&&r.level==2&&r.passage==0.);
+        assert_eq!(before,r.records);
+        let [x,_,z]=door(2,false).unwrap().center();
+        assert!((r.x-x).hypot(r.z-z)<1.5);
     }
     #[test]
     fn doors_are_open_without_any_quest_state(){

@@ -1,12 +1,12 @@
 //! The map, visible cabinets and stereo mix share level geometry in metres.
-use super::{door, motor::ROUTES, SOLIDS};
+use super::{door, arena::Layout, SOLIDS};
 use glam::Vec3;
 use std::cell::RefCell;
 
 pub const MONITOR:Vec3=Vec3::new(3.094,1.438,-3.158);
 pub fn speakers(level:usize)->impl Iterator<Item=Vec3>{
-    let end=ROUTES[level].end();
-    (0..).map(|i|Vec3::new(if i%2==0{3.445}else{-3.445},2.68,-3.36-i as f32*11.25))
+    let (w,end)=Layout::bounds(level);
+    (0..).map(move |i|Vec3::new(if i%2==0{w-0.18}else{0.18-w},7.36,-3.36-i as f32*11.25))
         .take_while(move |p| -p.z<end-0.8)
 }
 
@@ -39,7 +39,7 @@ pub extern "C" fn room_sound(lean:u32)->*const f32{
         let r=slot.borrow();
         let ear=Vec3::new(r.x,1.61+r.motion.height-r.motion.crouch*0.87,r.z);
         let mut mix=out.borrow_mut();
-        *mix=if r.hall{stereo(ear,r.yaw,speakers(r.level),3.7)}
+        *mix=if r.hall{stereo(ear,r.yaw,speakers(r.level),10.)}
             else if lean!=0{stereo(Vec3::new(1.86,1.77,-2.36),0.,[MONITOR].into_iter(),3.4)}
             else{stereo(ear,r.yaw,[MONITOR].into_iter(),3.4)};
         mix.as_ptr()
@@ -47,7 +47,7 @@ pub extern "C" fn room_sound(lean:u32)->*const f32{
 }
 
 // Packed plan: count followed by kind and two XZ points per element.
-// 0 solid, 1 exit, 2 entry, 3 floor, 4 vault, 5 pit, 6 low bar, 7 speaker.
+// 0 solid, 1 exit, 2 entry, 3 floor, 4 deck, 5 bank, 6 ramp, 7 speaker, 8 socket.
 #[no_mangle]
 pub extern "C" fn room_plan(level:u32,passage:u32)->*const f32{
     PLAN.with(|slot|{
@@ -56,18 +56,19 @@ pub extern "C" fn room_plan(level:u32,passage:u32)->*const f32{
         let level=level as usize;
         let mut add=|kind:f32,x:f32,z:f32,b:f32,d:f32|v.extend([kind,x,z,b,d]);
         if passage!=0{
-            if let Some(course)=ROUTES.get(level){
-                for (i,pad) in course.pads.iter().enumerate(){
-                    let (l,r)=(pad.x-pad.half,pad.x+pad.half);
-                    add(3.,l,-pad.a,r,-pad.b);
-                    if let Some(next)=course.pads.get(i+1){
-                        add(if course.gaps.contains(&i){5.}else{4.},l,-pad.b,r,-next.a);
-                    }
+            if level<6{
+                let map=Layout::new(level);
+                add(3.,-map.w,3.,map.w,-map.end);
+                for slab in map.decks.iter(){
+                    let k=if slab.bank(){5.}else if slab.slope.y!=0.{6.}else{4.};
+                    add(k,slab.x-slab.w,slab.z+slab.d,slab.x+slab.w,slab.z-slab.d);
                 }
-                for &bar in course.bars{add(6.,-3.55,-bar+0.435,3.55,-bar-0.435);}
+                for side in [-map.w,map.w]{
+                    for (z,_) in map.panels(){add(8.,side,z+2.45,side,z-2.45);}
+                }
                 for p in speakers(level){add(7.,p.x,p.z,p.x,p.z);}
             }
-        }else if level<=ROUTES.len(){
+        }else if level<=6{
             for [x,z,b,d] in SOLIDS{add(0.,x,z,b,d);}
             for back in [false,true]{
                 if let Some(side)=door(level,back){
@@ -95,9 +96,9 @@ mod tests{
         assert!((near[1]+back[1]).abs()<0.001);
         assert!(room(MONITOR,0.).iter().all(|v|v.is_finite()));
         for i in 0..6{
-            let field=|z|stereo(Vec3::new(0.,1.61,z),0.,speakers(i),3.7);
-            assert!(field(-3.36)[1]>0.&&field(-14.61)[1]<0.);
-            assert!(field(-3.36)[0]>field(-9.)[0]);
+            let source=speakers(i).next().unwrap();
+            let field=|z|stereo(Vec3::new(source.x-2.,1.61,z),0.,speakers(i),10.);
+            assert!(field(source.z)[1]>0.&&field(source.z)[0]>field(-9.)[0]);
         }
     }
 
@@ -109,9 +110,11 @@ mod tests{
             assert_eq!(count(1.),usize::from(n<6));
             assert_eq!(count(2.),usize::from(n>0));
             room_plan(n,1);
-            if let Some(route)=ROUTES.get(n as usize){
-                assert_eq!(count(5.),route.gaps.len());
-                assert_eq!(count(6.),route.bars.len());
+            if n<6{
+                assert_eq!(count(5.),2);
+                assert_eq!(count(6.),9); // Five approaches plus four upper ramps.
+                assert_eq!(count(8.),4);
+                assert_eq!(count(4.)+count(5.)+count(6.),Layout::new(n as usize).decks.len());
                 assert_eq!(count(7.),speakers(n as usize).count());
             }else{assert_eq!(count(3.),0);}
         }

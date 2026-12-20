@@ -26,7 +26,11 @@
  });
  window.addEventListener('keydown',e=>{
    if(!active||e.repeat)return;
-   if(e.code==='Escape')reply('back');
-   if(e.code==='F2'){e.preventDefault();reply('view')}
- });
+   const typing=e.target?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName);
+   const toggle=e.code==='F2'||(e.code==='KeyC'&&!typing&&!e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey);
+   if(e.code==='Escape'||toggle){
+     e.preventDefault();e.stopImmediatePropagation();
+     reply(toggle?'view':'back')
+   }
+ },true);
 })();
