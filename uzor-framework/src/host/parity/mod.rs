@@ -241,7 +241,8 @@ impl Lab {
                 let mut found = list.iter().filter(|t| t.name == name);
                 let t = found.next().ok_or_else(|| format!("{} missing target {name}", SIDES[i]))?;
                 let [x, y, w, h] = t.clipped;
-                if found.next().is_some() || w <= 0. || h <= 0. {
+                if found.next().is_some() || list.iter().filter(|item| item.widget == t.widget).count() != 1
+                    || !t.clipped.iter().all(|v| v.is_finite()) || w <= 0. || h <= 0. {
                     return Err(format!("ambiguous or clipped target {name}"));
                 }
                 let (x,y) = (x + w / 2., y + h / 2.);
@@ -364,7 +365,8 @@ impl Lab {
             evidence::validate(&a)?;
             evidence::validate(&b)?;
             let seq = self.events.len() + 1;
-            let event = json!({"case_id":self.case["id"],"seq":seq,"step_id":id,"t_ms":self.clocks[0],
+            let t_ms = if side == "b" { self.clocks[1] } else { self.clocks[0] };
+            let event = json!({"case_id":self.case["id"],"seq":seq,"step_id":id,"t_ms":t_ms,
                 "clocks":self.clocks,"mode":step["mode"],"input":input,"a":a,"b":b});
             self.events.push(event);
             if side == "both" {
@@ -413,7 +415,8 @@ impl Lab {
                     let kind = string(p, "kind")?;
                     let x = number(p, "x")?;
                     let y = number(p, "y")?;
-                    probes.push(json!({"point":p,"a":self.pair[0].probe(x,y,kind),"b":self.pair[1].probe(x,y,kind)}));
+                    probes.push(json!({"point":{"x":p["x"],"y":p["y"],"kind":kind},
+                        "a":self.pair[0].probe(x,y,kind),"b":self.pair[1].probe(x,y,kind)}));
                 }
                 for (i,prev) in before.iter().enumerate() {
                     if self.pair[i].observe() != *prev { return Err("probe mutated guest".into()); }
@@ -435,12 +438,18 @@ impl Lab {
             if self.missing.len() < 32 { self.missing.push(e); }
             Value::Null
         });
+        let variant = |k: &str| {
+            let v = &self.case[k];
+            json!({"implementation":v["implementation"],"revision":v["revision"],"defect":v["defect"]})
+        };
         let mut report = json!({"version":1,"case_id":self.case["id"],"position":self.position,
             "total":self.case["steps"].as_array().map_or(0,Vec::len),"width":self.width,"height":self.height,
             "dpr":self.dpr,"events":self.events,"first":self.first,"probes":probes,
             "clocks":self.clocks,"component":self.case["component"],"seed":self.case["seed"],
             "fixture_revision":self.case["fixture"]["revision"],"locale":self.case["locale"],
-            "viewport":self.case["viewport"],"interactive":self.interactive,"variants":{"a":self.case["a"],"b":self.case["b"]}});
+            "viewport":{"width":self.case["viewport"]["width"],"height":self.case["viewport"]["height"],
+                "dpr":self.case["viewport"]["dpr"]},"interactive":self.interactive,
+            "variants":{"a":variant("a"),"b":variant("b")}});
         if self.pair.len() == 2 {
             if let Err(e) = self.capture(&mut report) {
                 self.frames = Default::default();

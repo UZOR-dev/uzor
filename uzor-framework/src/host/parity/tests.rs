@@ -121,3 +121,29 @@ fn reload_changes_the_requested_frame_without_restarting() {
     assert_eq!(new["a"]["state"]["value"],42);
     assert_eq!(new["a"]["state"]["theme"],"dark");
 }
+
+#[test]
+fn unlinked_b_uses_its_own_clock_and_does_not_echo_private_data() {
+    let mut c = builtin("dialog_equal").unwrap();
+    c["b"]["notes"] = json!("private-variant-data");
+    let mut lab = Lab::default();
+    lab.load(c).unwrap();
+    let r = lab.command(json!({"version":1,"op":"input","side":"b",
+        "step":{"id":"b-only","dt_ms":37,"method":"click","mode":"semantic","params":{"target":"value"}}}));
+    assert_eq!(r["events"][0]["t_ms"],37);
+    assert_eq!(r["clocks"],json!([0,37]));
+    assert!(r["a"]["interaction"]["focus"].is_null());
+    assert_eq!(r["b"]["interaction"]["focus"],"value");
+    assert!(!r.to_string().contains("private-variant-data"));
+}
+
+#[test]
+fn incomplete_recordings_and_unsupported_replay_do_not_pass() {
+    let masked = json!([{"method":"type","params":{"masked":true,"text":"<masked>"}}]);
+    assert!(recorded_steps(&masked,&json!({})).is_err());
+    let mut lab = load("dialog_equal");
+    let r = lab.command(json!({"version":1,"op":"probe","points":[{"x":0,"y":0,"kind":"touch"}]}));
+    assert_eq!(r["probes"][0]["a"]["result"],"unresolved");
+    assert_eq!(r["status"],"incomplete");
+    assert_ne!(r["missing"],json!([]));
+}
