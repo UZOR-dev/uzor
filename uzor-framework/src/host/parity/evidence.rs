@@ -1,6 +1,6 @@
 //! Behavioral comparison is independent of both visualizations.
 use super::{Lab, Target, field, offscreen};
-use serde_json::{Value, Map, json};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate(v: &Value) -> Result<(), String> {
@@ -21,26 +21,32 @@ pub(super) fn validate(v: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn difference(a: &Value, b: &Value, expect: Option<&Map<String,Value>>,
-                         id: &str, seq: usize, input: &Value) -> Result<Value, String> {
+pub(super) fn difference(a: &Value, b: &Value, step: &Value,
+                         last: bool, seq: usize, input: &Value) -> Result<Value, String> {
+    let id = &step["id"];
+    let expect = step["expect"].as_object();
     let mut keys: Vec<String> = ["route.target", "route.layer", "route.blocker", "route.consumed",
         "route.capture","interaction.capture","interaction.press","interaction.focus","interaction.hover",
         "interaction.overlays","interaction.scroll"].iter().map(|k| k.to_string()).collect();
+    for key in ["interaction.cursor_icon","interaction.cursor_pressed"] {
+        if field(a,key).is_some() || field(b,key).is_some() { keys.push(key.into()); }
+    }
     for path in ["state", "effects.counts"] {
         let names = [a,b].into_iter().filter_map(|v| field(v, path)?.as_object())
             .flat_map(|m| m.keys()).collect::<BTreeSet<_>>();
         keys.extend(names.into_iter().map(|k| format!("{path}.{k}")));
     }
     keys.push("effects.items".into());
-    if let Some(e) = expect { keys.extend(e.keys().cloned()); }
+    if let Some(e) = expect.filter(|_| last) { keys.extend(e.keys().cloned()); }
     for k in keys {
         let (Some(left), Some(right)) = (field(a,&k),field(b,&k)) else {
             return Err(format!("{id} missing comparison field {k}"));
         };
         let expected = expect.and_then(|m| m.get(&k));
-        if left != right || expected.is_some_and(|v| v != left || v != right) {
+        if left != right || (last && expected.is_some_and(|v| v != left || v != right)) {
             return Ok(json!({"step_id":id,"seq":seq,"field":k,"a":left,"b":right,
                 "expected":expected,"has_expectation":expected.is_some(),"input":input,
+                "step_expectations":step["expect"],
                 "observations":{"a":a,"b":b}}));
         }
     }

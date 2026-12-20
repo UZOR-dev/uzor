@@ -7,7 +7,18 @@ use serde_json::{Value, json};
 use uzor::input::{KeyCode, Sense};
 use uzor::layout::docking::DockPanel;
 use uzor::render::RenderContext;
-use uzor::types::Rect;
+use uzor::types::{Rect, WidgetId};
+use uzor::ui::inspector::{InspectBox, Inspector};
+use uzor::CursorIcon;
+
+fn icon(name: Option<&str>) -> CursorIcon {
+    match name {
+        Some("value") => CursorIcon::Text,
+        Some("drag") => CursorIcon::Grab,
+        Some("list" | "popup" | "option" | "save" | "background") => CursorIcon::PointingHand,
+        _ => CursorIcon::Default,
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Panel;
@@ -51,7 +62,10 @@ struct Dialog {
     origin: [f64; 2],
     size: [f64; 2],
     scene: Vec<Target>,
-    unhandled: Option<UnhandledInput>,
+    inspector: Inspector,
+    canvas_route: Option<Value>,
+    canvas_icon: CursorIcon,
+    key_received: bool,
 }
 
 impl Dialog {
@@ -98,6 +112,44 @@ impl Dialog {
         }
     }
 
+    // Independent canvas routing. The legacy guest has no coordinator widgets.
+    // Only the ordinary unhandled intent can reach this adapter.
+    fn canvas_input(&mut self, input: UnhandledInput) {
+        let owner = self.capture.clone();
+        let name = match &input {
+            UnhandledInput::Pointer { pointer, .. } => {
+                let (PointerInput::Moved { pos, .. } | PointerInput::Down { pos, .. }
+                    | PointerInput::Up { pos, .. }) = pointer else { return };
+                let hit = self.local_hit(pos.x, pos.y).map(|t| t.name.clone());
+                let mut capture = owner.clone();
+                if matches!(pointer, PointerInput::Moved { .. }) && self.pressed.as_deref() == Some("drag")
+                    && (pos.x-self.origin[0]).hypot(pos.y-self.origin[1]) >= uzor::input::core::cook::DRAG_THRESHOLD_PX {
+                    capture = Some("drag".into());
+                }
+                let name = capture.clone().or_else(|| hit.clone());
+                if matches!(pointer, PointerInput::Up { .. }) { capture = None; }
+                // The canvas owns its virtual cursor artwork within this guest.
+                self.canvas_icon = icon(capture.as_deref().or(hit.as_deref()));
+                self.canvas_route = Some(self.route(name.as_deref(), owner.as_deref()));
+                self.pointer(pointer, name, capture);
+                return;
+            }
+            UnhandledInput::Wheel { wheel, .. } => {
+                let name = owner.clone().or_else(|| self.local_hit(wheel.pos.x, wheel.pos.y).map(|t| t.name.clone()));
+                self.wheel(wheel,name.as_deref());
+                name
+            }
+            UnhandledInput::Key { key, .. } => {
+                self.key_received = true;
+                self.canvas_route = Some(self.route(self.focus.as_deref(), None));
+                self.key(key);
+                return;
+            }
+            _ => return,
+        };
+        self.canvas_route = Some(self.route(name.as_deref(),owner.as_deref()));
+    }
+
     fn local_hit(&self, x: f64, y: f64) -> Option<&Target> {
         self.scene.iter().rev().find(|t| {
             let [l, top, w, h] = t.clipped;
@@ -130,7 +182,11 @@ impl Dialog {
                     self.value = if self.defect == "clamp20" { parsed.min(20) } else { parsed };
                     self.replace = true;
                 }
-                KeyCode::Backspace => { self.draft.pop(); }
+                KeyCode::A if key.mods.ctrl => self.replace = true,
+                KeyCode::Backspace => {
+                    if self.replace { self.draft.clear(); } else { self.draft.pop(); }
+                    self.replace = false;
+                }
                 _ => if let Some(text) = &key.text {
                     if self.replace { self.draft.clear(); self.replace = false; }
                     self.draft.extend(text.chars().filter(char::is_ascii_digit)
@@ -218,16 +274,16 @@ impl Dialog {
         c.set_font("14px sans-serif");
         rect(c,if self.focus.as_deref()==Some("value"){&self.accent}else{soft},24.,58.,116.,34.);
         rect(c,card,26.,60.,112.,30.);
-        text(c,ink,&self.draft,36.,80.);
+        text(c,ink,&self.draft,36.,74.);
         rect(c,soft,156.,58.,94.,34.);
-        text(c,ink,"Options",174.,80.);
+        text(c,ink,"Options",174.,74.);
         rect(c,soft,24.,106.,226.,108.);
         for row in 0..6 {
             let item = self.scroll / 22 + row;
             let top = 106 + row * 22 - self.scroll % 22;
             if !(106..=194).contains(&top) || item > 99 { continue; }
             if self.selected == item { rect(c,&self.accent,24.,top as f64,220.,21.); }
-            text(c,if self.selected==item {"#ffffff"} else {ink},&format!("Item {:02}",item+1),34.,top as f64+15.);
+            text(c,if self.selected==item {"#ffffff"} else {ink},&format!("Item {:02}",item+1),34.,top as f64+10.);
         }
         rect(c,muted,245.,106.+self.scroll as f64/2092.*87.,3.,21.);
         rect(c,card,288.,102.,96.,118.);
@@ -237,11 +293,11 @@ impl Dialog {
         rect(c,muted,24.,263.,198.,3.);
         rect(c,&self.accent,24.+self.slider as f64*1.86,255.,12.,19.);
         rect(c,&self.accent,252.,248.,112.,34.);
-        text(c,"#ffffff","Save",290.,270.);
+        text(c,"#ffffff","Save",290.,264.);
         if self.popup {
             rect(c,card,180.,98.,186.,98.);
             rect(c,&self.accent,188.,111.,164.,32.);
-            text(c,"#ffffff","Choose",200.,132.);
+            text(c,"#ffffff","Choose",200.,126.);
             text(c,muted,"Esc to close",200.,173.);
         }
     }
@@ -254,17 +310,27 @@ impl App for Dialog {
     fn intent(&mut self, i: Intent<Spec>, cx: &mut fw::IntentCx<'_, Spec>) {
         match i {
             Intent::Window(WindowIntent::Opened { win, .. }) => fw::host::mount_canvas(cx, win, Panel),
-            Intent::Unhandled(event) => self.unhandled = Some(event),
+            Intent::Unhandled(event) if self.legacy => self.canvas_input(event),
+            Intent::Unhandled(UnhandledInput::Key { key, .. }) => {
+                self.key_received = true;
+                self.key(&key);
+            }
             _ => {}
         }
     }
     fn panel(&mut self, cx: &mut fw::PanelCx<'_, Spec>) {
         self.compose();
-        if !self.legacy {
-            for target in &self.scene {
-                let [x,y,w,h] = target.clipped;
+        self.inspector.enabled = true;
+        self.inspector.begin_frame();
+        for target in &self.scene {
+            let [x,y,w,h] = target.clipped;
+            let rect = Rect::new(x,y,w,h);
+            self.inspector.record(InspectBox::new(&target.widget, &target.layer, rect));
+            if !self.legacy {
                 let sense = if target.name == "drag" { Sense::click_and_drag() } else { Sense::click() };
-                cx.widgets.coord.register(target.widget.clone(), Rect::new(x,y,w,h), sense.with_scroll());
+                let id = WidgetId::from(target.widget.clone());
+                cx.widgets.coord.register(id.clone(), rect, sense.with_scroll());
+                cx.widgets.coord.set_widget_cursor(&id, icon(Some(&target.name)));
             }
         }
         self.draw(cx.render);
@@ -360,7 +426,11 @@ impl Instance {
         if !self.host.runtime_mut().presentation_cursor(win, None).0 {
             return Err("Uzor Dev cursor is disabled".into());
         }
-        self.host.runtime_mut().app_mut().unhandled = None;
+        let d = self.host.runtime_mut().app_mut();
+        let old_owner = d.capture.clone();
+        let key_route = d.route(d.focus.as_deref(), None);
+        d.key_received = false;
+        d.canvas_route = None;
         self.host.automation_input(win, input.clone());
         self.host.advance(0.);
         let routes = self.host.runtime_mut().record_routes();
@@ -375,49 +445,37 @@ impl Instance {
             return Err("Framework retained capture after blur".into());
         }
         let d = self.host.runtime_mut().app_mut();
-        let old_owner = d.capture.clone();
-        let mut name = event.and_then(|e| e.widget.as_ref()).and_then(|id|
-            d.scene.iter().find(|t| t.widget == *id).map(|t| t.name.clone()));
-        let mut capture = captured.and_then(|id|
-            d.scene.iter().find(|t| t.widget == id).map(|t| t.name.clone()));
-        // Canvas input only exists if the host actually forwarded the original intent.
-        if d.legacy {
-            let pos = match d.unhandled.as_ref() {
-                Some(UnhandledInput::Pointer { pointer: PointerInput::Moved { pos, .. }
-                    | PointerInput::Down { pos, .. } | PointerInput::Up { pos, .. }, .. }) => Some(*pos),
-                Some(UnhandledInput::Wheel { wheel, .. }) => Some(wheel.pos),
-                _ => None,
-            };
-            if let Some(p) = pos {
-                capture = old_owner.clone();
-                if matches!(input, InputEvent::Pointer(PointerInput::Moved { .. }))
-                    && d.pressed.as_deref() == Some("drag")
-                    && (p.x-d.origin[0]).hypot(p.y-d.origin[1]) >= uzor::input::core::cook::DRAG_THRESHOLD_PX {
-                    capture = Some("drag".into());
-                }
-                name = capture.clone().or_else(|| d.local_hit(p.x,p.y).map(|t| t.name.clone()));
-                if matches!(input, InputEvent::Pointer(PointerInput::Up { .. })) { capture = None; }
+        let widget = event.and_then(|e| e.widget.as_ref());
+        if matches!(&input,InputEvent::Key(k) if k.state == KeyState::Down) && !d.key_received {
+            return Err("key did not reach guest".into());
+        }
+        let name = widget.and_then(|id| d.scene.iter().find(|t| t.widget == *id).map(|t| t.name.clone()));
+        let capture = captured.and_then(|id| d.scene.iter().find(|t| t.widget == id).map(|t| t.name.clone()));
+        let destination = old_owner.clone().or(name);
+        self.route = match input {
+            InputEvent::Window(WindowInput::Focused(focused)) => {
+                if !focused { d.clear(); d.canvas_icon = CursorIcon::Default; }
+                d.route(None, old_owner.as_deref())
             }
+            InputEvent::Key(k) if k.state == KeyState::Up => d.route(None,None),
+            _ if d.legacy => d.canvas_route.take().unwrap_or_else(|| d.route(None,None)),
+            InputEvent::Key(_) => key_route,
+            InputEvent::Pointer(p) => {
+                let route = d.route(destination.as_deref(),old_owner.as_deref());
+                d.pointer(&p, destination, capture);
+                route
+            }
+            InputEvent::Wheel(w) => {
+                d.wheel(&w,destination.as_deref());
+                d.route(destination.as_deref(),old_owner.as_deref())
+            }
+            _ => return Err("unsupported input".into()),
+        };
+        if d.legacy {
+            if let Some(frame) = &mut self.cursor { frame.icon = d.canvas_icon; }
         }
-        if let Some(owner) = &old_owner { name = Some(owner.clone()); }
-        if let InputEvent::Key(k) = &input {
-            name = if k.state == KeyState::Up { None } else {
-                if !matches!(d.unhandled, Some(UnhandledInput::Key { .. })) {
-                    return Err("key did not reach guest".into());
-                }
-                d.focus.clone()
-            };
-        }
-        self.route = d.route(name.as_deref(), old_owner.as_deref());
         self.route["hops"] = json!(event.map(|e| &e.hops));
-        self.route["content_widget"] = json!(event.and_then(|e| e.widget.as_ref()));
-        match input {
-            InputEvent::Pointer(p) => d.pointer(&p, name, capture),
-            InputEvent::Wheel(w) => d.wheel(&w, name.as_deref()),
-            InputEvent::Key(k) => d.key(&k),
-            InputEvent::Window(WindowInput::Focused(false)) => d.clear(),
-            _ => {}
-        }
+        self.route["content_widget"] = json!(widget);
         self.repaint()
     }
 }
@@ -439,7 +497,11 @@ impl Guest for Instance {
             rt.content_hit(self.win,x,y).and_then(|id| d.scene.iter().find(|t| t.widget == id))
         };
         let owner = d.capture.as_deref();
-        d.route(owner.or_else(|| hit.map(|t| t.name.as_str())), owner)
+        let mut answer = d.route(owner.or_else(|| hit.map(|t| t.name.as_str())), owner);
+        // Geometric ancestry is diagnostic. Input ownership follows actual
+        // coordinator z-order and may differ at a shared edge or during capture.
+        answer["inspector"] = json!(d.inspector.chain(x,y).iter().map(|b| &b.id).collect::<Vec<_>>());
+        answer
     }
 
     fn advance(&mut self, dt_ms: u64) -> Result<(), String> {
@@ -464,6 +526,8 @@ impl Guest for Instance {
         let overlays = if d.popup { vec!["popup"] } else { vec![] };
         json!({"window":self.win.get(),"route":self.route,"state":state,
             "interaction":{"hover":d.hover,"press":d.pressed,"focus":d.focus,"capture":d.capture,
+                "cursor_icon":self.cursor.map(|c| format!("{:?}", c.icon)),
+                "cursor_pressed":self.cursor.is_some_and(|c| c.pressed),
                 "cursor":self.cursor.map(|c| json!({"x":c.point.x,"y":c.point.y,
                     "pressed":c.pressed,"icon":format!("{:?}", c.icon)})),
                 "overlays":overlays,"scroll":d.scroll,"bounds":d.scene},
