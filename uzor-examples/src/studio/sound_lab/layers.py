@@ -72,6 +72,8 @@ def denoise_mid(y,labels):
 
 
 def infer_pair(net,segment):
+    if hasattr(net,"pair"):
+        return net.pair(segment)
     mix = signal.resample_poly(segment,1,3)
     x = np.pad(mix,(0,(-len(mix))%8)).astype(np.float32)
     result = net.run(None,{"mixture":x[None]})[0][0]
@@ -166,8 +168,23 @@ def analyze(source,folder,first,model,models,net,provenance):
     raw_labels,_ = ia.speakers(ia.mono(pcm),models)
     tags = ia.sounds(ia.mono(pcm),models,first,len(pcm))
     background,period = repeat_layer(y)
+    adaptive = hasattr(net,"pair")
+    if adaptive:
+        from isolation import highpass, periodic, vocals
+        if period["accepted"]:
+            # Keep musical bass. Suppress subsonic drift before copy comparison.
+            filtered = signal.sosfiltfilt(signal.butter(4,22,"highpass",fs=RATE,output="sos"),y,axis=0)
+            background = periodic(filtered,period["lag"])
+            period["method"] = "pair agreement, highpass 22 Hz"
     alert,events = alert_layer(y-background,model)
     clean = y-background-alert
+    bed = None
+    if adaptive:
+        clean = highpass(clean)
+        if not period["accepted"]:
+            v = vocals(net.model("hd"),clean)
+            bed = clean-v
+            clean = v
     labels,_ = ia.speakers(ia.mono(clean*32768),models)
     mid = denoise_mid(clean.mean(1),labels)
     voices,windows = separate(mid,labels,net)
@@ -195,11 +212,14 @@ def analyze(source,folder,first,model,models,net,provenance):
                                for a,b,key in ia.runs(activity(x)) if key]
         tracks.append(track)
     for name,x in voices.items():
-        add(name,np.column_stack([x,x]),"speech","mono spectral gate + bounded SepFormer windows",voice=name)
+        method = "highpass, spectral gate, MossFormer2 on overlaps" if adaptive else "mono spectral gate + bounded SepFormer windows"
+        add(name,np.column_stack([x,x]),"speech",method,voice=name)
+    if bed is not None:
+        add("bed",bed,"accompaniment_candidate","HDemucs non-vocal complement, includes other sounds")
     if period["accepted"]:
         music = [c["score"] for r in tags["windows"] for c in r["classes"] if c["name"]=="Music"]
         add("repeat",background,"music_candidate" if music else "repeated_background",
-            "robust repeated waveform, see YAMNet windows")
+            period.get("method","robust repeated waveform, see YAMNet windows"))
     if np.any(alert):
         add("alert",alert,"two_tone_candidate","matched waveform after logistic detection",
             max(r["probability"] for r in events if r["extracted"]))

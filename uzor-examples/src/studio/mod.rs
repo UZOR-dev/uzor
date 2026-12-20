@@ -21,6 +21,7 @@ mod extract;
 mod inspector;
 mod prosody;
 mod sound_control;
+mod sound_desk;
 mod deck;
 mod instruments;
 mod controls;
@@ -86,6 +87,7 @@ fn save(path:PathBuf,bytes:&[u8])->Result<(),String>{
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 enum Action {
+    Sound(sound_desk::Knob),
     Range(Tool),Kit(usize),
     Deck(Op),
     View(usize), Wall, Cell(usize,usize), Fader(usize), Seek, Cut(usize), Play, Next, Prev, Save,
@@ -95,6 +97,7 @@ enum Action {
 impl Action{
     fn id(self,score:&Value)->String{
         let name=match self{
+            Self::Sound(k)=>k.name(),
             Self::Range(tool)=>tool.name(),
             Self::Kit(k)=>format!("kit/{}",TRACKS[k]),
             Self::Deck(Op::Stem(4)) if score["review"]["mode"]=="speech"=>"media/stem/source".into(),
@@ -410,6 +413,22 @@ impl Studio{
         self.edit_action(action,param,cursor,pos,None)
     }
     fn edit_action(&mut self,action:Action,param:Option<f64>,cursor:Option<(f64,f64)>,pos:Option<[f64;3]>,patch:Option<&Value>)->Result<Value,String>{
+        if let Action::Sound(sound_desk::Knob::Seek)=action{
+            let u=param.filter(|v|(0.0..=1.0).contains(v)).ok_or("expected sample position")?;
+            let sample=((self.length() as f64*u) as u32).min(self.length()-1);
+            return self.edit_action(Action::Range(Tool::Seek),None,cursor,None,Some(&json!(sample)));
+        }
+        if let Action::Sound(k @ sound_desk::Knob::Word(_))=action{
+            let word=k.value(&self.score);
+            let first=self.score["review"]["origin"].as_u64().unwrap_or(0);
+            let sample=|j:usize|word["source_samples"][j].as_u64().and_then(|n|n.checked_sub(first)).ok_or("invalid word span");
+            let span=[sample(0)?,sample(1)?];
+            return self.edit_action(Action::Range(Tool::Select),None,None,None,Some(&json!({"lane":"fx","samples":span})));
+        }
+        if let Action::Sound(sound_desk::Knob::Focus(i))=action{
+            let span=&self.score["soundDesk"]["regions"][i]["samples"];
+            return self.edit_action(Action::Range(Tool::Select),None,None,None,Some(&json!({"lane":"fx","samples":span})));
+        }
         if let Action::Deck(Op::Stem(k))=action{
             if let Some(pick)=self.edit.pick.filter(|p|matches!(p.lane,Lane::Audio(_))){
                 let mut spec=pick.json();
@@ -450,6 +469,7 @@ impl Studio{
         let shot=Shot::at(&self.score,&self.time,self.frame);
         let mut key=|op:&str,id:Option<&str>,v:Value|model::write(&mut next,&self.time,self.frame,op,id,v);
         match action{
+            Action::Sound(k)=>sound=sound_desk::edit(&mut next,k,param,patch)?,
             Action::Kit(k)=>{
                 bank::assign(&mut next,k,patch)?;
                 preview=Some((k,2));
@@ -913,6 +933,7 @@ impl Studio{
         self.playing=running;
         if let Some(strip)=replacement{self.strip=strip;}
         self.score=next;
+        if sound&&matches!(action,Action::Sound(_)){self.mix.refresh_board(&self.score);}
         if continuous&&sound{
             let notes=matches!(action,Action::Deck(Op::Pitch(_)|Op::Note(..)|Op::Revert|
                 Op::Rescore|Op::Dial(0..=2)|Op::KitMode(_)))||
@@ -1044,6 +1065,9 @@ impl Studio{
         let hits=scoped.as_deref().unwrap_or(&self.hits);
         let i=self.target_ids(hits).iter().position(|name|name==id).ok_or("unknown action")?;
         let (action,r)=hits[i];
+        if let Action::Sound(_)=action{
+            return self.edit_action(action,v["value"].as_f64(),None,None,v.get("value").filter(|p|!p.is_null()));
+        }
         let at=|x,y|if feed.is_some(){None}else{Some(self.logical(x,y))};
         let value=v["value"].as_f64();
         if matches!(action,Action::Clip(_)|Action::Insert|Action::Deck(Op::Desk|Op::Code(_)|Op::Region(_)|Op::Cue(..)|Op::Form(_)|Op::Path
@@ -1084,7 +1108,7 @@ impl Page for Studio{
             "studio-events"=>Some(inspector::events(self,p)),
             "studio-inspect"=>Some(inspector::observe(self,p)),
             "studio-voice"=>Some(prosody::packet(p)),
-            "studio-sound"=>Some(sound_control::query(&self.score,p)),
+            "studio-sound"=>Some(sound_desk::query(self,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
             "studio-avatar"=>Some(Ok(avatar::state(self))),
             "studio-air"=>Some(air::state(self)),
@@ -1184,14 +1208,15 @@ impl Page for Studio{
                     }
                 }
             }
-            if matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11|22..=28)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+            if (matches!(a,Action::Fader(_)|Action::Knob(_)|Action::Deck(Op::Dial(_)|Op::Engine(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11|22..=28)|Op::Scene(_)|Op::Edge(..))|Action::Range(Tool::Ruler))
+                ||matches!(a,Action::Sound(k) if k.slider()))
                 && cx.view.button_down() && cx.view.pressed_at(&id).is_some(){
                 if let Some((x,y))=cx.view.raw_pointer(){
                     let drag=Some((a,match a{
                         Action::Deck(Op::Dial(_)|Op::Live(_)|Op::Axis(_)|Op::Avatar(0..=11|22..=28))=>fraction(r,x,y,true),
                         Action::Deck(Op::Scene(_))=>((x-r.x-170.*r.width/344.)/(118.*r.width/344.)).clamp(0.,1.),
                         Action::Deck(Op::Engine(_))=>0.5+1.1*fraction(r,x,y,true),
-                        Action::Deck(_)|Action::Range(_)=>fraction(region.unwrap_or(r),x,y,false),
+                        Action::Deck(_)|Action::Range(_)|Action::Sound(_)=>fraction(region.unwrap_or(r),x,y,false),
                         _=>(fraction(r,x,y,true)*200.).round()/100.,
                     }));
                     if drag!=self.drag{self.drag=drag;monitor=drag;cx.out.request_frame();}
@@ -1241,6 +1266,7 @@ impl Page for Studio{
             if !released&&cx.view.clicked(&id){
                 let (x,y)=cx.view.click_position(&id).unwrap_or((r.center_x(),r.center_y()));
                 let param=match a{
+                    Action::Sound(k) if k.slider()=>Some(fraction(r,x,y,false)),
                     Action::Fader(_)|Action::Knob(_)=>Some((fraction(r,x,y,true)*200.).round()/100.),
                     Action::Seek=>Some((fraction(r,x,y,false)*(self.time.frames-1) as f64).round()),
                     Action::Clip(_)|Action::Range(Tool::Ruler|Tool::Video(_)|Tool::Wave(_))=>Some(fraction(r,x,y,false)),

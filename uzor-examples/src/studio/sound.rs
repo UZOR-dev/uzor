@@ -19,6 +19,7 @@ struct Pass{
 }
 
 pub struct Mix {
+    pub(super) board:Option<super::sound_desk::Board>,
     pub(super) voice:super::avatar::Voice,
     // Arranging changes the destination clock only. The bank, dry stems,
     // drum overdub and FM performance stay on the original project clock.
@@ -185,7 +186,12 @@ impl Mix {
         let authored=program.is_some()||stems.is_some();
         let mut parts=std::array::from_fn(|_|if authored{Vec::new()}else{vec![[0.;2];n]});
         let mut original=None;
-        if let Some(generated)=program{
+        let mut board=None;
+        if score["soundDesk"].is_object(){
+            let Some(Stems::Folder(dir))=stems else{return Err("sound desk requires a project folder".into())};
+            board=Some(super::sound_desk::Board::load(score,dir,n)?);
+            parts=std::array::from_fn(|_|vec![[0.;2];n]);
+        }else if let Some(generated)=program{
             if generated.parts.iter().any(|lane|lane.len()!=n){return Err("recipe duration mismatch".into());}
             parts=generated.parts;
             original=Some(generated.source);
@@ -254,14 +260,18 @@ impl Mix {
             };
             Some((0..source.beats*4).map(|step|Self::cells(&base,&source,step)).collect())
         }else{None};
-        let mut mix=Self{voice:super::avatar::Voice::from_score(score)?,source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,rescore:false,redrum:false,
+        let mut mix=Self{board,voice:super::avatar::Voice::from_score(score)?,source,parts,kit,imported,overdub:vec![],keys:vec![],end:0,rescore:false,redrum:false,
             pcm:vec![],peaks:vec![],traces:Default::default(),knobs:vec![],levels:vec![],
             listening:false,reduction:Vec::new(),snapshots:Vec::new(),rack:Default::default(),
             pending:None,prefix:None,pages_rendered:0,edit_micros:None,dirty:false,range:(0,0),repeat:false,starts:0,updates:0,full:0,shots:0,block:[0,0],
             #[cfg(windows)]
             speaker:None};
+        mix.refresh_board(score);
         mix.remix(score,t,true);
         Ok(mix)
+    }
+    pub(super) fn refresh_board(&mut self,score:&Value){
+        if let Some(b)=&mut self.board{b.render(score,&mut self.parts[4]);}
     }
     /// Decode replacements first so a bad sample cannot partially update a kit.
     pub fn load_kit(&mut self,score:&Value)->Result<(),String>{
@@ -590,7 +600,7 @@ impl Mix {
                 for ch in 0..2{
                     let v=if linear{s[ch].clamp(-1.,1.)}else{0.76*(s[ch]*1.18).tanh()*fade};
                     peak=peak.max(v.abs());
-                    self.pcm[ix][ch]=(v*32767.) as i16;
+                    self.pcm[ix][ch]=if self.board.is_some(){(v*32768.).round() as i16}else{(v*32767.) as i16};
                 }
             }
             self.peaks[frame]=peak;

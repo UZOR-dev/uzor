@@ -56,6 +56,8 @@ def score(folder,refs,mix):
     tracks = {r["id"]:read_pcm(folder/r["file"]).astype(float) for r in idx["tracks"]}
     result = dict(der=diarization(idx),pcmMaxError=idx["pcmMaxError"],events=idx["events"])
     mapping = {"A":"speaker_1","B":"candidate_1","music":"repeat","alert":"alert"}
+    if "speaker_2" in tracks:
+        mapping["B"] = "speaker_2"
     for mode in ("full","above45Hz"):
         def filt(y):
             if mode=="full":
