@@ -20,6 +20,7 @@ mod assemble;
 mod extract;
 mod inspector;
 mod prosody;
+mod sound_control;
 mod deck;
 mod instruments;
 mod controls;
@@ -1071,7 +1072,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-events","studio-inspect","studio-voice","studio-ride","studio-air","studio-avatar"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-events","studio-inspect","studio-voice","studio-sound","studio-ride","studio-air","studio-avatar"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -1083,6 +1084,7 @@ impl Page for Studio{
             "studio-events"=>Some(inspector::events(self,p)),
             "studio-inspect"=>Some(inspector::observe(self,p)),
             "studio-voice"=>Some(prosody::packet(p)),
+            "studio-sound"=>Some(sound_control::query(&self.score,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
             "studio-avatar"=>Some(Ok(avatar::state(self))),
             "studio-air"=>Some(air::state(self)),
