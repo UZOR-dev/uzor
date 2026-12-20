@@ -24,9 +24,15 @@ pub mod live_spread;
 pub mod atelier;
 #[cfg(feature = "office")]
 pub mod line_show;
-#[cfg(feature = "office")]
+#[cfg(any(feature = "office", feature = "boring"))]
 pub mod pocket;
 #[cfg(feature = "studio")]
 pub mod studio;
-#[cfg(any(feature = "office", feature = "studio"))]
+#[cfg(feature = "boring")]
+pub mod boring;
+#[cfg(feature = "boring")]
+mod interaction;
+#[cfg(feature = "human")]
+pub mod human;
+#[cfg(any(feature = "office", feature = "studio", feature = "boring"))]
 mod surface;

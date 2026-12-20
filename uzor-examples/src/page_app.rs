@@ -18,16 +18,16 @@ pub trait Page: 'static {
     /// Window title and dock header.
     fn title(&self) -> &str;
     /// Optional JSON state and a page-specific edit command for the native development host.
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn report(&self) -> Option<String> { None }
     /// Accept an edit on the UI thread. A page must opt in explicitly.
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn edit(&mut self, _value: &serde_json::Value) -> Option<Result<serde_json::Value, String>> { None }
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn queries(&self) -> &'static [&'static str] { &[] }
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn query(&self, _name:&str, _params:&serde_json::Value) -> Option<Result<serde_json::Value,String>> { None }
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn cursor(&self, _frame:Option<uzor_framework::automation::CursorFrame>) {}
     /// Browser-only pages can leave window controls to the browser.
     fn show_chrome(&self) -> bool { true }
@@ -112,27 +112,27 @@ impl<P: Page> PageApp<P> {
 impl<P: Page> App for PageApp<P> {
     type Spec = PageSpec;
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn automation_state(&self) -> Option<String> { self.page.report() }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn dev_methods(&self) -> Vec<(String, bool)> {
         let mut methods: Vec<_> = self.page.queries().iter().map(|name| (name.to_string(), true)).collect();
         if self.page.report().is_some() { methods.push(("app-command".into(), false)); }
         methods
     }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn dev_rpc(&self, method: &str, params: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         self.page.query(method, params)
     }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn automation_cursor(&self, _win: WindowId, frame: Option<uzor_framework::automation::CursorFrame>) {
         self.page.cursor(frame)
     }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn automation_command(&mut self, cmd: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         self.page.edit(cmd)
     }

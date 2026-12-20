@@ -60,6 +60,18 @@ fn rounded(r: Rect, radius: f64, x: f64, y: f64) -> bool {
 }
 
 impl Layout {
+    /// Registered controls use the same stage coordinates as the frame painter.
+    pub fn status_or_caption(self) -> Rect { self.top }
+
+    /// The home gesture strip on a phone. Desktop windows have no bottom strip.
+    pub fn home_strip(self) -> Rect { self.bottom }
+
+    /// Desktop caption buttons. Only expose these targets for a visible desktop window.
+    pub fn caption_controls(self) -> [(Hit, Rect); 3] { self.controls }
+
+    /// Brightness track, interactive while the shade is open.
+    pub fn brightness_track(self) -> Rect { self.slider }
+
     /// Target size for a responsive surface. The phone's top and home areas
     /// and the desktop title bar never cover the supplied content.
     pub fn viewport(self) -> (f64, f64) {
@@ -106,6 +118,7 @@ pub struct Simulator {
     state: State,
     restore: State,
     size: (f64, f64),
+    desktop_min: Option<(f64, f64)>,
     offset: (f64, f64),
     shade: f64,
     brightness: f64,
@@ -118,7 +131,22 @@ impl Simulator {
         Self {
             device, state: State::Normal, restore: State::Normal, offset: (0.0, 0.0),
             size: (width.max(160) as f64, height.max(120) as f64),
+            desktop_min: None,
             shade: 0.0, brightness: 1.0, gesture: None,
+        }
+    }
+
+    /// Fit a logical desktop into a smaller preview. Its windows share the same
+    /// scale, including during maximize and resize. Phones retain their own fit.
+    pub fn with_desktop_minimum(mut self, width: u32, height: u32) -> Self {
+        self.desktop_min = Some((width.max(160) as f64, height.max(120) as f64));
+        self
+    }
+
+    fn desktop_scale(&self, area: Rect) -> f64 {
+        match (self.device, self.desktop_min) {
+            (Device::Desktop { .. }, Some((w, h))) => (area.width / w).min(area.height / h).min(1.0),
+            _ => 1.0,
         }
     }
 
@@ -158,15 +186,16 @@ impl Simulator {
             return None;
         }
         let phone = matches!(self.device, Device::Phone { .. });
+        let fit = self.desktop_scale(area);
         let (w, h) = match self.state {
-            State::Maximized => (area.width.max(160.0), area.height.max(120.0)),
+            State::Maximized => ((area.width / fit).max(160.0), (area.height / fit).max(120.0)),
             State::Minimized => (160.0, 38.0),
             _ => self.size,
         };
-        let s = (area.width / w).min(area.height / h).min(1.0);
+        let s = (area.width / w).min(area.height / h).min(fit);
         if s <= 0.0 { return None; }
         let (w, h) = (w * s, h * s);
-        let (dx, dy) = if self.state == State::Normal { self.offset } else { (0.0, 0.0) };
+        let (dx, dy) = if self.state == State::Normal { (self.offset.0 * fit, self.offset.1 * fit) } else { (0.0, 0.0) };
         let x = area.x + ((area.width - w) * 0.5 + dx).clamp(0.0, (area.width - w).max(0.0));
         let y = if self.state == State::Minimized { area.bottom() - h } else {
             area.y + ((area.height - h) * 0.5 + dy).clamp(0.0, (area.height - h).max(0.0))
@@ -245,9 +274,10 @@ impl Simulator {
         let (dx, dy) = (x - g.start.0, y - g.start.1);
         let l = g.layout;
         let r = l.body;
+        let fit = self.desktop_scale(area);
         match g.hit {
             Hit::Move if self.state == State::Normal => {
-                self.offset = (r.center_x() + dx - area.center_x(), r.center_y() + dy - area.center_y());
+                self.offset = ((r.center_x() + dx - area.center_x()) / fit, (r.center_y() + dy - area.center_y()) / fit);
             }
             Hit::Resize(ex, ey) => {
                 let stretch = |a: f64, b: f64, edge, delta: f64, min: f64, lo: f64, hi: f64| match edge {
@@ -255,10 +285,10 @@ impl Simulator {
                     1 => (a, (b + delta).clamp((a + min).min(hi), hi)),
                     _ => (a, b),
                 };
-                let (x0, x1) = stretch(r.x, r.right(), ex, dx, 160.0, area.x, area.right());
-                let (y0, y1) = stretch(r.y, r.bottom(), ey, dy, 120.0, area.y, area.bottom());
-                self.size = ((x1 - x0).max(160.0), (y1 - y0).max(120.0));
-                self.offset = ((x0 + x1) * 0.5 - area.center_x(), (y0 + y1) * 0.5 - area.center_y());
+                let (x0, x1) = stretch(r.x, r.right(), ex, dx, 160.0 * fit, area.x, area.right());
+                let (y0, y1) = stretch(r.y, r.bottom(), ey, dy, 120.0 * fit, area.y, area.bottom());
+                self.size = (((x1 - x0) / fit).max(160.0), ((y1 - y0) / fit).max(120.0));
+                self.offset = (((x0 + x1) * 0.5 - area.center_x()) / fit, ((y0 + y1) * 0.5 - area.center_y()) / fit);
             }
             Hit::Shade => self.shade = (g.shade + dy / (52.0 * l.scale)).clamp(0.0, 1.0),
             Hit::Brightness => self.brightness = ((x - l.slider.x) / l.slider.width).clamp(0.0, 1.0),

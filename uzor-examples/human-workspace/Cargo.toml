@@ -1,0 +1,42 @@
+# Local application assembly only. The portable kit has no dependency on another captain.
+[workspace]
+resolver = "2"
+
+[package]
+name = "uzor-human-workspace"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "uzor-human"
+path = "../src/human/native.rs"
+
+[[example]]
+name = "human_web"
+path = "../src/human/web.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+hq-client-core = { path = "../../../../haddock/hatchery/crates/hq-uzor/client-core", version = "0.2.1", default-features = false }
+uzor = { path = "../../uzor", version = "1.5.59", default-features = false }
+serde_json = "1"
+
+[target.'cfg(target_arch="wasm32")'.dependencies]
+uzor-examples = { path = "..", version = "1.5.59", features = ["human-web"] }
+uzor-framework = { path = "../../uzor-framework", version = "1.5.59", features = ["web","dev-control"] }
+hq-app = { path = "../../../../haddock/hatchery/crates/hq-uzor/app", version = "0.2.1", default-features = false }
+wasm-bindgen = "0.2"
+zip = { version = "2.6", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+uzor-examples = { path = "..", version = "1.5.59", features = ["native", "human"] }
+uzor-framework = { path = "../../uzor-framework", version = "1.5.59", features = ["native","dev-control"] }
+uzor-anim-js = { path = "../../uzor-anim-js", version = "1.5.59", features = ["quickjs"] }
+uzor-export = { path = "../../uzor-export", version = "1.5.59" }
+hq-app = { path = "../../../../haddock/hatchery/crates/hq-uzor/app", version = "0.2.1", features = ["dev-control","workspace-tray"] }
+wry = { version = "0.57.4", default-features = false, features = ["os-webview"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation","Win32_System_Com","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
+base64 = "0.22"
+tiny-skia = "0.11"

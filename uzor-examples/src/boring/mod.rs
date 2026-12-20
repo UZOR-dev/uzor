@@ -1,0 +1,368 @@
+//! Portable application constructor and player. This page can also be projected
+//! into another Uzor scene. It never starts another program or owns a device.
+mod chrome;
+pub(crate) mod atlas;
+pub(crate) mod pointer;
+pub(crate) mod study;
+pub(crate) mod take;
+pub(crate) mod workshop;
+mod workspace;
+mod console;
+mod scatter;
+#[cfg(test)]
+mod tests;
+
+use crate::{page_app::{Page,PageSpec}, surface::Surface, interaction::{Action,Action as A,Draw,Scene}};
+use serde_json::{Value,json};
+use uzor::{Rect,input::KeyCode,render::RenderContext};
+use uzor_framework::{PanelCx,KeyInput,KeyState, widgets::mobile::{Drag, DragTracker}};
+use take::Capture;
+use study::*;
+pub(crate) use workshop::{Workshop,Command as W,Overlay};
+
+pub(crate) struct Event{
+    pub rev:u64,pub at:u64,pub id:String,pub value:String,pub channel:usize,
+}
+
+/// Optional presentation capabilities provided by an enclosing window.
+/// No device, guest session or host handles cross this boundary.
+pub(crate) struct Presentation{
+    pub caption:bool,
+    pub android:bool,
+    pub label:&'static str,
+    pub options:Vec<(W,String,bool)>,
+}
+
+pub struct Boring{
+    pub(crate) work:Workshop,
+    pub(crate) jobs:Vec<Job>,
+    pub(crate) document:Value,
+    pub(crate) mount:Option<Presentation>,
+    pub(crate) clock:u64,
+    pub(crate) notice_at:u64,
+    pub(crate) take:take::Take,
+    pub(crate) events:Vec<Event>,
+    pub(crate) paused:bool,
+    pub(crate) channel:usize,
+    console:bool,
+    pub(crate) revision:u64,
+    pub(crate) hits:Vec<(Action,Rect)>,
+    pub(crate) hot:Option<Action>,
+    pub(crate) pressed:Option<Action>,
+    pub(crate) down:bool,
+    pub(crate) area:Rect,
+    pub(crate) trackers:Vec<(Action,DragTracker)>,
+    pub(crate) block_click:bool,
+}
+
+impl Boring{
+    pub fn open(source:Option<&str>)->Result<Self,String>{
+        Self::load(source).map(|(page,_,_)|page)
+    }
+
+    pub(crate) fn load(source:Option<&str>)->Result<(Self,Recipe,bool),String>{
+        let mut study_only=false;
+        let mut work=Workshop::default();
+        let (document,recipe,jobs)=if let Some(source)=source{
+            if source.len()>131072{return Err("project exceeds 128 KiB".into());}
+            let root:Value=serde_json::from_str(source).map_err(|e|e.to_string())?;
+            if root["format"]=="uzor.bs.study/1"{
+                study_only=true;
+                work.apply(W::Trial,&[]);
+                Recipe::parse(Some(source))?
+            }else{
+                if root["format"]!="uzor.bs.app/1"||root.as_object().map(|o|o.len())!=Some(3){
+                    return Err("unsupported project".into());
+                }
+                work.welcome=false;
+                work.doc=workshop::Document::parse(&root["app"])?;
+                work.reconcile();
+                Recipe::parse(Some(&root["study"].to_string()))?
+            }
+        }else{Recipe::parse(None)?};
+        work.active=true;
+        work.standalone=true;
+        Ok((Self{work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
+            events:vec![],paused:false,channel:0,console:false,revision:0,hits:vec![],hot:None,
+            pressed:None,down:false,area:Rect::new(0.,0.,0.,0.),trackers:vec![],block_click:false},recipe,study_only))
+    }
+
+    pub fn play(&mut self){self.work.edit=false;}
+    pub fn example(&mut self){
+        self.activate(A::Work(W::Example));
+    }
+    pub fn project(&self)->Value{
+        json!({"format":"uzor.bs.app/1","study":self.document,"app":self.work.doc.json()})
+    }
+    /// Paint only the app into a parent scene. Preserve the interactive host's drop coordinates.
+    pub fn paint_project(&self,c:&mut dyn RenderContext,b:Rect)->Vec<(String,Rect)>{
+        let old=(self.work.viewport.get(),self.work.compact.get(),self.work.phone.get());
+        c.save();c.clip_rect(b.x,b.y,b.width,b.height);c.translate(b.x,b.y);
+        let mut d:Draw=Surface{c,x:b.x,y:b.y,scale:1.,hot:None,hits:vec![],geometry:None};
+        self.work_view(&mut d,b.width,b.height,0.,true);
+        d.c.restore();
+        self.work.viewport.set(old.0);self.work.compact.set(old.1);self.work.phone.set(old.2);
+        d.hits.into_iter().map(|(a,r)|(a.id(self),r)).collect()
+    }
+    pub(crate) fn inside(j:&Job,b:Bounds)->bool{
+        (b[0]..=b[1]).contains(&j.mb)&&(b[2]..=b[3]).contains(&j.seconds)
+    }
+
+    pub(crate) fn apply_work(&mut self,op:W){
+        let s=&mut self.work;
+        let old=s.focus;
+        s.apply(op,&self.jobs);
+        if s.focus==s.main()&&s.phone.get(){s.expanded=false;}
+        if s.phone.get()&&matches!(s.doc.layout,0|1|4|6)&&matches!(op,W::Dock(_)|W::Focus(_)|W::Pull|W::ReturnMain|W::Find(_)|W::Room(..)|W::Jump(_)){
+            if (s.focus==s.main())!=(old==s.main()){s.transition=Some(self.clock);}
+        }else{s.transition=None;}
+        self.notice_at=self.clock;
+        match op{
+            W::Export=>self.export_project(),
+            #[cfg(target_arch="wasm32")]
+            W::Publish=>self.publish_project(),
+            W::Track=>self.toggle_take(),
+            W::Snapshot=>self.take.shot=true,
+            _=>{}
+        }
+    }
+
+    pub(crate) fn log(&mut self,a:A,id:String,channel:usize,value:String){
+        self.revision+=1;
+        if self.take.active{self.take.event(self.clock,id.clone(),self.revision);}
+        if !self.paused&&!matches!(a,A::Wipe|A::Pause|A::Channel(_)){
+            self.events.push(Event{rev:self.revision,at:self.clock,channel,id,value});
+            if self.events.len()>600{self.events.remove(0);}
+        }
+        self.hot=None;
+    }
+    fn record(&mut self,a:A){self.log(a,a.id(self),2,String::new());}
+    fn state(&self)->Value{
+        json!({"app":"boring","revision":self.revision,"work":self.work.state(&self.jobs),
+            "capture":self.take.info(),"console":self.console,"paused":self.paused,"logCount":self.events.len(),
+            "last":self.events.last().map(|e|&e.id)})
+    }
+    pub(crate) fn log_json(&self)->Value{
+        json!({"paused":self.paused,"events":self.events.iter().map(|e|
+            json!({"revision":e.rev,"ms":e.at,"channel":e.channel,"id":e.id,"value":e.value})).collect::<Vec<_>>()})
+    }
+    pub fn frames(&mut self,dir:&std::path::Path)->Result<(),String>{
+        use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+        let err=|e:std::io::Error|e.to_string();
+        std::fs::create_dir(dir).map_err(err)?;
+        let mut index=Vec::new();
+        for (name,w,h) in [("wide",1440,940),("compact",744,1024),("narrow",393,852)]{
+            let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
+            self.area=Rect::new(0.,0.,w as f64,h as f64);
+            self.hits=self.draw(&mut ctx,self.area);
+            let png=ctx.pixmap().encode_png().map_err(|e|e.to_string())?;
+            std::fs::write(dir.join(format!("{name}.png")),png).map_err(err)?;
+            index.push(json!({"frame":name,"state":self.state(),"map":self.controls()}));
+        }
+        std::fs::write(dir.join("frames.json"),serde_json::to_vec_pretty(&index).unwrap()).map_err(err)
+    }
+}
+
+impl Scene for Boring{
+    fn model(&self)->&Boring{self}
+    fn model_mut(&mut self)->&mut Boring{self}
+    fn local_id(&self,a:A)->String{
+        match a{A::Channel(i)=>format!("bs/log/{i}"),_=>format!("bs/{a:?}").to_lowercase()}
+    }
+    fn label(&self,a:A)->String{
+        match a{
+            A::Work(op)=>op.label(&self.work),
+            A::Console=>"Закрыть терминал".into(),A::Wipe=>"Очистить".into(),A::Pause=>"Пауза".into(),
+            A::Channel(i)=>["Все","Экран","Задача","Система"][i].into(),
+            _=>format!("{a:?}"),
+        }
+    }
+    fn layer(&self,a:A)->&'static str{self.app_layer(a)}
+    fn icon(&self,a:A,pressed:bool)->uzor::CursorIcon{self.app_icon(a,pressed)}
+    fn pointer_snapshot(&self)->Value{self.app_pointer()}
+    fn cancel_drag(&mut self){
+        self.pressed=None;self.work.floating=None;self.work.preview=None;self.work.pull=None;
+        self.work.drag=None;
+        self.work.slider=None;
+        self.work.brush=None;
+        self.trackers.clear();
+    }
+    fn activate(&mut self,a:A){
+        self.cancel_drag();
+        match a{
+            A::Work(W::Terminal)=>{self.apply_work(W::Terminal);self.console=true;}
+            A::Work(op)=>self.apply_work(op),
+            A::Console=>self.console=!self.console,
+            A::Wipe=>self.events.clear(),
+            A::Pause=>self.paused=!self.paused,
+            A::Channel(i)=>self.channel=i,
+            _=>return,
+        }
+        self.record(a);
+    }
+    fn draw(&self,c:&mut dyn RenderContext,b:Rect)->Vec<(A,Rect)>{
+        c.save();c.clip_rect(b.x,b.y,b.width,b.height);c.translate(b.x,b.y);
+        let mut d:Draw=Surface{c,x:b.x,y:b.y,scale:1.,hot:self.hot,hits:vec![],geometry:None};
+        if self.console{self.terminal(&mut d,b.width,b.height,0.,"Boring",None);}
+        else{self.work_view(&mut d,b.width,b.height,0.,false);}
+        d.c.restore();
+        d.hits
+    }
+}
+
+impl Page for Boring{
+    fn title(&self)->&str{"Uzor Boring"}
+    fn show_chrome(&self)->bool{false}
+    fn size(&self)->(u32,u32){(1360,860)}
+    fn report(&self)->Option<String>{Some(self.state().to_string())}
+    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision"]}
+    fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
+    fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
+        match name{
+            "bs-project"=>Some(Ok(self.project())),
+            "bs-recipe"=>Some(Ok(self.document.clone())),
+            "bs-controls"=>Some(Ok(self.controls())),
+            "bs-log"=>Some(Ok(self.log_json())),
+            "bs-pointer"=>Some(Ok(self.pointer_snapshot())),
+            "bs-atlas"=>Some(Ok(atlas::index())),
+            "bs-take"=>Some(Ok(self.take.data())),
+            "bs-vision"=>Some(self.vision(params)),
+            _=>None,
+        }
+    }
+    fn edit(&mut self,c:&Value)->Option<Result<Value,String>>{
+        Some((||{
+            if c["revision"].as_u64()!=Some(self.revision){return Err("stale revision".into());}
+            if self.trackers.iter().any(|(_,t)|t.active()){return Err("gesture in progress".into());}
+            let (a,_)=self.hits.iter().copied().find(|(a,_)|c["id"]==a.id(self)).ok_or("unavailable target")?;
+            if matches!(a,A::Work(W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
+            self.activate(a);
+            self.hits.clear();
+            Ok(self.state())
+        })())
+    }
+    fn on_key(&mut self,key:&KeyInput)->bool{
+        if key.state!=KeyState::Down{return false;}
+        if key.code==KeyCode::F9{self.activate(A::Work(W::Track));return true;}
+        if key.code==KeyCode::F10{self.activate(A::Work(W::Snapshot));return true;}
+        if key.code==KeyCode::F12{self.activate(A::Console);return true;}
+        if self.console{
+            if key.code==KeyCode::Escape{self.activate(A::Console);return true;}
+            return false;
+        }
+        if self.work_key(key){return true;}
+        if key.code==KeyCode::Escape{
+            self.cancel_drag();self.block_click=true;
+            return true;
+        }
+        false
+    }
+    fn paint(&mut self,cx:&mut PanelCx<'_,PageSpec>,now:u64){self.frame(cx,now);}
+}
+
+impl Boring{
+    pub(crate) fn work_pointer(&mut self,a:Action,r:Rect,p:(f64,f64),commit:bool){
+        let A::Work(op)=a else{return;};
+        let s=&mut self.work;
+        if let W::Object(id,j)=op{
+            s.object_at(id,j,p,commit);
+            if commit{self.record(a);}
+            return;
+        }
+        if let W::Scrub(id)=op{
+            let j=(((p.0-r.x)/r.width*6.).floor() as usize).min(5);
+            s.pick_entry(id,j);
+            if commit{self.record(a);}
+            return;
+        }
+        if matches!(op,W::Tool(_)|W::Slot(_)){
+            if !commit{s.floating=Some(op);return;}
+            s.floating=None;
+            if let Some((A::Work(W::Slot(i)),_))=self.hits.iter().find(|(k,r)|matches!(k,A::Work(W::Slot(_)))&&pointer::inside(*r,p)){
+                s.drop_tool(op,*i);self.record(a);
+            }
+            return;
+        }
+        if let W::Scroll(i)=op{
+            if let Some(live)=s.live.get_mut(&i){
+                let pct=((p.1-r.y)/r.height).clamp(0.,1.);
+                live.scroll=(live.scroll_max.get() as f64*pct).round() as usize;
+            }
+            if commit{self.record(a);}
+            return;
+        }
+        if op==W::Pull{
+            let view=s.viewport.get();
+            let frac=match s.doc.layout{
+                1=>(p.0-view.x)/view.width,4=>(view.right()-p.0)/view.width,
+                _=>(view.bottom()-p.1)/view.height,
+            }.clamp(0.,1.);
+            if commit{
+                let main=s.main();
+                if s.doc.layout==0{s.expanded=frac>0.79;}
+                if frac<0.33{s.select(main);}
+                else if main==s.focus{s.apply(W::Pull,&self.jobs);}
+                s.pull=None;s.transition=None;self.record(a);
+            }else{s.pull=Some(frac);}
+            return;
+        }
+        let z=s.zone(p);
+        let level=s.measure(op,r,p);
+        if !commit{
+            match op{
+                W::Slide(i)=>s.slider=Some((i,level)),
+                W::Ratio(i)=>s.preview=Some((i,level)),
+                W::Move(_)|W::Add(_)=>s.drag=z.map(|z|(op,z)),
+                _=>{}
+            }
+            return;
+        }
+        s.drag=None;s.preview=None;s.slider=None;
+        s.finish_text(true);
+        let old=s.doc.clone();
+        match op{
+            W::Add(_)|W::Move(_)=>if let Some(z)=z{s.insert(op,z);}else{return;},
+            W::Ratio(z)=>{
+                let view=s.viewport.get();
+                let collapse=s.doc.layout==0&&!s.phone.get()&&match z{
+                    1=>p.0<view.x+view.width*0.09,2=>p.0>view.right()-view.width*0.09,
+                    _=>p.1>view.bottom()-view.height*0.10,
+                };
+                if collapse{
+                    if !s.folded_zones[z]{s.apply(W::Side(z),&self.jobs);}
+                }else{s.folded_zones[z]=false;s.doc.sizes[z-1]=level;}
+            }
+            W::Slide(id)=>if let Some(panel)=s.doc.panel(id){panel.level=level;s.select(id);},
+            _=>return,
+        }
+        s.remember(old);
+        self.record(a);
+    }
+    pub(crate) fn work_drag(&mut self,a:A,r:Rect,ev:Drag){
+        if let A::Work(W::Brush(i))=a{
+            let xy=|p:(f64,f64)|{
+                let pct=|f:f64|(100.*f).round().clamp(0.,100.) as u32;
+                (pct((p.0-r.x)/r.width),pct((r.bottom()-p.1)/r.height))
+            };
+            match ev{
+                Drag::Start{origin,..}=>{let (x,y)=xy(origin);self.work.brush=Some((i,[x,x,y,y]));}
+                Drag::Move{pos,..}=>if let Some((_,b))=&mut self.work.brush{(b[1],b[3])=xy(pos);},
+                Drag::End{pos,..}=>if let Some((_,[x,_,y,_]))=self.work.brush.take(){
+                    self.block_click=true;
+                    let (u,v)=xy(pos);
+                    self.work.set_selection(i,Some([u.min(x),u.max(x),y.min(v),y.max(v)]));
+                    self.record(a);
+                }
+            }
+            return;
+        }
+        if let A::Work(_)=a{
+            match ev{
+                Drag::Move{pos,..}=>self.work_pointer(a,r,pos,false),
+                Drag::End{pos,..}=>{self.block_click=true;self.work_pointer(a,r,pos,true);}
+                _=>{}
+            }
+            return;
+        }
+    }
+}

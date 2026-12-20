@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Uzor Boring · Разработка и тестирование интерфейсов</title>
+<style>
+@font-face{font-family:Inter;src:url(data:font/ttf;base64,@FONT@)}
+html,body,#boring{width:100%;height:100%;margin:0;display:block;overflow:hidden;background:#171932;color:#fff;touch-action:none;outline:none;font-family:Inter,sans-serif}
+</style>
+<canvas id="boring" tabindex="0"></canvas>
+<script type="text/plain" id="boring-project">@PROJECT@</script>
+<script type="text/plain" id="inter-ofl">@LICENSE@</script>
+<script>
+@BINDINGS@
+</script>
+<script>
+// Transport only. All application state, drawing and event routing live in Rust.
+const template='<!doctype html>\n'+document.documentElement.outerHTML;
+const canvas=document.getElementById('boring');
+function save(blob,name){
+    const link=document.createElement('a');
+    link.download=name; link.href=URL.createObjectURL(blob); link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+const json=(name,data)=>save(new Blob([data],{type:'application/json'}),name);
+/* HOST_BRIDGE */
+let video;
+window.uzorBoringMedia=(action,data)=>{
+    switch(action){
+    case 'html': {
+        const bytes=new TextEncoder().encode(data);
+        let binary='';
+        for(let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        const tag='id="boring-project">';
+        const start=template.indexOf(tag)+tag.length, end=template.indexOf('<',start);
+        save(new Blob([template.slice(0,start),btoa(binary),template.slice(end)],{type:'text/html'}),'Uzor-App.html');
+        break;
+    }
+    case 'project': json('project.json',data);break;
+    case 'shot': requestAnimationFrame(()=>canvas.toBlob(b=>{if(b)save(b,'screen.png')}));break;
+    case 'start': {
+        const chunks=[];
+        const stream=canvas.captureStream(24);
+        const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});
+        recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+        recorder.onstop=async()=>{
+            stream.getTracks().forEach(t=>t.stop());
+            const movie=new Blob(chunks,{type:'video/webm'});
+            try{
+                if(!movie.size)throw Error('Пустое видео');
+                const bytes=new Uint8Array(await movie.arrayBuffer());
+                const zip=wasm_bindgen.capture_bundle(recorder.trace,bytes);
+                save(new Blob([zip],{type:'application/zip'}),'Uzor-Take.zip');
+            }catch(err){
+                alert('Не удалось сохранить полную запись. '+err);
+                if(movie.size)save(movie,'screen.webm');
+                else json('take.json',recorder.trace);
+            }
+        };
+        recorder.start(1000);video=recorder;break;
+    }
+    case 'stop': video.trace=data;video.stop();video=null;break;
+    }
+};
+function loadProject(file){
+    if(!file||file.size>131072)return alert('Ожидается проект JSON до 128 КБ');
+    file.text().then(text=>{
+        const project=JSON.parse(text);
+        if(!['uzor.bs.app/1','uzor.bs.study/1'].includes(project.format))throw Error('Формат проекта');
+        if(!confirm('Открыть проект и заменить текущий сеанс?'))return;
+        window.name='uzor.bs.open:'+text;
+        location.reload();
+    }).catch(()=>alert('Не удалось прочитать проект'));
+}
+window.addEventListener('dragover',e=>e.preventDefault());
+window.addEventListener('drop',e=>{e.preventDefault();loadProject(e.dataTransfer.files[0])});
+window.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.code==='KeyO'){
+        e.preventDefault();
+        const file=document.createElement('input');file.type='file';file.accept='.json';
+        file.onchange=()=>loadProject(file.files[0]);file.click();
+    }
+});
+(async()=>{
+    const args=new URLSearchParams(location.search);
+    const prefix='uzor.bs.open:';
+    const embedded=document.getElementById('boring-project').textContent.trim();
+    const importing=window.name.startsWith(prefix);
+    const project=importing?window.name.slice(prefix.length):new TextDecoder().decode(Uint8Array.from(atob(embedded),c=>c.charCodeAt(0)));
+    if(importing)window.name='';
+    const player=!!embedded&&!importing;
+    await document.fonts.load('14px Inter');
+    const bytes=Uint8Array.from(atob('@WASM@'),c=>c.charCodeAt(0));
+    await wasm_bindgen({module_or_path:bytes});
+    const example=args.get('example')==='1'||location.hash==='#example';
+    const play=player||args.get('play')==='1';
+    wasm_bindgen.open_boring(project,example,play);
+    canvas.focus();
+})().catch(err=>{document.body.textContent=String(err)});
+</script>
+</html>

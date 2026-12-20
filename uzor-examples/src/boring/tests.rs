@@ -1,0 +1,155 @@
+use super::*;
+use crate::interaction::testing::{Host,click_at,open,drag,send};
+use uzor_framework::{InputEvent,Point};
+use uzor::input::ModifierKeys;
+use std::collections::BTreeSet;
+
+fn page(h:&Host<Boring>)->&Boring {&h.runtime().app().page}
+fn rect(h:&Host<Boring>,a:A)->Rect{
+    page(h).hits.iter().find(|(k,_)|*k==a).unwrap_or_else(||panic!("missing {a:?}: {:?}",page(h).hits.iter().map(|(op,_)|op).take(48).collect::<Vec<_>>())).1
+}
+fn click(h:&mut Host<Boring>,a:A){
+    let r=rect(h,a);
+    click_at(h,r.center_x(),r.center_y());
+    let p=page(h);
+    let mut ids=BTreeSet::new();
+    for (a,_) in &p.hits {assert!(ids.insert(a.id(p)),"duplicate {a:?}");}
+}
+fn work(h:&mut Host<Boring>,op:W){
+    click(h,A::Work(op));
+    if page(h).work.transition.is_some(){h.advance(0.21);h.advance(0.02);}
+}
+#[test]
+fn widget_input_and_project_round_trip(){
+    use uzor_office::calculator::Key;
+    let mut h=open(Boring::open(None).unwrap());
+    work(&mut h,W::Add(6));
+    for k in [Key::Digit(7),Key::Add,Key::Digit(5),Key::Equal]{
+        work(&mut h,W::Key(1,crate::pocket::Action::Input(k)));
+    }
+    assert_eq!(page(&h).work.live[&1].pocket.calculator.expression(),"12");
+    work(&mut h,W::Add(5));
+    work(&mut h,W::Write(2));
+    for (code,text) in [(KeyCode::A,Some("Тест".to_string())),(KeyCode::Enter,None)]{
+        send(&mut h,[InputEvent::Key(KeyInput{code,text,mods:ModifierKeys::default(),state:KeyState::Down})]);
+        h.advance(0.02);
+    }
+    let doc=page(&h).project();
+    assert_eq!(doc["app"]["panels"][1]["text"],"Тест");
+    let restored=Boring::open(Some(&doc.to_string())).unwrap();
+    assert_eq!(restored.project(),doc);
+    assert_ne!(restored.work.live[&1].pocket.calculator.expression(),"12");
+}
+
+#[test]
+fn resize_and_filter_with_pointer_then_undo(){
+    let mut h=open(Boring::open(None).unwrap());
+    work(&mut h,W::Example);
+    let b=page(&h).work.viewport.get();
+    let r=rect(&h,A::Work(W::Ratio(1)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(b.x+b.width*0.32,r.center_y()));
+    assert_eq!(page(&h).work.doc.sizes[0],32);
+    let r=rect(&h,A::Work(W::Slide(2)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.x+r.width*0.73,r.center_y()));
+    assert_eq!(page(&h).work.filter(1),73);
+    assert_eq!(page(&h).state()["work"]["panels"][0]["count"],2);
+    work(&mut h,W::Undo);
+    assert_eq!(page(&h).work.filter(1),30);
+    work(&mut h,W::Project);
+    work(&mut h,W::Store);
+    work(&mut h,W::Project);
+    work(&mut h,W::New);
+    work(&mut h,W::Project);
+    work(&mut h,W::Restore);
+    assert_eq!(page(&h).work.doc.panels.len(),4);
+}
+
+#[test]
+fn cycle_rejection_delete_and_stale_edits(){
+    let mut p=Boring::open(None).unwrap();
+    p.example();
+    let mut doc=p.project();
+    doc["app"]["panels"][0]["from"]=json!(4);
+    assert!(Boring::open(Some(&doc.to_string())).is_err());
+    p.activate(A::Work(W::Remove));
+    assert!(p.work.doc.panels.iter().all(|q|q.source.is_none()));
+    p.activate(A::Work(W::Undo));
+    assert_eq!(p.work.doc.get(3).unwrap().source,Some(1));
+    assert!(p.edit(&json!({"revision":0,"id":"bs/work/run"})).unwrap().is_err());
+    assert_eq!(p.query("bs-project",&Value::Null).unwrap().unwrap(),p.project());
+}
+
+#[test]
+fn studio_observation_reports_real_changes_and_is_read_only(){
+    let mut h=open(Boring::open(None).unwrap());
+    let before=page(&h).vision(&json!({})).unwrap();
+    let params=json!({"previous":before["token"]});
+    let same=page(&h).vision(&params).unwrap();
+    assert_eq!(same["areas"],json!([]));
+    work(&mut h,W::Example);
+    let p=page(&h);
+    let state=p.state();
+    let after=p.vision(&params).unwrap();
+    assert!(after["areas"].as_array().unwrap().iter().any(|r|r["controls"].to_string().contains("bs/work/panel/")));
+    assert_eq!(state,p.state());
+    assert!(p.vision(&json!({"previous":[]})).is_err());
+    let mut scene=uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(900,600,1.);
+    let viewport=p.work.viewport.get();
+    let map=p.paint_project(&mut scene,Rect::new(50.,40.,820.,540.));
+    assert!(map.iter().all(|(id,r)|id.starts_with("bs/work/")&&r.x>=50.&&r.right()<=870.));
+    assert_eq!(p.work.viewport.get(),viewport);
+}
+
+#[test]
+fn atlas_recipes_open_from_their_group_and_round_trip(){
+    let mut seen=BTreeSet::new();
+    for (i,c) in atlas::CASES.iter().enumerate(){
+        assert!(seen.insert(c.key));
+        let mut h=open(Boring::open(None).unwrap());
+        work(&mut h,W::Atlas);work(&mut h,W::Family(c.group));work(&mut h,W::Case(i));
+        let doc=page(&h).project();
+        assert_eq!(doc["app"]["study"],c.key);
+        assert!(page(&h).work.doc.panels.len()>=2);
+        assert_eq!(Boring::open(Some(&doc.to_string())).unwrap().project(),doc);
+        if i==28{
+            let r=rect(&h,A::Work(W::Object(1,1)));
+            let dest=rect(&h,A::Work(W::Object(1,4)));
+            drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(dest.center_x(),dest.center_y()));
+            assert_eq!(page(&h).work.live[&1].stage[1],Some(2));
+            assert_eq!(page(&h).work.route(2),1);
+        }
+        if i==43{
+            let r=rect(&h,A::Work(W::Scrub(1)));
+            drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.right()-2.,r.center_y()));
+            assert_eq!(page(&h).work.route(2),5);
+        }
+    }
+}
+
+
+#[test]
+fn editor_is_a_complete_page_without_a_device_or_guest(){
+    let mut h=open(Boring::open(None).unwrap());
+    assert_eq!(page(&h).state()["app"],"boring");
+    assert!(page(&h).query("hs-guest",&Value::Null).is_none());
+    assert!(page(&h).query("bs-guest",&Value::Null).is_none());
+    for op in [W::New,W::Project,W::Close,W::Gallery,W::Close,W::Style,W::Chrome]{
+        work(&mut h,op);
+        for (a,_) in &page(&h).hits{
+            assert!(matches!(a,A::Work(_)));
+            assert!(!matches!(a,A::Work(W::Devices|W::Shell|W::Study|W::Target(_)|W::Browser)));
+        }
+    }
+}
+
+#[test]
+fn legacy_host_slots_are_inert_in_saved_projects(){
+    let mut page=Boring::open(None).unwrap();
+    page.activate(A::Work(W::Pattern(7)));
+    page.work.set_slot(1,13);
+    let mut project=page.project();
+    for (i,key) in [(1,"suite"),(17,"host"),(18,"devices")]{project["app"]["bands"][i]=json!(key);}
+    let restored=Boring::open(Some(&project.to_string())).unwrap().project();
+    for i in [1,17,18]{assert_eq!(restored["app"]["bands"][i],"empty");}
+    assert_eq!(restored["app"]["panels"],project["app"]["panels"]);
+}

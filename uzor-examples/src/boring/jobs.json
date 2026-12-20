@@ -1,0 +1,29 @@
+{
+  "format": "uzor.bs.study/1",
+  "source": {
+    "kind": "fixture",
+    "id": "jobs",
+    "revision": 1,
+    "key": "job_id",
+    "columns": ["job_id", "size_MB", "duration_s"],
+    "rows": [
+      ["S01", 9, 12], ["S02", 17, 26], ["S03", 55, 22], ["S04", 42, 34],
+      ["S05", 32, 13], ["S06", 50, 57], ["S07", 22, 49], ["S08", 75, 34],
+      ["S09", 59, 44], ["S10", 87, 59], ["S11", 45, 76], ["S12", 68, 52],
+      ["S13", 91, 82], ["S14", 83, 71], ["S15", 12, 37], ["S16", 31, 63]
+    ]
+  },
+  "views": [
+    {"id": "plot", "kind": "scatter", "source": "jobs", "x": "size_MB", "y": "duration_s"},
+    {"id": "rows", "kind": "table", "source": "jobs", "order": "job_id"},
+    {"id": "detail", "kind": "record", "source": "jobs", "return": "rows"}
+  ],
+  "links": [
+    {"from": "plot.selection", "to": "rows.records", "effect": "filter"},
+    {"from": "rows.primary", "to": "plot.point", "effect": "highlight"},
+    {"from": "rows.open", "to": "detail.record", "effect": "navigate"}
+  ],
+  "environment": {"device": "desktop", "rotated": false, "browser": false, "controls": "end"},
+  "layout": {"policy": "C", "table": "right", "plotPercent": 54},
+  "task": {"id": "inspect-longest", "bounds": [40, 70, 30, 60], "order": "duration_desc"}
+}
