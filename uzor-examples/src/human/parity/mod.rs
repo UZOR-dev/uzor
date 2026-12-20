@@ -2,6 +2,8 @@
 pub mod guest;
 mod input;
 mod view;
+#[cfg(test)]
+mod tests;
 
 use guest::{Guest, Mount};
 use serde_json::{json, Value};
@@ -11,6 +13,8 @@ use uzor::Rect;
 use uzor_framework as fw;
 use crate::page_app::{PageOverlay, PagePanel, PageSpec};
 use input::{Lane, Pointer};
+
+const PLAY_TIMER: u64 = 1;
 
 /// Only the launcher selects file paths. Editing an open file and reloading
 /// gives the new session its own copy of the complete versioned case.
@@ -85,6 +89,14 @@ impl Session {
     fn position(&self) -> usize { self.report["position"].as_u64().unwrap_or(0) as usize }
     fn total(&self) -> usize { self.report["total"].as_u64().unwrap_or(0) as usize }
 
+    // A mismatch may occur on key down, while the case checks its
+    // expectation at key up. Preserve both facts and the original report.
+    fn step_expectation(&self) -> Option<&Value> {
+        let first = &self.report["first"];
+        let step = self.case["steps"].as_array()?.iter().find(|step|step["id"]==first["step_id"])?;
+        step["expect"].get(first["field"].as_str()?)
+    }
+
     fn replay_to(&mut self, n: usize) -> Result<(),String> {
         if n == 0 { return self.execute(json!({"op":"reset"})); }
         let id = self.case["steps"][n-1]["id"].as_str().ok_or("missing checkpoint")?;
@@ -129,7 +141,7 @@ pub struct Viewer {
     index: usize,
     session: Session,
     playing: bool,
-    next_tick: f64,
+    armed: bool,
     tab: Tab,
     linked: bool,
     selected: Lane,
@@ -146,7 +158,7 @@ impl Viewer {
     pub fn new(open: Mount, sources: Vec<Source>) -> Result<Self,String> {
         let session = Session::new(&open, sources.first().ok_or("no cases")?.read()?)?;
         Ok(Self {
-            open, sources, index:0, session, playing:false, next_tick:0., tab:Tab::State,
+            open, sources, index:0, session, playing:false, armed:false, tab:Tab::State,
             linked:true, selected:Lane::A, offset:0, zoom:[0,1], panels:Default::default(),
             controls:vec![], pointer:Default::default(), problem:None, generation:1,
         })
@@ -213,8 +225,8 @@ impl Viewer {
                         if self.session.position() == self.session.total() {
                             self.session.execute(json!({"op":"reset"}))?;
                         }
-                        self.playing = true;
-                        self.next_tick = 0.;
+                        self.advance()?;
+                        self.playing = self.session.position()<self.session.total();
                     }
                     Pause => self.session.execute(json!({"op":"pause"}))?,
                     Replay => self.session.execute(json!({"op":"replay"}))?,
@@ -222,11 +234,19 @@ impl Viewer {
                     Reset => self.session.execute(json!({"op":"reset"}))?,
                     Seek(n) => self.session.replay_to(n)?,
                     First => {
-                        let id = &self.session.report["first"]["step_id"];
+                        let r = &self.session.report;
+                        let id = &r["first"]["step_id"];
                         if id.is_null() { return Ok(()); }
-                        let n = self.session.case["steps"].as_array().unwrap().iter()
-                            .position(|s| &s["id"]==id).ok_or("difference outside the recorded scenario")?;
-                        self.session.replay_to(n+1)?;
+                        if let Some(n) = self.session.case["steps"].as_array().unwrap().iter()
+                            .position(|s| &s["id"]==id) {
+                            self.session.replay_to(n+1)?;
+                        } else {
+                            // A manual gesture has no case step to replay.
+                            // Keep the live pair and reveal the exact event.
+                            self.tab = self::Tab::Events;
+                            self.offset = r["events"].as_array().and_then(|events| events.iter().rev()
+                                .position(|e|e["seq"]==r["first"]["seq"])).ok_or("event unavailable")?;
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -248,7 +268,8 @@ impl Viewer {
         json!({
             "version":1,"case":r["case_id"],"generation":self.generation,
             "position":r["position"],"total":r["total"],"status":r["status"],
-            "first":r["first"],"problem":self.problem,"playing":self.playing,"linked":self.linked,
+            "first":r["first"],"step_expectation":self.session.step_expectation(),
+            "problem":self.problem,"playing":self.playing,"linked":self.linked,
             "selected":self.selected.id(),"capture":self.pointer.owner.map(|o|o.lane.id()),
             "tab":self.tab.id(),"manual":self.session.manual,"viewport":self.session.viewport,
             "size":self.session.size,"layers":guest::LAYERS.map(|s|self.frame(s).is_some()),
@@ -270,19 +291,28 @@ impl fw::App for Viewer {
     fn overlay_body(&mut self,cx:&mut fw::OverlayCx<'_, PageSpec>) { match cx.id {} }
 
     fn panel(&mut self, cx: &mut fw::PanelCx<'_,PageSpec>) {
-        let now = cx.time.now.0;
-        if self.playing && now >= self.next_tick {
-            let result = self.advance();
-            self.record_error(result);
-            self.next_tick = now+0.65;
+        // The timer owns advancement. Screenshots, layout passes and idle
+        // repaints cannot dispatch a case step or reproduce a side effect.
+        if self.playing != self.armed {
+            self.armed = self.playing;
+            let timer = if self.playing {
+                fw::CadenceCmd::WakeAt {token:PLAY_TIMER, at:fw::Seconds(cx.time.now.0+0.65)}
+            } else {
+                fw::CadenceCmd::Cancel {token:PLAY_TIMER}
+            };
+            cx.out.command(fw::AppCommand::Cadence(timer));
         }
-        if self.playing { cx.out.request_frame(); }
         self.draw(cx.rect, cx.render);
     }
 
     fn intent(&mut self, intent:fw::Intent<PageSpec>, cx:&mut fw::IntentCx<'_,PageSpec>) {
         use fw::{AppCommand, Intent, UnhandledInput, WindowIntent};
         let (win,result) = match intent {
+            Intent::Timer(PLAY_TIMER) if self.playing => {
+                self.armed = false;
+                let Some(window) = cx.view.windows.first() else { return; };
+                (window.id,self.advance())
+            }
             Intent::Window(WindowIntent::Opened{win,..}) => {
                 cx.command(AppCommand::Layout(fw::LayoutCmd::SetChrome{win,visible:false,height:0.}));
                 cx.command(AppCommand::Layout(fw::LayoutCmd::OpenPanel{win,panel:PagePanel,at:fw::DockTarget::Root}));
@@ -326,13 +356,9 @@ impl fw::App for Viewer {
     fn automation_command(&mut self, cmd:&Value) -> Option<Result<Value,String>> {
         Some((|| {
             let id = cmd["id"].as_str().ok_or("missing control id")?;
-            if id == "blur" {
-                self.blur()?;
-            } else {
-                if self.pointer.owner.is_some() { return Err("finish the active drag first".into()); }
-                let (action,_) = self.controls.iter().find(|(a,_)|a.id()==id).ok_or("control unavailable")?;
-                self.act(*action)?;
-            }
+            if self.pointer.owner.is_some() { return Err("finish the active drag first".into()); }
+            let (action,_) = self.controls.iter().find(|(a,_)|a.id()==id).ok_or("control unavailable")?;
+            self.act(*action)?;
             Ok(self.state())
         })())
     }

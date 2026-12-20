@@ -51,6 +51,17 @@ fn name(id:&str) -> &str {
     }
 }
 
+fn step_title(id:&str) -> &str {
+    match id {
+        "blocked_click"=>"Клик", "blocked_wheel"=>"Колесо", "list_scroll"=>"Список",
+        "grab_again"=>"Повтор", "outside_again"=>"Выход 2", "grab"=>"Захват",
+        "outside"=>"Выход", "release"=>"Отпустить", "blur"=>"Потеря", "reopen"=>"Возврат",
+        "initial"=>"Старт", "reload"=>"Обновить", "focus"=>"Фокус", "edit"=>"Ввод",
+        "commit"=>"Принять", "choose"=>"Выбор", "open"=>"Открыть", "save"=>"Запись",
+        "escape"=>"Esc", "saved"=>"Итог", "edge"=>"Край", _=>id,
+    }
+}
+
 fn button(d:&mut Draw<'_>,action:A,x:f64,y:f64,w:f64,title:&str,active:bool) {
     let hot = d.hit(action,x,y,w,30.);
     d.rect(if active {HIGHLIGHT} else if hot {"#3b434f"} else {"#262c34"},x,y,w,30.,6.);
@@ -189,6 +200,22 @@ impl Viewer {
         button(d,A::Zoom(lane),x+w-82.,70.,62.,&zoom,false);
         d.rect(if selected {color} else {LINE},r.x-1.,r.y-1.,r.width+2.,r.height+2.,1.);
         self.image(d,id,r);
+        if self.tab==Tab::Hits {
+            let report = &self.session.report;
+            let other = if lane==Lane::A {"b"} else {"a"};
+            let bounds = |side:&str| report[side]["interaction"]["bounds"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let [vw,vh] = self.session.viewport;
+            for target in bounds(id) {
+                let matched = bounds(other).iter().find(|peer|peer["name"]==target["name"]);
+                if matched.is_some_and(|peer|peer["clipped"]==target["clipped"]) { continue; }
+                let Ok([x,y,w,h]) = serde_json::from_value::<[f64;4]>(target["clipped"].clone()) else { continue };
+                let left = r.x+x*r.width/vw;
+                let top = r.y+y*r.height/vh;
+                let right = left+w*r.width/vw;
+                let bottom = top+h*r.height/vh;
+                d.path("#ff6944",&[(left,top),(right,top),(right,bottom),(left,bottom),(left,top)],2.);
+            }
+        }
         // A replay marker is a viewer annotation. Raster and hit-test
         // comparisons still refer to the unmodified guest buffers.
         let cursor = &self.session.report[id]["interaction"]["cursor"];
@@ -218,15 +245,20 @@ impl Viewer {
             let bad = first["step_id"]==step["id"];
             let color = if bad {DIFF} else if hot {INK} else if i<s.position() {AQUA} else {LINE};
             d.rect(color,x,y+11.,dx-3.,if i+1==s.position() {6.} else {3.},1.);
-            d.mid(&short(step["id"].as_str().unwrap_or("?"),((dx-3.)/7.) as usize),
+            d.mid(&short(step_title(step["id"].as_str().unwrap_or("?")),((dx-3.)/7.) as usize),
                 x+(dx-3.)/2.,y+30.,11,if bad {DIFF} else if i+1==s.position() {INK} else {DIM});
         }
         if let Some(message) = &self.problem {
             d.label(&short(message,106),244.,y+62.,14,DIFF);
         } else if first.is_object() {
-            d.label(&format!("{}   /   {}",show(&first["step_id"],20),show(&first["field"],30)),244.,y+62.,14,DIFF);
-            d.label(&format!("A   {}       B   {}       Ожидалось   {}",show(&first["a"],12),
-                show(&first["b"],12),show(&first["expected"],12)),690.,y+62.,13,INK);
+            d.label(&format!("#{}    {}   /   {}",first["seq"],show(&first["step_id"],16),show(&first["field"],25)),244.,y+62.,14,DIFF);
+            let expectation = if first["has_expectation"]==true {
+                format!("Ожидалось    {}",show(&first["expected"],14))
+            } else if let Some(expected)=s.step_expectation() {
+                format!("Ожидание шага    {}",show(expected,14))
+            } else { String::new() };
+            d.label(&format!("A   {}       B   {}       {}",show(&first["a"],12),
+                show(&first["b"],12),expectation),690.,y+62.,13,INK);
             button(d,A::First,w-179.,y+12.,158.,"К расхождению",true);
         } else {
             let text = if s.report["interactive"]==true { "Ручной ввод   /   Для чистой проверки нажмите «Повторить»".into() }
@@ -290,16 +322,33 @@ impl Viewer {
                 Tab::Events => {
                     let e = &data[count-1-idx];
                     let route = &e[selected]["route"];
+                    let input = &e["input"][selected];
+                    let origin = &e["input"]["method"];
+                    let action = match input["phase"].as_str() {
+                        Some(phase) => format!("{} · {}",show(origin,8),short(phase,8)),
+                        None => show(origin,14),
+                    };
+                    if r["first"]["seq"]==e["seq"] {
+                        d.rect("#392920",x,top,w-x-20.,25.,0.);
+                        d.rect(DIFF,x,top,2.,25.,0.);
+                    }
                     d.label(&format!("#{}   {} ms",e["seq"],e["t_ms"]),x+10.,ty,12,DIM);
                     d.label(&show(&e["step_id"],22),x+152.,ty,13,INK);
                     d.label(&show(&e["mode"],12),x+342.,ty,12,DIM);
-                    d.label(&show(&e["input"]["method"],14),x+455.,ty,13,INK);
+                    d.label(&action,x+455.,ty,13,INK);
                     d.label(&format!("{}   /   {}",selected.to_uppercase(),show(&route["target"],19)),x+600.,ty,13,AQUA);
                     d.label(&show(&route["layer"],16),x+815.,ty,13,DIM);
                 }
                 _ => if let Some((key,value)) = data.as_object().and_then(|o|o.iter().nth(idx)) {
                     d.label(&short(key,20),x+10.,ty,13,DIM);
-                    d.label(&show(value,60),x+185.,ty,13,INK);
+                    let text = if key=="examples" {
+                        let point = &value[0];
+                        if point.is_object() {
+                            format!("{}  ({}, {})     A  {}     B  {}",show(&point["kind"],8),point["x"],point["y"],
+                                show(&point["a"]["target"],12),show(&point["b"]["target"],12))
+                        } else { "—".into() }
+                    } else { show(value,60) };
+                    d.label(&text,x+185.,ty,13,if key=="changed" && value!=0 {DIFF} else {INK});
                 }
             }
         }

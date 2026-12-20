@@ -74,9 +74,11 @@ impl Guest for Wire {
         let mut report: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
         let size = dimensions(&report)?;
         let images = report.as_object_mut().and_then(|r| r.remove("images")).unwrap_or_default();
-        for (frame, layer) in self.frames.iter_mut().zip(LAYERS) {
+        let mut frames: [Option<Vec<u8>>;4] = Default::default();
+        for (frame, layer) in frames.iter_mut().zip(LAYERS) {
             *frame = images[layer].as_str().map(|b64| decode(b64, size)).transpose()?;
         }
+        self.frames = frames;
         Ok(report)
     }
 
