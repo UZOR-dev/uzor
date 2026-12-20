@@ -7,9 +7,18 @@ does not treat rig interpolation, an editing grid or a sound bank as evidence.
 
 ## Open one interval
 
-Start with a local input and a new media directory. Use a continuous interval
-up to 30 seconds. On the Flint workstation the launcher supplies prepared
-models and libraries to its child process.
+Start with a local input and a new review directory. Use a continuous interval
+up to 30 seconds. On Flint the launcher prepares the selected libraries and
+models under `./runtime/studio-inspect`. Use the printed
+`localReview/Project` for repeated edits, playback and Uzor Dev. If the
+requested destination is on E, a successful run also publishes a complete
+review archive there. Its relative project and report links are preserved.
+
+The worker launcher lives in `./cicd/uzor/scripts`.
+It selects the materialized `uzor-studio-dev.exe` under
+`./bin`. Integrate the native worker
+and launcher together. The launcher passes `--work-root` to the native
+inspector and needs a build with that option.
 
 ~~~powershell
 $scan = 'cicd/uzor/scripts/studio_inspect.py'
@@ -47,10 +56,53 @@ platform URL as source and `--attach FILE --origin SECONDS`. Supply
   into `withheld`. They stay out of speech events and WebVTT. Check names,
   residual errors and overlaps against `mix.wav`. These checks are heuristic.
 
+## Repeat a local review on Flint
+
+The archive holds the original. For off-volume input the native inspector
+reads the blocks requested by FFmpeg, with 512 KiB blocks and a 128 MiB
+cap per source revision. The cache key includes the resolved path, file
+identity, size and modification time. Reuse still checks source metadata.
+Header and tail bytes are included. A file changed in place without any
+metadata change needs a distinct revision. The local adapter uses bounded
+HTTP ranges on loopback. FFmpeg and ffprobe must support both
+`request_size` and `initial_request_size` for this path.
+
+Check `source.localBlocks.archiveBytesRead` in report.json and
+`assetBytesImported` in the launcher receipt. Both should be zero on a
+warm repeat of the same interval. The review still runs inference and
+decoding. Compare project hashes and original timestamps across runs.
+Use a new output directory each time. Fresh platform requests and new
+intervals may require new input. The prepared asset revision is pinned by
+the launcher helper. Advance it deliberately when changing the provisioned
+Python packages or models.
+
+On this workstation the launcher reserves 5 GiB of free space and budgets
+6 GiB for its managed working set. These are preflight estimates. Previous
+reviews, incomplete imports and scratch count toward the working set.
+No automatic eviction runs. Use Marvis Trash for authorized retirement
+after checking the finished archive.
+
+### Rendering boundary
+
+`frame_output.rs` isolates the current premultiplied RGBA8 and PNG output
+for Inspect, editor captures, video pipes, live feeds, motion layers and
+thumbnails. The draw entry accepts a shared RenderContext. The current
+adapter still uses tiny-skia. Checkpoints in mod.rs and composer.rs, Art
+surfaces in dust.rs and gallery.rs, and raster tests retain their existing
+backend. The studio-urx feature supplies 3D rendering. Switch the shared
+readback only after Uzor Dev supplies the corresponding general output and
+the alpha, pixel dimensions, PNG and hit rectangles match.
+
+On workspace run the Flint Cargo runner with `--dry-run` first and verify
+the Studio worktree and `./target`.
+The worker uses `--task studio uzor dev -- build -p uzor-examples --features
+native,studio-urx --bin uzor-studio --config profile.dev.debug=0`. Keep
+the normal dev assertions and avoid per-package optimization overrides.
+
 ## Inspect a conversation
 
 The launcher expands `--deep` to local `--audio-models DIR` and
-`--vision-models DIR` in `./media/InspectPeople/Models`.
+`--vision-models DIR` staged from the InspectPeople model collection.
 The adapters are embedded in Studio. Inference uses local CPU runtimes and
 external weights. Keep the weights and generated media outside the source tree.
 
