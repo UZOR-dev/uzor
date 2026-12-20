@@ -10,7 +10,7 @@ from sources import digest, write_json, SEP_HASH
 from alerts import detect
 
 
-def repeat_layer(y):
+def repeat_layer(y,estimate=None):
     # Infer a sample-exact repeat. Most music does not have one.
     mono = y.mean(1)
     n = len(y)
@@ -21,6 +21,9 @@ def repeat_layer(y):
     info = dict(lag=lag,correlation=float(corr[lag]),accepted=False)
     if corr[lag]<.18:
         return np.zeros_like(y), info
+    if estimate is not None:
+        info.update(accepted=True,method="stereo pair agreement with partial cycles, highpass 22 Hz")
+        return estimate(y,lag),info
     copies = (n+lag-1)//lag
     stack = np.pad(y,((0,copies*lag-n),(0,0)),constant_values=np.nan).reshape(copies,lag,2)
     # Downweight non-repeating transients within each short part of a cycle.
@@ -132,6 +135,14 @@ def separate(mid,labels,net):
         # Never overwrite another speaker outside this ambiguous region.
         u = np.arange(lo,hi)
         fade = np.minimum(np.clip((u-lo)/2400,0,1),np.clip((hi-u)/2400,0,1))
+        if hasattr(net,"pair") and left and right and right[0]!=primary:
+            # Keep long context for ordering the network outputs, then hand
+            # distant exclusive turns back to their full-rate speech track.
+            guard = round(.24*RATE)
+            transition = RATE//10
+            depth = np.minimum(u-a,b-u)
+            fade *= np.clip(1+(depth+guard)/transition,0,1)
+            item.update(guardSamples=guard,transitionSamples=transition)
         allowed = np.isin(region,[primary,secondary,"overlap","unknown"])
         wet = fade*uniform_filter1d(allowed.astype(float),961)
         for k,x in zip((primary,secondary),pair.T):
@@ -148,13 +159,18 @@ def spans(labels,first,size):
             for i,j,key in ia.runs(labels)]
 
 
-def activity(y):
+def activity(y,join_short_gaps=False):
     # Independent waveform activity proxy, including simultaneous outputs.
     from scipy.ndimage import binary_closing, binary_opening
     a = y.mean(1)
     rms = np.sqrt((np.pad(a,(0,(-len(a))%ia.TICK)).reshape(-1,ia.TICK)**2).mean(1))
     active = rms>max(.002,np.percentile(rms,97)*.065)
-    active = binary_opening(np.pad(active,12),iterations=2)
+    active = np.pad(active,12)
+    if join_short_gaps:
+        # A brief stop between consonants must not remove both short bursts
+        # when the minimum-duration test is applied. No gain or PCM changes.
+        active = binary_closing(active,iterations=2)
+    active = binary_opening(active,iterations=2)
     return binary_closing(active,iterations=6)[12:-12]
 
 
@@ -167,15 +183,14 @@ def analyze(source,folder,first,model,models,net,provenance):
     y = pcm/32768.
     raw_labels,_ = ia.speakers(ia.mono(pcm),models)
     tags = ia.sounds(ia.mono(pcm),models,first,len(pcm))
-    background,period = repeat_layer(y)
     adaptive = hasattr(net,"pair")
     if adaptive:
         from isolation import highpass, periodic, vocals
-        if period["accepted"]:
-            # Keep musical bass. Suppress subsonic drift before copy comparison.
-            filtered = signal.sosfiltfilt(signal.butter(4,22,"highpass",fs=RATE,output="sos"),y,axis=0)
-            background = periodic(filtered,period["lag"])
-            period["method"] = "pair agreement, highpass 22 Hz"
+        # Reject drift before searching for repeats as well as comparing copies.
+        filtered = signal.sosfiltfilt(signal.butter(4,22,"highpass",fs=RATE,output="sos"),y,axis=0)
+        background,period = repeat_layer(filtered,periodic)
+    else:
+        background,period = repeat_layer(y)
     alert,events = alert_layer(y-background,model)
     clean = y-background-alert
     bed = None
@@ -209,10 +224,12 @@ def analyze(source,folder,first,model,models,net,provenance):
                      rmsDbfs=float(10*np.log10(1e-12+np.mean(x*x))))
         if voice:
             track["active"] = [[first+a*ia.TICK,first+min(b*ia.TICK,len(data))]
-                               for a,b,key in ia.runs(activity(x)) if key]
+                               for a,b,key in ia.runs(activity(x,join_short_gaps=adaptive)) if key]
+            if adaptive:
+                track["activityMethod"] = "20 ms RMS, close 80 ms, open 100 ms, close 240 ms"
         tracks.append(track)
     for name,x in voices.items():
-        method = "highpass, spectral gate, MossFormer2 on overlaps" if adaptive else "mono spectral gate + bounded SepFormer windows"
+        method = "highpass, spectral gate, MossFormer2 with estimated high band on overlaps" if adaptive else "mono spectral gate + bounded SepFormer windows"
         add(name,np.column_stack([x,x]),"speech",method,voice=name)
     if bed is not None:
         add("bed",bed,"accompaniment_candidate","HDemucs non-vocal complement, includes other sounds")

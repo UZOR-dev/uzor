@@ -28,19 +28,21 @@ def highpass(x):
 
 
 def periodic(y,lag):
-    # Pick copies by pair agreement. The loudest voice or the most often
-    # voiced phase must not become the backing template. Require two votes.
-    count = min(16,len(y)//lag)
-    stack = y[:count*lag].reshape(count,lag,2)
-    mono = stack.mean(2)
+    # Compare both channels and use the last fragment only where it exists.
+    # Padding must neither cast an agreement vote nor attenuate the template.
+    count = min(16,(len(y)+lag-1)//lag)
+    size = min(count*lag,len(y))
+    stack = np.pad(y[:size],((0,count*lag-size),(0,0))).reshape(count,lag,2)
+    lengths = np.minimum(lag,size-lag*np.arange(count))
     distance = np.full((count,lag),np.inf)
     for i in range(count):
         for j in range(i):
-            error = uniform_filter1d((mono[i]-mono[j])**2,1441)
-            np.minimum(distance[i],error,out=distance[i])
-            np.minimum(distance[j],error,out=distance[j])
-    weights = uniform_filter1d(1/(distance+1e-6)**2,481,axis=1)
-    weights = np.maximum(0,weights)
+            end = lengths[i]
+            error = uniform_filter1d(np.mean((stack[i,:end]-stack[j,:end])**2,1),1441)
+            for k in (i,j):
+                np.minimum(distance[k,:end],error,out=distance[k,:end])
+    weights = uniform_filter1d(1/(distance+1e-6)**2,481,axis=1).clip(0)
+    weights *= np.arange(lag)[None,:]<lengths[:,None]
     pattern = (stack*weights[:,:,None]).sum(0)/weights.sum(0).clip(1e-9)[:,None]
     return np.tile(pattern,(len(y)//lag+1,1))[:len(y)]
 
@@ -86,6 +88,30 @@ def vocals(net,pcm):
     return signal.resample_poly(out/weight[:,None],160,147,axis=0)[:len(pcm)]
 
 
+def restore_band(mid,pair):
+    # Recover the missing band from the full-rate signal. The separator sees
+    # only 16 kHz audio. Neighboring sibilance supplies ownership evidence.
+    kw = dict(fs=RATE,nperseg=1536,noverlap=1296)
+    f,_,z = signal.stft(np.vstack([mid,pair.T]),**kw)
+    x,y = z[0],z[1:]
+    upper = np.searchsorted(f,6800)
+    power = (abs(y[:,(f>=6000)&(f<7500)])**2).sum(1)
+    power = uniform_filter1d(power,5,axis=1).clip(0)
+    # Leave unrelated high-frequency energy unassigned when the nearby
+    # speech band is silent. Limit extrapolation over bright effects.
+    high = uniform_filter1d((abs(x[upper:])**2).sum(0),5).clip(0)
+    share = power/np.maximum(power.sum(0)+1e-8,high/64.)
+    # A single bright partial (alarm, whistle) is not evidence of speech.
+    # Keep line-dominated frames in the residual.
+    hf = abs(x[f>=8000])**2
+    concentration = hf.max(0)/(hf.sum(0)+1e-12)
+    share *= np.clip((.35-concentration)/.2,0,1)
+    ramp = ((f[upper:]-6800)/950).clip(0,1)
+    target = x[upper:][None]*share[:,None]
+    y[:,upper:] += ramp[None,:,None]*(target-y[:,upper:])
+    return signal.istft(y,**kw)[1].T[:len(mid)]
+
+
 def paired(net,y):
     # Match the unordered pair in adjacent 4 s chunks by waveform correlation
     # on shared context. A single global scale fit retains the local dynamics.
@@ -110,7 +136,8 @@ def paired(net,y):
         window = np.minimum(1,np.minimum(np.arange(len(part))+1,len(part)-np.arange(len(part)))/8000)
         result[start:end] += output*window[:,None]
         weight[start:end] += window
-    return signal.resample_poly(result/weight[:,None],3,1,axis=0)[:len(y)]
+    pair = signal.resample_poly(result/weight[:,None],3,1,axis=0)[:len(y)]
+    return restore_band(y,pair)
 
 
 class Isolator:
