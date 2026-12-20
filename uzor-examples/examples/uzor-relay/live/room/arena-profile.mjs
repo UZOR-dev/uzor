@@ -7,9 +7,10 @@ export function seedArena(script){
  gear[8]=60;gear[11]=60;gear[15]=17239;gear[57]=10;gear[71]=7;
  const settings={res:512,retro:false,volume:0,music:0,detailVersion:2};
  if(script==='@keys'){
-    settings.binding={slide0:'ControlLeft',slide1:'ControlRight',slide2:'KeyX',camera0:'KeyV'};
+    settings.binding={slide0:'KeyX',camera0:'KeyV'};
  }
  if(script==='@rewards'){
+    settings.binding={slide0:'ControlLeft',slide1:'ControlRight',slide2:'KeyX'};
     gear[3]=20;gear[5]=12;gear[6]=6;gear[7]=3;gear[189]=1;
  }
  if(script==='@stall'){
@@ -49,8 +50,39 @@ function summary(values){
  return {mean:ms(values.reduce((s,n)=>s+n,0)/values.length),
     p50:ms(sorted[Math.ceil(values.length*.5)-1]),p95:ms(sorted[Math.ceil(values.length*.95)-1])}
 }
-// Browser accelerators are outside the virtual keyboard. Probe the cancelable
-// lifecycle event separately, without sending a real close command to the OS.
+// Exercise the real lock state machine with an isolated, deferred keyboard.
+// No host shortcut, fullscreen or keyboard permission is needed by this test.
+async function checkLock(){
+ let unlocks=0;
+ const requests=[];
+ const keyboard=gameKeyboard({
+   lock:codes=>new Promise((resolve,reject)=>requests.push({codes,resolve,reject})),
+   unlock:()=>unlocks++
+ });
+ const start=()=>keyboard.acquire(settings.binding);
+ const first=start();
+ await start();
+ const codes=requests[0].codes;
+ if(requests.length!==1||!['KeyW','ControlLeft','ControlRight','ShiftLeft','ShiftRight','Space','KeyV'].every(k=>codes.includes(k))||
+    codes.includes('Escape')||codes.includes('Tab'))throw Error('Incorrect keyboard scope');
+ keyboard.release();
+ const next=start();
+ requests[1].resolve();await next;
+ requests[0].resolve();await first;
+ if(keyboard.state!=='active'||unlocks!==1)throw Error('Late lock cancelled a new session');
+ keyboard.release();keyboard.release();
+ if(keyboard.state!=='off'||unlocks!==2)throw Error('Keyboard remained locked');
+ const denied=start();
+ requests[2].reject(Error('permission denied'));await denied;
+ await start();
+ if(keyboard.state!=='denied'||requests.length!==3)throw Error('Unexpected lock retry');
+ keyboard.release();
+ const late=start();
+ keyboard.release();requests[3].resolve();await late;
+ if(keyboard.state!=='off'||unlocks!==4)throw Error('Late keyboard grant');
+ return codes.length;
+}
+
 async function checkKeys({command,observe,mode,tap,pump,expect}){
  const down=code=>command({op:'down',code}),up=code=>command({op:'up',code});
  const checkExit=async expected=>{
@@ -58,11 +90,13 @@ async function checkKeys({command,observe,mode,tap,pump,expect}){
     if(guarded!==expected)throw Error('Incorrect Ctrl exit guard '+guarded);
  };
  await pump(20);
- if(!await observe("settings.binding.slide0==='KeyX'&&settings.binding.camera0==='KeyV'"))
+ if(!await observe("settings.binding.slide0==='ControlLeft'&&settings.binding.slide1==='ControlRight'&&settings.binding.camera0==='KeyV'"))
     throw Error('Legacy binding migration');
+ const scope=await observe('('+checkLock.toString()+')()');
  await checkExit(false);
  for(const code of ['ControlLeft','ControlRight']){
     await tap('KeyR');await down('KeyW');await pump(6);await down(code);await pump(4);
+    await expect({sliding:true});
     await tap('Space');await pump(12);await tap('Space');await pump(3);
     await expect({hall:true,modal:'',doubleJump:true,sliding:false,virtualLocked:true});
     await checkExit(true);
@@ -77,15 +111,35 @@ async function checkKeys({command,observe,mode,tap,pump,expect}){
  await down('ControlLeft');await down('ControlRight');await up('ControlLeft');
  await checkExit(true);await tap('Escape');await checkExit(false);
  await up('ControlRight');await tap('Escape');
- await tap('KeyR');await down('KeyW');await down('KeyX');await pump(4);
+ for(const order of [
+    ['ControlLeft','ShiftLeft','KeyW'],['ShiftRight','KeyW','ControlRight'],
+    ['KeyW','ControlRight','ShiftLeft'],['ControlRight','KeyW','ShiftRight'],
+    ['ShiftLeft','ControlRight','KeyW'],['KeyW','ShiftRight','ControlLeft']
+ ]){
+    for(const key of order)await down(key);
+    if(!await observe('keys===(1<<motionBits.forward|1<<motionBits.walk|1<<motionBits.slide)'))throw Error('Missing movement bit for '+order);
+    await checkExit(true);
+    for(const key of order)await up(key);
+    if(!await observe('keys===0'))throw Error('Stuck movement for '+order);
+    await checkExit(false);
+ }
+ await tap('KeyR');await down('ControlLeft');await down('KeyW');await pump(4);
  await expect({sliding:true});
  await tap('Space');await pump(12);await tap('Space');await pump(2);
  await expect({dashing:true,doubleJump:true,virtualLocked:true,pointerLocked:false,modal:''});
- await up('KeyX');await up('KeyW');await checkExit(false);
+ await up('ControlLeft');await up('KeyW');await checkExit(false);
+ await tap('Escape');await command({op:'click',id:'settings'});
+ const bind=async key=>{
+    await command({op:'click',id:'bind:slide0'});await tap(key);
+    if(await observe('settings.binding.slide0')!==key)throw Error('Cannot bind '+key);
+ };
+ await bind('KeyX');await bind('ControlLeft');
+ await tap('Escape');await tap('Escape');
+ await expect({modal:'',virtualLocked:true});
  const state=await observe('uzorDev.observe()');
  if(state.render.room.backend!==mode||state.render.room.losses||await observe('!!sessionHealth.fault'))
     throw Error('Renderer or script error');
- return {backend:mode,ctrlExits:await observe('sessionHealth.ctrlExits'),dash:state.dashing,double:state.doubleJump};
+ return {backend:mode,scope,ctrlExits:await observe('sessionHealth.ctrlExits'),dash:state.dashing,double:state.doubleJump};
 }
 
 export async function profileArena({command,observe,memorySample,mode,script}){
@@ -127,7 +181,16 @@ export async function profileArena({command,observe,memorySample,mode,script}){
     const at=await observe('uzorDev.observe().combat[58]');
     await expect({pendingLevels:1,modal:'',virtualLocked:true});
     await pump(600);await pump(590);await expect({modal:''});
+    await command({op:'down',code:'KeyW'});await command({op:'down',code:'ControlLeft'});
+    await pump(4);await expect({sliding:true});
     await pump(20);await expect({modal:'reward',virtualLocked:false});
+    await command({op:'up',code:'KeyW'});await tap('KeyW');await tap('Digit1');
+    await expect({pendingLevels:1,modal:'reward'});
+    if(!await observe('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))&&sessionHealth.ctrlMode==="virtual"'))
+       throw Error('Reward lost the Ctrl guard');
+    await command({op:'up',code:'ControlLeft'});
+    if(!await observe('window.dispatchEvent(new Event("beforeunload",{cancelable:true}))&&keys===0'))
+       throw Error('Reward left keys pressed');
     const delay=await observe('uzorDev.observe().combat[58]')-at;
     if(Math.abs(delay-10)>.01)throw Error('Reward spacing '+delay);
     await tap('Escape');await pump(17);await expect({rewardLater:true,modal:''});

@@ -458,7 +458,7 @@ const stops=[
  ['Volt Run','Рассвет',174,'#edff70','#e87141','#793994','depth']
 ];
 const lessons=[
- ['Атриум','Прыгай второй раз в воздухе. С разбега уходи в слайд и прыгай для рывка.','ПРОБЕЛ × 2  /  X + ПРОБЕЛ'],
+ ['Атриум','Прыгай второй раз в воздухе. С разбега уходи в слайд и прыгай для рывка.','ПРОБЕЛ × 2  /  CTRL + ПРОБЕЛ'],
  ['Бюро','Удерживай крюк на стене, чтобы перелететь на ярус. Мелких противников можно подтянуть к себе.','ТРОС'],
  ['Прачечная','Скользи по наклонным граням. На прямой стене разбегись и прыгни вдоль неё.','СКЛОН 45°'],
  ['Литейная','На стене нажми прыжок для отскока или приседание для рывка.','БЕГ ПО СТЕНЕ'],
@@ -478,12 +478,60 @@ const devPointer=createUzorPointer();
 // A DevControl session owns a different cursor for its whole lifetime.
 let devSession=new URLSearchParams(location.search).has('uzor-dev');
 const playing=()=>inside&&!modal&&!child&&!pc;
+// An arena reward can interrupt a running slide between Ctrl and W.
+const playOrReward=()=>playing()||inside&&modal==='reward'&&!child&&!pc&&hall();
 const playerLocked=()=>document.pointerLockElement===canvas;
 let owned=false,pendingLock=false,lockFailed=false,touchPlay=false,lockFromKey=false;
 let escapeDown=0,escapeUnlock=0;
+// Chrome routes reserved chords by the physical key, including every modifier
+// combination. Keep Escape and browser tab navigation outside the request.
+const keyboardAvailable=()=>!devSession&&window===top&&window.isSecureContext&&document.fullscreenEnabled&&
+ typeof navigator.keyboard?.lock==='function'&&typeof navigator.keyboard.unlock==='function';
+const playScreen=()=>document.fullscreenElement===document.documentElement;
+function gameKeyboard(port){
+ let state='off',generation=0;
+ return {
+   get state(){return state},
+   async acquire(bindings){
+     if(state!=='off')return;
+     const ticket=++generation;
+     state='pending';
+     const codes=new Set(['KeyW',...Object.values(bindings)]);
+     codes.delete('Tab');
+     try{
+       await port.lock([...codes]);
+       if(ticket===generation)state='active';
+       else if(state==='off')port.unlock();
+     }catch{if(ticket===generation)state='denied'}
+   },
+   release(){
+     if(state==='off')return;
+     ++generation;
+     const locked=state!=='denied';
+     state='off';
+     if(locked)port.unlock()
+   }
+ }
+}
+let playKeys=null,fullRequest=false,fullDenied=false,warnedCtrl=false;
+function syncKeyboard(){
+ if(!playOrReward()||touchPlay||!playScreen()||document.hidden||!document.hasFocus()||!keyboardAvailable()){
+   playKeys?.release();return
+ }
+ playKeys??=gameKeyboard(navigator.keyboard);
+ playKeys.acquire(settings.binding)
+}
+function enterPlay(e){
+ // Pointer lock must run before fullscreen consumes this user activation.
+ requestLook(e);
+ if(devSession||touchPlay||!playing()||!e.isTrusted||devPointer.isInjected(e))return;
+ if(playScreen()){syncKeyboard();return}
+ if(e.code!=='Escape'&&settings.autoFull&&keyboardAvailable()&&!fullDenied&&!fullRequest&&!document.fullscreenElement)
+   displayMode()
+}
 function beginDev(){
  if(!devSession){
-   if(owned||pendingLock||document.pointerLockElement||document.fullscreenElement)throw Error('Use a separate Uzor Dev session');
+   if(owned||pendingLock||fullRequest||document.pointerLockElement||document.fullscreenElement)throw Error('Use a separate Uzor Dev session');
    devSession=true;
    clearInput();
    syncDev();
@@ -492,9 +540,10 @@ function beginDev(){
 function syncDev(){
  devPointer.lock(devSession&&playing()&&!touchPlay&&settings.mouse==='lock'?canvas:null);
 }
-function releaseLook(){
+function releaseLook(keepKeys=false){
  devPointer.lock(null);
  if(devSession)return;
+ if(!keepKeys)playKeys?.release();
  owned=false;
  if(playerLocked())document.exitPointerLock();
 }
@@ -514,23 +563,38 @@ document.addEventListener('pointerlockchange',()=>{
  if(devSession)return;
  pendingLock=false;
  if(playerLocked()){
-   if(!playing()||settings.mouse!=='lock'){releaseLook();return}
+   if(!playing()||settings.mouse!=='lock'){releaseLook(playOrReward());return}
    owned=true;escapeUnlock=0;lockFailed=false;releaseGesture();
  }else if(owned){
    owned=false;
    if(playing()&&performance.now()>escapeDown){escapeUnlock=performance.now()+150;pauseMenu()}
  }
 });
-function displayMode(){
- if(devSession||!document.fullscreenEnabled)return;
+async function displayMode(manual=false){
+ if(devSession||fullRequest||!document.fullscreenEnabled)return;
+ const open=!document.fullscreenElement;
+ fullRequest=true;
  try{
-   const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
-   p?.catch(()=>{});
- }catch{}
+   if(open)await document.documentElement.requestFullscreen();
+   else await document.exitFullscreen();
+   fullDenied=false;
+   if(manual){settings.autoFull=open;persist()}
+   syncKeyboard()
+ }catch{fullDenied=open}
+ finally{fullRequest=false}
 }
 document.addEventListener('fullscreenchange',()=>{
- if(!devSession&&modal==='settings')options()
+ if(devSession)return;
+ syncKeyboard();
+ if(modal==='settings')options();
+ // Native Escape can remove both locks without dispatching a keydown.
+ if(!document.fullscreenElement&&playing()&&performance.now()>escapeDown){
+   escapeUnlock=performance.now()+150;pauseMenu()
+ }
 });
+window.addEventListener('focus',syncKeyboard);
+document.addEventListener('visibilitychange',syncKeyboard);
+window.addEventListener('pagehide',()=>playKeys?.release());
 function devTargets(){
  return [...document.querySelectorAll('button[data-act]')].filter(el=>el.offsetWidth&&!el.closest('[inert]'))
 }
@@ -549,11 +613,8 @@ function devControl(m){
  const result=devAction(m);syncDev();return result
 }
 function afterNavigation(e,wasPlaying){
- if(!playing()){releaseLook();return}
- if(!wasPlaying){
-    if(e.code==='Escape'){syncDev();return}
-    requestLook(e)
- }
+ if(!playing()){releaseLook(playOrReward());return}
+ if(!wasPlaying)enterPlay(e)
 }
 
 const debugRun={capture:false,paused:false,clock:0,log:[],model:'walk',roll:[],samples:0};
@@ -1593,7 +1654,7 @@ let wasm,draw,s,inside=false,child='',modal='',timer,sceneTime=0;
 __COMBAT_JS__
 let aimed=-1,nearby=-1,keys=0,pan=0,tilt=0,drag=null,bookPage=0,bookId=0;
 let audio;
-const defaults={renderer:'auto',mouse:'lock',detailVersion:2,res:0,retro:false,light:114,fov:66,look:100,volume:32,music:56,width:90,monitor:true,invert:false,swap:false};
+const defaults={renderer:'auto',mouse:'lock',autoFull:true,detailVersion:2,res:0,retro:false,light:114,fov:66,look:100,volume:32,music:56,width:90,monitor:true,invert:false,swap:false};
 let settings={...defaults};
 let propEpoch=0;
 const saveId='uzor.arcade.207.v1';
@@ -1601,7 +1662,7 @@ const saveId='uzor.arcade.207.v1';
 // Absence of pagehide is inconclusive (power loss, discard, crash or abrupt shutdown).
 const healthKey='uzor.arcade.207.health.v1';
 let lastSession=null,healthNext=0,departed=false;
-const sessionHealth={build:14,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0,ctrlExits:0};
+const sessionHealth={build:15,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0,ctrlExits:0};
 try{
  const raw=localStorage.getItem(healthKey);
  if(raw&&raw.length<=1024)lastSession=JSON.parse(raw);
@@ -1639,9 +1700,10 @@ function healthTick(now){
 function healthText(h){
  if(!h)return 'нет данных';
  const status=h.status==='pagehide'?'получен pagehide':h.status==='hidden'?'в фоне':'последний замер';
+ const mode={virtual:'Uzor Dev',window:'окно',active:'захват активен',off:'без захвата',denied:'отказ',pending:'запрос захвата'}[h.ctrlMode];
  return [status,h.backend,'враги '+h.maxEnemies,'снаряды '+h.maxShots,'WASM '+h.wasmMiB+' МиБ',
     h.width?h.width+'×'+h.height+' / '+h.frameMs+' мс':'',h.meshKiB?'буферы '+h.meshKiB+' КиБ':'',
-    h.ctrlExits?'попыток выхода с Ctrl '+h.ctrlExits:'',h.deferred?'пропущено '+h.deferred:'',h.reason,h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
+    h.ctrlExits?'попыток выхода с Ctrl '+h.ctrlExits+(mode?' ('+mode+')':''):'',h.deferred?'пропущено '+h.deferred:'',h.reason,h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
 }
 let openHalls=0,saved=0,third=true,unlocked=0,times=Array(6).fill(0),savedStop=0,queued=0;
 const lastRun=Array(6).fill(null);
@@ -1695,14 +1757,15 @@ function step(cmd=0,value=0,dt=0){
 const flag=b=>!!(s[11]&b);
 function close(){
  $('lobby').inert=false;
- cameFromPause=false;clearInput();
+ cameFromPause=false;clearInput(modal==='reward'&&playOrReward());
  $('flash').hidden=true;
  modal='';$('panel').hidden=true;$('body').replaceChildren();keys=0;pan=0;tilt=0;drag=null;syncDev();
 }
 function show(id,tag,title,html){
- releaseLook();$('lobby').inert=true;
+ const keepKeys=id==='reward'&&hall()&&playOrReward();
+ releaseLook(keepKeys);$('lobby').inert=true;
  if(modal==='menu'&&id!=='menu')cameFromPause=true;
- clearInput();$('flash').hidden=true;
+ clearInput(keepKeys);$('flash').hidden=true;
  $('close').title='';$('close').hidden=id==='menu';$('close').textContent=(id==='dev'&&diagnosticParent||id==='restart')?'← Настройки':cameFromPause?'← В меню':'Закрыть ×';
  modal=id;$('panel').classList.toggle('spatial',examining()||id==='synth');keys=0;pan=0;tilt=0;drag=null;
  $('sub').textContent=tag;$('heading').textContent=title;$('body').innerHTML=html;
@@ -2178,7 +2241,7 @@ const bindingRows=[
  ['left','Влево','KeyA'],['right','Вправо','KeyD'],
  ['turnLeft','Поворот влево','ArrowLeft'],['turnRight','Поворот вправо','ArrowRight'],
  ['walk','Шаг','ShiftLeft','ShiftRight'],['jump','Прыжок','Space'],
- ['slide','Присесть / слайд','KeyX'],
+ ['slide','Присесть / слайд','ControlLeft','ControlRight'],
  ['camera','Сменить вид','KeyC'],['use','Действие','KeyE'],
  ['inspect','Осмотр / крюк','KeyF'],['grab','Взять / положить','KeyG'],['throw','Бросить','KeyQ'],
  ['portal','Порталы','KeyT'],['gear','Арсенал','KeyB'],['boss','Вызвать Смотрителя','KeyY'],
@@ -2187,8 +2250,8 @@ const bindingRows=[
 ];
 const motionBits=Object.fromEntries(bindingRows.slice(0,9).map(([action],i)=>[action,i]));
 const keySlots=bindingRows.flatMap(([id,label,...codes])=>codes.map((code,i)=>[id+i,id,code]));
-const allowedKey=code=>/^(Key[A-Z]|Digit[0-9]|Space|Tab|Shift(Left|Right)|Arrow(Up|Right|Left|Down)|Comma|Period|Slash|Minus|Equal|Bracket(Left|Right)|Backslash|Quote|Semicolon)$/.test(code);
-const keyName=code=>({Space:'Пробел',ShiftLeft:'Shift',ShiftRight:'R Shift',
+const allowedKey=code=>/^(Key[A-Z]|Digit[0-9]|Space|Tab|(Shift|Control)(Left|Right)|Arrow(Up|Right|Left|Down)|Comma|Period|Slash|Minus|Equal|Bracket(Left|Right)|Backslash|Quote|Semicolon)$/.test(code);
+const keyName=code=>({Space:'Пробел',ShiftLeft:'Shift',ShiftRight:'R Shift',ControlLeft:'Ctrl',ControlRight:'R Ctrl',
  ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Comma:',',Period:'.',Slash:'/',Semicolon:';',Minus:'−',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Quote:"'"})[code]||code.replace(/^Key|^Digit/,'');
 let shortcuts={},listening='',prefTab='input',diagnosticParent=false;
 const downKeys=new Set();
@@ -2203,17 +2266,19 @@ function rebuildBindings(){
  }
  settings.binding=bindings;shortcuts=lookup;
 }
-// Browser-reserved Ctrl+W can close the tab before the game receives W.
+// Only v12–14 used a single X slot by default. Keep custom keys, including
+// an explicit X chosen after the second slide slot was restored.
 if(settings.binding&&typeof settings.binding==='object'){
  const old=settings.binding,used=new Set();
  const safe={};
  for(const [slot] of keySlots){
    const code=old[slot];
+   if(slot==='slide0'&&code==='KeyX'&&old.slide1==null)continue;
    if(typeof code==='string'&&allowedKey(code)&&!used.has(code)){safe[slot]=code;used.add(code)}
  }
  for(const [slot,,base] of keySlots){
    if(safe[slot])continue;
-   const code=[base,old.slide1,old.slide2,'KeyX','KeyZ',...keySlots.map(k=>k[2])].find(k=>typeof k==='string'&&allowedKey(k)&&!used.has(k));
+   const code=[base,...keySlots.map(k=>k[2])].find(k=>!used.has(k));
    safe[slot]=code;used.add(code);
  }
  settings.binding=safe;
@@ -2226,7 +2291,7 @@ function captureKey(e){
  const before=settings.binding[slot];
  if(e.code==='Escape'){listening='';options(prefTab,true);return}
  if(!allowedKey(e.code)){
-    $('bindHint').textContent=isControl(e.code)?'Ctrl + W закрывает вкладку. Выбери другую клавишу или нажми Esc.':'Клавиша зарезервирована. Выбери другую или нажми Esc.';return
+    $('bindHint').textContent='Клавиша зарезервирована. Выбери другую или нажми Esc.';return
  }
  const other=keySlots.find(([k])=>settings.binding[k]===e.code);
  if(other)settings.binding[other[0]]=before;
@@ -2251,7 +2316,8 @@ function options(tab=prefTab,keep=false){
      slider('look','Скорость обзора',30,180)+toggle('invert','Инверсия по вертикали')+
      '<div class="entry">Удар или бросок в комнате'+btn('toggle:swap',settings.swap?'ПКМ · прицел ЛКМ':'ЛКМ · прицел ПКМ')+'</div>'+
      '<div class="keyHead"><span class="stamp">Клавиши</span>'+btn('resetKeys','Сбросить клавиши')+'</div>'+
-     '<p id="bindHint" role="status">'+(listening?'Нажми клавишу. Esc — отмена.':'Слайд и рывок · '+keyName(settings.binding.slide0)+' → '+keyName(settings.binding.jump0)+'. Ctrl + W закрывает вкладку.')+'</p>'+
+     '<p id="bindHint" role="status">'+(listening?'Нажми клавишу. Esc — отмена.':'Слайд и рывок · '+keyName(settings.binding.slide0)+' → '+keyName(settings.binding.jump0)+'. '+
+       (devSession?'Uzor Dev':keyboardAvailable()?'Для Ctrl + W включи полный экран игры.':'Браузер может закрыть вкладку по Ctrl + W.'))+'</p>'+
      '<div class="bindings">'+bindingRows.map(([id,n,...codes])=>'<div class="keyRow"><span>'+n+'</span>'+
         codes.map((_,i)=>btn('bind:'+id+i,listening===id+i?'…':keyName(settings.binding[id+i]),listening===id+i?'on':'')).join('')+'</div>').join('')+'</div>'+
      '<p class="subtle">ЛКМ и ПКМ используют разные руки. Бей клинком навстречу снаряду, чтобы отразить его. Удерживай прыжок для серии или нажми повторно в воздухе. Разгон и приседание дают слайд, прыжок из него даёт рывок. На стене можно оттолкнуться или сделать рывок. Крюк работает при удержании. Порталы ставятся только на бирюзовые сетки.</p>';
@@ -2260,6 +2326,7 @@ function options(tab=prefTab,keep=false){
     '<div class="entry">Разрешение · '+g.width+' × '+g.height+'<div class="row">'+
     (backend==='cpu'?[0,512,640,832]:[0,512,832,1280,2560]).map(x=>btn('res:'+x,({0:'Авто',512:'PS1',640:'640',832:'PS2',1280:'HD',2560:'Макс.'})[x],Math.min(settings.res,backend==='cpu'?832:2560)===x?'on':'')).join('')+'</div></div>'+
     slider('light','Яркость',70,160)+slider('fov','Поле зрения',50,85)+toggle('retro','Эффект ЭЛТ')+toggle('monitor','Рабочий стол в объёме')+
+    (keyboardAvailable()?toggle('autoFull','Полный экран при запуске игры'):'')+
     (!devSession&&document.fullscreenEnabled?'<div class="entry">Окно'+btn('display',document.fullscreenElement?'В окно':'На весь экран')+'</div>':'');
  }else if(tab==='mix'){
     html=slider('music','Музыка',0,100)+slider('volume','Инструменты и эффекты',0,100)+
@@ -2319,7 +2386,8 @@ function act(action){
  case 'res':settings.res=+val;settings.retro=[512,832].includes(+val);
   graphics.room.scale=1;draw(s,sceneTime,!inside);options();break;
  case 'toggle':
-    if(!['retro','invert','monitor','swap'].includes(val))break;
+    if(!['retro','invert','monitor','swap','autoFull'].includes(val))break;
+    if(val==='autoFull')fullDenied=false;
     settings[val]=!settings[val];draw(s,sceneTime,!inside);options(prefTab,true);break;
  case 'testSound':note(2);break;
  case 'default':settings={...defaults};listening='';rebuildBindings();graphics.room.scale=1;draw(s,sceneTime,!inside);options();break;
@@ -2377,8 +2445,8 @@ function releaseGesture(){
  if(gesture)clearTimeout(gesture.timer);
  gesture=null;drag=null;touchKeys=0;aiming=false;
 }
-function clearInput(){
- disarmControl();
+function clearInput(keepControl=false){
+ if(!keepControl)disarmControl();
  downKeys.clear();if(projected)projection(false);
  heldFire=0;keys=0;queued=0;pressedNotes.clear();hoverKey=0;pan=0;tilt=0;
  releaseGesture()
@@ -2594,7 +2662,9 @@ function readHeld(){
  }
 }
 window.addEventListener('wheel',e=>{
- if(!playing()||!hall()||s[89]||!e.deltaY||e.ctrlKey||e.metaKey||physical.replaying)return;
+ // A held slide must not turn a weapon change into browser zoom. Trackpad
+ // pinch also sets ctrlKey, but has no corresponding physical Control down.
+ if(!playing()||!hall()||s[89]||!e.deltaY||e.ctrlKey&&!heldControl.size||e.metaKey||physical.replaying)return;
  if(devSession?!devPointer.isInjected(e):!e.isTrusted)return;
  e.preventDefault();
  step(36,Number(e.deltaY>0));
@@ -2615,16 +2685,17 @@ function gameMovement(e){
  if(action==='retry'){if(hall()){clearInput();step(14)}return}
  if(!hall()||['camera','use','guide','gear'].includes(action))act(action)
 }
-// Chromium may consume the W key before dispatching it to the page. Only
-// request a browser confirmation while Ctrl is physically down during play.
+// Outside fullscreen, or if the lock fails, Chromium can handle W before
+// dispatch. Keep a last-chance leave guard only while the player holds Ctrl.
 // Persist the number of near exits, never the keys or their timing.
 const isControl=code=>code==='ControlLeft'||code==='ControlRight';
 const heldControl=new Set();
 function guardExit(e){
- if(!heldControl.size||!playing()||physical.replaying)return;
+ if(!heldControl.size||!playOrReward()||physical.replaying)return;
  e.preventDefault();
  e.returnValue=true;
  sessionHealth.ctrlExits++;
+ sessionHealth.ctrlMode=devSession?'virtual':playScreen()?playKeys?.state||'off':'window';
  persist();healthSample('leave-request');
 }
 function disarmControl(code){
@@ -2652,20 +2723,25 @@ document.addEventListener('keydown',e=>{
 });
 function gameKey(e){
  if(!wasm||e.metaKey||e.altKey)return;
- if(playing()&&isControl(e.code)){
+ if(playOrReward()&&isControl(e.code)){
    if(!e.repeat&&(devSession?devPointer.isInjected(e):e.isTrusted)){
      heldControl.add(e.code);
      window.addEventListener('beforeunload',guardExit);
-     flash('Слайд · '+keyName(settings.binding.slide0)+'　　Ctrl + W закрывает вкладку');
+     if(!devSession&&!warnedCtrl&&!fullRequest&&playKeys?.state!=='active'&&playKeys?.state!=='pending'){
+       warnedCtrl=true;
+       flash(keyboardAvailable()&&!playScreen()?'Ctrl + W может закрыть вкладку. Включи полный экран в игре.':'Браузер не передал игре Ctrl + W и Ctrl + Shift + W.')
+     }
    }
+   if(playing())gameMovement(e);
    return
  }
- // Keep a jump responsive if Ctrl was pressed by habit. Never turn Ctrl+R
- // into a restart, Ctrl+digits into a card pick, or Ctrl+T into a portal.
+ // The last key in a chord may be W, Shift or Space. Preserve movement in
+ // every order without interpreting Ctrl+R as a reset or digits as card picks.
  if(e.ctrlKey&&e.code!=='Escape'&&!pc){
    if(modal==='settings'&&listening&&isControl(e.code))return captureKey(e);
-   if(playing()&&e.code==='Space'&&shortcuts.Space==='jump')return gameMovement(e);
-   if((playing()&&shortcuts[e.code])||(modal==='settings'&&listening))e.preventDefault();
+   const action=shortcuts[e.code];
+   if(playing()&&(motionBits[action]!==undefined||playKeys?.state==='active'&&combatKeys(action)!==undefined))return gameMovement(e);
+   if((playOrReward()&&(action||e.code==='KeyW'))||(modal==='settings'&&listening))e.preventDefault();
    return
  }
  if(modal==='settings'&&listening){captureKey(e);return}
@@ -2729,13 +2805,13 @@ function gameKey(e){
  }
  gameMovement(e);
 }
-window.addEventListener('blur',()=>{escapeDown=false;raceKeys=0;racePulse=0;clearInput();if(inside&&!child&&!modal&&!pc)setTimeout(()=>{
+window.addEventListener('blur',()=>{playKeys?.release();escapeDown=false;raceKeys=0;racePulse=0;clearInput();if(inside&&!child&&!modal&&!pc)setTimeout(()=>{
    if(!inside||child||pc||modal||document.hasFocus())return;
    if(document.activeElement instanceof HTMLIFrameElement){canvas.focus({preventScroll:true});return}
    pauseMenu()
  },75)});
 // A failed lock leaves drag controls available. Retry on double-click.
-canvas.addEventListener('dblclick',e=>{if(playing()&&!touchPlay)requestLook(e)});
+canvas.addEventListener('dblclick',e=>{if(playing()&&!touchPlay)enterPlay(e)});
 function relativeLook(e){
  return devPointer.isInjected(e)?devPointer.locked:!devSession&&playerLocked()&&e.isTrusted
 }
@@ -2745,6 +2821,7 @@ canvas.addEventListener('pointerdown',e=>{
  const aimButton=settings.swap?0:2;
  if(!touch){
    touchPlay=false;
+   if(!relativeLook(e)&&!lockFailed)enterPlay(e);
    if(hall()&&(relativeLook(e)||settings.mouse==='drag'||lockFailed)){
      e.preventDefault();const bit=e.button===aimButton?1024:512;
      heldFire|=bit;queued|=bit;
@@ -2753,9 +2830,7 @@ canvas.addEventListener('pointerdown',e=>{
    if(relativeLook(e)){
      e.preventDefault();if(e.button===aimButton)aiming=true;else hit();return
    }
-   if(settings.mouse==='lock'&&!lockFailed){
-      requestLook(e);if(!lockFailed)return;
-   }
+    if(settings.mouse==='lock'&&!lockFailed)return;
  }
  if(!hall()&&!touch&&e.button===aimButton){aiming=true;e.preventDefault()}
  drag=[e.clientX,e.clientY];
@@ -2808,7 +2883,7 @@ document.addEventListener('click',e=>{
  const wasPlaying=playing();
  b.blur();
  if(b.dataset.act==='display'){
-   if(e.isTrusted&&!devSession&&!devPointer.isInjected(e))displayMode();
+   if(e.isTrusted&&!devSession&&!devPointer.isInjected(e))displayMode(true);
    return;
  }
  act(b.dataset.act);afterNavigation(e,wasPlaying);

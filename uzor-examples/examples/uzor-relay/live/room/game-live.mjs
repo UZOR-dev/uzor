@@ -50,8 +50,10 @@ async function observe(expression){
 const guard=`(()=>{
  let calls=0;
  Object.defineProperty(globalThis,'__uzorHostAttempts',{get:()=>calls});
- for(const [proto,name] of [[Element.prototype,'requestPointerLock'],[Document.prototype,'exitPointerLock'],
- [Element.prototype,'requestFullscreen'],[Document.prototype,'exitFullscreen']]){
+ const ports=[[Element.prototype,'requestPointerLock'],[Document.prototype,'exitPointerLock'],
+ [Element.prototype,'requestFullscreen'],[Document.prototype,'exitFullscreen']];
+ if(navigator.keyboard)ports.push([navigator.keyboard,'lock'],[navigator.keyboard,'unlock']);
+ for(const [proto,name] of ports){
     Object.defineProperty(proto,name,{value:()=>{calls++;throw Error('Host input forbidden in DevControl')}});
  }
 })();`;
