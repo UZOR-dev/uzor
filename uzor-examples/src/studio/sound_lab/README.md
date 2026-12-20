@@ -109,20 +109,36 @@ artifacts, word preservation and agreement with the requested curve.
 
 ## Reproduce the checks
 
-Set PYTHONPATH to this folder, its parent Studio folder and the local
-dependency directories. Start from the existing Sound root with Cycle01
-references and sources. Use a fresh second output folder.
+Set PYTHONPATH to this folder, its parent Studio folder and local dependency
+directories. Run test_isolation.py for the band recovery, repeat estimator
+and turn boundary checks. It requires no weights. For a single native
+replay, use --sound above, then --project with --audio for the entire
+project. Compare the decoded stereo samples and the source clock.
+
+The full research replay below additionally needs a staged Sound root
+with Cycle01 references and sources. On Flint, check free space first.
+Keep all repeated reads, weights, libraries, temporary data, PCM, take
+directories and builds on C. Bring across just the inputs for the selected
+check. Keep original collections, completed media and archives on E.
+Leave earlier caches untouched. Use a new work folder for output.
 
 ~~~powershell
-python recompose.py $soundRoot $newOutput
-python verify.py $studio $dev "$newOutput\with" "$newOutput\Checks\with"
-python verify.py $studio $dev "$newOutput\Speech" "$newOutput\Checks\Speech"
-python measure.py $soundRoot "$newOutput\Checks\Speech" $russianWhisperModel
-python manifest.py $soundRoot $newOutput
+python -B -P recompose.py $soundRoot $newOutput
+python -B -P verify.py $studio $dev "$newOutput\with" "$newOutput\Checks\with"
+python -B -P verify.py $studio $dev "$newOutput\Speech" "$newOutput\Checks\Speech"
+python -B -P measure.py $soundRoot "$newOutput\Checks\Speech" $russianWhisperModel
+python -B -P manifest.py $soundRoot $newOutput
 ~~~
 
 The overlap model estimates two waveforms in short ambiguous windows
-with exclusive anchors. It can miss voices, swap local labels or leak
+with exclusive anchors. A soft mask based on the 6–7.5 kHz speech band
+can return upper-band mixture energy to the two estimates. Ownership is
+uncertain above the model's Nyquist frequency. Weak evidence and narrow
+tones leave energy in the residual. With distinct anchors, the network
+has 240 ms of guard on each side and a 100 ms fade back to the exclusive
+tracks. Activity merges gaps of up to 80 ms before testing burst length.
+Report this change separately from audio quality. The estimator can
+miss voices, swap local labels or leak
 speech. Background estimates are a periodic template when supported by
 correlation, otherwise the non-vocal complement of a dual-domain model.
 This complement can include effects, speech and noise. The residual
