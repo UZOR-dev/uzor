@@ -1601,7 +1601,7 @@ const saveId='uzor.arcade.207.v1';
 // Absence of pagehide is inconclusive (power loss, discard, crash or abrupt shutdown).
 const healthKey='uzor.arcade.207.health.v1';
 let lastSession=null,healthNext=0,departed=false;
-const sessionHealth={build:13,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0};
+const sessionHealth={build:14,discarded:!!document.wasDiscarded,status:'start',fault:'',maxEnemies:0,maxShots:0,ctrlExits:0};
 try{
  const raw=localStorage.getItem(healthKey);
  if(raw&&raw.length<=1024)lastSession=JSON.parse(raw);
@@ -1641,7 +1641,7 @@ function healthText(h){
  const status=h.status==='pagehide'?'получен pagehide':h.status==='hidden'?'в фоне':'последний замер';
  return [status,h.backend,'враги '+h.maxEnemies,'снаряды '+h.maxShots,'WASM '+h.wasmMiB+' МиБ',
     h.width?h.width+'×'+h.height+' / '+h.frameMs+' мс':'',h.meshKiB?'буферы '+h.meshKiB+' КиБ':'',
-    h.deferred?'пропущено '+h.deferred:'',h.reason,h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
+    h.ctrlExits?'попыток выхода с Ctrl '+h.ctrlExits:'',h.deferred?'пропущено '+h.deferred:'',h.reason,h.losses?'потери WebGL '+h.losses:'',h.fault,h.discarded?'восстановлена выгруженная вкладка':''].filter(Boolean).join(' · ');
 }
 let openHalls=0,saved=0,third=true,unlocked=0,times=Array(6).fill(0),savedStop=0,queued=0;
 const lastRun=Array(6).fill(null);
@@ -2226,7 +2226,7 @@ function captureKey(e){
  const before=settings.binding[slot];
  if(e.code==='Escape'){listening='';options(prefTab,true);return}
  if(!allowedKey(e.code)){
-    $('bindHint').textContent='Клавиша зарезервирована. Выбери другую или нажми Esc.';return
+    $('bindHint').textContent=isControl(e.code)?'Ctrl + W закрывает вкладку. Выбери другую клавишу или нажми Esc.':'Клавиша зарезервирована. Выбери другую или нажми Esc.';return
  }
  const other=keySlots.find(([k])=>settings.binding[k]===e.code);
  if(other)settings.binding[other[0]]=before;
@@ -2251,7 +2251,7 @@ function options(tab=prefTab,keep=false){
      slider('look','Скорость обзора',30,180)+toggle('invert','Инверсия по вертикали')+
      '<div class="entry">Удар или бросок в комнате'+btn('toggle:swap',settings.swap?'ПКМ · прицел ЛКМ':'ЛКМ · прицел ПКМ')+'</div>'+
      '<div class="keyHead"><span class="stamp">Клавиши</span>'+btn('resetKeys','Сбросить клавиши')+'</div>'+
-     '<p id="bindHint" role="status">'+(listening?'Нажми клавишу. Esc — отмена.':'Выбери клавишу для замены. Занятые клавиши меняются местами.')+'</p>'+
+     '<p id="bindHint" role="status">'+(listening?'Нажми клавишу. Esc — отмена.':'Слайд и рывок · '+keyName(settings.binding.slide0)+' → '+keyName(settings.binding.jump0)+'. Ctrl + W закрывает вкладку.')+'</p>'+
      '<div class="bindings">'+bindingRows.map(([id,n,...codes])=>'<div class="keyRow"><span>'+n+'</span>'+
         codes.map((_,i)=>btn('bind:'+id+i,listening===id+i?'…':keyName(settings.binding[id+i]),listening===id+i?'on':'')).join('')+'</div>').join('')+'</div>'+
      '<p class="subtle">ЛКМ и ПКМ используют разные руки. Бей клинком навстречу снаряду, чтобы отразить его. Удерживай прыжок для серии или нажми повторно в воздухе. Разгон и приседание дают слайд, прыжок из него даёт рывок. На стене можно оттолкнуться или сделать рывок. Крюк работает при удержании. Порталы ставятся только на бирюзовые сетки.</p>';
@@ -2378,6 +2378,7 @@ function releaseGesture(){
  gesture=null;drag=null;touchKeys=0;aiming=false;
 }
 function clearInput(){
+ disarmControl();
  downKeys.clear();if(projected)projection(false);
  heldFire=0;keys=0;queued=0;pressedNotes.clear();hoverKey=0;pan=0;tilt=0;
  releaseGesture()
@@ -2614,7 +2615,24 @@ function gameMovement(e){
  if(action==='retry'){if(hall()){clearInput();step(14)}return}
  if(!hall()||['camera','use','guide','gear'].includes(action))act(action)
 }
+// Chromium may consume the W key before dispatching it to the page. Only
+// request a browser confirmation while Ctrl is physically down during play.
+// Persist the number of near exits, never the keys or their timing.
+const isControl=code=>code==='ControlLeft'||code==='ControlRight';
+const heldControl=new Set();
+function guardExit(e){
+ if(!heldControl.size||!playing()||physical.replaying)return;
+ e.preventDefault();
+ e.returnValue=true;
+ sessionHealth.ctrlExits++;
+ persist();healthSample('leave-request');
+}
+function disarmControl(code){
+ if(code)heldControl.delete(code);else heldControl.clear();
+ if(!heldControl.size)window.removeEventListener('beforeunload',guardExit);
+}
 window.addEventListener('keyup',e=>{
+ if(isControl(e.code))disarmControl(e.code);
  if(e.code==='Escape'){escapeDown=false;escapeUnlock=0}
  if(e.code in controlsRace)raceKeys&=~controlsRace[e.code];
  if(modal==='synth')liftKey(pianoKey(e.code));
@@ -2634,8 +2652,20 @@ document.addEventListener('keydown',e=>{
 });
 function gameKey(e){
  if(!wasm||e.metaKey||e.altKey)return;
- if(playing()&&(e.code==='ControlLeft'||e.code==='ControlRight')){
-   if(!e.repeat)flash('Слайд · '+keyName(settings.binding.slide0)+'　　Ctrl + W закрывает вкладку');
+ if(playing()&&isControl(e.code)){
+   if(!e.repeat&&(devSession?devPointer.isInjected(e):e.isTrusted)){
+     heldControl.add(e.code);
+     window.addEventListener('beforeunload',guardExit);
+     flash('Слайд · '+keyName(settings.binding.slide0)+'　　Ctrl + W закрывает вкладку');
+   }
+   return
+ }
+ // Keep a jump responsive if Ctrl was pressed by habit. Never turn Ctrl+R
+ // into a restart, Ctrl+digits into a card pick, or Ctrl+T into a portal.
+ if(e.ctrlKey&&e.code!=='Escape'&&!pc){
+   if(modal==='settings'&&listening&&isControl(e.code))return captureKey(e);
+   if(playing()&&e.code==='Space'&&shortcuts.Space==='jump')return gameMovement(e);
+   if((playing()&&shortcuts[e.code])||(modal==='settings'&&listening))e.preventDefault();
    return
  }
  if(modal==='settings'&&listening){captureKey(e);return}

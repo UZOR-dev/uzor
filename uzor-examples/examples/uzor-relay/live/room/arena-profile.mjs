@@ -6,6 +6,9 @@ export function seedArena(script){
  const gear=Array(190).fill(0);
  gear[8]=60;gear[11]=60;gear[15]=17239;gear[57]=10;gear[71]=7;
  const settings={res:512,retro:false,volume:0,music:0,detailVersion:2};
+ if(script==='@keys'){
+    settings.binding={slide0:'ControlLeft',slide1:'ControlRight',slide2:'KeyX',camera0:'KeyV'};
+ }
  if(script==='@rewards'){
     gear[3]=20;gear[5]=12;gear[6]=6;gear[7]=3;gear[189]=1;
  }
@@ -46,6 +49,45 @@ function summary(values){
  return {mean:ms(values.reduce((s,n)=>s+n,0)/values.length),
     p50:ms(sorted[Math.ceil(values.length*.5)-1]),p95:ms(sorted[Math.ceil(values.length*.95)-1])}
 }
+// Browser accelerators are outside the virtual keyboard. Probe the cancelable
+// lifecycle event separately, without sending a real close command to the OS.
+async function checkKeys({command,observe,mode,tap,pump,expect}){
+ const down=code=>command({op:'down',code}),up=code=>command({op:'up',code});
+ const checkExit=async expected=>{
+    const guarded=await observe('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))');
+    if(guarded!==expected)throw Error('Incorrect Ctrl exit guard '+guarded);
+ };
+ await pump(20);
+ if(!await observe("settings.binding.slide0==='KeyX'&&settings.binding.camera0==='KeyV'"))
+    throw Error('Legacy binding migration');
+ await checkExit(false);
+ for(const code of ['ControlLeft','ControlRight']){
+    await tap('KeyR');await down('KeyW');await pump(6);await down(code);await pump(4);
+    await tap('Space');await pump(12);await tap('Space');await pump(3);
+    await expect({hall:true,modal:'',doubleJump:true,sliding:false,virtualLocked:true});
+    await checkExit(true);
+    const before=await observe('uzorDev.observe()');
+    await up('KeyW');
+    for(const key of ['KeyW','KeyR','KeyT','KeyB','Digit3','Tab'])await tap(key);
+    await pump(3);
+    await expect({modal:'',projection:false,leftSlot:before.leftSlot,portalMessage:before.portalMessage});
+    if(await observe('uzorDev.observe().combat[58]')<=before.combat[58])throw Error('Ctrl reset the arena');
+    await up(code);await checkExit(false);
+ }
+ await down('ControlLeft');await down('ControlRight');await up('ControlLeft');
+ await checkExit(true);await tap('Escape');await checkExit(false);
+ await up('ControlRight');await tap('Escape');
+ await tap('KeyR');await down('KeyW');await down('KeyX');await pump(4);
+ await expect({sliding:true});
+ await tap('Space');await pump(12);await tap('Space');await pump(2);
+ await expect({dashing:true,doubleJump:true,virtualLocked:true,pointerLocked:false,modal:''});
+ await up('KeyX');await up('KeyW');await checkExit(false);
+ const state=await observe('uzorDev.observe()');
+ if(state.render.room.backend!==mode||state.render.room.losses||await observe('!!sessionHealth.fault'))
+    throw Error('Renderer or script error');
+ return {backend:mode,ctrlExits:await observe('sessionHealth.ctrlExits'),dash:state.dashing,double:state.doubleJump};
+}
+
 export async function profileArena({command,observe,memorySample,mode,script}){
  const click=id=>command({op:'click',id}),tap=code=>command({op:'tap',code,ms:1});
  const pump=ticks=>command({op:'step',ticks});
@@ -79,6 +121,7 @@ export async function profileArena({command,observe,memorySample,mode,script}){
  }
  const floor=script==='@arena'?5:0;
  await tap('KeyM');await click('map:'+(floor*2+1));await click('course:'+floor);
+ if(script==='@keys')return checkKeys({command,observe,mode,tap,pump,expect});
  if(script==='@rewards'){
     await pump(20);await tap('KeyB');await tap('Digit4');
     const at=await observe('uzorDev.observe().combat[58]');

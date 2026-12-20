@@ -12,7 +12,7 @@ const [binary,page='Index.html',base='proof',script,mode='auto']=process.argv.sl
 const flags={auto:[],cpu:['--disable-gpu','--disable-webgl'],webgl1:['--disable-webgl2'],webgl2:[]};
 if(!Object.hasOwn(flags,mode))throw Error('Use auto, cpu, webgl1 or webgl2');
 if(!binary)throw Error('node game-live.mjs <chromium-executable> [Index.html] [output-directory] [script.jsonl|-] [auto|cpu|webgl1|webgl2]');
-const benchmark=['@arena','@rewards','@stall'].includes(script)?await import('./arena-profile.mjs'):null;
+const benchmark=['@arena','@rewards','@stall','@keys'].includes(script)?await import('./arena-profile.mjs'):null;
 const directory=resolve(base);
 fs.mkdirSync(directory,{recursive:true});
 const profile=fs.mkdtempSync(join(directory,'session-'));
@@ -117,6 +117,7 @@ const point=m=>{
 };
 const nap=n=>delay(Math.max(0,Math.min(15000,n|0)));
 let pos={x:640,y:360},mods=0;
+const heldModifiers=new Map();
 const inject=m=>observe("uzorDev.input("+JSON.stringify({...m,modifiers:mods})+")");
 const symbols={Tab:[9,'Tab'],ControlRight:[17,'Control'],ShiftRight:[16,'Shift'],ControlLeft:[17,'Control'],ShiftLeft:[16,'Shift'],Space:[32,' '],Escape:[27,'Escape'],
  Enter:[13,'Enter'],ArrowUp:[38,'ArrowUp'],ArrowLeft:[37,'ArrowLeft'],ArrowDown:[40,'ArrowDown'],ArrowRight:[39,'ArrowRight'],F2:[113,'F2'],F8:[119,'F8']};
@@ -125,7 +126,11 @@ async function press(code,down){
  const [v,key]=Object.hasOwn(symbols,code)?symbols[code]:name?[name.charCodeAt(0),name.toLowerCase()]:[];
  if(!v)throw Error('unknown key');
  const bit=code.startsWith('Control')?2:code.startsWith('Shift')?8:0;
- mods=down?mods|bit:mods&~bit;
+ if(bit){
+    if(down)heldModifiers.set(code,bit);else heldModifiers.delete(code);
+    mods=0;
+    for(const mask of heldModifiers.values())mods|=mask;
+ }
  await inject({op:'key',code,key,down});
 }
 async function move(to,ms){
