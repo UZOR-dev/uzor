@@ -31,10 +31,8 @@ use deck::Op;
 use crate::{page_app::{Page,PageSpec},surface::Surface};
 use serde_json::{json,Value};
 use uzor::{Rect,WidgetId,input::{WidgetKind,Sense},render::RenderContext,ui::widgets::universal::performance::fraction};
-use uzor_framework::{PanelCx,production::Timeline};
-use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+use uzor_framework::{PanelCx,offscreen,production::Timeline};
 mod frame_output;
-use frame_output::FrameOutput;
 use std::{io::{Read,Seek,SeekFrom,Write},fs::{self,File},path::{Path,PathBuf}};
 use model::{CHANNELS,TRACKS,VIEWS,WALLS,Shot};
 use paint::{W,H};
@@ -292,15 +290,16 @@ impl Studio{
             self.draw(ctx,Rect::new(0.,0.,W,H))
         }
     }
-    fn painted(&self,receipt:bool)->(TinySkiaCpuRenderContext,Value){
+    fn painted(&self,receipt:bool)->Result<(offscreen::Pixmap,Value),String>{
         let (w,h)=self.dimensions(receipt);
-        let mut ctx=TinySkiaCpuRenderContext::new(w,h,1.);
-        let (hits,panels)=self.output(&mut ctx,receipt);
+        let mut layout=(Vec::new(),Vec::new());
+        let frame=frame_output::draw(w,h,|c|layout=self.output(c,receipt))?;
+        let (hits,panels)=layout;
         let mut state=self.state();
         state["size"]=json!([w,h]);
         state["panels"]=json!(panels);
         state["targets"]=json!(self.target_ids(&hits));
-        let img=ctx.pixmap().data();
+        let img=frame.pixels();
         // 16 x 9 tile averages allow a review to compare a reference without
         // retaining media in a database or comparing font rasterizers exactly.
         let mut tiles=[0u64;144];
@@ -312,12 +311,12 @@ impl Studio{
         state["luma"]=json!(tiles.iter().enumerate().map(|(i,x)|{
             x/(width(i as u32%16,w,16)*width(i as u32/16,h,9)*256) as u64
         }).collect::<Vec<_>>());
-        (ctx,state)
+        Ok((frame,state))
     }
     fn checkpoint(&self,dir:&Path,name:&str,receipt:bool)->Result<Value,String>{
-        let (ctx,mut state)=self.painted(receipt);
+        let (frame,mut state)=self.painted(receipt)?;
         let file=format!("{name}.png");
-        save(dir.join(&file),&ctx.pixmap().encode_png().map_err(err)?)?;
+        save(dir.join(&file),&offscreen::encode_png(frame)?)?;
         state["image"]=json!(file);
         save(dir.join(format!("{name}.json")),&serde_json::to_vec_pretty(&state).map_err(err)?)?;
         Ok(state)
@@ -395,7 +394,8 @@ impl Studio{
         let write=(||->Result<(),String>{
             for f in start..end{
                 self.seek(f)?;
-                let frame=FrameOutput::draw(w,h,|c|{self.output(c,false);});
+                let mut frame=frame_output::draw(w,h,|c|{self.output(c,false);})?;
+                offscreen::unpremultiply(frame.pixels_mut());
                 pipe.write_all(frame.pixels()).map_err(err)?;
             }
             Ok(())
@@ -1314,6 +1314,34 @@ impl Page for Studio{
 mod tests{
     use super::*;
     use crate::page_app::testing::{open,click_at};
+
+    // Image-backed panels only participate in picking on an image-capable pass.
+    fn paint_hits(p:&mut Studio,w:u32,h:u32){
+        frame_output::draw(w,h,|c|{
+            p.hits=p.draw(c,Rect::new(0.,0.,w as f64,h as f64)).0;
+        }).unwrap();
+    }
+
+    #[test]
+    fn studio_frame_and_vision_share_the_cached_feed_and_clock(){
+        use base64::{Engine as _,engine::general_purpose::STANDARD};
+        let page=Studio::load(None,None,None,None,true).unwrap();
+        let mut query=json!({"feed":"desk/venue/dust"});
+        let image=page.query("studio-frame",&query).unwrap().unwrap();
+        let png=STANDARD.decode(image["base64"].as_str().unwrap()).unwrap();
+        assert_eq!(&png[..8],b"\x89PNG\r\n\x1a\n");
+        let width=u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let height=u32::from_be_bytes(png[20..24].try_into().unwrap());
+        assert_eq!(image["size"],json!([width,height]));
+        let first=page.query("studio-vision",&query).unwrap().unwrap();
+        assert!(first["peak"].as_u64().unwrap()>0);
+        for key in ["feed","size","frame","sample","revision"]{assert_eq!(first[key],image[key]);}
+        query["previous"]=first["token"].clone();
+        let again=page.query("studio-vision",&query).unwrap().unwrap();
+        assert_eq!(again["peak"],0);
+        assert_eq!(again["count"],0);
+    }
+
     #[test]
     fn timed_stage_cuts_and_filters_keep_the_same_live_targets(){
         let score=json!({"version":1,"bars":1,"bpm":160,"fps":30,"performance":{},"stage":{"children":[
@@ -1335,8 +1363,8 @@ mod tests{
             let mut next=p.score["stage"].clone();
             next["children"][1]["fx"]=json!(fx);
             p.command(&json!({"revision":p.revision,"id":"studio/layout","value":next})).unwrap();
-            let (ctx,info)=p.painted(false);
-            assert!(ctx.pixmap().data().iter().any(|b|*b==255));
+            let (ctx,info)=p.painted(false).unwrap();
+            assert!(ctx.pixels().iter().any(|b|*b==255));
             assert!(info["targets"].as_array().unwrap().len()>64);
         }
         let mut bad=p.score.clone();
@@ -1344,12 +1372,12 @@ mod tests{
         assert!(deck::Deck::load(&bad).is_err());
         for (name,count) in [("desk/art/orbit",17),("desk/art/terrain",3)]{
             p.feed(name,false).unwrap();
-            let (first,info)=p.painted(false);
+            let (first,info)=p.painted(false).unwrap();
             assert_eq!(info["targets"].as_array().unwrap().len(),count);
             p.seek(3).unwrap();
-            assert!(first.pixmap().data()!=p.painted(false).0.pixmap().data());
+            assert!(first.pixels()!=p.painted(false).unwrap().0.pixels());
             p.seek(44).unwrap();
-            assert!(first.pixmap().data()==p.painted(false).0.pixmap().data());
+            assert!(first.pixels()==p.painted(false).unwrap().0.pixels());
         }
     }
 
@@ -1472,7 +1500,7 @@ mod tests{
         assert_eq!(state["view"],"drums");
         assert_eq!(state["background"],"clear");
         assert!(p.mix.levels[60][0]<0.12);
-        assert_eq!(p.painted(false).1["luma"].as_array().unwrap().len(),144);
+        assert_eq!(p.painted(false).unwrap().1["luma"].as_array().unwrap().len(),144);
     }
     #[test]
     fn instruments_inside_the_scene_share_the_editor_controls(){
@@ -1505,9 +1533,8 @@ mod tests{
             {"id":"left","kind":"panel","crop":[0,0,0.5,1],"pos":[0.25,0.5,1]},
             {"id":"right","kind":"panel","crop":[0.5,0,0.5,1],"pos":[0.75,0.5,1]}
         ]);
-        assert_eq!(p.painted(false).1["panels"],json!(["left","right"]));
-        let mut ctx=TinySkiaCpuRenderContext::new(720,405,1.);
-        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,720.,405.)).0;
+        assert_eq!(p.painted(false).unwrap().1["panels"],json!(["left","right"]));
+        paint_hits(&mut p,720,405);
         let mut cmd=json!({"revision":0,"id":"studio/panel/left","value":[0.5,0.5,0.0]});
         assert!(p.command(&cmd).is_err());
         cmd["value"]=json!([0.3,0.4,1.3]);
@@ -1517,8 +1544,8 @@ mod tests{
         cmd["revision"]=json!(1);
         cmd["value"]=json!([-1,0.5,1]);
         p.command(&cmd).unwrap();
-        assert_eq!(p.painted(false).1["panels"],json!(["right"]));
-        assert!(!p.painted(false).1["targets"].as_array().unwrap().contains(&json!("studio/panel/left")));
+        assert_eq!(p.painted(false).unwrap().1["panels"],json!(["right"]));
+        assert!(!p.painted(false).unwrap().1["targets"].as_array().unwrap().contains(&json!("studio/panel/left")));
     }
     #[test]
     fn inserting_an_animated_title_and_removing_a_copy_is_revision_safe(){
@@ -1527,8 +1554,7 @@ mod tests{
             {"id":"opening","track":0,"span":[0,60],"text":"Opening","keys":[[0,960,540,36,1]]}
         ]});
         p.bind_reel(Some(Path::new(".")),false).unwrap();
-        let mut ctx=TinySkiaCpuRenderContext::new(720,405,1.);
-        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,720.,405.)).0;
+        paint_hits(&mut p,720,405);
         let new=json!({"id":"studio/insert","revision":0,"value":{
             "id":"callout","track":1,"span":[0,60],"text":"Callout",
             "keys":[[0,960,740,52,1],[59,960,720,52,0]]}});
@@ -1887,7 +1913,7 @@ mod tests{
             "children":[{"id":"voice","box":[0.05,0.1,0.9,0.8],"feed":"desk/rack/roll"}]}]});
         p.deck=deck::Deck::load(&p.score).unwrap();
         p.feed("stage",false).unwrap();
-        let rendered=p.painted(false);
+        let rendered=p.painted(false).unwrap();
         assert_eq!(rendered.1["size"],json!([1440,810]));
         assert_eq!(p.deck.resolve("stage/device/voice").unwrap(),deck::ROOT+2);
         let mut host=open(p);
@@ -1908,8 +1934,7 @@ mod tests{
     fn desk_changes_mix_and_rejects_bad_code_and_inverted_regions(){
         let mut p=Studio::load(None,None,None,None,true).unwrap();
         p.feed("desk",false).unwrap();
-        let mut ctx=TinySkiaCpuRenderContext::new(1440,810,1.);
-        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,1440.,810.)).0;
+        paint_hits(&mut p,1440,810);
         let cmd=|p:&mut Studio,id:&str,v:Value|p.command(&json!({"id":format!("studio/{id}"),"revision":p.revision,"value":v}));
         let before=p.mix.wave(0,24000);
         cmd(&mut p,"program/kick",json!("every(2)|turn(1)")).unwrap();
@@ -1925,7 +1950,7 @@ mod tests{
         assert_eq!(p.mix.levels[8][1],0.);
         assert!(p.mix.traces[1].iter().any(|a|a[0]<0.));
         // Selecting a lane mounts its handles on the next host paint.
-        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,1440.,810.)).0;
+        paint_hits(&mut p,1440,810);
         cmd(&mut p,"edge/bass/start",json!(0.)).unwrap();
         assert_eq!(p.score["regions"]["bass"],json!([0,8]));
         cmd(&mut p,"region/bass",json!([3,8])).unwrap();
@@ -1945,7 +1970,7 @@ mod tests{
         cmd(&mut p,"page/1",Value::Null).unwrap();
         assert_eq!(p.frame,15);
         cmd(&mut p,"desk",json!("desk/rack/bank")).unwrap();
-        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,1440.,810.)).0;
+        paint_hits(&mut p,1440,810);
         cmd(&mut p,"voice/bell",Value::Null).unwrap();
         assert_eq!(p.state()["deck"]["voice"],"bell");
     }
@@ -1953,8 +1978,7 @@ mod tests{
     #[test]
     fn stale_commands_cannot_change_audio_or_transport(){
         let mut p=Studio::load(None,None,None,None,true).unwrap();
-        let mut ctx=TinySkiaCpuRenderContext::new(720,405,1.);
-        p.hits=p.draw(&mut ctx,Rect::new(0.,0.,720.,405.)).0;
+        paint_hits(&mut p,720,405);
         let before=p.mix.wave(0,24000);
         let mut cmd=json!({"revision":0,"id":"studio/fader/drums","value":0});
         p.command(&cmd).unwrap();

@@ -3,7 +3,8 @@
 use super::{Action, Studio, Shot, Value, json, model, err, CHANNELS, TRACKS};
 use crate::surface::Surface;
 use uzor::{Rect,render::RenderContext,ui::widgets::universal::performance::{Mount,FrameWindow}};
-use super::FrameOutput;
+use super::frame_output;
+use uzor_framework::offscreen;
 #[path="motion.rs"]
 mod motion;
 
@@ -124,6 +125,7 @@ pub(super) struct Deck {
     nodes:Vec<Node>,
     pub origin:(f64,f64,f64),
     live:Option<Live>,
+    live_error:Option<String>,
 }
 
 impl Deck{
@@ -207,7 +209,7 @@ impl Deck{
         let mut active=Vec::new();
         if !self.nodes.is_empty(){self.active(s,ROOT,&mut active);}
         json!({"view":self.focus.map(|i|self.name(i)),"output":self.output.map(|i|self.name(i)),
-            "activeStage":active,
+            "activeStage":active,"liveError":self.live_error,
             "rescore":s.score["rescore"]==true,"redrum":s.score["redrum"]==true,
             "feeds":feeds,"window":[win.first,win.count],"zoom":self.zoom,"channel":CHANNELS[self.channel],
             "instrument":s.mix.knobs[s.frame as usize],"voice":TRACKS[self.voice],
@@ -287,6 +289,7 @@ impl Studio {
                     if out.write_all(&bytes).and_then(|_|out.flush()).is_err(){break;}
                 }
             }).map_err(err)?;
+            self.deck.live_error=None;
             self.deck.live=Some(Live{route,last:None,sender});
         }
         Ok(())
@@ -297,11 +300,21 @@ impl Studio {
         if live.last==Some(stamp){return;}
         let id=live.route;
         let (w,h)=self.deck.size(id);
-        let frame=FrameOutput::draw(w,h,|c|{self.feed_draw(c,id);});
+        let frame=match frame_output::draw(w,h,|c|{self.feed_draw(c,id);}){
+            Ok(frame)=>frame,
+            Err(reason)=>{
+                self.deck.live_error=Some(reason);
+                self.deck.live=None;
+                return;
+            }
+        };
         let live=self.deck.live.as_mut().unwrap();
-        match live.sender.try_send(frame.pixels().to_vec()){
+        match live.sender.try_send(offscreen::straight_rgba(&frame)){
             Ok(())=>live.last=Some(stamp),
-            Err(std::sync::mpsc::TrySendError::Disconnected(_))=>self.deck.live=None,
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))=>{
+                self.deck.live_error=Some("live feed disconnected".into());
+                self.deck.live=None;
+            }
             Err(_)=>{}
         }
     }
@@ -323,7 +336,8 @@ impl Studio {
         let mut out=std::io::stdout().lock();
         for f in start..end{
             self.seek(f)?;
-            let frame=FrameOutput::draw(w,h,|c|{self.feed_draw(c,id);});
+            let mut frame=frame_output::draw(w,h,|c|{self.feed_draw(c,id);})?;
+            offscreen::unpremultiply(frame.pixels_mut());
             out.write_all(frame.pixels()).map_err(err)?;
         }
         out.flush().map_err(err)

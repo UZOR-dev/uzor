@@ -320,10 +320,10 @@ impl Studio {
             let mut strip=Vec::with_capacity(6*480*270*4);
             for percent in [4,21,36,55,72,90]{
                 page.seek(page.time.frames*percent/100)?;
-                let (ctx,info)=page.painted(false);
-                let map=ctx.pixmap();
+                let (mut map,info)=page.painted(false)?;
                 let (w,h)=(map.width() as usize,map.height() as usize);
-                let bytes=map.data();
+                uzor_framework::offscreen::unpremultiply(map.pixels_mut());
+                let bytes=map.pixels();
                 for y in 0..270{
                     for x in 0..480{
                         let p=(((2*y+1)*h/540)*w+(2*x+1)*w/960)*4;
