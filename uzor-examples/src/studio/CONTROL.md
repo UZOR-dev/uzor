@@ -11,6 +11,11 @@ changes, `studio-avatar` for measured pose and `studio-analysis` for active
 audio channels and estimates. Absent controls indicate missing evidence
 in Inspect. Check coverage before interpreting an empty event list.
 
+Use `studio-inspect kind=moment source_s=12.3 radius_s=1` for the aligned
+frame, voice turns, objects, sound and timed events. `kind=turn` exposes
+`tracks[].command` for the Listen buttons. All returned commands carry
+the current revision. Query again after each edit or seek.
+
 ## Shot lists and geometry
 
 Use `studio-director` for the project brief, active index, current form, anchor

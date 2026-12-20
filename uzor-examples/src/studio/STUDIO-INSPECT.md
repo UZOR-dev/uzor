@@ -47,6 +47,84 @@ platform URL as source and `--attach FILE --origin SECONDS`. Supply
   into `withheld`. They stay out of speech events and WebVTT. Check names,
   residual errors and overlaps against `mix.wav`. These checks are heuristic.
 
+## Inspect a conversation
+
+The launcher expands `--deep` to local `--audio-models DIR` and
+`--vision-models DIR` in `./media/InspectPeople/Models`.
+The adapters are embedded in Studio. Inference uses local CPU runtimes and
+external weights. Keep the weights and generated media outside the source tree.
+
+~~~powershell
+python -B -P $scan $vod $review --attach $clip --origin 8182 --start 8182 --duration 24 --deep --whisper --lang en --body --face-box auto --tip-box 0.6484375,0,0.3515625,0.21666667 --kick-chat 668 --window-utc 2026-12-18T00:25:05.346Z --allow-network
+~~~
+
+This example uses one measured layout and replay clock. Replace the numeric
+room, timestamp, crop and source offsets together for another broadcast.
+
+| Stage | Output and limits |
+| --- | --- |
+| [Audio](inspect_audio.py) | `seg.onnx` (pyannote segmentation 3) resolves up to three local voices in overlapping 10 s windows. `speaker.onnx` (WeSpeaker ResNet34 LM) compares timbre across pauses. Turn labels use 20 ms cells. Word votes preserve competing or missing evidence as `overlap` and `unknown`. Speaker numbers are local to one scan and may include playback or synthetic voices. |
+| Sound | `yamnet.onnx` and `yamnet.csv` provide AudioSet scores every 480 ms. `--sound-bank DIR` compares embeddings to up to 64 local PCM16 WAV references, using up to the first six seconds of each. A similarity is a suggestion. It never creates an instrument or a musical score. |
+| [People](inspect_people.py) | `objects.tflite` (EfficientDet Lite0) and `face.tflite` (short-range BlazeFace) scan the proxy every 12 frames. Matched boxes share temporary IDs across adjacent samples. An inset is proposed from repeated corner faces and edge estimates. `--face-box auto` uses that estimate with `--face` or `--body`. With no reliable inset give an explicit crop. Inspect individual frame measurements separately. |
+| [Chat](inspect_chat.py) | Public Kick history via `--kick-chat ROOM --allow-network` uses the requested window's UTC anchor. `--window-utc` supplies the exact UTC instant of **the requested start**, including any offset into an attached file. The alternative `--chat-log FILE --chat-provider kick\|twitch\|youtube` accepts JSON or JSONL from an export or a recorder. Twitch comments and YouTube replay actions have VOD offsets. EventSub, API chat and absolute Kick rows need a UTC anchor. |
+| Alerts | `--tip-box` reads adjacent light name and green amount blocks plus message lines in a supplied crop at 5 Hz. The separate `--alert-box` accepts single-line overlays. A detected amount is evidence of a graphic. Check `proof`, `raw`, `ambiguousSymbol` and `timing` before using it. Payment and causal reaction are unverified. |
+
+See `audio-index.json`, `scene-index.json`, `platform.json` and `events.json`.
+Each file under `Speakers/` is a full-duration stereo time mask of the 48 kHz
+mix. The sum reproduces the decoded PCM exactly. Overlapping speech has its
+own mask. Background sounds stay with the active speaker. No independent
+voice waveform is inferred during simultaneous speech. `rest` means no
+speech label. The native Listen buttons apply these source intervals to the
+current edit before mixing, including cuts and repeated clips. Select the
+active button again to return to the mix.
+
+Inspect the `platform` status and per-page counts before relying on coverage.
+Messages with a repeated platform ID are deduplicated. A unique matching
+screen line adds `screen` with its separate display time. A donation's
+`readAlong` matches the text to words from one diarized voice.
+`responseCandidate` is the next nearby different voice after the match,
+with a seek command and an explicit unknown causal relationship. Inspect
+the surrounding frames and audio before making an attribution.
+
+## Delivery and visible speech
+
+Each measured speaker has a `delivery` summary. A turn carries the 20 ms
+fundamental-frequency and level curves, plus candidate accent samples.
+Pitch uses normalized autocorrelation of a 40 ms frame. Zero means no
+usable pitch. Gaps are between turns of the same voice, which may contain
+another speaker. Recognized words per active second depend on transcript
+coverage. Energy peaks are acoustic accents, never a syllable count.
+`cameraEvidence` compares mean absolute jaw movement on adjacent locked
+frames during each voice and the other single voices. It measures the
+selected camera only. A higher ratio can also result from chewing or lag.
+
+On speech sources `tracks[i].deliveryCommand` toggles a contour preset.
+Add `"value":{"pitch":1,"slope":-4,"swing":0.55,"accent":2}` to patch
+individual controls. Pitch is a ±4 semitone offset, slope a ±8 semitone
+rise across each turn, swing a signed local warp in [-1,1] and accent a
+±4 dB modulation. Passing the command without a value again clears the
+setting. `Shape` buttons surface the first two pitched voices. The Rust
+mixer reads source periods at new synthesis marks and crossfades adjacent
+grains. It preserves edit duration, unvoiced gaps and other turns. This
+uses an indexed source during playback. A live microphone needs causal
+pitch detection and buffering. No microphone or speaker identity is used.
+
+### Bounded speech stream
+
+`studio-voice` processes a separate voice packet directly in Rust. Send
+`pcm` as base64 of exactly 5,760 interleaved stereo PCM16 little-endian
+frames at 48 kHz. Set numeric `pitch`, `slope`, `swing` and `accent` in
+the same request. Omitted values default to zero. Return fields include
+processed `pcm`, `f0Hz`, `grains`, `packetMs` and native `processMicros`.
+The sender owns source separation and concatenation. This mode restarts
+the contour every 120 ms and fades to dry at boundaries. It needs one
+packet before emitting samples. The processing counter excludes transport,
+input, device queues and playback. Use an indexed turn for a phrase-wide
+contour. Neither path captures a microphone.
+
+Use `--local-timeout 900` on a congested local drive to give a local
+FFmpeg process up to 900 seconds. Remote transfer limits are unchanged.
+
 ## Timed records and overlays
 
 `--events FILE` accepts a UTF-8 JSON array in source seconds. For example,
@@ -65,7 +143,7 @@ these are synthetic records for a test starting at second 10.
   records within kind and platform. A supplied `speech` record requires
   `end_s` and text. A `speaker` label covers complete cues. Caption
   speaker tags take precedence. A competing label even partly overlapping a cue leaves its
-  automatic speaker attribution unknown. No speaker identification runs on voice.
+  supplied attribution unknown. Automatic clustering supplies anonymous labels only.
 * OCR samples the visible strip at 10 Hz. It follows repeated lines,
   stores raw observations under `Chat/` or `Alerts/`, and links candidates
   to a cropped PNG. Text can wrap, avatars can be read as letters and a
@@ -85,11 +163,24 @@ Open `--project REVIEW/Project --feed desk/media --dev --headless` and
 [bind Uzor Dev to that PID](CONTROL.md). Examples using the source clock follow.
 
 ~~~powershell
+& $dev @bind studio-inspect kind=moment source_s=8191.6 radius_s=1
+& $dev @bind studio-inspect kind=turn voice=speaker_1
+& $dev @bind studio-inspect kind=scene class=face
+& $dev @bind studio-inspect kind=sound class=Speech
+& $dev @bind studio-events kind=speech voice=speaker_1
 & $dev @bind studio-events kind=chat start_s=11 end_s=14 limit=8
 & $dev @bind studio-events source_s=12 radius_s=1
 & $dev @bind studio-events kind=speech q=tree
 & $dev @bind studio-events kind=donation origin=ocr
 ~~~
+
+`studio-inspect kind=moment` combines the nearest frame's change grid,
+camera proposal, events, turns, sound and object observations on a source
+clock. It accepts a symmetric radius up to 15 seconds and returns at most
+32 items per type, with totals. For longer lists use each individual kind
+with `offset`, `limit`, `start_s` and `end_s`. Use a returned observation's
+`command` to seek. `tracks[i].command` toggles `studio/media/listen/{i}`.
+Read `monitor` to check the selected gate.
 
 `author` is exact. `q` searches the author and text case-insensitively.
 `source_s` alone finds active events at a point. `start_s` and `end_s`
