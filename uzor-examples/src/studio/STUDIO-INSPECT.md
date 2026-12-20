@@ -67,7 +67,7 @@ room, timestamp, crop and source offsets together for another broadcast.
 | Sound | `yamnet.onnx` and `yamnet.csv` provide AudioSet scores every 480 ms. `--sound-bank DIR` compares embeddings to up to 64 local PCM16 WAV references, using up to the first six seconds of each. A similarity is a suggestion. It never creates an instrument or a musical score. |
 | [People](inspect_people.py) | `objects.tflite` (EfficientDet Lite0) and `face.tflite` (short-range BlazeFace) scan the proxy every 12 frames. Matched boxes share temporary IDs across adjacent samples. An inset is proposed from repeated corner faces and edge estimates. `--face-box auto` uses that estimate with `--face` or `--body`. With no reliable inset give an explicit crop. Inspect individual frame measurements separately. |
 | [Chat](inspect_chat.py) | Public Kick history via `--kick-chat ROOM --allow-network` uses the requested window's UTC anchor. `--window-utc` supplies the exact UTC instant of **the requested start**, including any offset into an attached file. The alternative `--chat-log FILE --chat-provider kick\|twitch\|youtube` accepts JSON or JSONL from an export or a recorder. Twitch comments and YouTube replay actions have VOD offsets. EventSub, API chat and absolute Kick rows need a UTC anchor. |
-| Alerts | `--tip-box` reads adjacent light name and green amount blocks plus message lines in a supplied crop at 5 Hz. The separate `--alert-box` accepts single-line overlays. A detected amount is evidence of a graphic. Check `proof`, `raw`, `ambiguousSymbol` and `timing` before using it. Payment and causal reaction are unverified. |
+| Alerts | `--tip-box` reads adjacent light name and green price or yellow membership blocks plus message lines in a supplied crop at 5 Hz. The separate `--alert-box` accepts single-line overlays. A detected amount is evidence of a graphic. Check `proof`, `raw`, `ambiguousSymbol` and `timing` before using it. Payment and causal reaction are unverified. |
 
 See `audio-index.json`, `scene-index.json`, `platform.json` and `events.json`.
 Each file under `Speakers/` is a full-duration stereo time mask of the 48 kHz
@@ -85,6 +85,18 @@ screen line adds `screen` with its separate display time. A donation's
 `responseCandidate` is the next nearby different voice after the match,
 with a seek command and an explicit unknown causal relationship. Inspect
 the surrounding frames and audio before making an attribution.
+
+### Separate chat, subscriptions and payments
+
+`studio-events kind=subscription` returns new memberships, renewals,
+milestones and gifts. Duration (`months`) and quantity (`count`) are separate
+from currency. The media desk shows independent Chat, Tips and Subs rows.
+A chat author with a badge remains a chat author. For known two-block
+overlays use `--tip-box` for both prices and membership durations. A color
+is insufficient without legible units. For plain one-line subscription
+alerts use `--alert-box`. OCR describes the visible banner and its first
+observed time. It does not confirm a transaction. Cross-check public
+platform or exported logs when available.
 
 ## Delivery and visible speech
 
@@ -208,6 +220,53 @@ side. Check lock and sample counts. The avatar tracking query exposes the
 21 measured XYZ points per observed hand. Monocular coordinates do not
 establish metric depth. A nearby gesture or word cannot prove a response,
 emotion or intent. Verify before and after frames with the source audio.
+
+## People on the Source desk
+
+On the prepared Flint workstation, `--deep` in speech or mixed mode looks
+for a recurring inset in the corners. With local Face, Pose and Hand tasks
+installed, the launcher requests `--auto-person --face-box auto` and passes
+the models to the native inspector. An explicit `--face`, `--body` or model
+selection takes precedence. For a known non-corner or full-screen camera
+use `--body --face-box X,Y,W,H` in original video coordinates. Automatic
+tracking reports `no_inset`, `no_video` or `window_too_long` (over 900
+project frames) when skipped. A candidate is a geometric hypothesis for
+this interval. Split at layout changes and verify the crop.
+
+On `desk/media` the green frame marks the inset. Blue P boxes and gold F
+boxes refer to people and faces in the programme. Detection IDs are local
+tracks sampled on the detector clock. The portrait uses the source frame,
+the same landmark observations as the avatar, and only locked face and hand
+samples. Use Motion to switch back to the full-frame change map. Both
+views follow source time after edits. The toggle is `studio/media/observer`.
+Enable the virtual cursor before synthetic input. Real pointer input is
+never required for inspection. When the measured articulation changes by
+more than 0.25 from the pre-speech median, Lip peak seeks to the strongest
+change in the first second. The target is also in `subject.jawPeak.command`.
+
+A hand detector can place predicted joints outside the camera, including
+the padding of its square input. Each locked hand reports `pointsInImage`
+and `completeHand`. Only show the hand skeleton and gesture labels for 21
+in-bounds joints. The raw `measuredHand` is retained for review. A hand
+near the mouth means proximity in the image plane. Occlusion, projection
+and tracker error can still produce misleading estimates.
+
+`studio-media` with optional source frame and `studio-inspect` with
+`{"kind":"moment","source_s":8191.9}` expose `subject`. Inspect
+`cameraBox` (normalized proxy xywh), `detectionFrame`, `detections`,
+`faceLock`, named `face` channels, `visibleActions`, `body`, `motion`,
+`voice` and `voiceEvidence`. An unlocked face carries no expression
+values. Expressions are cues from calibrated landmarks. They cannot
+establish feelings, speaker identity or what prompted a reaction.
+Jaw motion ratios compare a voice's time intervals with other voices over
+the review. They do not measure instantaneous confidence.
+
+For new automatic insets, motion uses changes between adjacent 640x360
+editing frames. A pixel counts when mean absolute RGB change is at least
+10. Camera and remaining programme pixels have independent denominators.
+The programme can still include chat or other graphics. Older reviews
+use disjoint cell centres on the 24x14 heat grid. The method is included
+in the result. Missing pairs have no activity values.
 
 ## Local narration
 
