@@ -53,6 +53,9 @@ pub mod flex;
 pub mod handle;
 pub mod host;
 mod kernel;
+#[cfg(feature = "parity")]
+#[path = "host/parity/mod.rs"]
+pub mod parity;
 pub mod platform;
 pub mod production;
 pub mod profiler;

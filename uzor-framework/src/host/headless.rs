@@ -158,6 +158,12 @@ impl<S: Spec, A: App<Spec = S>> HeadlessHost<S, A> {
         });
     }
 
+    #[cfg(feature = "automation")]
+    pub(crate) fn automation_input(&mut self, win: WindowId, event: InputEvent) {
+        self.rt.note_automation_input(win, &event);
+        self.input(win, event);
+    }
+
     /// Move the host clock by `dt` seconds, run one tick (plus one
     /// settling tick when the tick's host-bound commands needed an echo
     /// answer), and paint every due frame request. The output of the whole
@@ -288,8 +294,7 @@ impl<S: Spec, A: App<Spec = S>> HeadlessHost<S, A> {
                 AutoCmd::Input { win, events } => match resolve_window(&self.rt, *win) {
                     Some(w) => {
                         for ev in events.clone() {
-                            self.rt.note_automation_input(w, &ev);
-                            self.input(w, ev);
+                            self.automation_input(w, ev);
                         }
                         let dt = dt_of(self);
                         self.advance(dt);

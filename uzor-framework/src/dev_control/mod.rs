@@ -12,6 +12,8 @@
 mod events;
 mod keys;
 mod protocol;
+#[cfg(feature = "parity")]
+pub(crate) use {keys::{code_for_char, parse as parse_key}, protocol::parse_input_event};
 mod recorder;
 
 pub use events::{EventLog, EVENT_CAP};

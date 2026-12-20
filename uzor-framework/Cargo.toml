@@ -122,6 +122,8 @@ chrome = []
 layout-blob = ["dep:postcard"]
 # DevTools-like F12 overlay over every registered widget (debug builds only).
 inspector = ["uzor/inspector"]
+# Development-only paired guest diagnostics, also usable without a window host.
+parity = ["dev-control", "inspector"]
 # Web: mirror the accessibility tree into hidden ARIA DOM nodes after each frame.
 a11y-dom = ["web"]
 # Ordinary windows use URX. Applications needing only 2D can omit 3D and physics.
@@ -237,3 +239,8 @@ required-features = ["native"]
 [[example]]
 name = "dom_background_clip"
 required-features = ["native"]
+
+[[bin]]
+name = "uzor-parity"
+path = "src/bin/uzor-parity.rs"
+required-features = ["parity"]

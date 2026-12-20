@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "id": "dialog_reload",
+  "component": "settings",
+  "fixture": {
+    "revision": "settings-1",
+    "value": 10,
+    "accent": "#2867ce"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 400,
+    "height": 320,
+    "dpr": 1
+  },
+  "locale": "en",
+  "fonts": "uzor-default",
+  "theme": "light",
+  "renderer": "urx-cpu",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "legacy",
+    "revision": "legacy-1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "framework",
+    "revision": "framework-1",
+    "defect": "none"
+  },
+  "steps": [
+    {
+      "id": "initial",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "value"
+      },
+      "expect": {
+        "state.value": 10
+      }
+    },
+    {
+      "id": "reload",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "reload",
+      "params": {
+        "fixture": {
+          "revision": "settings-2",
+          "value": 42,
+          "accent": "#9b3975"
+        },
+        "theme": "dark"
+      },
+      "expect": {
+        "state.value": 42,
+        "state.accent": "#9b3975",
+        "state.theme": "dark"
+      }
+    },
+    {
+      "id": "save",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "save"
+      },
+      "expect": {
+        "effects.counts.save": 1
+      }
+    }
+  ]
+}

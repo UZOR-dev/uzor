@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "id": "dialog_capture_reset",
+  "component": "settings",
+  "fixture": {
+    "revision": "settings-1",
+    "value": 10,
+    "accent": "#2867ce"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 400,
+    "height": 320,
+    "dpr": 1
+  },
+  "locale": "en",
+  "fonts": "uzor-default",
+  "theme": "light",
+  "renderer": "urx-cpu",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "legacy",
+    "revision": "legacy-1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "framework",
+    "revision": "framework-1",
+    "defect": "none"
+  },
+  "steps": [
+    {
+      "id": "grab",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "down",
+      "params": {
+        "target": "drag"
+      },
+      "expect": {
+        "interaction.press": "drag"
+      }
+    },
+    {
+      "id": "outside",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "move",
+      "params": {
+        "x": 425,
+        "y": 335
+      },
+      "expect": {
+        "interaction.capture": "drag"
+      }
+    },
+    {
+      "id": "release",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "up",
+      "params": {
+        "x": 425,
+        "y": 335
+      },
+      "expect": {
+        "interaction.capture": null,
+        "interaction.press": null
+      }
+    },
+    {
+      "id": "grab_again",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "down",
+      "params": {
+        "target": "drag"
+      },
+      "expect": {
+        "interaction.press": "drag"
+      }
+    },
+    {
+      "id": "outside_again",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "move",
+      "params": {
+        "x": 425,
+        "y": 335
+      },
+      "expect": {
+        "interaction.capture": "drag"
+      }
+    },
+    {
+      "id": "blur",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "blur",
+      "params": {},
+      "expect": {
+        "interaction.capture": null,
+        "interaction.press": null
+      }
+    },
+    {
+      "id": "reopen",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "focus",
+      "params": {},
+      "expect": {
+        "interaction.capture": null,
+        "interaction.press": null
+      }
+    },
+    {
+      "id": "save",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "save"
+      },
+      "expect": {
+        "effects.counts.save": 1
+      }
+    }
+  ]
+}
