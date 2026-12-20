@@ -200,13 +200,14 @@ The resulting ZIP contains the PNGs, a `frames.json` index with elapsed millisec
 
 ## Build a standalone web page
 
-Build on Flint using the dev lane. Use the wasm-bindgen version matching the workspace lockfile. The page packer expects the generated bindings and the same raw reel used by the native score. A film-free project can omit `--reel`.
+Build from Flint in the Studio worker dev lane. Check the dry run for the Studio checkout and its target on C before building. Use the wasm-bindgen version matching the workspace lockfile. The page packer expects the generated bindings and the same raw reel used by the native score. A film-free project can omit `--reel`.
 
 ~~~powershell
-python cicd/cargo.py uzor dev -- build --locked -p uzor-examples --target wasm32-unknown-unknown --features studio-web --example studio_web --config profile.dev.opt-level=1 --config profile.dev.debug=0
+python -B cicd/cargo.py --dry-run --task studio uzor dev -- build --locked -p uzor-examples --target wasm32-unknown-unknown --features studio-web --example studio_web
+python -B cicd/cargo.py --task studio uzor dev -- build --locked -p uzor-examples --target wasm32-unknown-unknown --features studio-web --example studio_web
 $wasm = './target\wasm32-unknown-unknown\debug\examples\studio_web.wasm'
 & $bindgen $wasm --target web --no-typescript --out-name studio --out-dir "$root/bindings"
-python -B uzor/uzor-examples/src/studio/pack.py "$root/bindings" "$root/score.json" "$root/Studio.html" --reel "$root/Reel" --feed desk
+python -B ./uzor-examples/src/studio/pack.py "$root/bindings" "$root/score.json" "$root/Studio.html" --reel "$root/Reel" --feed desk
 ~~~
 
 The file includes the font and license, project, compressed frames, WebAssembly module and its bindings. It needs a browser supporting WebAssembly, Canvas2D, Web Audio with AudioWorklet and gzip DecompressionStream. Click the page or press a key to unlock audio before driving playback through the web bridge. The current packer allows 160 MiB of compressed takes. It deduplicates repeated frames within each source.

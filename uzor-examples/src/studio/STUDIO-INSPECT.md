@@ -84,20 +84,30 @@ after checking the finished archive.
 
 ### Rendering boundary
 
-`frame_output.rs` isolates the current premultiplied RGBA8 and PNG output
-for Inspect, editor captures, video pipes, live feeds, motion layers and
-thumbnails. The draw entry accepts a shared RenderContext. The current
-adapter still uses tiny-skia. Checkpoints in mod.rs and composer.rs, Art
-surfaces in dust.rs and gallery.rs, and raster tests retain their existing
-backend. The studio-urx feature supplies 3D rendering. Switch the shared
-readback only after Uzor Dev supplies the corresponding general output and
-the alpha, pixel dimensions, PNG and hit rectangles match.
+Studio uses `uzor_framework::offscreen` for both native and WASM frame
+readback. `studio` enables `dev-control`, which includes `automation` and
+the URX CPU renderer. `studio-urx` adds the native 3D path. `studio-web`
+retains the web canvas host. The separate `png` feature belongs to eight
+standalone image generators. Keep it out of Studio build commands.
 
-On workspace run the Flint Cargo runner with `--dry-run` first and verify
-the Studio worktree and `./target`.
-The worker uses `--task studio uzor dev -- build -p uzor-examples --features
-native,studio-urx --bin uzor-studio --config profile.dev.debug=0`. Keep
-the normal dev assertions and avoid per-package optimization overrides.
+`frame_output.rs` draws at physical pixel dimensions over transparent
+black. Keep premultiplied RGBA8 for measurements and alpha-weighted ASCII.
+Pass owned frames to `encode_png`. Use `straight_rgba` for cached images
+and live buffers, or `unpremultiply` in place before writing raw RGBA.
+Frame queries, checkpoints and scheduled export return rendering errors.
+A failed live render stops that feed and reports `deck.liveError`. An
+unavailable decoration cache or effect pass falls back to the original
+drawing without duplicating interactive areas.
+
+On workspace invoke `python -B cicd/cargo.py` from Flint. Use `--dry-run`
+first and verify the source `./` and the target
+`./target`. The worker uses
+`--task studio uzor dev -- build --locked -p uzor-examples --features
+native,studio-urx --bin uzor-studio`. Keep normal dev assertions and
+runner profile defaults. To inspect platform dependencies replace the
+build arguments with `tree --locked -p uzor-examples --no-default-features
+--features native,studio-urx --target all --edges normal,build`. Repeat
+with `studio-web` for the browser feature set.
 
 ## Inspect a conversation
 
