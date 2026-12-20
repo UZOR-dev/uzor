@@ -8,7 +8,7 @@ use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 fn inspect(args:Vec<std::ffi::OsString>)->Result<(),String>{
     use std::{io::Write,process::{Command,Stdio}};
     let [source,out,opts @ ..]=args.as_slice() else{
-        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music] [--asr-model DIR] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--start S --duration S] [--open]".into());
+        return Err("uzor-studio --inspect SOURCE NEW_DIR [--allow-network] [--mode speech|music|mixed] [--events FILE] [--chat-box X,Y,W,H --chat-rows N --ocr-model ONNX] [--alert-box X,Y,W,H] [--asr-model DIR] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--start S --duration S] [--open]".into());
     };
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let root=PathBuf::from(out);
@@ -31,6 +31,7 @@ for name,body in json.load(sys.stdin.buffer):
             Some("--open")=>open=true,
             Some("--allow-network"|"--allow-loopback")=>{python.arg(k);}
             Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
+                 "--events"|"--chat-box"|"--chat-rows"|"--alert-box"|"--alert-rows"|"--ocr-model"|
                  "--pose-model"|"--hand-model"|"--face-model"|"--face-profile"|"--face-box"|"--face-actor"|"--mode"|"--asr-model"|"--lang"|"--query"|"--threshold"|"--hot"|"--video-stream"|"--audio-stream")=>{
                 python.arg(k).arg(extra.next().ok_or("missing inspect argument")?);
             }
@@ -46,6 +47,7 @@ for name,body in json.load(sys.stdin.buffer):
         ("gesture_capture",include_str!("../studio/gesture_capture.py")),
         ("face_capture",include_str!("../studio/face_capture.py")),
         ("broadcast",include_str!("../studio/broadcast.py")),("speech",include_str!("../studio/speech.py")),
+        ("stream_events",include_str!("../studio/stream_events.py")),
         ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
     let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
     let mut child=python.stdin(Stdio::piped()).spawn().map_err(|e|format!("Python 3.11+ required: {e}"))?;
@@ -66,8 +68,64 @@ for name,body in json.load(sys.stdin.buffer):
     Ok(())
 }
 
+/// Render operator-authored plain text to an isolated local voice track.
+/// No source media is interpreted as a script. No playback device is opened.
+#[cfg(windows)]
+fn narrate(args:Vec<std::ffi::OsString>)->Result<(),String>{
+    use std::{fs,io::Write,os::windows::process::CommandExt,process::{Command,Stdio}};
+    let [input,dest,locale]=args.as_slice() else{
+        return Err("uzor-studio --narrate SCRIPT.txt NEW.wav LANGUAGE".into());
+    };
+    if fs::metadata(input).map_err(|e|e.to_string())?.len()>16384||std::path::Path::new(dest).exists(){
+        return Err("use a short UTF-8 script and a new WAV path".into());
+    }
+    let script=fs::read_to_string(input).map_err(|e|e.to_string())?;
+    if script.trim().is_empty()||script.chars().count()>2200{return Err("expected 1..2200 characters".into());}
+    let mut child=Command::new("powershell.exe").creation_flags(0x08000000)
+        .env("UZOR_SPEECH_LANG",locale)
+        .args(["-NoLogo","-NoProfile","-NonInteractive","-Command",r#"
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Speech
+$reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8)
+$text=$reader.ReadToEnd()
+$engine=[System.Speech.Synthesis.SpeechSynthesizer]::new()
+$voice=$engine.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq $env:UZOR_SPEECH_LANG } | Select-Object -First 1
+if(-not $voice){throw 'No local voice for locale'}
+$engine.SelectVoice($voice.VoiceInfo.Name)
+$buf=[IO.MemoryStream]::new()
+$format=[System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(48000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Stereo)
+$engine.SetOutputToAudioStream($buf,$format)
+$engine.Speak($text)
+$engine.SetOutputToNull()
+$engine.Dispose()
+$pcm=$buf.ToArray()
+[Console]::OpenStandardOutput().Write($pcm,0,$pcm.Length)
+"#]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e|e.to_string())?;
+    let sent=child.stdin.take().unwrap().write_all(script.as_bytes());
+    let result=child.wait_with_output().map_err(|e|e.to_string())?;
+    sent.map_err(|e|e.to_string())?;
+    if !result.status.success()||result.stdout.is_empty()||result.stdout.len()%4!=0{
+        return Err("local speech synthesis failed, check the installed language".into());
+    }
+    let len=u32::try_from(result.stdout.len()).map_err(|_|"speech track too large")?;
+    let mut wav=Vec::with_capacity(44);
+    wav.extend(b"RIFF");
+    wav.extend((36+len).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    wav.extend(48000u32.to_le_bytes());
+    wav.extend(192000u32.to_le_bytes());
+    wav.extend(b"\x04\0\x10\0data");
+    wav.extend(len.to_le_bytes());
+    fs::File::create_new(dest).and_then(|mut f|{
+        f.write_all(&wav)?;
+        f.write_all(&result.stdout)
+    }).map_err(|e|e.to_string())
+}
+
 fn main()->Result<(),String>{
     let mut args=std::env::args_os().skip(1).peekable();
+    #[cfg(windows)]
+    if args.peek().is_some_and(|s|s=="--narrate"){return narrate(args.skip(1).collect());}
     if args.peek().is_some_and(|s|s=="--inspect"){return inspect(args.skip(1).collect());}
     if args.peek().is_some_and(|s|s=="--studies"){
         let mut words=std::env::args().skip(2);
@@ -148,7 +206,7 @@ fn main()->Result<(),String>{
             }
             Some("--quiet"|"--headless")=>quiet=true,
             Some("--dev")=>{}
-            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--allow-network] [--captions FILE] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass|volt|onair [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
+            _=>return Err("uzor-studio --inspect SOURCE NEW_DIR [--start S --duration S] [--mode speech|music|mixed] [--events FILE] [--chat-box X,Y,W,H --chat-rows N --ocr-model ONNX] [--alert-box X,Y,W,H] [--allow-network] [--captions FILE] [--pose-model TASK --hand-model TASK] [--face-model TASK --face-box X,Y,W,H --face-actor echo|rook --face-profile FILE] [--open]\nuzor-studio --studies NEW_DIR [S002 ... delivery]\nuzor-studio --compose NEW_DIR phase54|volta16|rally|relay|stamp|tide|blue|dust|spring|cinder|nod|glass|volt|onair [--seed N] [--tone X] [--drive X]\nuzor-studio --analyze NEW_DIR MEDIA [BPM]\nuzor-studio --assemble NEW_DIR TAKE_OR_FILE...\nuzor-studio [--project DIR | --score SCORE] [--stems DIR] [--proxy RGBA] [--reel DIR] [--workspace | --feed NAME | --live-feed NAME] [--take NEW_DIR | --library DIR] [--dev | --headless] [--quiet] [--board STORY NEW_DIR | --pipe START COUNT | (--movie|--frames|--audio|--tracks) NEW_DIR START COUNT]".into()),
         }
     }
     if [board.is_some(),movie.is_some(),pipe.is_some(),live].iter().filter(|v|**v).count()>1 {

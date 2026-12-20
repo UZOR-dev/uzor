@@ -38,7 +38,7 @@ pub(super) const ROOT:usize=NAMES.len();
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Op{
     Avatar(usize), Cut(usize), Strike(usize), Erase(usize),
-    Steer(usize), Slice(usize), Shot(usize), Stem(usize), Map(usize),
+    Steer(usize), Slice(usize), Shot(usize), Moment(usize), SourceFrame(usize), Stem(usize), Map(usize),
     Desk, Stage, Focus(usize), Zoom, Scrub, Row(usize), Dial(usize), Note(usize,usize),
     Code(usize), Run(usize), Mute(usize), Solo(usize), Region(usize), In, Out, Whole,
     Shift(i8), Step(usize), Voice(usize), Page(i8), Edge(usize,bool),
@@ -58,6 +58,8 @@ impl Op{
             Self::Map(i)=>format!("media/map/{}",TRACKS[i]),
             Self::Slice(i)=>format!("media/slice/{i}"),
             Self::Shot(i)=>format!("media/shot/{i}"),
+            Self::Moment(i)=>format!("media/event/{i}"),
+            Self::SourceFrame(i)=>format!("media/source/{i}"),
             Self::Stem(i)=>format!("media/stem/{}",CHANNELS[i]),
             Self::Focus(i)=>format!("focus/{}",NAMES[i]),
             Self::Row(k)=>format!("lane/{}",CHANNELS[k]),

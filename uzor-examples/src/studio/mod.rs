@@ -18,6 +18,7 @@ mod export;
 mod reel;
 mod assemble;
 mod extract;
+mod inspector;
 mod deck;
 mod instruments;
 mod controls;
@@ -490,6 +491,8 @@ impl Studio{
             Action::Workspace=>{}
             Action::Deck(op)=>match op{
                 Op::Slice(_)|Op::Shot(_)=>unreachable!(),
+                Op::Moment(i)=>seek=Some(inspector::locate(self,i)?),
+                Op::SourceFrame(i)=>seek=Some(inspector::locate_source(self,i,None)?),
                 Op::Avatar(31)=>avatar::correct(&mut next,self.sample()/1600,patch.ok_or("expected camera row or null")?)?,
                 Op::Avatar(k)=>avatar::write(self,&mut next,k,param)?,
                 Op::Cut(k)=>air::write(self,&mut next,Some(k),None,None)?,
@@ -983,6 +986,16 @@ impl Studio{
         }
         // A whole shot list can exceed the monitor viewport. Address any
         // row through the director feed even while its page is off screen.
+        if self.score["review"].is_object()&&matches!(feed,Some(55|27)|None)&&!id.contains('@'){
+            if let Some(ix)=id.strip_prefix("studio/media/source/"){
+                let i=ix.parse::<usize>().map_err(|_|"invalid source frame")?;
+                return self.commit(Action::Deck(Op::SourceFrame(i)),None,None,None);
+            }
+            if let Some(ix)=id.strip_prefix("studio/media/event/"){
+                let i=ix.parse::<usize>().map_err(|_|"invalid event index")?;
+                return self.commit(Action::Deck(Op::Moment(i)),None,None,None);
+            }
+        }
         if feed==Some(55){
             for (prefix,op) in [("studio/media/shot/",Op::Shot as fn(usize)->Op),("studio/media/slice/",Op::Slice)]{
                 if let Some(ix)=id.strip_prefix(prefix){
@@ -1039,7 +1052,7 @@ impl Studio{
 
 impl Page for Studio{
     fn show_chrome(&self)->bool{!cfg!(target_arch="wasm32")}
-    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-ride","studio-air","studio-avatar"]}
+    fn queries(&self)->&'static [&'static str]{&["studio-controls","studio-frame","studio-analysis","studio-live","studio-director","studio-scene","studio-vision","studio-media","studio-events","studio-ride","studio-air","studio-avatar"]}
     fn query(&self,method:&str,p:&Value)->Option<Result<Value,String>>{
         match method{
             "studio-controls"=>Some(self.controls(p)),
@@ -1048,6 +1061,7 @@ impl Page for Studio{
             "studio-analysis"=>Some(self.analysis_query(p)),
             "studio-live"=>Some(Ok(self.live_state())),
             "studio-media"=>Some(instruments::media_desk::report(self,p)),
+            "studio-events"=>Some(inspector::events(self,p)),
             "studio-scene"=>Some(Ok(stagecraft::report(self))),
             "studio-avatar"=>Some(Ok(avatar::state(self))),
             "studio-air"=>Some(air::state(self)),
@@ -1314,6 +1328,32 @@ mod tests{
     }
 
     #[test]
+    fn estimated_percussion_needs_audio_and_repeated_drum_steps(){
+        let mut score=json!({"version":1,"bars":1,"fps":30,"bpm":120,"performance":{},
+            "transcription":{"method":"estimated","confidence":0.86,"steps":[]}});
+        let query=|score:&Value|{
+            let p=Studio::from_score(score.clone(),None,None,None,true).unwrap();
+            let c=p.controls(&json!({"feed":"desk/analysis"})).unwrap();
+            let drum=model::list(&c["controls"]).iter().any(|x|x["id"]=="studio/redrum");
+            (p.analysis_query(&json!({})).unwrap()["channels"].clone(),drum)
+        };
+        let row=json!({"levels":[0.0,0.0,0.0,0.0,0.0],"velocity":[0,0,0,0]});
+        score["transcription"]["steps"]=json!(vec![row;4]);
+        assert_eq!(query(&score),(json!([]),false));
+        for s in score["transcription"]["steps"].as_array_mut().unwrap(){
+            s["levels"]=json!([0.01,0.0,0.0,0.3,0.0]);
+            s["velocity"]=json!([0,0,0,1]);
+            s["pitch"]=json!(62);
+        }
+        assert_eq!(query(&score),(json!(["lead"]),false));
+        for s in score["transcription"]["steps"].as_array_mut().unwrap(){
+            s["levels"][0]=json!(0.25);
+            s["velocity"][0]=json!(2);
+        }
+        assert_eq!(query(&score),(json!(["drums","lead"]),true));
+    }
+
+    #[test]
     fn inspect_does_not_transcribe_storage_clocks(){
         for (mode,audio) in [("speech",true),("speech",false),("music",false)]{
             let score=json!({"version":1,"bars":1,"bpm":120,"fps":30,"performance":{},
@@ -1342,7 +1382,10 @@ mod tests{
     #[test]
     fn embedded_stems_match_source_length_and_linear_samples(){
         let score=json!({"version":1,"bars":1,"bpm":160,"fps":30,"performance":{},
-            "master":"linear","transcription":{"method":"estimated","attacks":[25],"steps":[{"sample":0,"pitch":42}]}});
+            "master":"linear","transcription":{"method":"estimated","attacks":[25,4500,9000],"confidence":0.9,
+                "steps":[{"sample":0,"pitch":42,"levels":[0.2,0.,0.,0.1,0.],"velocity":[2,0,0,0]},
+                    {"sample":4500,"pitch":null,"levels":[0.2,0.,0.,0.,0.],"velocity":[0,1,0,0]},
+                    {"sample":9000,"pitch":null,"levels":[0.2,0.,0.,0.,0.],"velocity":[1,0,0,0]}]}});
         let n=72000usize;
         let mut parts=vec![0u8;(44+n*8)*5];
         for p in parts.chunks_exact_mut(44+n*8){
@@ -1357,7 +1400,7 @@ mod tests{
         let packed=sound::Stems::Packed(&parts);
         let mut p=Studio::from_score(score.clone(),Some(packed),None,None,true).unwrap();
         let query=p.analysis_query(&json!({})).unwrap();
-        assert_eq!(query["attacks"],json!([25]));
+        assert_eq!(query["attacks"],json!([25,4500,9000]));
         assert_eq!(query["steps"][0]["pitch"],42);
         let first=p.mix.wave(0,1);
         assert_eq!(&first[44..46],&((32767.*0.625) as i16).to_le_bytes());

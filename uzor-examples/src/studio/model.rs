@@ -10,10 +10,31 @@ pub const NOTES:[i16;8]=[74,73,71,69,67,66,64,62];
 pub fn source_only(score:&Value)->bool{
     score["review"]["mode"]=="speech"||score["review"]["audio"]==false
 }
-pub fn analysis_channels(score:&Value)->&'static [&'static str]{
-    if score["review"]["audio"]==false{&[]}
-    else if source_only(score){&["source"]}
-    else{&CHANNELS}
+/// A residual from the additive split is not evidence of a drum part.
+/// Apply the same rule to old scores which predate the evidence field.
+pub fn analysis_lanes(score:&Value)->Vec<usize>{
+    if score["review"]["audio"]==false{return vec![];}
+    if source_only(score){return vec![4];}
+    let scan=&score["transcription"];
+    if scan["method"]!="estimated"{return (0..5).collect();}
+    let mut power=[0.;5];
+    let mut pulses=0;
+    for s in list(&scan["steps"]){
+        for (k,v) in power.iter_mut().enumerate(){
+            *v+=s["levels"][k].as_f64().unwrap_or(0.).powi(2);
+        }
+        if list(&s["velocity"]).iter().take(3).any(|v|v.as_u64().unwrap_or(0)>0){pulses+=1;}
+    }
+    let sum=power.iter().sum::<f64>();
+    let beats=pulses>=3&&power[0]>=sum*0.05&&scan["confidence"].as_f64().unwrap_or(0.)>=0.5;
+    (0..5).filter(|&k|power[k]>1e-10&&power[k]>=sum*0.02&&(k!=0||beats)).collect()
+}
+pub fn band_label(k:usize)->&'static str{
+    ["drums","low band","harmonics","pitch","residual"][k]
+}
+pub fn analysis_channels(score:&Value)->Vec<&'static str>{
+    if source_only(score)&&score["review"]["audio"]!=false{return vec!["source"];}
+    analysis_lanes(score).into_iter().map(|k|CHANNELS[k]).collect()
 }
 pub fn tempo_source(score:&Value)->&'static str{
     if score["review"]["audio"]==false{return "unavailable";}
@@ -21,7 +42,7 @@ pub fn tempo_source(score:&Value)->&'static str{
     let data=&score["transcription"];
     if data["method"]!="estimated"{return "project";}
     if data["tempoSource"]=="fixed"{return "fixed";}
-    if data["confidence"].as_f64().is_some_and(|v|v>0.){"estimated"}else{"unresolved"}
+    if data["confidence"].as_f64().is_some_and(|v|v>=0.5){"estimated"}else{"unresolved"}
 }
 /// Source steps are immutable. Zero in an override is a deliberate rest.
 pub fn pitch(score:&Value,i:usize)->Option<u8>{

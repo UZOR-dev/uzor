@@ -566,7 +566,7 @@ def music(studio, segment, work, out, retain=False):
                 interpretation="Musical estimates only. Recurrence can also arise from speech.")
     save(out / "music.json", data)
     return dict(status="estimated", file="music.json", bpm_candidate=data["bpm"],
-                tempo_source=data.get("tempoSource"), key=data.get("key"),
+                tempo_source=data.get("tempoSource"), key=data.get("key"), evidence=data.get("evidence"),
                 pitch_model=data.get("pitchModel"), stem_model=data.get("stemModel"),
                 recurrence=data["confidence"])
 
@@ -661,12 +661,12 @@ def brief(out, report, hot):
                 event["speech"].append(item)
                 if len(event["speech"]) == 3:
                     break
-    files = ("report.json","board.jpg","story.json","changes.jpg","changes.json","Frames/index.json",
+    files = ("report.json","events.json","board.jpg","story.json","changes.jpg","changes.json","Frames/index.json",
              "transcript.json","transcript.vtt","mix.wav","Samples/index.json","music.json","Project/sequence.mid",
              "Project/score.json")
     return dict(schema="uzor.studio.brief.v1", status=report["status"], mode=report["mode"],
                 window=report["window"], clock="source seconds, [start,end)", source_time_base=video.get("time_base"),
-                capabilities=report["capabilities"], files=[name for name in files if (out/name).is_file()],
+                capabilities=report["capabilities"], event_index=report.get("events"), files=[name for name in files if (out/name).is_file()],
                 frames=video.get("frame_count",0), frame_limit_reached=video.get("frame_limit_reached",False),
                 proxy_px=video.get("proxy"), changed_pairs_measured=changes.get("pairs",0),
                 audio_coverage=audio["coverage"], mix_origin_sample=project.get("source_origin_sample") if project.get("mix") else None,
@@ -690,7 +690,7 @@ def inspect(opts, source, start, end):
     out = opts.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     source.update(usage="review_only", observed_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    musical=opts.mode=="music"
+    musical=opts.mode in ("music","mixed")
     report = dict(schema="uzor.studio.review.v1", source=source, mode=opts.mode,
                   window=dict(start_s=sec(start), end_s=sec(end), interval="[start,end)"),
                   video=dict(status="unavailable", coverage=[]), audio=dict(status="unavailable", coverage=[]),
@@ -703,6 +703,7 @@ def inspect(opts, source, start, end):
     except ERRORS as error:
         report["text"].update(status="error", reason=issue(error))
     frames = []
+    report["events"]=dict(status="unavailable")
     report["face"]=dict(status="unavailable" if opts.face_model else "not_requested")
     report["project"]=dict(status="unavailable" if opts.extract else "not_requested")
     if source["provider"] in ("youtube","kick","twitch") and not opts.attach and not opts.allow_network:
@@ -783,6 +784,11 @@ def inspect(opts, source, start, end):
                             report["face"]=capture(out,opts,report,args,origin,segment,run)
                         except ERRORS as error:
                             report["face"].update(status="error",reason=issue(error))
+                    try:
+                        from stream_events import index_events
+                        report["events"]=index_events(out,opts,report,args,origin,run)
+                    except ERRORS as error:
+                        report["events"].update(status="error",reason=issue(error))
         except ERRORS as error:
             report["issues"].append(issue(error))
     if frames:
@@ -810,10 +816,10 @@ def inspect(opts, source, start, end):
                 scope="decoded review proxy", file="vector/parity.json", lower_error=result["lower_error"])
         except ERRORS as error:
             report["vector"].update(status="error", reason=issue(error))
-    if report["text"]["status"]=="available":
+    if report["text"]["status"]=="available" or report["text"].get("withheld"):
         from speech import transcript
         transcript(out, report["text"])
-    tracks = ("video", "audio", "text", "music", "board", "vector","project","face")
+    tracks = ("video", "audio", "text", "music", "board", "vector","project","face","events")
     states = {k: report[k]["status"] for k in tracks}
     if states["video"] == "available" or states["audio"] == "available":
         status = "partial" if "error" in states.values() or report["issues"] else "observed"
@@ -826,7 +832,8 @@ def inspect(opts, source, start, end):
     save(out / "report.json", report)
     save(out / "brief.json", brief(out, report, opts.hot))
     print(json.dumps(dict(status=status, report=str(out / "report.json"), brief=str(out / "brief.json"), capabilities=states)))
-    return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available"))
+    return int(status=="unavailable" or (opts.face_model is not None and states["face"]!="available")
+               or states["events"]=="error" or any(v["status"]=="error" for v in report["events"].get("overlays",{}).values()))
 
 
 def main():
@@ -839,8 +846,14 @@ def main():
     parser.add_argument("--origin", default="0", help="source timestamp of the attached media start")
     parser.add_argument("--allow-network", action="store_true", help="permit the specified HTTP(S), HLS or public platform source")
     parser.add_argument("--allow-loopback", action="store_true", help="also permit a local test server")
-    parser.add_argument("--mode", choices=["music","speech"], default="speech",
-                        help="speech keeps programme audio intact. Choose music for note and stem estimates")
+    parser.add_argument("--events",type=Path,help="Local source-time chat, donation and speaker sidecar")
+    parser.add_argument("--chat-box",help="Normalized chat strip x,y,width,height excluding the camera")
+    parser.add_argument("--chat-rows",type=int,default=5,help="Number of complete chat lines")
+    parser.add_argument("--alert-box",help="Normalized contribution alert strip x,y,width,height")
+    parser.add_argument("--alert-rows",type=int,default=1)
+    parser.add_argument("--ocr-model",type=Path,help="Local CTC line recognizer ONNX with alphabet")
+    parser.add_argument("--mode", choices=["music","speech","mixed"], default="speech",
+                        help="speech keeps the programme intact, music estimates notes, mixed also accepts camera and speech")
     parser.add_argument("--face-profile", type=Path, help="Optional fitted eyelid calibration JSON")
     parser.add_argument("--pose-model",type=Path,help="Local MediaPipe Pose Landmarker task")
     parser.add_argument("--hand-model",type=Path,help="Local MediaPipe Hand Landmarker task")
@@ -863,12 +876,14 @@ def main():
     parser.add_argument("--trace-at", help="absolute seconds for SVG comparison, defaults to strongest change")
     parser.add_argument("--extract", action="store_true",help="retain native project, MIDI, audio slices and source frames")
     opts = parser.parse_args()
+    if (opts.chat_box or opts.alert_box) and (not opts.extract or not opts.ocr_model):
+        parser.error("overlay OCR needs --extract and --ocr-model")
     if (opts.pose_model or opts.hand_model) and not (opts.pose_model and opts.hand_model and opts.face_model):
         parser.error("upper body needs --face-model, --pose-model and --hand-model together")
     if opts.face_profile and not opts.face_model:
         parser.error("--face-profile requires --face-model")
-    if opts.face_model and (not opts.extract or opts.mode!="speech"):
-        parser.error("face tracking needs --extract in speech mode")
+    if opts.face_model and (not opts.extract or opts.mode not in ("speech","mixed")):
+        parser.error("face tracking needs --extract in speech or mixed mode")
     if opts.extract and not opts.studio:
         parser.error("--extract requires --studio EXE")
     if opts.trace_at is not None and not opts.vectorizer:

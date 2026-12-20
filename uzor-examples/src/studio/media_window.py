@@ -98,7 +98,7 @@ def project(root, segment, report, frames, args, origin, run):
     has_audio=report["audio"].get("status")=="available"
     items,peak=slices(root,pcm,first,attacks,score) if has_audio else ([],None)
     rows=[]
-    nframes=0
+    nframes=(len(pcm)+1599)//1600
     bounds=[]
     if frames:
         pictures=root / "Frames"
@@ -153,9 +153,9 @@ def project(root, segment, report, frames, args, origin, run):
     if len(json.dumps(score,ensure_ascii=False).encode())>8*1024**2:
         raise ValueError("analysis exceeds project capacity")
     write_json(path / "score.json",score)
-    return dict(status="available",directory="Project",source_origin_sample=first,channels=(["source"] if speech else TRACKS) if has_audio else [],
+    return dict(status="available",directory="Project",source_origin_sample=first,channels=(["source"] if speech else score["transcription"].get("evidence",{}).get("channels",TRACKS)) if has_audio else [],
                 stems=("original programme" if speech else "estimated additive bands, not isolated studio recordings") if has_audio else "silent editing clock",max_stem_sum_error=peak,
-                mix="mix.wav" if has_audio else None,sequence="Project/sequence.mid" if has_audio and not speech else None,
+                mix="mix.wav" if has_audio else None,sequence="Project/sequence.mid" if (path/"sequence.mid").is_file() else None,
                 samples="Samples/index.json" if has_audio else None,count=len(items),
                 frames="Frames/index.json" if rows else None,source_frames=len(rows),project_frames=nframes,
                 clip_boundaries=bounds)

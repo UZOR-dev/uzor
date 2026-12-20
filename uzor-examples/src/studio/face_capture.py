@@ -207,6 +207,11 @@ def capture(out, opts, report, args, origin, segment, run):
     write_json(folder/"score.json",speaking)
     analysis=out/"Project"/"score.json"
     score=json.loads(analysis.read_bytes())
+    # A mixed programme contains music and effects. Keep its stereo bands
+    # as the only audible signal. Drive the lips from the camera, and keep
+    # the complete mono preview in the standalone face score only.
+    if score["review"].get("mode")=="mixed" or not score["review"].get("audio"):
+        actor.pop("pcm24",None)
     score["avatar"]=actor
     if body:
         gesture_capture.camera_reel(out,score,images)

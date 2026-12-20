@@ -40,7 +40,8 @@ fn midi(a:&Analysis)->Vec<u8>{
     let mut last=0;
     for (i,p) in a.steps.iter().enumerate(){
         let mut notes=Vec::new();
-        for (k,key) in [36,39,42,51].into_iter().enumerate(){
+        // The fourth row marks tonal attacks. Never turn those into cymbals.
+        for (k,key) in [36,39,42].into_iter().enumerate(){
             let v=p.velocity[k];
             if v!=0{notes.push((9,key,if v==2{116}else{82}));}
         }
@@ -118,7 +119,7 @@ impl Studio{
         let pcm:Vec<[f32;2]>=output.stdout.chunks_exact(8).map(|p|
             [f32::from_le_bytes(p[..4].try_into().unwrap()),f32::from_le_bytes(p[4..].try_into().unwrap())]).collect();
         drop(output);
-        let a=transcribe::analyze(&pcm,bpm)?;
+        let mut a=transcribe::analyze(&pcm,bpm)?;
         let mut residual=0f32;
         for (i,p) in pcm.iter().enumerate(){
             for c in 0..2{
@@ -150,6 +151,18 @@ impl Studio{
                 "clips":[{"id":"picture","source":"source","track":0,"span":[0,frames],"range":[0,frames-1],"keys":[[0,960,540,1920,1]]}]}));
         }
         let mut project=score(&a,source,length,residual)?;
+        let lanes=model::analysis_lanes(&project);
+        let pulses=a.steps.iter().filter(|s|s.velocity[..3].iter().any(|&v|v>0)).count();
+        let percussion=lanes.contains(&0);
+        if !percussion{
+            // Retain original onsets and additive audio for review and unity reconstruction.
+            for step in &mut a.steps{step.velocity[..3].fill(0);}
+            project=score(&a,source,length,residual)?;
+        }
+        project["transcription"]["evidence"]=json!({"drumStepsBeforeFilter":pulses,
+            "percussion":percussion,"identifiedInstruments":false,"pitched":a.steps.iter().any(|s|s.pitch.is_some()),
+            "channels":lanes.iter().map(|&k|CHANNELS[k]).collect::<Vec<_>>()});
+        if let Some(k)=lanes.first(){project["desk"]["channel"]=json!(k);}
         let tempo=if bpm.is_some(){"fixed"}else{model::tempo_source(&project)};
         let scan=&mut project["transcription"];
         scan["gridBpm"]=json!(a.bpm);
@@ -163,7 +176,9 @@ impl Studio{
         if video.is_some(){super::reel::compile(&project,clock.frames)?;}
         let n=model::source_clock(&project)?.samples();
         for (i,k) in CHANNELS.iter().enumerate(){part(out,k,&a.parts[i],n)?;}
-        save(out.join("sequence.mid"),&midi(&a))?;
+        if percussion||a.steps.iter().any(|s|s.pitch.is_some()){
+            save(out.join("sequence.mid"),&midi(&a))?;
+        }
         let data=serde_json::to_vec(&project).map_err(err)?;
         if data.len()>8*1024*1024{return Err("analysis exceeds score capacity".into());}
         save(out.join("score.json"),&data)?;
@@ -182,7 +197,7 @@ impl Studio{
             "project"=>&self.score["bpm"],
             _=>&Value::Null,
         };
-        let steps=model::list(&data["steps"]);
+        let steps=if channels.is_empty(){&[][..]}else{model::list(&data["steps"])};
         let start=p.get("offset").map(|v|v.as_u64().filter(|n|*n<=steps.len() as u64)
             .ok_or("offset outside source")).transpose()?.unwrap_or(0) as usize;
         let limit=p.get("limit").map(|v|v.as_u64().filter(|n|(1..=512).contains(n))
@@ -194,19 +209,19 @@ impl Studio{
         let hop=self.time.hop();
         let notes=(start..end).map(|i|model::pitch(&self.score,i)).collect::<Vec<_>>();
         let sample=self.sample() as u32;
-        let lanes=if source{4..4+channels.len()}else{0..CHANNELS.len()};
+        let lanes=model::analysis_lanes(&self.score);
         let levels=self.mix.levels[self.frame as usize];
-        let meters=lanes.clone().map(|k|levels[k]).collect::<Vec<_>>();
-        let map:Vec<_>=lanes.map(|k|{
+        let meters=lanes.iter().map(|&k|levels[k]).collect::<Vec<_>>();
+        let map:Vec<_>=lanes.into_iter().map(|k|{
             super::arrange::sample_segments(&self.score,k,&self.time).into_iter()
                 .find(|row|row[0]<=sample&&sample<row[1]).map(|[a,_,src]|src+(sample-a))
         }).collect();
         Ok(json!({"revision":self.revision,"frame":self.frame,"sample":sample,"rate":RATE,
             "mode":self.score["review"].get("mode").and_then(Value::as_str).unwrap_or(if data["method"]=="estimated"{"music"}else{"project"}),
             "bpm":bpm,"gridBpm":self.score["bpm"],"tempoSource":tempo,"key":data["key"],
-            "channels":channels,"sourceSamplesByLane":map,"estimates":data["method"]=="estimated",
+            "channels":channels,"sourceSamplesByLane":map,"estimates":data["method"]=="estimated"&&!channels.is_empty(),
             "method":if source{json!(tempo)}else{data["method"].clone()},
-            "pitchModel":data["pitchModel"],"stemModel":data["stemModel"],
+            "pitchModel":data["pitchModel"],"stemModel":data["stemModel"],"evidence":data["evidence"],
             "sourceSamples":data["sourceSamples"],"confidence":data["confidence"],"residualPeak":data["residualPeak"],
             "total":steps.len(),"offset":start,"steps":&steps[start..end],"attacks":attacks,
             "pitches":notes,"rescore":self.score["rescore"]==true,"redrum":self.score["redrum"]==true,

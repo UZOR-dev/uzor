@@ -320,11 +320,25 @@ pub(super) fn analysis(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     let cells=model::list(&info["steps"]);
     let step=s.time.step(s.frame) as usize;
     let bar=step/16;
+    let estimated=info["method"]=="estimated";
+    let lanes=model::analysis_lanes(&s.score);
+    let this_bar=&cells[(bar*16).min(cells.len())..((bar+1)*16).min(cells.len())];
+    let drums=!estimated||lanes.contains(&0)&&this_bar.iter().any(|c|
+        model::list(&c["velocity"]).iter().take(3).any(|x|x.as_u64().unwrap_or(0)>0));
+    let pitched=!estimated||cells.iter().any(|c|c["pitch"].is_number());
+    if estimated&&lanes.is_empty(){
+        d.rect("#11151d",0.,0.,1404.,720.,12.);
+        d.label("Source",23.,37.,26,TEXT);
+        d.mid("No audible signal",702.,315.,28,TEXT);
+        d.mid("No notes, tempo or instrument parts detected",702.,353.,16,DIM);
+        key(d,Op::Focus(11),"Timeline",630.,400.,144.,40.,JADE,false);
+        return;
+    }
     d.rect("#11151d",0.,0.,1404.,720.,12.);
     d.label("Transcription",23.,33.,22,TEXT);
     let tempo=model::tempo_source(&s.score);
     let status=if tempo=="fixed"{"FIXED TEMPO".into()}
-        else if tempo=="unresolved"{"NO TEMPO DETECTED".into()}
+        else if tempo=="unresolved"{"TEMPO UNCERTAIN".into()}
         else if info["method"]=="estimated"{
         format!("EST.   /   PULSE {:.0}%",100.*info["confidence"].as_f64().unwrap_or(0.))
     }else if info["method"]=="authored"{"AUTHORED    /    SOURCE".into()}
@@ -349,9 +363,9 @@ pub(super) fn analysis(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     let dy=206./rows as f64;
     let freq_name=|n:i32|format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][n as usize%12],n/12-1);
     if !cells.is_empty(){
-        key(d,Op::Rescore,"FM notes",375.,15.,104.,36.,LILAC,s.score["rescore"]==true);
-        key(d,Op::Redrum,"Drum kit",486.,15.,98.,36.,RED,s.score["redrum"]==true);
-        if step<cells.len(){
+        if pitched{key(d,Op::Rescore,"FM notes",375.,15.,104.,36.,LILAC,s.score["rescore"]==true);}
+        if drums{key(d,Op::Redrum,"Drum kit",486.,15.,98.,36.,RED,s.score["redrum"]==true);}
+        if pitched&&step<cells.len(){
             let current=note(step).map(freq_name).unwrap_or_else(||"Rest".into());
             let edited=s.score["pitchEdits"].get(step.to_string()).is_some();
             key(d,Op::Pitch(-1),"-",595.,15.,36.,36.,TEXT,false);
@@ -383,7 +397,8 @@ pub(super) fn analysis(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
             d.mid(&freq_name(pitch),x+dx/2.,y+17.,12,GOLD);
         }
         if let Some(row)=cells.get(tick){
-            for k in 0..5{
+            for &k in &lanes{
+                if k==0&&!drums{continue;}
                 let level=row["levels"][k].as_f64().unwrap_or(0.).clamp(0.,1.);
                 let h=36.*level.sqrt();
                 d.rect(INKS[k],x+5.+k as f64*7.,340.-h,5.,h,1.);
@@ -399,11 +414,38 @@ pub(super) fn analysis(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
     button(d,Action::Play,if s.playing{"Pause"}else{"Play"},846.,337.,100.,37.,JADE,s.playing);
     key(d,Op::Focus(18),"Wave",953.,337.,104.,37.,GOLD,false);
     key(d,Op::Focus(11),"Timeline",1064.,337.,115.,37.,TEXT,false);
-    key(d,Op::Focus(26),"Sequencer",1186.,337.,198.,37.,LILAC,false);
+    if drums{key(d,Op::Focus(26),"Sequencer",1186.,337.,198.,37.,LILAC,false);}
+    else if s.score["review"].is_object(){key(d,Op::Focus(55),"Source",1186.,337.,198.,37.,JADE,false);}
     let at=s.frame as f64/s.time.frames.max(1) as f64;
     let r=Rect::new(19.,385.,1365.,48.);
     d.hit(Action::Seek,r.x,r.y,r.width,r.height);
     uzor::ui::widgets::universal::performance::wave(d.c,r,ink(JADE),&s.mix.peaks,at);
-    mount(d,s,shot,Rect::new(10.,451.,864.,252.),5);
-    mount(d,s,shot,Rect::new(890.,448.,503.,255.),14);
+    if estimated{
+        d.rect(BASE,19.,451.,1366.,251.,7.);
+        d.label("Source bands",39.,480.,17,TEXT);
+        d.label("Estimated from the mix",201.,480.,14,DIM);
+        let bands=lanes.iter().copied().filter(|&k|k!=0||drums).collect::<Vec<_>>();
+        let count=bands.len().max(1);
+        for (row,k) in bands.into_iter().enumerate(){
+            let y=494.+(row as f64+0.5)*196./count as f64;
+            let name=CHANNELS[k];
+            key(d,Op::Stem(k),model::band_label(k),35.,y-15.,103.,30.,INKS[k],s.deck.channel==k);
+            key(d,Op::Mute(k),"M",149.,y-15.,39.,30.,RED,s.score["mute"][name]==true);
+            key(d,Op::Solo(k),"S",195.,y-15.,39.,30.,JADE,s.score["solo"]==name);
+            for j in 0..16{
+                let Some(row)=cells.get(bar*16+j) else{continue};
+                let level=row["levels"][k].as_f64().unwrap_or(0.).clamp(0.,1.);
+                let x=260.+j as f64*68.;
+                let over=d.hit(Action::Deck(Op::Step(j)),x,y-16.,66.,32.);
+                d.rect(if over||j==step%16{"#344452"}else{CARD},x,y-16.,65.,32.,3.);
+                let h=level.sqrt()*14.;
+                if h>0.1{d.rect(INKS[k],x+4.,y-h,57.,2.*h,2.);}
+            }
+        }
+        let status=if drums{"Rhythm detected"}else if pitched{"Dominant pitch"}else{"No note evidence"};
+        d.end(status,1344.,480.,14,JADE);
+    }else{
+        mount(d,s,shot,Rect::new(10.,451.,864.,252.),5);
+        mount(d,s,shot,Rect::new(890.,448.,503.,255.),14);
+    }
 }

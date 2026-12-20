@@ -114,6 +114,8 @@ impl Studio {
                 Op::Engine(k)=>(K::Slider,C::ResizeVertical,json!(self.engine(k)),"multiplier:0.5..1.6"),
                 Op::Map(k)=>(K::Button,C::PointingHand,json!(self.score["kit"][TRACKS[k]]),"map selection to voice"),
                 Op::Slice(i)=>(K::Button,C::PointingHand,json!(self.score["review"]["samples"].get(i)),"select samples"),
+                Op::SourceFrame(f)=>(K::Button,C::PointingHand,json!(f),"seek original frame"),
+                Op::Moment(i)=>(K::Button,C::PointingHand,json!(self.score["review"]["events"].get(i)),"seek source event"),
                 Op::Shot(i)=>(K::Button,C::PointingHand,json!(self.score["film"]["clips"].get(i)),"select shot"),
                 Op::Stem(i)=>(K::Button,C::PointingHand,json!(i==self.deck.channel),"choose stem"),
                 Op::Cue(i,k)=>{
