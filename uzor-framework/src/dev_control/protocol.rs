@@ -988,7 +988,7 @@ fn json_subset(want: &Value, have: &Value) -> bool {
 }
 
 /// Parse replay input into (t_ms, method, params), checking each method.
-fn replay_lines(events: &Value, extra: &[String]) -> R<Vec<(f64, String, Value)>> {
+pub(crate) fn replay_lines(events: &Value, extra: &[String]) -> R<Vec<(f64, String, Value)>> {
     let raw: Vec<Value> = match events {
         Value::String(text) => text
             .lines()

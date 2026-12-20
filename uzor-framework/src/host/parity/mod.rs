@@ -91,6 +91,43 @@ pub fn builtin(name: &str) -> Option<Value> {
 const SIDES: [&str; 2] = ["a", "b"];
 const PLANES: [&str; 4] = ["a", "b", "hits", "pixels"];
 
+/// Translate a dev-control recording to portable steps. Selectors must map
+/// explicitly to stable IDs. Raw input, masked fields and IME are not guessed.
+pub fn recorded_steps(events: &Value, selectors: &Value) -> Result<Value, String> {
+    let events = crate::dev_control::replay_lines(events, &[]).map_err(|_| "invalid dev-control replay")?;
+    let mut previous = 0;
+    let mut steps = vec![];
+    for (index, (t, method, mut params)) in events.into_iter().enumerate() {
+        let t = t.round() as u64;
+        if !matches!(method.as_str(), "click" | "hover" | "scroll" | "type" | "key")
+            || params["masked"] == true || params["ime"] == true
+            || params["text"] == crate::dev_control::MASKED
+            || params.get("unit").is_some_and(|v| v != "px" && v != "pixels")
+            || ["repeat", "count"].iter().any(|k| params.get(k).is_some_and(|n| n != 1)) {
+            return Err(format!("unsupported recorded event {index}"));
+        }
+        if let Some(into) = params.get("into") {
+            let name = string(selectors, into.as_str().ok_or("invalid field ID")?)
+                .map_err(|_| format!("unmapped field at event {index}"))?;
+            params["focused_target"] = json!(name);
+        }
+        let mode = if let Some(selector) = params.get("selector") {
+            if !matches!(method.as_str(), "click" | "hover" | "scroll") {
+                return Err("targeted typing needs an explicit focus step".into());
+            }
+            let name = string(selectors, selector.as_str().ok_or("invalid selector")?)
+                .map_err(|_| format!("unmapped selector at event {index}"))?;
+            params["target"] = json!(name);
+            "semantic"
+        } else if matches!(method.as_str(), "type" | "key") { "semantic" } else { "spatial" };
+        let verb = if method == "hover" { "move" } else { method.as_str() };
+        steps.push(json!({"id":format!("recorded-{}",index+1),"mode":mode,
+            "dt_ms":t-previous,"method":verb,"params":params}));
+        previous = t;
+    }
+    Ok(Value::Array(steps))
+}
+
 /// A paired host. Keep one instance per viewer session or stdio connection.
 pub struct Lab {
     factory: Factory,
@@ -150,6 +187,12 @@ impl Lab {
     fn load(&mut self, case: Value) -> Result<(), String> {
         *self = Self::with_factory(self.factory);
         self.case = case;
+        if let Some(recording) = self.case.get("recording") {
+            if self.case.get("steps").is_some() { return Err("choose steps or recording".into()); }
+            let steps = recorded_steps(recording, &self.case["selectors"])?;
+            self.case.as_object_mut().ok_or("invalid case")?.remove("recording");
+            self.case["steps"] = steps;
+        }
         let c = &self.case;
         if c["version"] != 1 || c["renderer"] != "urx-cpu" {
             return Err("unsupported case version or renderer".into());
@@ -201,7 +244,13 @@ impl Lab {
                 if found.next().is_some() || w <= 0. || h <= 0. {
                     return Err(format!("ambiguous or clipped target {name}"));
                 }
-                (x + w / 2., y + h / 2.)
+                let (x,y) = (x + w / 2., y + h / 2.);
+                let kind = match method { "move" => "hover", "scroll" => "wheel", _ => "click" };
+                let hit = self.pair[i].probe(x,y,kind);
+                if hit["target"] != name || hit["widget"] != t.widget || hit["result"] == "unresolved" {
+                    return Err(format!("{} target {name} is occluded or unresolved", SIDES[i]));
+                }
+                (x,y)
             } else {
                 (number(p, "x")?, number(p, "y")?)
             };
@@ -220,11 +269,27 @@ impl Lab {
         }
         match method {
             "key" | "type" => {
+                if let Some(name) = p.get("focused_target") {
+                    if self.pair[i].observe()["interaction"]["focus"] != *name {
+                        return Err("recorded field is not focused".into());
+                    }
+                }
                 let mut events = Vec::new();
+                if method == "type" && p["clear"] == true {
+                    for key in ["Ctrl+A","Backspace"] {
+                        for phase in ["down","up"] {
+                            events.push(json!({"kind":"key","phase":phase,"key":key,"typed":false}));
+                        }
+                    }
+                }
                 let keys = if method == "key" {
                     vec![string(p, "key")?.to_owned()]
                 } else {
-                    string(p, "text")?.chars().map(|c| c.to_string()).collect()
+                    let text = string(p,"text")?;
+                    if text.len() > 512 || p["masked"] == true || text == crate::dev_control::MASKED {
+                        return Err("unsupported or masked text".into());
+                    }
+                    text.chars().map(|c| c.to_string()).collect()
                 };
                 if keys.len() > 128 { return Err("input too long".into()); }
                 for key in keys {
@@ -241,6 +306,16 @@ impl Lab {
         }
     }
 
+    fn advance(&mut self, selected: [bool;2], dt: u64) -> Result<(),String> {
+        for (i, active) in selected.into_iter().enumerate() {
+            if active {
+                self.clocks[i] = self.clocks[i].checked_add(dt).ok_or("clock overflow")?;
+                self.pair[i].advance(dt)?;
+            }
+        }
+        Ok(())
+    }
+
     fn step(&mut self, step: &Value, side: &str) -> Result<(), String> {
         let selected = match side {
             "a" => [true, false], "b" => [false, true], "both" => [true, true],
@@ -254,35 +329,29 @@ impl Lab {
         }
         let n = inputs[0].len().max(inputs[1].len());
         if self.events.len() + n > 512 { return Err(format!("{id} truncated event trace")); }
+        self.advance(selected,dt)?;
+        if step["method"] == "wait" {
+            let p = &step["params"];
+            let path = string(p,"field")?;
+            let expected = p.get("equals").ok_or("missing wait value")?;
+            let mut left = p["timeout_ms"].as_u64().filter(|n| *n <= 60_000).ok_or("invalid timeout")?;
+            while let Some(i) = (0..2).find(|&i| selected[i] && field(&self.pair[i].observe(),path) != Some(expected)) {
+                if left == 0 { return Err(format!("{id} {} timeout waiting for {path}", SIDES[i])); }
+                let tick = left.min(16);
+                self.advance(selected,tick)?;
+                left -= tick;
+            }
+        }
         for index in 0..n {
             for i in 0..2 {
-                if !selected[i] { continue; }
-                let guest = &mut self.pair[i];
-                if index == 0 {
-                    self.clocks[i] = self.clocks[i].checked_add(dt).ok_or("clock overflow")?;
-                    guest.advance(dt)?;
-                }
-                let event = &inputs[i][index];
-                if event["kind"] == "wait" {
-                    let p = &step["params"];
-                    let path = string(p, "field")?;
-                    let expected = p.get("equals").ok_or("missing wait value")?;
-                    let mut left = p["timeout_ms"].as_u64().filter(|n| *n <= 60_000).ok_or("invalid timeout")?;
-                    while field(&guest.observe(), path) != Some(expected) {
-                        if left == 0 { return Err(format!("{id} {} timeout waiting for {path}", SIDES[i])); }
-                        let tick = left.min(16);
-                        self.clocks[i] = self.clocks[i].checked_add(tick).ok_or("clock overflow")?;
-                        guest.advance(tick)?;
-                        left -= tick;
-                    }
-                } else {
-                    guest.input(event).map_err(|e| format!("{id} {} {e}", SIDES[i]))?;
+                if selected[i] && step["method"] != "wait" {
+                    self.pair[i].input(&inputs[i][index]).map_err(|e| format!("{id} {} {e}", SIDES[i]))?;
                 }
             }
             let safe = |i: usize| {
                 let Some(event) = inputs[i].get(index) else { return Value::Null };
                 match event["kind"].as_str() {
-                    Some("key") if !matches!(event["key"].as_str(), Some("Enter" | "Escape" | "Tab")) =>
+                    Some("key") if !matches!(event["key"].as_str(), Some("Enter" | "Escape" | "Tab" | "Ctrl+A" | "Backspace")) =>
                         json!({"kind":"key","phase":event["phase"],"class":"text"}),
                     Some("reload") => json!({"kind":"reload","revision":event["fixture"]["revision"]}),
                     _ => event.clone(),
@@ -298,9 +367,11 @@ impl Lab {
             let event = json!({"case_id":self.case["id"],"seq":seq,"step_id":id,"t_ms":self.clocks[0],
                 "clocks":self.clocks,"mode":step["mode"],"input":input,"a":a,"b":b});
             self.events.push(event);
-            let expect = (index + 1 == n).then(|| step["expect"].as_object()).flatten();
-            if side == "both" && self.first.is_null() {
-                self.first = evidence::difference(&a, &b, expect, id, seq, &input)?;
+            if side == "both" {
+                // A step's expectation can explain an early mismatch (Enter
+                // down), but only becomes an assertion at the final transition.
+                let diff = evidence::difference(&a,&b,step, index+1 == n, seq, &input)?;
+                if self.first.is_null() { self.first = diff; }
             }
         }
         Ok(())
@@ -336,12 +407,19 @@ impl Lab {
             }
             "probe" => {
                 let points = req["points"].as_array().filter(|p| p.len() <= 4096).ok_or("invalid points")?;
+                let before = [self.pair[0].observe(), self.pair[1].observe()];
                 let mut probes = vec![];
                 for p in points {
                     let kind = string(p, "kind")?;
                     let x = number(p, "x")?;
                     let y = number(p, "y")?;
                     probes.push(json!({"point":p,"a":self.pair[0].probe(x,y,kind),"b":self.pair[1].probe(x,y,kind)}));
+                }
+                for (i,prev) in before.iter().enumerate() {
+                    if self.pair[i].observe() != *prev { return Err("probe mutated guest".into()); }
+                }
+                if probes.iter().any(|p| SIDES.iter().any(|s| p[s]["result"] == "unresolved")) {
+                    self.missing.push("unsupported probe".into());
                 }
                 return Ok(Value::Array(probes));
             }
@@ -360,7 +438,9 @@ impl Lab {
         let mut report = json!({"version":1,"case_id":self.case["id"],"position":self.position,
             "total":self.case["steps"].as_array().map_or(0,Vec::len),"width":self.width,"height":self.height,
             "dpr":self.dpr,"events":self.events,"first":self.first,"probes":probes,
-            "clocks":self.clocks,"interactive":self.interactive,"variants":{"a":self.case["a"],"b":self.case["b"]}});
+            "clocks":self.clocks,"component":self.case["component"],"seed":self.case["seed"],
+            "fixture_revision":self.case["fixture"]["revision"],"locale":self.case["locale"],
+            "viewport":self.case["viewport"],"interactive":self.interactive,"variants":{"a":self.case["a"],"b":self.case["b"]}});
         if self.pair.len() == 2 {
             if let Err(e) = self.capture(&mut report) {
                 self.frames = Default::default();
@@ -372,6 +452,21 @@ impl Lab {
                         Err(e) => self.missing.push(e),
                     }
                 }
+            }
+        }
+        if self.first.is_null() && self.missing.is_empty() && !self.interactive
+            && self.position > 0 && report["position"] == report["total"] {
+            let difference = if report["hits"]["changed"] != 0 {
+                let example = &report["hits"]["examples"][0];
+                Some(("hits", example["a"].clone(), example["b"].clone()))
+            } else if report["pixels"]["changed"] != 0 {
+                Some(("pixels", report["pixels"]["frame_ids"][0].clone(), report["pixels"]["frame_ids"][1].clone()))
+            } else { None };
+            if let Some((field,a,b)) = difference {
+                let last = &self.events[self.events.len()-1];
+                self.first = json!({"step_id":last["step_id"],"seq":last["seq"],"field":field,
+                    "expected":"equal","a":a,"b":b,"input":last["input"],"at":"final_capture"});
+                report["first"] = self.first.clone();
             }
         }
         report["status"] = json!(if !self.missing.is_empty() { "incomplete" }
@@ -386,3 +481,6 @@ impl Lab {
         report
     }
 }
+
+#[cfg(test)]
+mod tests;
