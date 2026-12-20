@@ -35,7 +35,7 @@ full-gpu-backend = ["dep:uzor-urx-wgpu-full", "dep:wgpu"]
 [dev-dependencies]
 pollster   = "0.4"
 wgpu       = "29"
-winit      = "0.30"
+winit      = { workspace = true }
 peniko = "0.6"
 
 [[example]]

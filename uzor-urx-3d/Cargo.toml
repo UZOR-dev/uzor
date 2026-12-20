@@ -18,7 +18,7 @@ gltf = { version = "1", default-features = false, features = ["import", "utils",
 
 [dev-dependencies]
 pollster   = "0.4"
-winit      = "0.30"
+winit      = { workspace = true }
 half       = "2"
 uzor-urx-physics = { workspace = true }
 

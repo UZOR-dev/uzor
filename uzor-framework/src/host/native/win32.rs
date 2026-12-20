@@ -31,13 +31,11 @@ pub fn set_border_color(window: &Window, color: Option<u32>) {
 /// Make an already-created tray overlay a genuinely chrome-less tool window. Winit keeps
 /// caption/button style bits on undecorated Windows windows for Aero Snap; a transient card
 /// does not want that non-client surface or a taskbar button.
+#[cfg(target_os = "windows")]
 pub fn make_overlay_frameless(window: &Window) {
-    #[cfg(target_os = "windows")]
     if let Some(hwnd) = extract_hwnd(window) {
         overlay::apply(hwnd);
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = window;
 }
 
 #[cfg(target_os = "windows")]
