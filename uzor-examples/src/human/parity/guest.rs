@@ -5,6 +5,19 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
+use uzor_framework::parity::{Lab, builtin};
+
+/// Ordering for the case picker only. The Framework owns all inputs,
+/// expected values and guest variants.
+pub const CASES: [&str; 7] = [
+    "dialog_equal", "dialog_value_diverges", "dialog_double_effect",
+    "dialog_overlay_shield", "dialog_shifted_hit", "dialog_capture_reset", "dialog_reload",
+];
+
+pub fn samples() -> Result<Vec<super::Source>,String> {
+    CASES.iter().map(|id| builtin(id).map(super::Source::Embedded)
+        .ok_or_else(|| format!("unknown guest case {id}"))).collect()
+}
 
 pub const LAYERS: [&str; 4] = ["a", "b", "hits", "pixels"];
 
@@ -16,6 +29,13 @@ pub trait Guest {
 }
 
 pub type Mount = Box<dyn Fn() -> Result<Box<dyn Guest>, String>>;
+
+impl Guest for Lab {
+    fn request(&mut self, command:Value) -> Result<Value,String> { Ok(self.command(command)) }
+    fn rgba(&self, layer:&str) -> Option<&[u8]> { Lab::rgba(self,layer) }
+}
+
+pub fn local() -> Mount { Box::new(|| Ok(Box::new(Lab::default()))) }
 
 pub fn dimensions(report: &Value) -> Result<(u32, u32), String> {
     let side = |key: &str| report[key].as_u64().filter(|n| (1..=8192).contains(n))

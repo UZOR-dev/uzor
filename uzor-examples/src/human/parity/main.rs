@@ -13,10 +13,11 @@ fn main() -> Result<(),String> {
                 sources.push(Source::File(args.next().ok_or("missing case file")?.into())),
             Some("--connect") => port = Some(args.next().and_then(|s| s.to_str()?.parse::<u16>().ok())
                 .filter(|&p|p>0).ok_or("missing loopback port")?),
-            _ => return Err("uzor-hus-parity [--dev --headless] --connect PORT --case FILE ...".into()),
+            _ => return Err("uzor-hus-parity [--dev --headless] [--connect PORT] [--case FILE ...]".into()),
         }
     }
-    let open = guest::loopback(port.ok_or("missing loopback port")?);
+    if sources.is_empty() { sources = guest::samples()?; }
+    let open = port.map(guest::loopback).unwrap_or_else(guest::local);
     let viewer = Viewer::new(open,sources)?;
     let config = viewer.config();
     let options = NativeOptions {

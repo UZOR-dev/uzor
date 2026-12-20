@@ -53,7 +53,7 @@ boring-web = ["boring", "uzor-framework/web", "dep:wasm-bindgen", "dep:zip"]
 human = ["boring"]
 human-web = ["human", "boring-web"]
 # A development-only HUS surface, independent of the product workspace.
-hus-parity = ["page-dev", "uzor-framework/native-urx", "dep:base64", "dep:png"]
+hus-parity = ["page-dev", "uzor-framework/native-urx", "uzor-framework/parity", "dep:base64", "dep:png"]
 studio = ["png", "page-dev", "uzor/testing", "dep:uzor-render-svg", "dep:base64", "dep:zip"]
 studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
