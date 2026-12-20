@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "id": "dialog_equal",
+  "component": "settings",
+  "fixture": {
+    "revision": "settings-1",
+    "value": 10,
+    "accent": "#2867ce"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 400,
+    "height": 320,
+    "dpr": 1
+  },
+  "locale": "en",
+  "fonts": "uzor-default",
+  "theme": "light",
+  "renderer": "urx-cpu",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "legacy",
+    "revision": "legacy-1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "framework",
+    "revision": "framework-1",
+    "defect": "none"
+  },
+  "steps": [
+    {
+      "id": "focus",
+      "dt_ms": 0,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "value"
+      },
+      "expect": {
+        "interaction.focus": "value"
+      }
+    },
+    {
+      "id": "edit",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "type",
+      "params": {
+        "text": "25"
+      },
+      "expect": {
+        "state.draft": "25"
+      }
+    },
+    {
+      "id": "commit",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "key",
+      "params": {
+        "key": "Enter"
+      },
+      "expect": {
+        "state.value": 25
+      }
+    },
+    {
+      "id": "list_scroll",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "scroll",
+      "params": {
+        "target": "list",
+        "dx": 0,
+        "dy": 36
+      },
+      "expect": {
+        "interaction.scroll": 36
+      }
+    },
+    {
+      "id": "choose",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "list"
+      },
+      "expect": {
+        "state.selected": 4
+      }
+    },
+    {
+      "id": "open",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "popup"
+      },
+      "expect": {
+        "interaction.overlays": [
+          "popup"
+        ]
+      }
+    },
+    {
+      "id": "blocked_click",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "click",
+      "params": {
+        "x": 320,
+        "y": 156
+      },
+      "expect": {
+        "route.blocker": "popup",
+        "state.background": 0
+      }
+    },
+    {
+      "id": "blocked_wheel",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "scroll",
+      "params": {
+        "x": 320,
+        "y": 156,
+        "dx": 0,
+        "dy": 12
+      },
+      "expect": {
+        "state.background_scroll": 0,
+        "route.blocker": "popup"
+      }
+    },
+    {
+      "id": "escape",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "key",
+      "params": {
+        "key": "Escape"
+      },
+      "expect": {
+        "interaction.overlays": []
+      }
+    },
+    {
+      "id": "save",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "save"
+      },
+      "expect": {
+        "effects.counts.save": 1
+      }
+    },
+    {
+      "id": "saved",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "wait",
+      "params": {
+        "field": "effects.counts.save",
+        "equals": 1,
+        "timeout_ms": 32
+      },
+      "expect": {
+        "state.value": 25
+      }
+    }
+  ]
+}

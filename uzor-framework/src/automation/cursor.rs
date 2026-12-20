@@ -76,7 +76,8 @@ impl CursorState {
             InputEvent::Pointer(PointerInput::Moved { pos, .. }) => (pos, pressed),
             InputEvent::Pointer(PointerInput::Down { pos, .. }) => (pos, true),
             InputEvent::Pointer(PointerInput::Up { pos, .. }) => (pos, false),
-            InputEvent::Pointer(PointerInput::Left | PointerInput::Cancelled) => {
+            InputEvent::Window(crate::WindowInput::Focused(false))
+            | InputEvent::Pointer(PointerInput::Left | PointerInput::Cancelled) => {
                 self.frame = None;
                 self.pending = true;
                 return true;

@@ -24,6 +24,39 @@ use crate::types::window::WindowCommand;
 use super::{Kernel, TouchMode};
 
 impl<S: Spec> Kernel<S> {
+    #[cfg(feature = "parity")]
+    pub(crate) fn record_routes(&mut self) -> crate::parity::Routing {
+        self.evidence.replace(Default::default()).unwrap_or_default()
+    }
+
+    #[cfg(feature = "parity")]
+    pub(crate) fn captured_widget(&self, win: WindowId) -> Option<String> {
+        match self.input.view().capture(win)? {
+            Capture::Widget(id) => Some(id.as_str().to_owned()),
+            Capture::Engine(_) => None,
+        }
+    }
+
+    #[cfg(feature = "parity")]
+    pub(crate) fn content_hit(&self, win: WindowId, x: f64, y: f64) -> Option<String> {
+        let c = self.input.view().coordinator(win)?;
+        c.hit_test_now(x, y).map(|id| id.as_str().to_owned())
+    }
+
+    // The host may never receive the release after losing focus. Use
+    // normal cancellation so a drag owner and its coordinator both reset.
+    pub(super) fn cancel_pointer_on_blur(&mut self, now: Seconds, win: WindowId) {
+        let view = self.input.view();
+        if view.capture(win).is_some() || view.cook(win).is_some_and(|c| c.press_origin.is_some()) {
+            self.trace.clear();
+            self.route_pointer(now, win, PointerInput::Cancelled);
+            #[cfg(feature = "parity")]
+            if let Some(record) = &mut self.evidence {
+                record.push(win, &self.trace);
+            }
+        }
+    }
+
     /// Phase 3 — route every non-lifecycle event of the tick, in order.
     /// Each event starts a fresh `RouteTrace`; the longest one is kept for
     /// the hop-count assertion (design §4.4).
@@ -62,6 +95,10 @@ impl<S: Spec> Kernel<S> {
                 // by clock in phase 4a regardless of the wake echo.
                 InputEvent::Window(_) | InputEvent::Host(_) | InputEvent::Timer(_) => {}
                 InputEvent::Touch(t) => self.route_touch(now, win, t),
+            }
+            #[cfg(feature = "parity")]
+            if let Some(record) = &mut self.evidence {
+                record.push(win, &self.trace);
             }
             self.trace_max = self.trace_max.max(self.trace.len());
         }
@@ -482,6 +519,10 @@ impl<S: Spec> Kernel<S> {
             InputEffect::Content { target, .. } => Some(target.clone()),
             _ => None,
         });
+        #[cfg(feature = "parity")]
+        if let Some(record) = &mut self.evidence {
+            record.widget = target.as_ref().and_then(Option::as_ref).map(|id| id.as_str().to_owned());
+        }
         // Hover moved, or a wheel delta waits in the hook view (scroll
         // containers read it at compose): content hooks must see it now,
         // also on `TickRate::Dirty` windows.
@@ -561,6 +602,10 @@ impl<S: Spec> Kernel<S> {
             InputEffect::Content { target, .. } => Some(target.clone()),
             _ => None,
         });
+        #[cfg(feature = "parity")]
+        if let Some(record) = &mut self.evidence {
+            record.widget = target.as_ref().and_then(Option::as_ref).map(|id| id.as_str().to_owned());
+        }
         // Hover moved, or a wheel delta waits in the hook view (scroll
         // containers read it at compose): content hooks must see it now,
         // also on `TickRate::Dirty` windows.

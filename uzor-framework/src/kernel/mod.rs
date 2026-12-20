@@ -127,6 +127,8 @@ pub(crate) struct Kernel<S: Spec> {
     /// route-phase crossings only; with the `push_input` hop the total
     /// must stay `<= 3`. Always on (the hop tests run in release).
     trace: Vec<&'static str>,
+    #[cfg(feature = "parity")]
+    evidence: Option<crate::parity::Routing>,
     /// Longest per-event trace seen so far.
     trace_max: usize,
     /// Live touch contacts (id -> last position); the first is the pointer.
@@ -203,6 +205,8 @@ impl<S: Spec> Kernel<S> {
             hover_paths: VecMap::new(),
             focus_paths: VecMap::new(),
             trace: Vec::new(),
+            #[cfg(feature = "parity")]
+            evidence: None,
             trace_max: 0,
             touches: Vec::new(),
             gesture: Default::default(),
@@ -367,6 +371,9 @@ impl<S: Spec> Kernel<S> {
                 self.invalidate(win, None, InvalidateBits::ALL);
             }
             WindowEffect::FocusChanged { win, focused } => {
+                if !focused {
+                    self.cancel_pointer_on_blur(now, win);
+                }
                 let fx = self.input.apply(InputOp::WindowFocus { win, focused, now });
                 self.conduct_input(now, fx);
                 self.outbox

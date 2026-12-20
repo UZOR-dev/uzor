@@ -218,6 +218,24 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         }
     }
 
+    /// Start recording kernel routes or drain the current ordered batch and start the next.
+    #[cfg(feature = "parity")]
+    pub fn record_routes(&mut self) -> crate::parity::Routing {
+        self.kernel.record_routes()
+    }
+
+    /// Currently captured content widget, excluding engine-owned gestures.
+    #[cfg(feature = "parity")]
+    pub fn captured_widget(&self, win: WindowId) -> Option<String> {
+        self.kernel.captured_widget(win)
+    }
+
+    /// Last composed coordinator hit. The guest resolves modal and capture precedence.
+    #[cfg(feature = "parity")]
+    pub fn content_hit(&self, win: WindowId, x: f64, y: f64) -> Option<String> {
+        self.kernel.content_hit(win, x, y)
+    }
+
     #[cfg(feature = "automation")]
     fn redraw_cursor(&mut self, win: WindowId) {
         // Request a pass, preserving the retained scene underneath.

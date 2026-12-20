@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "id": "dialog_overlay_shield",
+  "component": "settings",
+  "fixture": {
+    "revision": "settings-1",
+    "value": 10,
+    "accent": "#2867ce"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 400,
+    "height": 320,
+    "dpr": 1
+  },
+  "locale": "en",
+  "fonts": "uzor-default",
+  "theme": "light",
+  "renderer": "urx-cpu",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "legacy",
+    "revision": "legacy-1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "framework",
+    "revision": "framework-1",
+    "defect": "leak"
+  },
+  "steps": [
+    {
+      "id": "open",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "click",
+      "params": {
+        "target": "popup"
+      },
+      "expect": {
+        "interaction.overlays": [
+          "popup"
+        ]
+      }
+    },
+    {
+      "id": "blocked_click",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "click",
+      "params": {
+        "x": 320,
+        "y": 156
+      },
+      "expect": {
+        "route.blocker": "popup",
+        "state.background": 0
+      }
+    },
+    {
+      "id": "blocked_wheel",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "scroll",
+      "params": {
+        "x": 320,
+        "y": 156,
+        "dx": 0,
+        "dy": 12
+      },
+      "expect": {
+        "state.background_scroll": 0,
+        "route.blocker": "popup"
+      }
+    },
+    {
+      "id": "escape",
+      "dt_ms": 10,
+      "mode": "semantic",
+      "method": "key",
+      "params": {
+        "key": "Escape"
+      },
+      "expect": {
+        "interaction.overlays": []
+      }
+    }
+  ]
+}

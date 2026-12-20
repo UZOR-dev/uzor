@@ -868,7 +868,7 @@ fn button_of(e: &Value) -> R<MouseButton> {
 
 /// One synthetic InputEvent from JSON — every action kind the windowing layer
 /// supports (pointer phases, wheel units, multi-contact touch, IME, drop, paste).
-fn parse_input_event(e: &Value) -> R<InputEvent> {
+pub(crate) fn parse_input_event(e: &Value) -> R<InputEvent> {
     let kind = e.get("kind").and_then(Value::as_str).ok_or_else(|| RpcError::bad("event needs \"kind\""))?;
     let pos = |v: &Value| -> R<Point> {
         Ok(Point::new(

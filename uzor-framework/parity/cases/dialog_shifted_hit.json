@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "dialog_shifted_hit",
+  "component": "settings",
+  "fixture": {
+    "revision": "settings-1",
+    "value": 10,
+    "accent": "#2867ce"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 400,
+    "height": 320,
+    "dpr": 1
+  },
+  "locale": "en",
+  "fonts": "uzor-default",
+  "theme": "light",
+  "renderer": "urx-cpu",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "legacy",
+    "revision": "legacy-1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "framework",
+    "revision": "framework-1",
+    "defect": "shift"
+  },
+  "steps": [
+    {
+      "id": "edge",
+      "dt_ms": 10,
+      "mode": "spatial",
+      "method": "click",
+      "params": {
+        "x": 254,
+        "y": 260
+      },
+      "expect": {
+        "route.target": "save",
+        "effects.counts.save": 1
+      }
+    }
+  ]
+}
