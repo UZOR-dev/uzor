@@ -252,6 +252,36 @@ impl Mesh{
         for j in 0..10{self.b(0.653+j as f32*0.027,0.215,-0.232,0.013,0.005,0.177,0x151527);}
         self.origin=Vec3::ZERO;
     }
+    fn speaker(&mut self,p:Vec3,yaw:f32){
+        self.origin=p;self.yaw=Quat::from_rotation_y(yaw);
+        self.b(0.,0.,0.,0.357,0.57,0.311,0x563444);
+        self.b(0.,0.,0.161,0.324,0.536,0.029,0x1b1929);
+        for (y,r) in [(-0.085,0.124),(0.14,0.062)]{
+            self.rod(v(0.,y,0.176),v(0.,y,0.183),r,r,0x97706b);
+            self.rod(v(0.,y,0.184),v(0.,y,0.198),r*0.9,r*0.64,0x38344b);
+            self.rod(v(0.,y,0.199),v(0.,y,0.21),r*0.43,r*0.32,0x131221);
+        }
+        self.b(0.113,0.175,0.18,0.024,0.024,0.016,GLOW+0x9dffd1);
+        self.origin=Vec3::ZERO;self.yaw=Quat::IDENTITY;
+    }
+    fn deck(&mut self){
+        self.b(3.095,0.535,-2.95,0.427,0.97,0.84,WOOD);
+        self.b(3.095,1.015,-2.95,0.46,0.058,0.86,EDGE);
+        self.b(3.095,1.095,-3.146,0.395,0.115,0.36,0x965451);
+        self.speaker(super::plan::MONITOR,0.);
+        for (i,c) in [0x975972,0xe29d5c,0x386473].into_iter().enumerate(){
+            self.block(v(3.09,1.058+i as f32*0.022,-2.756),v(0.395,0.021,0.39),Quat::from_rotation_y(i as f32*0.04),c);
+        }
+        self.b(3.09,1.149,-2.757,0.421,0.073,0.391,0xb97864);
+        self.b(3.09,1.194,-2.757,0.417,0.022,0.388,0x312f40);
+        for (i,(r,c)) in [(0.171,0x997470),(0.163,0x181929),(0.065,0xe25b45),(0.016,SHELL)].into_iter().enumerate(){
+            let y=1.206+i as f32*0.006;
+            self.rod(v(3.055,y,-2.755),v(3.055,y+0.006,-2.755),r,r,c);
+        }
+        self.rod(v(3.25,1.21,-2.893),v(3.176,1.24,-2.69),0.008,0.008,SHELL);
+        self.b(3.176,1.237,-2.69,0.027,0.024,0.041,0xe18c49);
+        self.b(3.253,1.21,-2.616,0.029,0.011,0.032,GLOW+0xff9a5c);
+    }
     fn studio(&mut self,level:usize){
         // Recessed floor, wall mouldings and a rug.
         self.b(0.,-0.09,0.,9.2,0.16,7.3,EDGE);
@@ -309,6 +339,7 @@ impl Mesh{
             self.b(2.,0.2+n as f32*0.29,-2.49,0.43,0.04,0.045,SHELL);
         }
         self.instrument();
+        self.deck();
         // Desk and beige workstation.
         self.b(-0.88,0.82,-2.89,3.28,0.14,1.34,WOOD);
         self.b(-0.88,0.76,-2.22,3.28,0.055,0.06,0xe29b6a);
@@ -409,6 +440,10 @@ impl Mesh{
     // Floor voids and low pipes use the motor's collision intervals.
     fn hall(&mut self,level:usize){
         let course=&super::motor::ROUTES[level];
+        for p in super::plan::speakers(level){
+            self.speaker(p,-p.x.signum()*TAU/4.);
+            self.b(p.x.signum()*3.678,p.y,p.z,0.188,0.31,0.165,EDGE);
+        }
         let end=course.end();let mid=(end-3.)*0.5;let length=end+3.;
         let industrial=level>=3;
         let office=level==1;
@@ -874,6 +909,7 @@ fn fixture(p:Vec3,material:i32,level:usize,hall:bool)->i32{
     if x>4.31&&z< -0.79&&z> -2.22&&y>0.87&&y<2.86{return 7;}
     if x< -3.72&&(-1.92..2.38).contains(&z)&&y<2.72{return 205;}
     if (x+2.99).abs()<0.78&&z< -3.44&&y>0.93&&y<3.12{return 3;}
+    if (2.865..3.342).contains(&x)&&(-3.34..-2.536).contains(&z)&&(1.034..1.74).contains(&y){return 213;}
     if x>3.16&&z< -2.31&&y<2.67{return 11;}
     if x>0.78&&x<2.98&&z< -2.49&&z> -3.39&&(1.026..1.37).contains(&y){return 6;}
     if z< -2.19&&x> -1.55&&x<0.41&&(0.897..1.95).contains(&y){return 0;}

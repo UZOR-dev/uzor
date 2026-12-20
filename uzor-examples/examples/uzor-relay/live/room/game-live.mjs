@@ -3,7 +3,7 @@
 // No global hooks, desktop cursor movement, public socket or arbitrary eval.
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
-import {resolve,join,dirname} from 'node:path';
+import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -117,13 +117,13 @@ const point=m=>{
 const nap=n=>delay(Math.max(0,Math.min(15000,n|0)));
 let pos={x:640,y:360},mods=0;
 const inject=m=>observe("uzorDev.input("+JSON.stringify({...m,modifiers:mods})+")");
-const symbols={ControlLeft:[17,'Control'],ShiftLeft:[16,'Shift'],Space:[32,' '],Escape:[27,'Escape'],
+const symbols={Tab:[9,'Tab'],ControlRight:[17,'Control'],ShiftRight:[16,'Shift'],ControlLeft:[17,'Control'],ShiftLeft:[16,'Shift'],Space:[32,' '],Escape:[27,'Escape'],
  Enter:[13,'Enter'],ArrowUp:[38,'ArrowUp'],ArrowLeft:[37,'ArrowLeft'],ArrowDown:[40,'ArrowDown'],ArrowRight:[39,'ArrowRight'],F2:[113,'F2'],F8:[119,'F8']};
 async function press(code,down){
  const name=/^(Key[A-Z]|Digit[0-9])$/.test(code)?code.at(-1):'';
  const [v,key]=Object.hasOwn(symbols,code)?symbols[code]:name?[name.charCodeAt(0),name.toLowerCase()]:[];
  if(!v)throw Error('unknown key');
- const bit=code==='ControlLeft'?2:code==='ShiftLeft'?8:0;
+ const bit=code.startsWith('Control')?2:code.startsWith('Shift')?8:0;
  mods=down?mods|bit:mods&~bit;
  await inject({op:'key',code,key,down});
 }
@@ -160,6 +160,7 @@ async function command(m){
  case 'cursor':return inject({op:'cursor',visible:m.visible});
  case 'move':await move(point(m),m.move_ms??m.ms);break;
  case 'click':case 'drag':case 'double':{
+    if(m.id)await inject({op:'reveal',id:m.id});
     const p=m.id?(await observe('uzorDev.observe().targets')).find(t=>t[0]===m.id):null;
     if(m.id&&!p)throw Error('Target unavailable');
     const locked=(await inject({op:'cursor'})).locked;
@@ -248,13 +249,6 @@ try{
  url.searchParams.set('uzor-dev','1');
  if(mode.startsWith('webgl'))url.searchParams.set('renderer',mode);
  await rpc('Page.addScriptToEvaluateOnNewDocument',{source:guard});
- // The private page gets the same MP3 bytes without granting file:// read access.
- const music={};
- for(let i=0;i<7;i++)for(const type of ['room','run']){
-    const id=type+'-'+i,path=join(dirname(resolve(page)),'audio',id+'.mp3');
-    if(fs.existsSync(path)&&fs.statSync(path).size<1024*1024)music[id]=fs.readFileSync(path,'base64');
- }
- await rpc('Page.addScriptToEvaluateOnNewDocument',{source:'if(window===top&&location.href==='+JSON.stringify(url.href)+')window.__uzorTracks='+JSON.stringify(music)});
  await rpc('Page.navigate',{url:url.href});
  let ready=false;
  for(let i=0;i<160&&!ready;i++){await nap(200);ready=await observe('!!window.uzorDev')}
@@ -275,7 +269,7 @@ try{
 function report(shots,trace,track){
  const data=JSON.stringify({shots,ticks:trace.ticks,display:trace.display,quality:trace.quality,stats:trace.stats}).replaceAll('<','\\u003c');
  return `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Этаж 207 • Uzor Dev</title><style>
+<title>lvl 207 • Uzor Dev</title><style>
 *{box-sizing:border-box}body{margin:0 auto;padding:24px 3vw 36px;background:#10111b;color:#f1e9d8;max-width:1550px;font:15px/1.45 system-ui}
 header,.row,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:17px}
 h1{font-size:21px;letter-spacing:.02em;margin:0}b,#position{color:#70e1cb}small,output,button,.tag,span{font:13px/1.5 Consolas,monospace}
@@ -384,7 +378,8 @@ function viewer({shots,ticks,display,quality:q,stats}){
     index.textContent='Такт '+s.tick+'  ·  '+fmt(s.tick/120,3)+' с  ·  Захват '+fmt(s.ms/1000,3)+' с';
     el('detail').textContent=[s.backend.toUpperCase()+'   '+s.width+' × '+s.height+'   '+fmt(s.bytes/1048576,1)+' МиБ',
       s.floor+'  /  '+s.scene+'  /  '+(s.camera.orbit==null?s.pov:'орбита '+s.camera.orbit+'°'),
-      'Позиция  '+fmt(s.x)+'   '+fmt(s.z)+' м','Скорость  '+fmt(s.speed)+' м/с',
+      'Позиция  '+fmt(s.x)+'   '+fmt(s.z)+' м',
+      s.acoustics?.playing?'Источник  '+fmt(s.acoustics.metres)+' м   L/R '+fmt(s.acoustics.pan):'','Скорость  '+fmt(s.speed)+' м/с',
       'Ускорение  '+(p?fmt(Math.hypot(p.ax,p.az)):'—')+' м/с²  ·  Δv '+fmt(p?.impact),
       'Ввод  '+(s.input||'—')+'  ·  '+(s.virtualLocked?'Uzor Dev':'свободно'),
       s.bone.length?'Плечо → локоть → кисть\n'+s.bone.map(v=>fmt(v*100,1)).join('  /  ')+' см':'',

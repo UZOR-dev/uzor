@@ -75,12 +75,17 @@ pub fn write(source:&Path,out:&Path)->Result<()> {
     let desk=root.join("desk");
     fs::create_dir_all(&desk).map_err(err)?;
     fs::create_dir_all(root.join("audio")).map_err(err)?;
+    // File-origin media elements cannot feed an origin-clean Web Audio graph.
+    // Keep an inline fallback for offline playback, parallel to the WASM fallback.
+    let mut tracks=serde_json::Map::new();
     for level in 0..=6{
         for stem in ["room","run"]{
             if stem=="run"&&level==0{continue;}
             let key=format!("audio/{stem}-{level}.mp3");
             let input=source.join(&key);
             if !input.is_file(){return Err(format!("missing {key}"));}
+            let bytes=fs::read(&input).map_err(err)?;
+            tracks.insert(format!("{stem}-{level}"),serde_json::Value::String(STANDARD.encode(bytes)));
             let dest=root.join(key);
             if !dest.exists()||input.canonicalize().map_err(err)?!=dest.canonicalize().map_err(err)?{
                 fs::copy(&input,&dest).map_err(err)?;
@@ -111,7 +116,8 @@ pub fn write(source:&Path,out:&Path)->Result<()> {
         .replace("__DEV_POINTER__",include_str!("../../../uzor-devtools/tools/web-cursor.js"))
         .replace("__DEV_SCOPE__",include_str!("../../../uzor-devtools/tools/web-scope.js"))
         .replace("__ROOM__",&STANDARD.encode(code))
-        .replace("__ART__",&serde_json::to_string(&art).map_err(err)?);
+        .replace("__ART__",&serde_json::to_string(&art).map_err(err)?)
+        .replace("__TRACKS__",&serde_json::to_string(&tracks).map_err(err)?);
     let mut output=fs::File::create_new(out).map_err(err)?;
     output.write_all(html.as_bytes()).map_err(err)
 }

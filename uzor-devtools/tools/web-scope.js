@@ -12,13 +12,16 @@ function createUzorScope(){
    }
    return mix;
  }
- function attach(ctx,element){
+ function attach(ctx,element,stage=null){
    if(tracks.has(element))return;
    const source=ctx.createMediaElementSource(element);
-   source.connect(output(ctx));tracks.set(element,source);
+   if(stage)source.connect(stage).connect(output(ctx));
+   else source.connect(output(ctx));
+   tracks.set(element,{source,stage});
  }
  function detach(element){
-   tracks.get(element)?.disconnect();
+   const graph=tracks.get(element);
+   graph?.source.disconnect();graph?.stage?.disconnect();
    tracks.delete(element);
  }
  function reset(){
