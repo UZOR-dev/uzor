@@ -28,6 +28,7 @@ zip = { version = "2.6", default-features = false, optional = true }
 serde_json = { version = "1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+png = { version = "0.17", optional = true }
 uzor-urx-3d = { workspace = true, optional = true }
 wgpu = { version = "29", optional = true }
 pollster = { version = "0.4", optional = true }
@@ -51,11 +52,18 @@ boring = ["page-dev", "dep:uzor-office", "dep:uzor-export"]
 boring-web = ["boring", "uzor-framework/web", "dep:wasm-bindgen", "dep:zip"]
 human = ["boring"]
 human-web = ["human", "boring-web"]
+# A development-only HUS surface, independent of the product workspace.
+hus-parity = ["page-dev", "uzor-framework/native-urx", "dep:base64", "dep:png"]
 studio = ["png", "page-dev", "uzor/testing", "dep:uzor-render-svg", "dep:base64", "dep:zip"]
 studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
+
+[[bin]]
+name = "uzor-hus-parity"
+path = "src/human/parity/main.rs"
+required-features = ["hus-parity"]
 
 [[bin]]
 name = "uzor-studio"

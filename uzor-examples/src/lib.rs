@@ -34,5 +34,8 @@ pub mod boring;
 mod interaction;
 #[cfg(feature = "human")]
 pub mod human;
-#[cfg(any(feature = "office", feature = "studio", feature = "boring"))]
+#[cfg(feature = "hus-parity")]
+#[path = "human/parity/mod.rs"]
+pub mod human_parity;
+#[cfg(any(feature = "office", feature = "studio", feature = "boring", feature = "hus-parity"))]
 mod surface;

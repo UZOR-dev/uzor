@@ -1,0 +1,339 @@
+//! HUS paired guest surface. It deliberately has no product workspace dependency.
+pub mod guest;
+mod input;
+mod view;
+
+use guest::{Guest, Mount};
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::PathBuf;
+use uzor::Rect;
+use uzor_framework as fw;
+use crate::page_app::{PageOverlay, PagePanel, PageSpec};
+use input::{Lane, Pointer};
+
+/// Only the launcher selects file paths. Editing an open file and reloading
+/// gives the new session its own copy of the complete versioned case.
+pub enum Source {
+    File(PathBuf),
+    Embedded(Value),
+}
+
+impl Source {
+    fn read(&self) -> Result<Value, String> {
+        match self {
+            Self::Embedded(case) => Ok(case.clone()),
+            Self::File(path) => {
+                let mut bytes = Vec::new();
+                std::fs::File::open(path).map_err(|e| e.to_string())?.take(1_048_577)
+                    .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                if bytes.len() > 1_048_576 { return Err("case exceeds 1 MiB".into()); }
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Self::File(p) => p.file_stem().and_then(|s| s.to_str()).unwrap_or("file"),
+            Self::Embedded(case) => case["id"].as_str().unwrap_or("?"),
+        }
+    }
+}
+
+struct Session {
+    guest: Box<dyn Guest>,
+    case: Value,
+    viewport: [f64;2],
+    report: Value,
+    size: (u32,u32),
+    manual: u64,
+    blurred: Option<&'static str>,
+}
+
+impl Session {
+    fn new(open: &Mount, case: Value) -> Result<Self,String> {
+        if case["version"] != 1 || !case["id"].is_string() || !case["steps"].is_array() {
+            return Err("expected a v1 case with id and steps".into());
+        }
+        let length = |field: &str| case["viewport"][field].as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0).ok_or("invalid logical viewport");
+        let viewport = [length("width")?,length("height")?];
+        let mut session = Self { guest: open()?, case, viewport, report: Value::Null, size:(0,0), manual:0, blurred:None };
+        session.execute(json!({"op":"load","case":session.case}))?;
+        if !session.report["a"].is_object() || !session.report["b"].is_object() {
+            return Err(format!("cannot mount pair: {}",session.report["missing"]));
+        }
+        Ok(session)
+    }
+
+    fn execute(&mut self, mut cmd: Value) -> Result<(),String> {
+        cmd["version"] = 1.into();
+        let reset = matches!(cmd["op"].as_str(),Some("reset"|"replay"));
+        let reply = self.guest.request(cmd)?;
+        let total = self.case["steps"].as_array().unwrap().len() as u64;
+        if reply["version"] != 1 || reply["case_id"] != self.case["id"]
+            || !reply["position"].as_u64().is_some_and(|at|at<=total) || reply["total"]!=total {
+            return Err("incompatible or rejected v1 report".into());
+        }
+        self.size = guest::dimensions(&reply)?;
+        self.report = reply;
+        if reset { self.manual = 0; self.blurred = None; }
+        Ok(())
+    }
+
+    fn position(&self) -> usize { self.report["position"].as_u64().unwrap_or(0) as usize }
+    fn total(&self) -> usize { self.report["total"].as_u64().unwrap_or(0) as usize }
+
+    fn replay_to(&mut self, n: usize) -> Result<(),String> {
+        if n == 0 { return self.execute(json!({"op":"reset"})); }
+        let id = self.case["steps"][n-1]["id"].as_str().ok_or("missing checkpoint")?;
+        self.execute(json!({"op":"replay","until":id}))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab { State, Events, Hits, Pixels }
+impl Tab {
+    fn id(self) -> &'static str {
+        match self { Self::State=>"state", Self::Events=>"events", Self::Hits=>"hits", Self::Pixels=>"pixels" }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Select(usize), Inspect(Lane), Zoom(Lane), Link, Step, Play, Pause, Replay,
+    Reset, First, Reload, Seek(usize), Tab(Tab), Back, Next,
+}
+
+impl Action {
+    fn id(self) -> String {
+        match self {
+            Self::Select(i) => format!("case/{i}"),
+            Self::Inspect(l) => format!("inspect/{}",l.id()),
+            Self::Zoom(l) => format!("zoom/{}",l.id()),
+            Self::Seek(i) => format!("step/{i}"),
+            Self::Tab(tab) => format!("tab/{}",tab.id()),
+            Self::Link=>"link".into(), Self::Step=>"step".into(), Self::Play=>"play".into(),
+            Self::Pause=>"pause".into(), Self::Replay=>"replay".into(), Self::Reset=>"reset".into(),
+            Self::First=>"first".into(), Self::Reload=>"reload".into(),
+            Self::Back=>"back".into(), Self::Next=>"next".into(),
+        }
+    }
+}
+
+/// One viewer can be embedded in a HUS host or opened as the development binary.
+pub struct Viewer {
+    open: Mount,
+    sources: Vec<Source>,
+    index: usize,
+    session: Session,
+    playing: bool,
+    next_tick: f64,
+    tab: Tab,
+    linked: bool,
+    selected: Lane,
+    offset: usize,
+    zoom: [usize;2],
+    panels: [Rect;2],
+    controls: Vec<(Action,Rect)>,
+    pointer: Pointer,
+    problem: Option<String>,
+    generation: u64,
+}
+
+impl Viewer {
+    pub fn new(open: Mount, sources: Vec<Source>) -> Result<Self,String> {
+        let session = Session::new(&open, sources.first().ok_or("no cases")?.read()?)?;
+        Ok(Self {
+            open, sources, index:0, session, playing:false, next_tick:0., tab:Tab::State,
+            linked:true, selected:Lane::A, offset:0, zoom:[0,1], panels:Default::default(),
+            controls:vec![], pointer:Default::default(), problem:None, generation:1,
+        })
+    }
+
+    pub fn config(&self) -> fw::RuntimeConfig {
+        fw::RuntimeConfig {
+            windows: vec![fw::WindowSpec::new("main", "Uzor HUS · Сравнение", fw::SizePx::new(1320,840))],
+            tokens: uzor::tokens::Tokens::builtin(uzor::tokens::BuiltinSet::Dark),
+            dark:true, tick:uzor::render::TickRate::Dirty, ..Default::default()
+        }
+    }
+
+    fn open_case(&mut self, i: usize, restore: bool) -> Result<(),String> {
+        // Swap only after a successful load. A half-written file must not
+        // discard the last inspectable traces or replace their case identity.
+        let mut staged = Session::new(&self.open, self.sources[i].read()?)?;
+        if restore {
+            let at = self.session.position();
+            if at == self.session.total() && at != 0 {
+                staged.execute(json!({"op":"replay"}))?;
+            } else if at > 0 {
+                let id = &self.session.case["steps"][at-1]["id"];
+                let idx = staged.case["steps"].as_array().unwrap().iter().position(|s| &s["id"] == id)
+                    .ok_or("checkpoint removed, select the case to start again")?;
+                staged.replay_to(idx+1)?;
+            }
+        }
+        self.session = staged;
+        self.generation += 1;
+        self.index = i;
+        self.pointer = Pointer::default();
+        self.offset = 0;
+        self.problem = None;
+        Ok(())
+    }
+
+    fn advance(&mut self) -> Result<(),String> {
+        let at = self.session.position();
+        self.session.execute(json!({"op":"step"}))?;
+        self.offset = 0;
+        if self.session.position() <= at || self.session.position() >= self.session.total() {
+            self.playing = false;
+        }
+        Ok(())
+    }
+
+    fn act(&mut self, action: Action) -> Result<(),String> {
+        use Action::*;
+        match action {
+            Inspect(l) => self.selected = l,
+            Zoom(l) => self.zoom[l as usize] = (self.zoom[l as usize]+1)%3,
+            Link => self.linked = !self.linked,
+            Tab(tab) => { self.tab = tab; self.offset = 0; }
+            Back => self.offset = self.offset.saturating_sub(1),
+            Next => self.offset = (self.offset+1).min(self.rows().saturating_sub(1)),
+            _ => {
+                self.playing = false;
+                self.offset = 0;
+                match action {
+                    Select(i) => return self.open_case(i, false),
+                    Reload => return self.open_case(self.index, true),
+                    Play => {
+                        if self.session.position() == self.session.total() {
+                            self.session.execute(json!({"op":"reset"}))?;
+                        }
+                        self.playing = true;
+                        self.next_tick = 0.;
+                    }
+                    Pause => self.session.execute(json!({"op":"pause"}))?,
+                    Replay => self.session.execute(json!({"op":"replay"}))?,
+                    Step => self.advance()?,
+                    Reset => self.session.execute(json!({"op":"reset"}))?,
+                    Seek(n) => self.session.replay_to(n)?,
+                    First => {
+                        let id = &self.session.report["first"]["step_id"];
+                        if id.is_null() { return Ok(()); }
+                        let n = self.session.case["steps"].as_array().unwrap().iter()
+                            .position(|s| &s["id"]==id).ok_or("difference outside the recorded scenario")?;
+                        self.session.replay_to(n+1)?;
+                    }
+                    _ => unreachable!(),
+                }
+                self.problem = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_error(&mut self, result: Result<(),String>) {
+        if let Err(message) = result {
+            self.playing = false;
+            self.problem = Some(message);
+        }
+    }
+
+    fn state(&self) -> Value {
+        let r = &self.session.report;
+        json!({
+            "version":1,"case":r["case_id"],"generation":self.generation,
+            "position":r["position"],"total":r["total"],"status":r["status"],
+            "first":r["first"],"problem":self.problem,"playing":self.playing,"linked":self.linked,
+            "selected":self.selected.id(),"capture":self.pointer.owner.map(|o|o.lane.id()),
+            "tab":self.tab.id(),"manual":self.session.manual,"viewport":self.session.viewport,
+            "size":self.session.size,"layers":guest::LAYERS.map(|s|self.frame(s).is_some()),
+            "panels":self.panels.map(rect),"a":r["a"],"b":r["b"]
+        })
+    }
+
+    fn frame(&self, layer: &str) -> Option<&[u8]> {
+        let (w,h) = self.session.size;
+        self.session.guest.rgba(layer).filter(|b| b.len() == (w*h*4) as usize)
+    }
+}
+
+fn rect(r: Rect) -> [f64;4] { [r.x,r.y,r.width,r.height] }
+
+impl fw::App for Viewer {
+    type Spec = PageSpec;
+    fn overlay_model(&self,_:fw::WindowId,id:PageOverlay) -> fw::OverlayModel { match id {} }
+    fn overlay_body(&mut self,cx:&mut fw::OverlayCx<'_, PageSpec>) { match cx.id {} }
+
+    fn panel(&mut self, cx: &mut fw::PanelCx<'_,PageSpec>) {
+        let now = cx.time.now.0;
+        if self.playing && now >= self.next_tick {
+            let result = self.advance();
+            self.record_error(result);
+            self.next_tick = now+0.65;
+        }
+        if self.playing { cx.out.request_frame(); }
+        self.draw(cx.rect, cx.render);
+    }
+
+    fn intent(&mut self, intent:fw::Intent<PageSpec>, cx:&mut fw::IntentCx<'_,PageSpec>) {
+        use fw::{AppCommand, Intent, UnhandledInput, WindowIntent};
+        let (win,result) = match intent {
+            Intent::Window(WindowIntent::Opened{win,..}) => {
+                cx.command(AppCommand::Layout(fw::LayoutCmd::SetChrome{win,visible:false,height:0.}));
+                cx.command(AppCommand::Layout(fw::LayoutCmd::OpenPanel{win,panel:PagePanel,at:fw::DockTarget::Root}));
+                cx.command(AppCommand::Window(fw::WindowCmd::UnhandledPointer{win,all:true}));
+                return;
+            }
+            Intent::Window(WindowIntent::FocusChanged{win,focused:false}) => (win,self.blur()),
+            Intent::Window(WindowIntent::FocusChanged{win,focused:true}) => {
+                let Some(side) = self.session.blurred.take() else { return; };
+                (win,self.manual(side,"focus",json!({})))
+            }
+            Intent::Unhandled(UnhandledInput::Pointer{win,pointer}) => (win,self.point(pointer)),
+            Intent::Unhandled(UnhandledInput::Wheel{win,wheel}) => (win,self.wheel(wheel)),
+            Intent::Unhandled(UnhandledInput::Key{win,key}) => (win,self.key(key)),
+            Intent::Unhandled(UnhandledInput::Paste{win,text}) => (win,self.typed(&text)),
+            _ => return,
+        };
+        self.record_error(result);
+        cx.command(AppCommand::Cadence(fw::CadenceCmd::Invalidate {
+            win,region:None,bits:uzor::render::InvalidateBits::ALL
+        }));
+    }
+
+    fn automation_state(&self) -> Option<String> { Some(self.state().to_string()) }
+
+    fn dev_methods(&self) -> Vec<(String,bool)> {
+        vec![("hus-controls".into(),true),("hus-report".into(),true),("app-command".into(),false)]
+    }
+
+    fn dev_rpc(&self, method:&str,_:&Value) -> Option<Result<Value,String>> {
+        Some(Ok(match method {
+            "hus-report" => self.session.report.clone(),
+            "hus-controls" => json!({
+                "panels":self.panels.map(rect),"viewport":self.session.viewport,
+                "items":self.controls.iter().map(|(a,r)|json!({"id":a.id(),"rect":rect(*r)})).collect::<Vec<_>>(),
+            }),
+            _ => return None,
+        }))
+    }
+
+    fn automation_command(&mut self, cmd:&Value) -> Option<Result<Value,String>> {
+        Some((|| {
+            let id = cmd["id"].as_str().ok_or("missing control id")?;
+            if id == "blur" {
+                self.blur()?;
+            } else {
+                if self.pointer.owner.is_some() { return Err("finish the active drag first".into()); }
+                let (action,_) = self.controls.iter().find(|(a,_)|a.id()==id).ok_or("control unavailable")?;
+                self.act(*action)?;
+            }
+            Ok(self.state())
+        })())
+    }
+}

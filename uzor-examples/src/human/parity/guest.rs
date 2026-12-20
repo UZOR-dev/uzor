@@ -1,0 +1,79 @@
+//! The only boundary between the viewer and a guest pair. The guest owns both
+//! clocks, all input dispatch, assertions, comparison and rasterization.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::time::Duration;
+
+pub const LAYERS: [&str; 4] = ["a", "b", "hits", "pixels"];
+
+/// A fresh session is opened on reload. Products can implement the same
+/// interface in their own application or expose GUEST_V1 on loopback.
+pub trait Guest {
+    fn request(&mut self, command: Value) -> Result<Value, String>;
+    fn rgba(&self, layer: &str) -> Option<&[u8]>;
+}
+
+pub type Mount = Box<dyn Fn() -> Result<Box<dyn Guest>, String>>;
+
+pub fn dimensions(report: &Value) -> Result<(u32, u32), String> {
+    let side = |key: &str| report[key].as_u64().filter(|n| (1..=8192).contains(n))
+        .map(|n| n as u32).ok_or_else(|| format!("invalid {key}"));
+    let (w,h) = (side("width")?, side("height")?);
+    if w*h > 8_388_608 { return Err("guest frame exceeds 8 MP".into()); }
+    Ok((w,h))
+}
+
+/// External adapters own their executable, lifecycle and dependencies. Only
+/// the operator selects a port. A case or an RPC cannot start a process.
+pub fn loopback(port: u16) -> Mount {
+    Box::new(move || {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let timeout = Duration::from_secs(3);
+        let wire = TcpStream::connect_timeout(&address, timeout).map_err(|e| e.to_string())?;
+        wire.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        wire.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        Ok(Box::new(Wire { stream: BufReader::new(wire), frames: Default::default() }))
+    })
+}
+
+struct Wire {
+    stream: BufReader<TcpStream>,
+    frames: [Option<Vec<u8>>; 4],
+}
+
+impl Guest for Wire {
+    fn request(&mut self, mut command: Value) -> Result<Value,String> {
+        command["images"] = true.into();
+        let stream = self.stream.get_mut();
+        writeln!(stream, "{command}").map_err(|e| e.to_string())?;
+        let mut line = Vec::new();
+        (&mut self.stream).take(64 << 20).read_until(b'\n', &mut line).map_err(|e| e.to_string())?;
+        if line.last() != Some(&b'\n') { return Err("truncated or oversized guest response".into()); }
+        let mut report: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        let size = dimensions(&report)?;
+        let images = report.as_object_mut().and_then(|r| r.remove("images")).unwrap_or_default();
+        for (frame, layer) in self.frames.iter_mut().zip(LAYERS) {
+            *frame = images[layer].as_str().map(|b64| decode(b64, size)).transpose()?;
+        }
+        Ok(report)
+    }
+
+    fn rgba(&self, layer: &str) -> Option<&[u8]> {
+        self.frames[LAYERS.iter().position(|&s| s == layer)?].as_deref()
+    }
+}
+
+fn decode(data: &str, size: (u32,u32)) -> Result<Vec<u8>,String> {
+    let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+    let mut reader = png::Decoder::new(bytes.as_slice()).read_info().map_err(|e| e.to_string())?;
+    let info = reader.info();
+    if (info.width,info.height) != size || info.bit_depth != png::BitDepth::Eight
+        || info.color_type != png::ColorType::Rgba {
+        return Err("expected RGBA8 PNG matching guest dimensions".into());
+    }
+    let mut pixels = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut pixels).map_err(|e| e.to_string())?;
+    Ok(pixels)
+}
