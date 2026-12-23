@@ -1,5 +1,6 @@
 //! HUS paired guest surface. It deliberately has no product workspace dependency.
 pub mod guest;
+mod batch;
 mod device;
 mod export;
 pub use export::replay;
@@ -206,6 +207,8 @@ pub struct Viewer {
     pointer: Pointer,
     problem: Option<String>,
     generation: u64,
+    batch: Option<batch::Run>,
+    last_batch: Value,
 }
 
 impl Viewer {
@@ -216,6 +219,7 @@ impl Viewer {
             open, sources, index:0, session, playing:false, armed:false, tab:Tab::State,
             linked:true, selected:Lane::A, offset:0, zoom:[0,1], panels:Default::default(),
             controls:vec![], pointer:Default::default(), problem:None, generation:1,
+            batch:None, last_batch:Value::Null,
         })
     }
 
@@ -242,13 +246,18 @@ impl Viewer {
                 staged.replay_to(idx+1)?;
             }
         }
+        self.install(i,staged);
+        Ok(())
+    }
+
+    fn install(&mut self, i:usize, staged:Session) {
+        self.playing = false;
         self.session = staged;
         self.generation += 1;
         self.index = i;
         self.pointer = Pointer::default();
         self.offset = 0;
         self.problem = None;
-        Ok(())
     }
 
     fn advance(&mut self) -> Result<(),String> {
@@ -396,6 +405,10 @@ impl fw::App for Viewer {
 
     fn intent(&mut self, intent:fw::Intent<PageSpec>, cx:&mut fw::IntentCx<'_,PageSpec>) {
         use fw::{AppCommand, Intent, UnhandledInput, WindowIntent};
+        if self.batch.is_some() && matches!(&intent, Intent::Unhandled(_)
+            | Intent::Window(WindowIntent::FocusChanged{..})) {
+            self.interrupt_batch("live input interrupted a pending run");
+        }
         let (win,result) = match intent {
             Intent::Timer(PLAY_TIMER) if self.playing => {
                 self.armed = false;
@@ -426,11 +439,13 @@ impl fw::App for Viewer {
     fn automation_state(&self) -> Option<String> { Some(self.state().to_string()) }
 
     fn dev_methods(&self) -> Vec<(String,bool)> {
-        vec![("hus-controls".into(),true),("hus-report".into(),true),("app-command".into(),false)]
+        vec![("hus-controls".into(),true),("hus-report".into(),true),
+            ("hus-run-status".into(),true),("app-command".into(),false)]
     }
 
     fn dev_rpc(&self, method:&str,params:&Value) -> Option<Result<Value,String>> {
         Some(Ok(match method {
+            "hus-run-status" => self.last_batch.clone(),
             "hus-report" => return Some(self.captured_report(params["images"]==true).map(|mut report|{
                 if params["hus"]==true { report["hus"] = self.evidence(); }
                 report
@@ -446,6 +461,8 @@ impl fw::App for Viewer {
     fn automation_command(&mut self, cmd:&Value) -> Option<Result<Value,String>> {
         Some((|| {
             let id = cmd["id"].as_str().ok_or("missing control id")?;
+            if id=="hus-run-case" {return self.run_case(cmd);}
+            if self.batch.is_some() {return Err("finish or cancel the pending hus-run-case first".into());}
             if id == "next-delta" {
                 // This arms the next guest input only. It never advances a
                 // guest or changes the recorded case by itself.
@@ -459,12 +476,7 @@ impl fw::App for Viewer {
                 if case.to_string().len()>1_048_576 { return Err("case exceeds 1 MiB".into()); }
                 let session = Session::new(&self.open,case.clone())?;
                 self.sources[self.index] = Source::Embedded(case.clone());
-                self.session = session;
-                self.generation += 1;
-                self.playing = false;
-                self.pointer = Pointer::default();
-                self.problem = None;
-                self.offset = 0;
+                self.install(self.index,session);
                 return Ok(self.state());
             }
             let (action,_) = self.controls.iter().find(|(a,_)|a.id()==id).ok_or("control unavailable")?;

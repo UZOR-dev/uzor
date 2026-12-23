@@ -261,3 +261,101 @@ fn paired_replay_matches_the_unattended_lab() {
         }
     }
 }
+
+fn batch_cmd(h:&mut Host,cmd:serde_json::Value)->Result<serde_json::Value,String>{
+    match dispatch(h,AutoCmd::DevRpc{method:"app-command".into(),params:json!({"cmd":cmd})}){
+        AutoReply::DevRpc(Some(reply))=>reply,
+        other=>panic!("missing viewer reply: {other:?}"),
+    }
+}
+
+#[test]
+fn batch_keeps_checkpoints_replayed_planes_and_atomic_identity(){
+    let mut h=open();
+    let before=h.runtime().app().evidence();
+    let command=json!({"id":"hus-run-case","index":4,"case_id":"dialog_shifted_hit","images":true});
+    assert!(batch_cmd(&mut h,json!({"id":"hus-run-case","index":0,"case_id":"dialog_shifted_hit"})).is_err());
+    assert_eq!(h.runtime().app().evidence(),before);
+    let response=batch_cmd(&mut h,command).unwrap();
+    assert_eq!(response["complete"],true,"{}",response["missing"]);
+    assert_eq!(response["first_failure"]["first"]["seq"],0);
+    assert_eq!(response["replay"]["matched"],true);
+    let app=h.runtime().app();
+    assert_ne!(before["session_id"],response["session_id"]);
+    assert_eq!(before["window_id"],response["window_id"]);
+    assert!(response["final"]==app.captured_report(true).unwrap());
+    assert_eq!(response["final"]["first"]["step_id"],"edge");
+    let points=response["checkpoints"].as_array().unwrap().clone();
+    assert_eq!(points.len(),2);
+    for (pos,cp) in points.iter().enumerate(){
+        tap(&mut h,if pos==0{Action::Reset}else{Action::Step});
+        let r=&h.runtime().app().session.report;
+        assert_eq!(cp["case_id"],r["case_id"]);
+        assert_eq!(cp["position"],pos);
+        assert_eq!(cp["frame_ids"],r["pixels"]["frame_ids"]);
+        assert_eq!(cp["backend"],"urx-cpu");
+        assert_eq!(cp["first"],r["first"]);
+        assert_eq!(cp["missing"],json!([]));
+    }
+}
+
+#[test]
+fn batch_continuation_is_scoped_and_never_implicitly_restarts(){
+    let mut h=open();
+    let name="dialog_capture_reset";
+    let p=batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":name,"slice_ms":1})).unwrap();
+    assert_eq!(p["pending"],true);
+    assert_eq!(p["complete"],false);
+    assert!(batch_cmd(&mut h,json!({"id":"step"})).is_err());
+    assert!(batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":name,"continuation":"stale"})).is_err());
+    let resume=json!({"id":"hus-run-case","case_id":name,"continuation":p["continuation"]});
+    let mut done=batch_cmd(&mut h,resume.clone()).unwrap();
+    while done["pending"]==true{
+        assert!(done["calls"].as_u64().unwrap()<=10);
+        done=batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":name,
+            "continuation":done["continuation"]})).unwrap();
+    }
+    assert_eq!(done["complete"],true,"{}",done["error"]);
+    assert_eq!(done["session_id"],p["session_id"]);
+    assert_eq!(done["checkpoints"].as_array().unwrap().len(),9);
+    assert!(done["calls"].as_u64().unwrap()>=2);
+    assert!(batch_cmd(&mut h,resume).is_err());
+    let case=fw::parity::builtin("dialog_double_effect").unwrap();
+    batch_cmd(&mut h,json!({"id":"hus-load","case":case})).unwrap();
+    assert!(batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":case["id"]})).is_err());
+    let done=batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":case["id"],"index":5})).unwrap();
+    assert_eq!(done["complete"],true);
+    assert_eq!(done["first_failure"]["first"]["field"],"effects.counts.save");
+}
+
+#[test]
+fn batch_preserves_transient_difference_and_rejects_nonidentical_replay(){
+    struct Perturbed(fw::parity::Lab);
+    impl guest::Guest for Perturbed {
+        fn request(&mut self,cmd:serde_json::Value)->Result<serde_json::Value,String>{
+            let replay=cmd["op"]=="replay";
+            let mut r=self.0.command(cmd);
+            if r["position"]==1 {r["pixels"]["changed"]=1.into();}
+            if replay {r["a"]["state"]["probe"]=json!(3.9849367543773164_f64);}
+            Ok(r)
+        }
+        fn rgba(&self,layer:&str)->Option<&[u8]>{self.0.rgba(layer)}
+    }
+    let mut h=open();
+    h.runtime_mut().app_mut().open=Box::new(||Ok(Box::new(Perturbed(Default::default()))));
+    let mut out=batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":"dialog_capture_reset"})).unwrap();
+    while out["pending"]==true{
+        assert!(out["calls"].as_u64().unwrap()<=10);
+        out=batch_cmd(&mut h,json!({"id":"hus-run-case","case_id":"dialog_capture_reset",
+            "continuation":out["continuation"]})).unwrap();
+    }
+    assert_eq!(out["first_failure"]["position"],1);
+    assert_eq!(out["first_failure"]["first"]["field"],"pixels");
+    assert_eq!(out["complete"],false);
+    assert_eq!(out["replay"]["checked"],true);
+    assert_eq!(out["replay"]["mismatch"],"report.a.state.probe");
+    assert_eq!(out["error"]["phase"],"replay");
+    assert_eq!(out["final"]["status"],"pass");
+    assert!(out["final"]["a"]["state"].get("probe").is_none());
+    assert_eq!(h.runtime().app().session.report["a"]["state"]["probe"],3.9849367543773164_f64);
+}
