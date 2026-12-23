@@ -1,6 +1,7 @@
 //! Uzor HUS (Human User Simulator) owns the desktop, phone, tablet, browser and app lifecycle.
 //! Boring develops and tests application interfaces. Single apps and the optional multi-app have separate sessions.
 mod art;
+mod capture;
 mod suite;
 pub use suite::{Product,Workspace,WorkspaceInput,WorkspaceOutput,WorkspaceTarget,WindowRequest};
 mod paint;
@@ -62,6 +63,7 @@ pub struct Human{
     #[cfg(not(target_arch="wasm32"))]
     wallpaper:std::cell::RefCell<Option<shell::Wallpaper>>,
     guest:suite::Guest,
+    tags:capture::Tags,
     running:bool,
     caption_delta:(f64,f64),
     recipe:Recipe,history:Vec<Recipe>,saved:Option<Recipe>,
@@ -75,7 +77,7 @@ impl Human{
     pub fn open(source:Option<&str>)->Result<Self,String>{
         let (mut app,recipe,study_only)=Boring::load(source)?;
         app.work.standalone=false;
-        let mut page=Self{app,guest:suite::Guest::default(),running:false,caption_delta:(0.,0.),
+        let mut page=Self{app,guest:suite::Guest::default(),tags:Default::default(),running:false,caption_delta:(0.,0.),
             #[cfg(not(target_arch="wasm32"))]
             wallpaper:Default::default(),
             recipe,sys:System::default(),history:vec![],saved:None,sim:recipe.simulator(),parked:recipe.workspace_simulator(),
@@ -523,6 +525,7 @@ impl Scene for Human{
     fn cancel_drag(&mut self){Human::cancel_drag(self)}
     fn inspecting(&self)->bool{self.inspect}
     fn before_draw(&mut self,cx:&mut PanelCx<'_,PageSpec>){
+        self.guest.live=true;
         self.guest.view.set(None);
         let p=cx.view.raw_pointer();
         let pressed=self.app.pressed.or_else(||p.and_then(|p|self.app.over(p)));
@@ -540,7 +543,9 @@ impl Scene for Human{
         };
     }
     fn after_draw(&mut self,cx:&mut PanelCx<'_,PageSpec>){
+        self.guest.live=false;
         if self.guest.sync(self.running){cx.out.request_frame();}
+        self.stage_capture();
         let command=self.guest.command();
         if !self.guest_window()||self.guest.popup||self.sys.covered(){return;}
         let area=self.device_area(cx.rect);
@@ -596,18 +601,7 @@ impl Page for Human{
                 v
             })),
             "bs-project"=>Some(Ok(self.project())),
-            "hs-take"|"bs-take"=>{
-                let mut take=self.app.take.data();
-                if let Some(samples)=take["pointer"].as_array(){
-                    let stamps:Vec<_>=samples.iter().map(|s|(s["ms"].as_u64(),s["pointer"]["guest"].clone())).collect();
-                    for frame in take["images"].as_array_mut().into_iter().flatten(){
-                        if let Some((_,guest))=stamps.iter().rev().find(|(t,_)|*t==frame["ms"].as_u64()){
-                            frame["guest"]=guest.clone();
-                        }
-                    }
-                }
-                Some(Ok(take))
-            }
+            "hs-take"|"bs-take"=>Some(Ok(self.tagged_take())),
             "hs-recipe"|"bs-recipe"=>Some(Ok(self.recipe_json())),
             "hs-controls"|"bs-controls"=>Some(Ok(self.controls())),
             _=>None,
@@ -652,7 +646,8 @@ impl Page for Human{
             if key.state==KeyState::Down&&key.code==KeyCode::Escape{self.activate(A::Outside(0));}
             return true;
         }
-        if self.screen==HQ&&!self.sys.menu&&self.sys.shade==0.&&key.code!=KeyCode::F12&&self.guest.key(key,false){return true;}
+        if self.screen==HQ&&!self.sys.menu&&self.sys.shade==0.
+            &&!matches!(key.code,KeyCode::F9|KeyCode::F10|KeyCode::F12)&&self.guest.key(key,false){return true;}
         if key.state!=KeyState::Down{return false;}
         if key.code==KeyCode::F9{self.activate(A::Work(W::Track));return true;}
         if key.code==KeyCode::F10{self.activate(A::Work(W::Snapshot));return true;}
@@ -707,6 +702,7 @@ impl Page for Human{
         if self.sys.advance(now){cx.out.request_frame();}
         if cx.rect.width<=0.||cx.rect.height<=0.{return;}
         self.frame(cx,now);
+        self.tag_captures();
     }
 }
 

@@ -53,6 +53,6 @@ impl Human{
         json!({"surface":layer,"xy":point,"local":local,"down":self.app.down,
             "cursor":if layer==self.guest.product.id(){self.guest.cursor().css_name()}else{icon.css_name()},
             "guestHit":guest_hit,
-            "hit":hit.map(|a|a.id(self)),"capture":self.app.pressed.map(|a|a.id(self)),"guest":self.guest.status()})
+            "hit":hit.map(|a|a.id(self)),"capture":self.app.pressed.map(|a|a.id(self)),"guest":self.guest.tag()})
     }
 }

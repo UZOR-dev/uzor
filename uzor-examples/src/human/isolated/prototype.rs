@@ -81,6 +81,10 @@ impl Prototype{
 }
 
 impl Workspace for Prototype {
+    fn project(&self,c:&mut dyn RenderContext,view:Rect)->bool{
+        if let Some(frame)=&self.image{frame.paint(c,view);}
+        true
+    }
     fn paint(&mut self,c:&mut dyn RenderContext,i:WorkspaceInput)->WorkspaceOutput{
         let mut out=WorkspaceOutput::default();
         if self.slot!=i.product.id() {return out;}
