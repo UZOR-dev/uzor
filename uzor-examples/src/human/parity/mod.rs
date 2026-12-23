@@ -149,6 +149,7 @@ impl Session {
         } else { return };
         let step = event.map_or_else(||json!("__load__"),|e|e["step_id"].clone());
         self.earliest = json!({"seq":seq,"step_id":step,"field":field,"a":a,"b":b,
+            "t_ms":event.map_or(&self.case["initial_ms"],|e|&e["t_ms"]),
             "at":if seq==0 {"load"} else {"checkpoint"},"expected":"equal",
             "input":event.map(|e|&e["input"]),"point":if field=="hits" {r["hits"]["examples"].get(0)} else {None}});
     }
@@ -348,8 +349,19 @@ impl Viewer {
         if images {
             let (w,h) = self.session.size;
             let mut size = 0;
+            let cells=report["capabilities"]["direct_cells"]==true
+                && report["cells_a"].is_array() && report["cells_b"].is_array();
+            let rgba=report["capabilities"]["offscreen_rgba"]==true;
             for layer in guest::LAYERS {
-                let pixels = self.frame(layer).ok_or_else(||format!("missing guest plane {layer}"))?;
+                let Some(pixels)=self.frame(layer) else {
+                    if layer=="hits" && report["hits"]["changed"].as_u64().unwrap_or(0)>0 {
+                        return Err("missing changed hit map".into());
+                    }
+                    // A declared cell screen has no raster. An RGBA-only
+                    // adapter can expose A and B without derived heatmaps.
+                    if cells || (rgba && matches!(layer,"hits"|"pixels")) {continue;}
+                    return Err(format!("missing guest plane {layer}"));
+                };
                 let png = fw::offscreen::encode_rgba_png(pixels,w,h)?;
                 size += png.len();
                 if size > 45 << 20 { return Err("guest images exceed the v1 transport budget".into()); }
