@@ -2,7 +2,7 @@
 use super::*;
 
 pub struct Audit {
-    pub selection:Vec<usize>,
+    pub selection:overview::Selection,
     pub missing:BTreeSet<String>,
     findings:Vec<V>,
     trace:Vec<V>,
@@ -114,7 +114,7 @@ impl Audit {
     }
     pub fn new(b:&Bundle,old:Option<&Bundle>,opt:&Options)->Self{
         let r=&b.report;
-        let mut me=Self {selection:vec![],missing:BTreeSet::new(),findings:vec![],trace:vec![],compared:BTreeSet::new()};
+        let mut me=Self {selection:Default::default(),missing:BTreeSet::new(),findings:vec![],trace:vec![],compared:BTreeSet::new()};
         if opt.baseline.is_some() && old.is_none(){me.gap("Missing baseline case");}
         if let Some(base)=old {
             if base.id!=b.id || base.report["viewport"]!=r["viewport"] { me.gap("Baseline case ID or viewport differs"); }
@@ -196,8 +196,6 @@ impl Audit {
         if self.compared.is_empty(){ self.gap("No comparable observations"); }
         if matches!(r["status"].as_str(),Some(s) if !matches!(s,"pass"|"fail"|"incomplete")){self.gap("Unknown verdict");}
         let status=if !self.missing.is_empty() {"incomplete"} else if !first.is_null() {"fail"} else {"pass"};
-        let preferred=views.iter().position(|v|!first.is_null() && v["seq"]==first["seq"] && v["step_id"]==first["step_id"])
-            .or_else(||views.iter().position(|v|!first.is_null() && v["step_id"]==first["step_id"]));
         write(&dest.join("events.json"),&json!(self.trace))?;
         let details=json!({"inspection":r["inspection"],"a":r["a"],"b":r["b"],"hits":r["hits"],"pixels":r["pixels"],
             "hus":r["hus"],"identity":r["identity"],"variants":r["variants"],"capabilities":r["capabilities"],"viewport":r["viewport"]});
@@ -211,7 +209,7 @@ impl Audit {
             "guest_assertion":compact(&r["first"]),"findings":self.findings,"replay":replay,
             "events":self.trace.len(),"frames":views.len(),"gpu_pairs":n("gpu"),"cell_pairs":n("cells"),"pixel_pairs":n("pixels"),
             "hit_samples":r["hits"]["sampled"],"hit_changes":r["hits"]["changed"],"probes":b.companion["probes"].as_u64().or(r["probes"].as_u64()),
-            "preferred":preferred,"selected":self.selection,"views":views,"renderer":r["pixels"],"runtime":r["hus"],
+            "preferred":self.selection.preferred,"selected":self.selection.frames,"views":views,"renderer":r["pixels"],"runtime":r["hus"],
             "identity":r["identity"],"capabilities":r["capabilities"],"variants":r["variants"]}))
     }
 }
