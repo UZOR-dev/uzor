@@ -175,7 +175,8 @@ web = [
 # accessibility tree, injected input and screenshots. Off by default; a build
 # without it carries none of that code. The live-loop paint target is URX
 # CPU on both the live loop and offscreen screenshots.
-automation = ["dep:uzor-render-urx", "dep:uzor-urx-cpu", "dep:serde_json"]
+# Guest actions and observations must survive every v1 transport hop exactly.
+automation = ["dep:uzor-render-urx", "dep:uzor-urx-cpu", "dep:serde_json", "serde_json/float_roundtrip"]
 # Dev control: the one switch a builder turns on (`features = ["dev-control"]`).
 # The native host then serves `NativeOptions::dev_control` on loopback (see
 # `dev_control`); the RPC core, uzor-devtools and the automation port come with
