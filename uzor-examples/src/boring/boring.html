@@ -93,7 +93,12 @@ window.addEventListener('keydown',e=>{
     await wasm_bindgen({module_or_path:bytes});
     const example=args.get('example')==='1'||location.hash==='#example';
     const play=player||args.get('play')==='1';
-    wasm_bindgen.open_boring(project,example,play);
+    const view=args.get('template')||location.hash.slice(1);
+    if(view&&typeof wasm_bindgen.open_boring_template==='function'){
+        wasm_bindgen.open_boring_template(project,example,play,view);
+    }else{
+        wasm_bindgen.open_boring(project,example,play);
+    }
     canvas.focus();
 })().catch(err=>{document.body.textContent=String(err)});
 </script>

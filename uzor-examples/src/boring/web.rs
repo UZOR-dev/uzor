@@ -5,10 +5,20 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch="wasm32")]
 #[wasm_bindgen]
 pub fn open_boring(source:&str,example:bool,play:bool)->Result<(),JsValue>{
+    open_boring_template(source,example,play,"")
+}
+
+#[cfg(target_arch="wasm32")]
+#[wasm_bindgen]
+pub fn open_boring_template(source:&str,example:bool,play:bool,template:&str)->Result<(),JsValue>{
     use uzor_examples::{page_app::{Page,PageApp},boring::Boring};
     use uzor_framework::host::{run_web_with,WebDevControl,WebOptions};
     let mut page=Boring::open((!source.is_empty()).then_some(source))
         .map_err(|why|JsValue::from_str(&why))?;
+    if source.is_empty()&&!example&&!play{
+        if template=="blank"{page.blank();}
+        else{page.browse(template).map_err(|why|JsValue::from_str(&why))?;}
+    }
     if source.is_empty()&&example{page.example();}
     if play{page.play();}
     let app=PageApp::new(page);

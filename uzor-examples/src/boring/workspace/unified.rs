@@ -57,6 +57,12 @@ impl Boring{
             d.rect(PAPER,r.x+16.+4.*n as f64,cy-4.+(n%2) as f64*2.,2.,8.,1.);
         }
         let name=short(&s.doc.name,width-23.,13.);
+        if self.browsing.is_some(){
+            d.label(&name,r.x+41.,cy,15,PAPER);
+            item(d,W::Layers,Rect::new(r.x+width+28.,r.y+2.,85.,h-4.),"Панели",QUIET);
+            item(d,W::Snapshot,Rect::new(r.x+width+118.,r.y+2.,85.,h-4.),"Снимок",QUIET);
+            return
+        }
         item(d,W::Project,Rect::new(r.x+33.,r.y+2.,width,h-4.),&format!("{name}  ▾"),PAPER);
         let mut x=r.x+width+34.;
         let space=(w*0.07).clamp(22.,90.);
@@ -83,6 +89,10 @@ impl Boring{
         item(d,W::MaximizePane,Rect::new(main,y,137.,height),
             if s.zoom.is_some(){"Все панели"}else{"Только активная"},QUIET);
         let mut right=r.right()-85.;
+        if self.browsing.is_some(){
+            item(d,W::Export,Rect::new(right-27.,y,102.,height),"Экспорт","#ffce7b");
+            return
+        }
         item(d,W::Run,Rect::new(right,y,78.,height),"Правка","#ffce7b");
         right-=110.;
         if let Some(mount)=&self.mount{

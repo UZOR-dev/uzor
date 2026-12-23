@@ -1,6 +1,8 @@
 //! One application painter for desktop, compact, browser and independent presentation.
 use super::*;
 mod patterns;
+mod catalogue;
+mod examples;
 mod studies;
 mod unified;
 mod guests;
@@ -18,7 +20,7 @@ const JADE:&str="#007f75";
 const CORAL:&str="#c96135";
 const NIGHT:&str="#20233a";
 const MINT:&str="#8ef1d4";
-const HUES:[&str;20]=[BLUE,JADE,"#cb6634","#864abc","#2380b7","#a9761f","#3d7661","#20628c","#4e60d4","#113042","#007c75","#346e9c","#4180bf","#207a79","#247c9b","#6b66bc","#415672","#397eb8","#bf6a36","#1a7f75"];
+const HUES:[&str;21]=[BLUE,JADE,"#cb6634","#864abc","#2380b7","#a9761f","#3d7661","#20628c","#4e60d4","#113042","#007c75","#346e9c","#4180bf","#207a79","#247c9b","#6b66bc","#415672","#397eb8","#bf6a36","#1a7f75","#4c53bd"];
 
 fn short(s:&str,px:f64,size:f64)->String{
     let n=(px.max(0.)/(size*0.62)) as usize;
@@ -46,7 +48,7 @@ fn mark(d:&mut Draw<'_>,k:usize,x:f64,y:f64){
         8=>{d.rect(PAPER,x+4.,y+5.,15.,11.,4.);d.path(PAPER,&[(x+7.,y+13.),(x+6.,y+19.),(x+13.,y+13.)],0.);}
         9=>for (i,v) in [7.,13.,8.].iter().enumerate(){let u=x+6.+5.*i as f64;d.rect(MINT,u-0.5,y+v-4.,1.,13.,0.);d.rect(MINT,u-1.6,y+v,3.2,6.,0.);}
         10=>{d.dot(PAPER,x+11.,y+11.,7.);d.dot(c,x+11.,y+11.,4.);}
-        13..=19=>d.mid(["▥","≡","i","◇","≈","▤","ƒ"][k-13],x+11.,y+11.,16,PAPER),
+        13..=20=>d.mid(["▥","≡","i","◇","≈","▤","ƒ","∕"][k-13],x+11.,y+11.,16,PAPER),
         12=>d.mid("↓",x+11.,y+11.,19,PAPER),
         11=>d.mid("#",x+11.,y+11.,17,PAPER),
         7=>for (u,v) in [(6.,15.),(10.,7.),(15.,12.),(17.,5.)]{d.dot(PAPER,x+u,y+v,1.8);},
@@ -60,12 +62,13 @@ impl Boring{
         let edit=s.edit;
         s.phone.set(w<475.);
         let integrated=!embedded&&self.custom_title();
-        let bar=if integrated{0.}else if h-y<330.{40.}else{48.};
+        let preview=self.browsing.is_some()&&!embedded;
         let flat=s.doc.style[0]==3&&!edit;
         let bands=flat&&w>=584.&&h-y>=246.;
+        let bar=if integrated||preview&&!bands{0.}else if h-y<330.{40.}else{48.};
         d.rect(if flat{"#191a20"}else if s.doc.style[3]==1{"#c1c9d6"}else{"#e9ecf4"},0.,y,w,h-y,0.);
         let by=y+6.;
-        if !integrated{
+        if !integrated&&bar>0.{
             if bands{self.unified_top(d,Rect::new(0.,y,w,bar),false);}
             else{self.work_header(d,w,y,bar);}
         }
@@ -163,7 +166,7 @@ impl Boring{
             d.mid(&short(&s.notice,width-16.,13.),b.center_x(),b.bottom()-18.,13,PAPER);
         }
         if s.overlay!=Overlay::None||s.typing.as_ref().is_some_and(|(k,_)|!matches!(k,W::Write(_)|W::Compose(_))){
-            self.work_popup(d,w,h,y);
+            if !preview{self.work_popup(d,w,h,y);}
         }
     }
 
@@ -332,7 +335,7 @@ impl Boring{
             d.rect(if dark{"#101015"}else{PAPER},body.x,body.y,body.width,body.height,rad);
             body=body.inset(4.);
         }else{d.rect(PAPER,body.x,body.y,body.width,body.height,0.);}
-        let bare=s.doc.style[2]==1&&!s.edit&&!s.phone.get()&&s.zoom.is_none()&&!matches!(s.overlay,Overlay::Sheet(_));
+        let bare=self.browsing.is_none()&&s.doc.style[2]==1&&!s.edit&&!s.phone.get()&&s.zoom.is_none()&&!matches!(s.overlay,Overlay::Sheet(_));
         if bare&&s.visible().count()>1{
             let z=p.zone;
             let side=z!=0&&s.doc.layout==0&&s.tabs.iter().filter(|i|**i!=0).count()>1&&s.doc.style[1]==0;
@@ -548,6 +551,7 @@ impl Boring{
             return;
         }
         if s.overlay==Overlay::Chrome{self.chrome_editor(d,Rect::new(6.,y+6.,w-12.,h-y-12.));return;}
+        if s.overlay==Overlay::Breakdown{self.review_view(d,w,h,y);return;}
         if s.overlay==Overlay::Atlas{self.atlas_view(d,Rect::new(6.,y+6.,w-12.,h-y-12.));return;}
         if s.overlay==Overlay::Style{
             let width=(w-16.).min(562.);
@@ -572,10 +576,11 @@ impl Boring{
         }else{match s.overlay{
             Overlay::Project=>{
                 let mut add=|a,t:&str,on|items.push((a,t.to_owned(),on));
-                add(W::Gallery,"Образцы",false);add(W::Style,"Окно",false);
+                add(W::Gallery,"Коллекция",false);add(W::Breakdown,"Разбор проекта",false);
+                add(W::Style,"Окно",false);
                 #[cfg(feature="boring-inspection")]
                 if self.mount.is_none(){add(W::Audit(0),"Проверка интерфейса",false);}
-                add(W::Atlas,"Атлас · 67",false);
+                add(W::Atlas,"Архив разборов",false);
                 add(W::Chrome,"Кнопки и стыки",false);
                 add(W::Lab,"Макеты",false);add(W::Trial,"Задача S06",false);
                 add(W::New,"Чистый лист",false);add(W::Example,"Пример",false);
@@ -600,10 +605,13 @@ impl Boring{
                 "Образцы"
             }
             Overlay::Lab=>{
-                items.push((W::Gallery,"Образцы приложений".into(),false));
+                items.push((W::Gallery,"Коллекция".into(),false));
                 items.push((W::Style,"Окно и панели".into(),false));
                 items.push((W::Layouts,format!("Вид · {}",if s.phone.get(){MOBILE[s.doc.layout]}else{LAYOUT_NAMES[s.doc.layout]}),false));
                 items.push((W::Planes,format!("Команды · {}",PLANE_NAMES[s.doc.plane]),false));
+                if !s.doc.panels.is_empty(){
+                    for k in 3..=6{items.push((W::Pattern(k),workshop::LABELS[k].into(),false));}
+                }
                 items.push((W::Trial,"Задача S06".into(),false));
                 items.push((W::ResetTrial,"Сбросить выбор".into(),false));
                 if let Some(p)=selected{

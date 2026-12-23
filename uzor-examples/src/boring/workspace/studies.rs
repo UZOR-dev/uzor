@@ -17,8 +17,8 @@ impl Boring{
         let h=r.height.min(580.);
         let wide=w>=610.;
         d.rect("#edf1f7",x,y,width,h,13.);
-        d.label(if wide{"Атлас интерфейсов"}else{"Атлас · 67"},x+14.,y+23.,18,DARK);
-        if wide{d.label("67 разборов   /   Откроется редактируемый проект",x+230.,y+23.,13,DIM);}
+        d.label(if wide{"Архив разборов"}else{"Архив · 67"},x+14.,y+23.,18,DARK);
+        if wide{d.label("67 эскизов   /   У каждого отмечено, что ещё не реализовано",x+230.,y+23.,13,DIM);}
         text(d,W::Close,x+width-59.,y+7.,47.,"×",false);
         let side=if wide{151.}else{0.};
         let top=y+48.;
@@ -65,10 +65,10 @@ impl Boring{
             }
             let tx=u+left+9.;
             let tw=card-left-20.;
-            if step>=38.{d.label(&short(c.product,tw,12.),tx,v+step*0.28,12,TEAL);}
+            if step>=38.{d.label(&short(c.exercise(),tw,12.),tx,v+step*0.28,12,TEAL);}
             d.label(&short(c.title,tw,14.),tx,v+step*if step<38.{0.46}else{0.59},14,DARK);
             if step>86.{
-                let names=c.panes.iter().filter_map(|&k|atlas::kind(k).map(|i|TITLES[i])).collect::<Vec<_>>().join(" · ");
+                let names=format!("Вне примера · {}",c.gap);
                 d.label(&short(&names,tw,12.),tx,v+step*0.82,12,DIM);
             }
         }
@@ -92,28 +92,54 @@ impl Boring{
         let drag=|j|if s.floating==Some(W::Object(id,j)){
             s.pointer.filter(|&pt|pointer::inside(board,pt)).map(|pt|((pt.0-ox)/k,(pt.1-oy)/k))
         }else{None};
-        let brand=case.map_or("Uzor",|c|c.product);
+        let context=case.map_or(GROUPS[group],|c|c.title);
+        let key=case.map_or("",|c|c.key);
+        if p.kind==20||p.kind==19&&s.doc.panels.iter().any(|q|q.kind==20&&q.source==Some(id)){
+            self.slope(d,p,r);return;
+        }
+        if key=="field-pair"&&matches!(p.kind,14|18)&&h>=207.&&w>=180.{
+            self.linked_sheet(d,p,r,index);return;
+        }
+        if key=="daily-payments"&&matches!(p.kind,14|17)&&h>=117.&&w>=194.{
+            self.payments(d,p,r,index);return;
+        }
         match p.kind{
             13=>{
-                d.rect("#eef2f6",x,y,w,h,0.);
+                let large=h>226.&&w>=288.;
+                let start=if large{82.}else{33.};
+                d.rect(if large{"#25539e"}else{"#eef2f6"},x,y,w,h,0.);
+                if large{
+                    for i in 0..28{
+                        d.rect("#75a1ed0a",x,y+i as f64*h/28.,w,h-i as f64*h/28.,0.);
+                    }
+                }
                 let step=w/3.;
-                let mut used=[0usize;3];
                 let stage=|j:usize|l.stage[j].unwrap_or(j/2);
                 let mut count=[0usize;3];
                 for j in 0..6{count[stage(j)]+=1;}
-                let rh=((h-36.)/(*count.iter().max().unwrap() as f64)).clamp(1.,99.);
+                let rh=((h-start-3.)/(*count.iter().max().unwrap() as f64)).clamp(1.,137.);
+                let target=if let Some(W::Object(i,j))=s.floating{
+                    if i==id{drag(j).map(|(px,_)|(((px-x)/step) as usize).min(2))}else{None}
+                }else{None};
                 for (j,name) in ["Запрос","В работе","Закрыто"].into_iter().enumerate(){
                     let a=x+j as f64*step;
-                    d.rect([BLUEGRAY,"#dc9446",TEAL][j],a+4.,y+2.,step-8.,3.,1.);
+                    if target==Some(j){d.rect("#ffffff45",a+1.,y+2.,step-2.,h-6.,6.);}
+                    if large{
+                        d.rect(["#9fd8fa","#ffe094","#98ebcd"][j],a+4.,y+6.,step-8.,27.,4.);
+                        let sum:i32=(0..6).filter(|&n|stage(n)==j).map(|n|atlas::AMOUNTS[n]).sum();
+                        d.mid(&format!("{sum} ₽"),a+step*0.5,y+55.,if step>145.{19}else{14},PAPER);
+                    }else{d.rect([BLUEGRAY,"#dc9446",TEAL][j],a+4.,y+2.,step-8.,3.,1.);}
                     d.label(&short(name,step-34.,13.),a+8.,y+19.,13,INK);
-                    d.end(&count[j].to_string(),a+step-8.,y+19.,12,DIM);
+                    d.end(&count[j].to_string(),a+step-8.,y+19.,12,INK);
                 }
                 if rh<14.{return;}
-                for j in 0..6{
+                // Paint the moving card last while keeping its original grip registered.
+                let moving=(0..6).find(|j|drag(*j).is_some());
+                for j in (0..6).filter(|j|Some(*j)!=moving).chain(moving){
                     let col=stage(j);
                     let u=x+col as f64*step+4.;
-                    let v=y+33.+used[col] as f64*rh;
-                    used[col]+=1;
+                    let v=y+start+(0..j).filter(|n|stage(*n)==col).count() as f64*rh;
+                    if moving==Some(j){d.rect("#ffffff30",u,v,step-8.,rh-4.,6.);}
                     let hot=d.hit(A::Work(W::Object(id,j)),u,v,step-8.,rh-4.);
                     let (u,v)=drag(j).map_or((u,v),|(a,b)|(a-step/2.,b-rh/2.));
                     let active=j==index;
@@ -121,6 +147,10 @@ impl Boring{
                     if active{d.rect(BLUE,u,v+3.,3.,rh-10.,1.);}
                     d.label(&short(rows[j],step-28.,14.),u+10.,v+((rh-5.)/2.).min(19.),14,DARK);
                     if rh>49.{d.label(&short(&value(j),step-29.,13.),u+10.,v+38.,13,TEAL);}
+                    if rh>110.&&step>111.{
+                        d.label(&format!("Заявка  № {}",150+j),u+10.,v+67.,12,DIM);
+                        d.rect("#d4ddeb",u+10.,v+84.,step-28.,1.,0.);
+                    }
                     if rh>77.&&step>93.{
                         d.dot(["#f6b073","#89bad3","#ab99e7"][j%3],u+16.,v+rh-21.,7.);
                         d.label(["Ира","Пётр","Лео"][j%3],u+28.,v+rh-21.,12,DIM);
@@ -133,7 +163,7 @@ impl Boring{
                 if paper{d.rect("#293142",x,y,w,h,0.);d.rect(PAPER,x+edge,y+6.,w-2.*edge,h-12.,2.);}
                 let a=x+edge+7.;
                 let end=r.right()-edge-7.;
-                let title=if paper{"Счёт  № 0248"}else{brand};
+                let title=if paper{"Счёт  № 0248"}else{context};
                 let offset=if h>161.{43.}else{7.};
                 if offset>8.{
                     d.label(&short(title,end-a-24.,15.),a+3.,y+25.,15,INK);
@@ -162,9 +192,23 @@ impl Boring{
                 let name=rows[index];
                 d.label(&short(name,w-28.,16.),u,y+20.,16,INK);
                 if h>62.{d.label(&short(&value(index),w-28.,19.),u,y+49.,19,TEAL);}
+                if key=="queue"&&h>284.&&w>=136.{
+                    let board=&s.live[&s.entry_owner(id)];
+                    let stage=board.stage[index].unwrap_or(index/2);
+                    d.rect("#d3dfeb",u,y+70.,w-28.,1.,0.);
+                    d.label("Стадия",u,y+91.,12,DIM);
+                    d.rect(["#c9e8ff","#ffe7ad","#c0ebd9"][stage],u,y+106.,w-28.,30.,5.);
+                    d.label(["Запрос","В работе","Закрыто"][stage],u+8.,y+121.,13,INK);
+                    d.label("Ответственный",u,y+163.,12,DIM);
+                    d.dot(["#f6b073","#89bad3","#ab99e7"][index%3],u+9.,y+192.,8.);
+                    d.label(["Ира","Пётр","Лео"][index%3],u+24.,y+192.,14,INK);
+                    d.label(&format!("Заявка  № {}",150+index),u,y+232.,13,DIM);
+                    btn(d,W::Entry(id,(index+1)%6),Rect::new(u,r.bottom()-43.,w-28.,34.),"Следующая  ›",PAPER,TEAL);
+                    return;
+                }
                 if h>126.{
                     d.rect("#d3dfeb",u,y+70.,w-28.,1.,0.);
-                    d.label(&short(brand,w-28.,13.),u,y+89.,13,DIM);
+                    d.label(&short(context,w-28.,13.),u,y+89.,13,DIM);
                 }
                 if h>157.{d.label(&format!("Позиция  {} / 6",index+1),u,y+116.,13,DIM);}
                 if h>91.{btn(d,W::Entry(id,(index+1)%6),Rect::new(u,r.bottom()-34.,w-28.,27.),"Далее  ›",PAPER,TEAL);}
@@ -183,7 +227,7 @@ impl Boring{
                 for (a,b) in [(0,1),(0,3),(1,2),(3,2),(3,4),(5,3)]{
                     let (u,v)=pos(a);let (e,f)=pos(b);
                     let k=if a==index||b==index{"#f49747"}else{"#889fb9"};
-                    if dark||s.doc.case==Some(54){d.path(k,&[(u,v),((u+e)/2.,v),((u+e)/2.,f),(e,f)],1.8);}
+                    if dark||key=="elbows"{d.path(k,&[(u,v),((u+e)/2.,v),((u+e)/2.,f),(e,f)],1.8);}
                     else{d.path(k,&[(u,v),(e,f)],1.8);}
                 }
                 for j in 0..6{
@@ -209,7 +253,7 @@ impl Boring{
                 d.path(MINT,&points,1.9);
                 d.rect("#f6af75",u,y,1.4,h,0.);
                 d.dot("#f6af75",u,points[index*10+5].1,4.);
-                d.label(&short(&format!("{}  /  {}  ·  {}",brand,rows[index],value(index)),w-18.,13.),x+9.,y+14.,13,PAPER);
+                d.label(&short(&format!("{}  /  {}  ·  {}",context,rows[index],value(index)),w-18.,13.),x+9.,y+14.,13,PAPER);
                 if h>134.&&slot>49.{for j in 0..6{d.mid(&short(rows[j],slot-4.,11.),x+slot*(j as f64+0.5),r.bottom()-13.,11,if index==j{MINT}else{PAPER});}}
                 d.hit(A::Work(W::Scrub(id)),x,y,w,h);
             }

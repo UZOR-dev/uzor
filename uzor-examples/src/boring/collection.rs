@@ -1,0 +1,183 @@
+//! Public samples, isolated live previews and the portable project inspection contract.
+use super::*;
+use workshop::{Document,Id,KINDS,ZONES,PLANES,LAYOUTS,TITLES};
+
+pub(super) struct Sample{
+    pub key:&'static str,
+    pub name:&'static str,
+    pub hint:&'static str,
+    pattern:Option<usize>,
+}
+pub(super) const SAMPLES:[Sample;8]=[
+    Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
+    Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
+    Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
+    Sample{key:"slope",name:"Наклон прямой",pattern:None,hint:"Меняй коэффициент слева или тащи точку на прямой по вертикали."},
+    Sample{key:"stream",name:"Поток",pattern:Some(7),hint:"Переключи скорость и диски, поставь передачу на паузу. Открой участников чата."},
+    Sample{key:"inbox",name:"Переписка",pattern:Some(0),hint:"Смени канал, напиши сообщение. Сравни переписку и общую заметку."},
+    Sample{key:"terminal",name:"Терминал",pattern:Some(1),hint:"Выбери график и смени интервал. Проверь, куда направлена общая команда."},
+    Sample{key:"network",name:"Карта сети",pattern:Some(2),hint:"Смени узел на карте и переключи соединение. Все действия локальные."},
+];
+pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
+
+pub(super) struct Browse{
+    pub index:usize,
+    original:Box<Workshop>,
+}
+pub(super) fn catalogue()->Value{
+    json!({"format":"uzor.bs.catalogue/1","limit":workshop::LIMIT,"zones":ZONES,"layouts":LAYOUTS,"planes":PLANES,
+        "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
+        "templates":SAMPLES.iter().enumerate().map(|(i,s)|json!({
+            "key":s.key,"name":s.name,"try":s.hint,"command":format!("bs/{}",W::Pick(i).path())
+        })).collect::<Vec<_>>(),
+        "widgets":KINDS.iter().enumerate().map(|(i,k)|json!({
+            "kind":k,"name":TITLES[i],"command":format!("bs/{}",W::Add(i).path())
+        })).collect::<Vec<_>>()})
+}
+
+impl Boring{
+    pub fn blank(&mut self){self.apply_work(W::New);}
+
+    // Test observable state, not the last click. Reversing the change also resets the check.
+    pub(super) fn check_sample(&self)->Option<(&'static str,bool)>{
+        let s=&self.work;
+        let index=self.browsing.as_ref().map(|b|b.index)
+            .or_else(||s.doc.case.and_then(|i|sample(atlas::CASES[i].key)))
+            .or_else(||{
+                let kinds=s.doc.panels.iter().map(|p|p.kind).collect::<Vec<_>>();
+                sample(match kinds.as_slice(){
+                    [12,8]=>"stream",[8,11,5]=>"inbox",[9,9,8]=>"terminal",[10]=>"network",
+                    [19,20]|[20,19]=>"slope",_=>return None,
+                })
+            })?;
+        let panel=|kind|s.doc.panels.iter().find(|p|p.kind==kind).map(|p|p.id);
+        Some(match SAMPLES[index].key{
+            "field-pair"=>{
+                let (a,b)=(panel(14)?,panel(18)?);
+                ("Найди расхождение в датах",s.route(a)==1&&s.route(b)==1)
+            }
+            "queue"=>{
+                let id=panel(13)?;
+                let moved=s.live[&id].stage.iter().enumerate().any(|(i,k)|k.is_some_and(|v|v!=i/2));
+                ("Перенеси сделку на другую стадию",moved&&s.entry_owner(panel(15)?)==id&&s.route(panel(15)?)==s.route(id))
+            }
+            "daily-payments"=>{
+                let (a,b)=(panel(14)?,panel(17)?);
+                ("Выбери другую дату",s.route(a)!=0&&s.route(a)==s.route(b))
+            }
+            "slope"=>{
+                let (a,b)=(s.parameter(panel(19)?),s.parameter(panel(20)?));
+                ("Сделай наклон положительным",a==b&&a.1>50)
+            }
+            "stream"=>("Поставь передачу на паузу",s.live[&panel(12)?].enabled),
+            "inbox"=>{
+                let (a,b)=(panel(8)?,panel(11)?);
+                ("Смени канал переписки",s.route(a)!=0&&s.route(a)==s.route(b))
+            }
+            "terminal"=>{
+                let mut charts=s.doc.panels.iter().filter(|p|p.kind==9).map(|p|s.route(p.id));
+                ("Выбери разные интервалы",charts.next()?!=charts.next()?)
+            }
+            "network"=>("Включи локальное соединение",s.live[&panel(10)?].enabled),
+            _=>return None,
+        })
+    }
+
+    pub fn browse(&mut self,key:&str)->Result<(),String>{
+        let index=if key.is_empty(){0}else{sample(key).ok_or("unknown template")?};
+        let item=&SAMPLES[index];
+        let op=if let Some(k)=item.pattern{W::Pattern(k)}else{
+            W::Case(atlas::CASES.iter().position(|c|c.key==item.key).ok_or("missing study")?)
+        };
+        let mut preview=Workshop{active:true,standalone:true,welcome:false,..Workshop::default()};
+        preview.apply(op,&self.jobs);
+        preview.past.clear();
+        let mut original=std::mem::replace(&mut self.work,preview);
+        if let Some(b)=&mut self.browsing{b.index=index;}
+        else{
+            original.welcome=false;
+            original.overlay=Overlay::None;
+            original.overlay_page=0;
+            self.browsing=Some(Browse{index,original:Box::new(original)});
+        }
+        Ok(())
+    }
+
+    fn adopt(&mut self){
+        if let Some(b)=self.browsing.take(){
+            let previous=*b.original;
+            self.work.palette=true;
+            self.work.past=previous.past;
+            self.work.saved=previous.saved;
+            if !previous.doc.panels.is_empty(){self.work.remember(previous.doc);}
+        }
+    }
+
+    pub(super) fn collection_action(&mut self,op:W)->bool{
+        if self.mount.is_none(){
+            match op{
+                W::Gallery|W::Pick(_)=>{
+                    let key=if let W::Pick(i)=op{SAMPLES[i].key}else{""};
+                    if let Err(e)=self.browse(key){self.work.notice=e;}
+                    return true
+                }
+                W::Close if self.browsing.is_some()&&self.work.overlay==Overlay::None=>{
+                    self.work=*self.browsing.take().unwrap().original;
+                    return true
+                }
+                W::New|W::Case(_) if self.browsing.is_some()=>{
+                    self.work=*self.browsing.take().unwrap().original;
+                }
+                W::Run=>self.adopt(),
+                W::Focus(_) if self.work.overlay==Overlay::Breakdown=>{
+                    self.adopt();
+                    self.work.edit=true;
+                    self.work.palette=true;
+                }
+                _=>{}
+            }
+        }
+        if op==W::Rebuild{
+            match self.replace_app(&self.work.doc.json()){
+                Ok(())=>self.work.notice="Собрано заново. Идентификаторы и связи сохранены.".into(),
+                Err(e)=>self.work.notice=e,
+            }
+            return true
+        }
+        false
+    }
+
+    // Work on a validated value. Reuse state only for the same widget identity.
+    // Failed edits have no side effects on the current document or the undo stack.
+    pub(super) fn replace_app(&mut self,app:&Value)->Result<(),String>{
+        if self.work.typing.is_some(){return Err("finish the active edit".into())}
+        let doc=Document::parse(app)?;
+        let mut project=self.project();
+        project["app"]=doc.json();
+        if project.to_string().len()>131072{return Err("project exceeds 128 KiB".into())}
+        let s=&mut self.work;
+        let old=s.swap_document(doc);
+        s.overlay=Overlay::None;
+        s.welcome=false;
+        s.remember(old);
+        Ok(())
+    }
+
+    pub(super) fn review(&self)->Value{
+        let s=&self.work;
+        let nodes=s.doc.panels.iter().map(|p|{
+            let targets=s.doc.panels.iter().filter(|q|s.doc.linkable(p.id,q.id)).map(|q|q.id).collect::<Vec<Id>>();
+            let outgoing=s.doc.panels.iter().filter(|q|q.source==Some(p.id)).map(|q|q.id).collect::<Vec<Id>>();
+            json!({"id":p.id,"kind":KINDS[p.kind],"name":p.name,"zone":ZONES[p.zone],"input":p.source,
+                "outputs":outgoing,"can_connect":targets,"plane":PLANES[s.policy(p.id)],"hidden":s.hidden.contains(&p.id),
+                "issue":if p.kind==2&&p.source.is_none(){Some("missing_input")}else{None}})
+        }).collect::<Vec<_>>();
+        let mut issues=nodes.iter().filter(|n|!n["issue"].is_null()).count();
+        let round_trip=Document::parse(&s.doc.json()).is_ok_and(|d|d==s.doc);
+        if !round_trip||nodes.is_empty(){issues+=1;}
+        json!({"format":"uzor.bs.review/1","revision":self.revision,"focus":s.focus,"nodes":nodes,
+            "issues":issues,"round_trip":round_trip,"check":self.check_sample().map(|(goal,met)|json!({"goal":goal,"met":met})),"layout":LAYOUTS[s.doc.layout],"style":s.doc.style_json(),
+            "study":s.doc.case.map(|i|atlas::CASES[i].key),"gap":s.doc.case.map(|i|atlas::CASES[i].gap),
+            "links":s.doc.panels.iter().filter(|p|p.source.is_some()).count()})
+    }
+}

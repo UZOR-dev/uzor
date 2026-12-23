@@ -158,3 +158,136 @@ fn legacy_host_slots_are_inert_in_saved_projects(){
     for i in [1,17,18]{assert_eq!(restored["app"]["bands"][i],"empty");}
     assert_eq!(restored["app"]["panels"],project["app"]["panels"]);
 }
+
+#[test]
+fn live_collection_preserves_the_original_and_uses_real_panels(){
+    let mut h=open(Boring::open(None).unwrap());
+    work(&mut h,W::Example);
+    let original=page(&h).project();
+    work(&mut h,W::Gallery);
+    for (i,sample) in collection::SAMPLES.iter().enumerate(){
+        work(&mut h,W::Pick(i));
+        assert_eq!(page(&h).state()["template"],sample.key);
+        assert_eq!(page(&h).review()["round_trip"],true);
+        assert!(page(&h).hits.iter().any(|(a,_)|a.id(page(&h)).contains("/panel/")));
+    }
+    work(&mut h,W::Close);
+    assert_eq!(page(&h).project(),original);
+    work(&mut h,W::Gallery);
+    assert_eq!(page(&h).review()["check"]["met"],false);
+    work(&mut h,W::Mismatch(1));
+    assert_eq!(page(&h).review()["check"]["met"],true);
+    assert_eq!(page(&h).work.route(2),1);
+    work(&mut h,W::Entry(2,5));
+    assert_eq!(page(&h).work.route(1),5);
+    work(&mut h,W::Breakdown);
+    work(&mut h,W::Rebuild);
+    assert_eq!(page(&h).work.route(1),5);
+    work(&mut h,W::Run);
+    assert!(page(&h).work.edit);
+    assert_eq!(page(&h).work.route(1),5);
+    work(&mut h,W::Undo);
+    assert_eq!(page(&h).project(),original);
+}
+
+#[test]
+fn reference_gestures_change_shared_state_in_both_directions(){
+    let mut b=Boring::open(None).unwrap();
+    b.browse("daily-payments").unwrap();
+    let mut h=open(b);
+    let r=rect(&h,A::Work(W::Scrub(1)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.right()-2.,r.center_y()));
+    assert_eq!(page(&h).work.route(2),5);
+    work(&mut h,W::Fit(2));
+    assert_eq!(page(&h).work.zoom,Some(2));
+    work(&mut h,W::Entry(2,1));
+    work(&mut h,W::Fit(2));
+    assert_eq!(page(&h).work.route(1),1);
+    work(&mut h,W::Pick(3));
+    let r=rect(&h,A::Work(W::Slide(2)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.x+r.width*0.75,r.center_y()));
+    assert_eq!(page(&h).work.parameter(1),(2,75));
+    assert_eq!(page(&h).review()["check"]["met"],true);
+    let r=rect(&h,A::Work(W::Adjust(1)));
+    let bounds=page(&h).work.live[&1].board.get().unwrap();
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.center_x(),bounds.center_y()));
+    assert_eq!(page(&h).work.parameter(2),(2,50));
+    assert_eq!(page(&h).review()["check"]["met"],false);
+    let app=page(&h).project();
+    let restored=Boring::open(Some(&app.to_string())).unwrap();
+    assert_eq!(restored.work.parameter(1),(2,50));
+}
+
+#[test]
+fn agent_composition_is_versioned_atomic_and_keeps_drafts(){
+    let mut b=Boring::open(None).unwrap();
+    b.example();
+    let mut recipe=b.work.doc.json();
+    recipe["panels"][2]["from"]=Value::Null;
+    let edit=json!({"id":"bs/work/compose","revision":b.revision,"app":recipe});
+    let result=b.edit(&edit).unwrap().unwrap();
+    assert_eq!(result["nodes"][2]["issue"],"missing_input");
+    assert_eq!(result["issues"],1);
+    assert!(b.edit(&edit).unwrap().is_err());
+    let before=b.project();
+    recipe["panels"][2]["from"]=json!(3);
+    let invalid=json!({"id":"bs/work/compose","revision":b.revision,"app":recipe});
+    assert!(b.edit(&invalid).unwrap().is_err());
+    assert_eq!(before,b.project());
+    b.work.apply(W::Pattern(0),&b.jobs);
+    let id=b.work.focus;
+    b.work.live.get_mut(&id).unwrap().draft="draft".into();
+    let mut recipe=b.work.doc.json();
+    recipe["panels"][0]["zone"]=json!("bottom");
+    b.replace_app(&recipe).unwrap();
+    b.replace_app(&recipe).unwrap();
+    assert_eq!(b.work.focus,id);
+    assert_eq!(b.work.live[&id].draft,"draft");
+    assert!(b.work.live[&id].messages.is_empty());
+}
+
+#[test]
+fn public_research_index_separates_sketches_and_portable_examples(){
+    let index=atlas::index();
+    let rows=index.as_array().unwrap();
+    assert_eq!(rows.len(),67);
+    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),4);
+    assert!(rows.iter().all(|v|v.get("source").is_none()&&!v["gap"].as_str().unwrap().is_empty()));
+    let mut b=Boring::open(None).unwrap();
+    b.work.apply(W::Case(46),&b.jobs);
+    let mut recipe=b.project();
+    recipe["app"]["study"]=json!("snip");
+    let restored=Boring::open(Some(&recipe.to_string())).unwrap();
+    assert_eq!(restored.project()["app"]["study"],"field-pair");
+    assert_eq!(collection::catalogue()["widgets"].as_array().unwrap().len(),21);
+}
+
+#[test]
+fn example_checks_observe_live_state_and_never_treat_an_open_as_a_pass(){
+    let mut b=Boring::open(None).unwrap();
+    b.browse("stream").unwrap();
+    let mut h=open(b);
+    for (template,op) in [(4,W::Transfer(1)),(5,W::Room(2,1)),(6,W::Period(1,1)),(7,W::Power(1))]{
+        work(&mut h,W::Pick(template));
+        assert_eq!(page(&h).review()["check"]["met"],false);
+        work(&mut h,op);
+        assert_eq!(page(&h).review()["check"]["met"],true);
+        work(&mut h,W::Breakdown);
+        work(&mut h,W::Rebuild);
+        assert_eq!(page(&h).review()["check"]["met"],true);
+    }
+}
+
+#[test]
+fn switching_types_on_undo_does_not_inherit_the_wrong_widget_state(){
+    let mut b=Boring::open(None).unwrap();
+    b.browse("network").unwrap();
+    b.activate(A::Work(W::Run));
+    let mut updated=b.work.doc.json();
+    updated["panels"][0]["kind"]=json!("register");
+    b.replace_app(&updated).unwrap();
+    b.work.pick_entry(1,5);
+    b.activate(A::Work(W::Undo));
+    assert_eq!(b.work.doc.get(1).unwrap().kind,10);
+    assert_eq!(b.work.route(1),0);
+}

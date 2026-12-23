@@ -75,7 +75,7 @@ impl Boring{
             x+=bw+3.;
             if x+52.+72.<end{pill(d,W::Layers,Rect::new(x,top,52.,34.),"Слои",light);x+=53.;}
         }
-        for (cmd,label,bw) in [(W::Lab,"Макеты",70.),(W::Style,"Окно",56.),(W::Gallery,"Образцы",82.),
+        for (cmd,label,bw) in [(W::Lab,"Макеты",70.),(W::Style,"Окно",56.),(W::Gallery,"Коллекция",90.),(W::Breakdown,"Разбор",73.),
             (W::Devices,"Устройства",95.),(W::Shell,if s.standalone{"В устройство"}else{"Отдельно"},110.),
             (W::Undo,"Отменить",80.),(W::Redo,"Повторить",90.),(W::ResetTrial,"Сначала",74.)]{
             if self.mount.is_none()&&matches!(cmd,W::Devices|W::Shell){continue;}
@@ -149,7 +149,7 @@ impl Boring{
             let right=r.right()-if wide&&popup{60.}else{16.};
             let left=if wide{right-av-bw-5.}else{x+16.};
             btn(d,W::Chrome,Rect::new(left,v,bw,33.),"Кнопки окна",NIGHT,MINT);
-            btn(d,W::Atlas,Rect::new(left+bw+5.,v,av,33.),"Атлас  ·  67",BLUE,PAPER);
+            btn(d,W::Atlas,Rect::new(left+bw+5.,v,av,33.),"Разборы",BLUE,PAPER);
         }
         let start=if tight{44.}else{67.+extra};
         if !tight{
@@ -196,7 +196,7 @@ impl Boring{
     }
 }
 
-fn miniature(d:&mut Draw<'_>,k:usize,r:Rect){
+pub(super) fn miniature(d:&mut Draw<'_>,k:usize,r:Rect){
     let (x,y,w,h)=(r.x,r.y,r.width,r.height);
     d.c.save();d.c.clip_rect(x,y,w,h);
     d.rect(if k==7{"#191a20"}else{["#edf0f9","#161c2b","#083d46"][k]},x,y,w,h,6.);

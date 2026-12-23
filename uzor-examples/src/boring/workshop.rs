@@ -3,8 +3,8 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use crate::pocket::Pocket;
 
-pub(super) const KINDS:[&str;20]=["table","bars","record","range","summary","note","pocket","scatter","talk","candles","map","rooms","transfers","board","register","inspector","graph","timeline","document","formula"];
-pub(super) const TITLES:[&str;20]=["Таблица","Диаграмма","Карточка","Порог","Итоги","Заметки","Калькулятор","Точки XY","Чат","Свечи","Карта сети","Каналы","Передачи","Канбан","Регистр","Инспектор","Граф","События","Документ","Формула"];
+pub(super) const KINDS:[&str;21]=["table","bars","record","range","summary","note","pocket","scatter","talk","candles","map","rooms","transfers","board","register","inspector","graph","timeline","document","formula","line-plot"];
+pub(super) const TITLES:[&str;21]=["Таблица","Диаграмма","Карточка","Порог","Итоги","Заметки","Калькулятор","Точки XY","Чат","Свечи","Карта сети","Каналы","Передачи","Канбан","Регистр","Инспектор","Граф","События","Документ","Формула","Прямая"];
 pub(super) const ZONES:[&str;4]=["main","left","right","bottom"];
 pub(super) const EDGES:[&str;4]=["Центр","Слева","Справа","Снизу"];
 pub(crate) const LAYOUTS:[&str;8]=["dock","sidebar","stack","tabs","nested","grid","adaptive","rail"];
@@ -12,7 +12,7 @@ pub(super) const LAYOUT_NAMES:[&str;8]=["Свободный док","Сайдб�
 pub(crate) const PLANES:[&str;7]=["direct","fixed","shared","local","bottom","hybrid","edge"];
 pub(super) const PLANE_NAMES:[&str;7]=["Без полосы","Главная панель","Общая сверху","Внутри панелей","Общая снизу","Смешанная","В боковой полосе"];
 pub(super) const MOBILE:[&str;8]=["Нижняя шторка","Меню слева","Две области","Вкладки","Инспектор справа","Аккордеон","Плавающий лист","Боковая лента"];
-pub(crate) const PATTERNS:[&str;8]=["inbox","terminal","oasis","classic","follow","canvas","per-panel","stream"];
+pub(crate) const PATTERNS:[&str;8]=["inbox","terminal","network","classic","follow","canvas","per-panel","stream"];
 pub(super) const LABELS:[&str;8]=["Переписка","Терминал","Сеть","A   Главный вид","B   За фокусом","C   Общий край","D   Свои команды","Поток"];
 pub(super) const STYLE_KEYS:[&str;5]=["chrome","toolbar","panels","seams","scroll"];
 pub(super) const STYLES:[&[&str];5]=[&["system","integrated","glass","unified"],&["single","double"],&["headers","bare"],&["islands","line"],&["buttons","track","overlay"]];
@@ -28,6 +28,7 @@ pub(super) type Id=u32;
 pub(crate) enum Command{
     #[cfg(feature="boring-inspection")]
     Audit(usize),
+    Pick(usize),Breakdown,Rebuild,Adjust(Id),Mismatch(Id),
     Family(usize),Entry(Id,usize),Object(Id,usize),Scrub(Id),Shelf,
     Atlas,Case(usize),Chrome,Tool(usize),Slot(usize),Seam(usize),ResetChrome,
     #[cfg(target_arch="wasm32")]
@@ -48,6 +49,10 @@ impl Command{
         let key=match self{
             #[cfg(feature="boring-inspection")]
             W::Audit(i)=>format!("inspection/{}",super::inspection::command(i)),
+            W::Breakdown=>"review".into(),
+            W::Mismatch(i)=>format!("panel/{i}/mismatch"),
+            W::Pick(i)=>format!("template/{}",collection::SAMPLES[i].key),
+            W::Adjust(i)=>format!("panel/{i}/slope"),
             W::Family(i)=>format!("family/{i}"),
             W::Entry(i,j)=>format!("panel/{i}/entry/{j}"),
             W::Object(i,j)=>format!("panel/{i}/object/{j}"),
@@ -100,7 +105,7 @@ impl Command{
         };
         format!("work/{key}")
     }
-    pub fn drag(self)->bool{matches!(self,W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
+    pub fn drag(self)->bool{matches!(self,W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
     pub fn label(self,w:&Workshop)->String{
         #[cfg(feature="boring-inspection")]
         if let W::Audit(i)=self{return super::inspection::label(i).to_owned()}
@@ -109,7 +114,11 @@ impl Command{
             W::Shelf=>"Другая группа панелей".into(),
             W::Entry(_,j)|W::Object(_,j)=>format!("Элемент {}",j+1),
             W::Scrub(_)=>"Выбрать момент".into(),
-            W::Case(i)=>format!("{} · {}",atlas::CASES[i].product,atlas::CASES[i].title),
+            W::Case(i)=>atlas::CASES[i].title.into(),
+            W::Mismatch(_)=>"Показать расхождение".into(),
+            W::Pick(i)=>collection::SAMPLES[i].name.into(),
+            W::Adjust(_)=>"Потяни точку вверх или вниз".into(),
+            W::Breakdown=>"Разбор проекта".into(),W::Rebuild=>"Пересобрать проект".into(),
             W::Tool(i)=>chrome::NAMES[i].into(),
             W::Slot(i)=>format!("{} {} · {}",if i<10{"Верх"}else{"Низ"},i%10+1,chrome::NAMES[w.doc.strip()[i]]),
             W::Seam(z)=>format!("Разделитель · {}",EDGES[z]),
@@ -121,7 +130,7 @@ impl Command{
             _=>match self{
                 #[cfg(target_arch="wasm32")]
                 W::Publish=>"Приложение HTML",
-                W::Gallery=>"Образцы приложений",W::Style=>"Устройство окна",W::Pattern(k)=>LABELS[k],
+                W::Gallery=>"Коллекция",W::Style=>"Устройство окна",W::Pattern(k)=>LABELS[k],
                 W::StyleSet(k,v)=>STYLE_TEXT[k][v],W::Hide(_)=>"Скрыть панель",W::Side(z)=>EDGES[z],W::RestoreZone(_)=>"Развернуть боковую панель",W::Activate(_)=>"Передать фокус панели",
                 W::Sheet(_)=>"Показать поверх рабочей области",W::MaximizePane=>"Показать одну панель или все",W::SwitchChat(_)=>"Чат и участники",
                 W::Transfer(_)=>"Приостановить или продолжить",W::Metric(_,0)=>"Скорость",W::Metric(_,_)=>"Хранилище",
@@ -138,7 +147,7 @@ impl Command{
                 W::Clear(_)=>"Очистить отбор",W::Sort(_)=>"Порядок по времени",W::Open(_)=>"Открыть запись",
                 W::Source=>"Показать источник",W::Back=>"Назад",W::Fit(_)=>"Развернуть или восстановить",
                 W::Find(_)=>"Перейти к связанной таблице",
-                W::Atlas=>"Атлас интерфейсов",W::Chrome=>"Кнопки и зоны перетаскивания",W::ResetChrome=>"Очистить обе полосы",
+                W::Atlas=>"Архив разборов",W::Chrome=>"Кнопки и зоны перетаскивания",W::ResetChrome=>"Очистить обе полосы",
                 W::Terminal=>"Терминал",W::Devices=>"Устройства",W::Target(i)=>OS_NAMES.get(i).copied().unwrap_or("Планшет"),
                 W::Browser=>"Браузер",W::Turn=>"Повернуть",W::Project=>"Проект",W::Library=>"Виджеты",W::Layers=>"Панели",W::Close=>"Закрыть",
                 W::Run=>if w.edit{"Запустить"}else{"Изменить"},W::Shell=>"Внутри устройства или отдельно",
@@ -177,7 +186,7 @@ impl Document{
     pub fn panel(&mut self,id:Id)->Option<&mut Panel>{self.panels.iter_mut().find(|p|p.id==id)}
     pub fn linkable(&self,from:Id,to:Id)->bool{
         let (Some(a),Some(b))=(self.get(from),self.get(to)) else{return false;};
-        if !matches!((a.kind,b.kind),(0|1,0|1|2|4)|(3|7,0|1|4)|(11,8)|(13..=19,13..=19)){return false;}
+        if !matches!((a.kind,b.kind),(0|1,0|1|2|4)|(3|7,0|1|4)|(11,8)|(13..=19,13..=19)|(19,20)){return false;}
         let mut next=Some(from);
         for _ in 0..=LIMIT{
             let Some(id)=next else{return true;};
@@ -214,6 +223,7 @@ impl Document{
                 if matches!(key.as_str(),Some("devices"|"host"|"suite")){*key=json!("empty");}
             }
         }
+        atlas::migrate(&mut migrated);
         let v=&migrated;
         let name=|q:&Value|q.as_str().filter(|s|!s.trim().is_empty()&&s.chars().count()<=28&&!s.chars().any(char::is_control))
             .map(str::to_owned).ok_or("invalid name");
@@ -275,7 +285,7 @@ pub(crate) struct Live{
     pub desc:bool,pub bounds:Option<Bounds>,pub row:Option<usize>,pub scroll:usize,pub pocket:Pocket,
 }
 #[derive(Clone,Copy,PartialEq,Debug)]
-pub(crate) enum Overlay{None,Chrome,Atlas,Sheet(Id),Gallery,Style,Lab,Layouts,Planes,Detail(Id),Source(Id),Devices,Project,Layers,Wire,Menu,Palette}
+pub(crate) enum Overlay{None,Breakdown,Chrome,Atlas,Sheet(Id),Gallery,Style,Lab,Layouts,Planes,Detail(Id),Source(Id),Devices,Project,Layers,Wire,Menu,Palette}
 pub(crate) struct Workshop{
     pub family:usize,pub shelf:bool,pub tool:usize,pub floating:Option<W>,
     pub welcome:bool,pub folded_zones:[bool;4],pub hidden:BTreeSet<Id>,pub transition:Option<u64>,pub pull:Option<f64>,pub expanded:bool,
@@ -305,6 +315,12 @@ impl Workshop{
             if self.zoom.is_some(){self.zoom=Some(id);}
             if self.folded&&self.doc.panels.first().is_some_and(|p|p.id!=id){self.folded=false;}
         }
+    }
+    pub fn swap_document(&mut self,doc:Document)->Document{
+        let old=std::mem::replace(&mut self.doc,doc);
+        self.live.retain(|id,_|old.get(*id).zip(self.doc.get(*id)).is_some_and(|(a,b)|a.kind==b.kind));
+        self.reconcile();
+        old
     }
     pub fn reconcile(&mut self){
         self.hidden.retain(|i|self.doc.get(*i).is_some());
@@ -350,7 +366,7 @@ impl Workshop{
     }
     pub fn inferred(&self,k:usize)->usize{
         if self.doc.panels.is_empty(){return 0;}
-        let preferred=[0,0,2,1,3,2,0,0,2,0,0,1,0,0,1,2,0,3,2,0][k];
+        let preferred=[0,0,2,1,3,2,0,0,2,0,0,1,0,0,1,2,0,3,2,0,0][k];
         [preferred,2,1,3,0].into_iter().find(|z|self.tabs[*z]==0).unwrap_or(preferred)
     }
     pub fn zone(&self,point:(f64,f64))->Option<usize>{
@@ -395,7 +411,7 @@ impl Workshop{
             let live=&self.live[&p.id];
             if p.kind>=8{return json!({"id":p.id,"kind":KINDS[p.kind],"zone":ZONES[p.zone],"from":p.source,
                 "plane":PLANES[self.policy(p.id)],"route":self.route(p.id),"messages":live.messages.len(),
-                "sheet":live.sheet,"enabled":live.enabled,"inspected":live.inspect,"stages":live.stage,"nodes":live.nodes});}
+                "level":self.parameter(p.id).1,"sheet":live.sheet,"enabled":live.enabled,"inspected":live.inspect,"stages":live.stage,"nodes":live.nodes});}
             json!({"id":p.id,"kind":KINDS[p.kind],"zone":ZONES[p.zone],"from":p.source,
                 "plane":PLANES[self.policy(p.id)],"bounds":self.selection(p.id),
                 "order":rows.iter().map(|&i|&jobs[i].id).collect::<Vec<_>>(),
@@ -439,8 +455,10 @@ impl Workshop{
             W::Metric(i,v)=>{self.select(i);self.live.get_mut(&i).unwrap().sheet=v;}
             W::Family(i)=>{self.family=i;self.overlay=Overlay::Atlas;}
             W::Shelf=>self.shelf=!self.shelf,
+            W::Mismatch(id)=>self.pick_entry(id,1),
             W::Entry(id,j)|W::Object(id,j)=>self.pick_entry(id,j),
             W::Scrub(_)=>{},
+            W::Breakdown=>self.overlay=Overlay::Breakdown,
             W::Atlas=>self.overlay=Overlay::Atlas,
             W::Case(i)=>self.import_case(i),
             W::Chrome=>self.overlay=Overlay::Chrome,
@@ -533,7 +551,7 @@ impl Workshop{
             }
             W::Undo|W::Redo=>{
                 let (src,dst)=if a==W::Undo{(&mut self.past,&mut self.future)}else{(&mut self.future,&mut self.past)};
-                if let Some(doc)=src.pop(){dst.push(old);self.doc=doc;self.reconcile();}
+                if let Some(doc)=src.pop(){dst.push(old);self.swap_document(doc);}
                 return;
             }
             W::Store=>{self.saved=Some(self.doc.clone());self.notice="Сохранено в сеансе".into();}
@@ -607,6 +625,12 @@ impl Workshop{
         self.doc.panels.iter().filter(|p|!self.hidden.contains(&p.id))
     }
     pub fn main(&self)->Id{self.visible().next().map_or(0,|p|p.id)}
+    // A plot can run by itself or share the coefficient of a formula panel.
+    pub fn parameter(&self,id:Id)->(Id,u32){
+        let Some(p)=self.doc.get(id)else{return (id,0)};
+        let source=if p.kind==20{p.source.and_then(|i|self.doc.get(i)).unwrap_or(p)}else{p};
+        (source.id,self.slider.filter(|(i,_)|*i==source.id).map_or(source.level,|(_,n)|n))
+    }
     pub fn route(&self,i:Id)->usize{
         if self.doc.get(i).is_some_and(|p|p.kind>=13){
             return self.live.get(&self.entry_owner(i)).map_or(0,|l|l.route);

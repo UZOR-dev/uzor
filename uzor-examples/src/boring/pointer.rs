@@ -18,7 +18,7 @@ impl Boring{
     }
     pub(crate) fn app_icon(&self,a:A,pressed:bool)->Icon{
         match a{
-            A::Work(W::Ratio(3)|W::Scroll(_))=>Icon::ResizeVertical,
+            A::Work(W::Adjust(_)|W::Ratio(3)|W::Scroll(_))=>Icon::ResizeVertical,
             A::Work(W::Ratio(_)|W::Slide(_))=>Icon::ResizeHorizontal,
             A::Work(W::Write(_)|W::Compose(_))=>Icon::Text,
             A::Work(W::Brush(_)|W::Scrub(_))=>Icon::Crosshair,

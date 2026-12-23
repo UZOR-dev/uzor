@@ -13,6 +13,7 @@ fn main()->Result<(),String>{
     let help="uzor-boring [--project PROJECT.json | --example] [--play] [--frames NEW_DIR] [--dev | --headless]";
     let Some(options)=launch::Options::parse(None,include_str!("../boring/boring.html"),help)? else{return Ok(());};
     let mut page=Boring::open(options.source.as_deref())?;
+    if options.source.is_none()&&!options.example&&!options.play{page.browse("")?;}
     if options.example{page.example();}
     if options.play{page.play();}
     if let Some(dir)=options.frames{return page.frames(std::path::Path::new(&dir));}

@@ -1,6 +1,7 @@
 //! Portable application constructor and player. This page can also be projected
 //! into another Uzor scene. It never starts another program or owns a device.
 mod chrome;
+mod collection;
 pub(crate) mod atlas;
 pub(crate) mod pointer;
 pub(crate) mod study;
@@ -36,6 +37,7 @@ pub(crate) struct Presentation{
 }
 
 pub struct Boring{
+    browsing:Option<collection::Browse>,
     #[cfg(feature="boring-inspection")]
     desk:Option<Box<inspection::Desk>>,
     pub(crate) work:Workshop,
@@ -89,7 +91,7 @@ impl Boring{
         Ok((Self{
             #[cfg(feature="boring-inspection")]
             desk:None,
-            work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
+            browsing:None,work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
             events:vec![],paused:false,channel:0,console:false,revision:0,hits:vec![],hot:None,
             pressed:None,down:false,area:Rect::new(0.,0.,0.,0.),trackers:vec![],block_click:false},recipe,study_only))
     }
@@ -114,6 +116,7 @@ impl Boring{
     }
 
     pub(crate) fn apply_work(&mut self,op:W){
+        if self.collection_action(op){self.notice_at=self.clock;return;}
         let s=&mut self.work;
         let old=s.focus;
         s.apply(op,&self.jobs);
@@ -146,6 +149,7 @@ impl Boring{
         #[cfg(feature="boring-inspection")]
         if let Some(desk)=&self.desk{return json!({"app":"boring","revision":self.revision,"inspection":desk.summary()})}
         json!({"app":"boring","revision":self.revision,"work":self.work.state(&self.jobs),
+            "template":self.browsing.as_ref().map(|b|collection::SAMPLES[b.index].key),
             "capture":self.take.info(),"console":self.console,"paused":self.paused,"logCount":self.events.len(),
             "last":self.events.last().map(|e|&e.id)})
     }
@@ -217,6 +221,7 @@ impl Scene for Boring{
             return d.hits
         }
         if self.console{self.terminal(&mut d,b.width,b.height,0.,"Boring",None);}
+        else if let Some(browse)=&self.browsing{self.collection_view(&mut d,b.width,b.height,browse.index);}
         else{self.work_view(&mut d,b.width,b.height,0.,false);}
         d.c.restore();
         d.hits
@@ -228,7 +233,7 @@ impl Page for Boring{
     fn show_chrome(&self)->bool{false}
     fn size(&self)->(u32,u32){(1360,860)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
-    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
+    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-review","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
         #[cfg(feature="boring-inspection")] "bs-inspection"]}
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
     fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
@@ -236,6 +241,8 @@ impl Page for Boring{
             #[cfg(feature="boring-inspection")]
             "bs-inspection"=>Some(self.desk.as_ref().map(|d|d.state()).ok_or("inspection closed".into())),
             "bs-project"=>Some(Ok(self.project())),
+            "bs-review"=>Some(Ok(self.review())),
+            "bs-catalogue"=>Some(Ok(collection::catalogue())),
             "bs-recipe"=>Some(Ok(self.document.clone())),
             "bs-controls"=>Some(Ok(self.controls())),
             "bs-log"=>Some(Ok(self.log_json())),
@@ -250,8 +257,19 @@ impl Page for Boring{
         Some((||{
             if c["revision"].as_u64()!=Some(self.revision){return Err("stale revision".into());}
             if self.trackers.iter().any(|(_,t)|t.active()){return Err("gesture in progress".into());}
+            if c["id"]=="bs/work/compose"{
+                #[cfg(feature="boring-inspection")]
+                if self.desk.is_some(){return Err("close inspection first".into())}
+                if self.console||self.down||!self.work.edit||self.work.overlay!=Overlay::None||self.browsing.is_some(){
+                    return Err("open the editor before composing".into())
+                }
+                self.replace_app(c.get("app").ok_or("missing app")?)?;
+                self.log(A::Work(W::Rebuild),"bs/work/compose".into(),2,String::new());
+                self.hits.clear();
+                return Ok(self.review())
+            }
             let (a,_)=self.hits.iter().copied().find(|(a,_)|c["id"]==a.id(self)).ok_or("unavailable target")?;
-            if matches!(a,A::Work(W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
+            if matches!(a,A::Work(W::Adjust(_)|W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
             self.activate(a);
             self.hits.clear();
             Ok(self.state())
@@ -272,6 +290,7 @@ impl Page for Boring{
             return false;
         }
         if self.work_key(key){return true;}
+        if key.code==KeyCode::Escape&&self.browsing.is_some()&&!self.down{self.activate(A::Work(W::Close));return true;}
         if key.code==KeyCode::Escape{
             self.cancel_drag();self.block_click=true;
             return true;
@@ -296,6 +315,19 @@ impl Boring{
             s.object_at(id,j,p,commit);
             if commit{self.record(a);}
             return;
+        }
+        if let W::Adjust(id)=op{
+            let Some(b)=s.live.get(&id).and_then(|l|l.board.get())else{return};
+            let source=s.parameter(id).0;
+            let v=((b.bottom()-p.1)/b.height*100.).clamp(0.,100.).round() as u32;
+            if !commit{s.slider=Some((source,v));return;}
+            let old=s.doc.clone();
+            s.slider=None;
+            if let Some(panel)=s.doc.panel(source){panel.level=v;}
+            s.select(id);
+            s.remember(old);
+            self.record(a);
+            return
         }
         if let W::Scrub(id)=op{
             let j=(((p.0-r.x)/r.width*6.).floor() as usize).min(5);
