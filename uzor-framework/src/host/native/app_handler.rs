@@ -57,6 +57,7 @@ pub struct NativeHost<S: Spec, A: App<Spec = S>> {
     hub: RenderHub,
     clipboard: NativeClipboard,
     tray: Option<TrayHandle>,
+    tray_click: super::tray_click::TrayClick,
     tray_spec: Option<TraySpec>,
     /// Tray widgets: the flyout, the taskbar thumbnail, the icon badge.
     tray_widgets: Option<TrayWidgets>,
@@ -234,9 +235,10 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                         prewarm::trace("window-created", &format!("{id:?}"));
                         let (size, dpr, position) = geometry_echo(&nw.window);
                         let wid = nw.winit_id();
+                        self.screenshots.open(id);
+                        self.screenshots.set_visible(id, nw.defer_show);
                         self.windows.insert(wid, nw);
                         self.by_id.insert(id, wid);
-                        self.screenshots.open(id);
                         self.push(
                             id,
                             InputEvent::Window(WindowInput::Created {
@@ -276,10 +278,16 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                                     Ok(t) => {
                                         self.tray = Some(t);
                                         if let Some(tw) = self.tray_widgets.as_mut() {
+                                            tw.installed(Ok(()));
                                             tw.set_base_icon(icon);
                                         }
                                     }
-                                    Err(e) => log::warn!("tray build failed: {e}"),
+                                    Err(e) => {
+                                        if let Some(tw) = &self.tray_widgets {
+                                            tw.installed(Err(&e));
+                                        }
+                                        log::warn!("tray build failed: {e}");
+                                    }
                                 }
                             }
                             // The first window's taskbar thumbnail is the widget.
@@ -313,6 +321,14 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
             let Some(nw) = self.windows.get_mut(&wid) else {
                 return;
             };
+            if let WindowCommand::SetVisible(visible) = &cmd {
+                // A hide from Opened must win over the automatic first reveal.
+                nw.defer_show = false;
+                self.screenshots.set_visible(id, *visible);
+                if *visible {
+                    self.runtime.request_window_frame(id);
+                }
+            }
             let mut os = nw.as_os();
             executor::execute(&mut os, cmd)
         };
@@ -508,7 +524,13 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
         Some((encode_window_png(pixels, w, h)?, w, h))
     }
 
-    fn drain_tray(&mut self, el: &ActiveEventLoop) {
+    fn tray_intent(&mut self, id: crate::TrayItemId) {
+        if let Some(&win) = self.by_id.keys().min() {
+            self.push(win, InputEvent::Host(HostEvent::Tray { id }));
+        }
+    }
+
+    fn drain_tray(&mut self, el: &ActiveEventLoop) -> Option<Instant> {
         let mut events = Vec::new();
         let mut rect = None;
         if let Some(tray) = self.tray.as_ref() {
@@ -520,6 +542,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
         if !events.is_empty() {
             self.settle();
         }
+        let binding = self.tray_widgets.as_ref().and_then(TrayWidgets::left_click);
         for ev in events {
             if let Some(tw) = self.tray_widgets.as_mut() {
                 tw.on_tray(&ev, rect, el, &self.hub);
@@ -527,18 +550,18 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
             if let Some(tm) = self.tray_menu.as_mut() {
                 tm.on_tray(&ev, rect, el, &self.hub);
             }
-            match ev {
-                TrayEvent::MenuClick(id) if id == super::tray_widget::FLYOUT_MENU_ID => {}
-                TrayEvent::MenuClick(id) if id == super::tray_menu::TRAY_MENU_ID => {}
-                TrayEvent::MenuClick(id) => {
-                    // Tray has no window; attach to the first open window.
-                    if let Some((&win, _)) = self.by_id.iter().next() {
-                        self.push(win, InputEvent::Host(HostEvent::Tray { id }));
-                    }
-                }
-                TrayEvent::DoubleClick if self.tray_widgets.as_ref().is_some_and(|widgets| !widgets.has_dom()) => self.raise_main(),
-                _ => {}
+            if let Some(id) = self.tray_click.route(&ev, binding, Instant::now()) {
+                self.tray_intent(id);
             }
+            if matches!(ev, TrayEvent::DoubleClick)
+                && self.tray_widgets.as_ref().is_some_and(|widgets| !widgets.has_dom())
+            {
+                self.raise_main();
+            }
+        }
+        let (action, wake) = self.tray_click.due(binding, Instant::now());
+        if let Some(id) = action {
+            self.tray_intent(id);
         }
         if self.startup.is_none() {
             if let Some(tw) = self.tray_widgets.as_mut() {
@@ -549,15 +572,14 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 tm.poll(el, &self.hub, rect, visible);
             }
         }
+        wake
     }
 
     /// Bring the app's first window up (a click on the tray widget).
     fn raise_main(&mut self) {
         let first = self.windows.values().min_by_key(|nw| nw.created);
         if let Some(nw) = first {
-            nw.window.set_visible(true);
-            nw.window.set_minimized(false);
-            nw.window.focus_window();
+            self.runtime.show_and_focus(nw.id);
         }
     }
 
@@ -694,10 +716,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         }
         if let Some(tm) = self.tray_menu.as_mut().filter(|m| m.owns(id)) {
             if let Some(item) = tm.window_event(&ev) {
-                // Tray has no window; attach to the first open window.
-                if let Some((&win, _)) = self.by_id.iter().next() {
-                    self.push(win, InputEvent::Host(HostEvent::Tray { id: item }));
-                }
+                self.tray_intent(item);
             }
             el.set_control_flow(ControlFlow::Poll);
             return;
@@ -813,7 +832,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        self.drain_tray(el);
+        let click_wake = self.drain_tray(el);
         if crate::platform::take_changed().is_some() {
             let ids: Vec<WindowId> = self.by_id.keys().copied().collect();
             for id in ids {
@@ -834,9 +853,8 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         // below presents their first frame; the others before it.
         let hold = self.prewarm.hold_until_first_frame;
         let mut reveal = Vec::new();
-        for (wid, nw) in &mut self.windows {
+        for (wid, nw) in &self.windows {
             if nw.defer_show && !hold {
-                nw.defer_show = false;
                 reveal.push(*wid);
             }
         }
@@ -850,7 +868,8 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             return;
         }
         for wid in reveal {
-            if let Some(nw) = self.windows.get(&wid) {
+            if let Some(nw) = self.windows.get_mut(&wid).filter(|nw| nw.defer_show) {
+                nw.defer_show = false;
                 nw.window.set_visible(true);
                 prewarm::trace("shown", &format!("{:?}", nw.id));
             }
@@ -938,7 +957,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        if let Some(at) = next.into_iter().chain(screenshot_wake).min() {
+        if let Some(at) = next.into_iter().chain(screenshot_wake).chain(click_wake).min() {
             match el.control_flow() {
                 ControlFlow::Poll => {}
                 ControlFlow::WaitUntil(t) if t <= at => {}
@@ -1206,6 +1225,7 @@ where
         hub,
         clipboard: NativeClipboard::new(),
         tray: None,
+        tray_click: Default::default(),
         tray_spec: native.tray,
         tray_widgets: native.tray_widget.clone().map(|handle| TrayWidgets::new(handle).with_dom(native.tray_dom)),
         tray_menu: native.tray_menu.clone().map(TrayMenu::new),
