@@ -253,10 +253,16 @@ pub fn create_response(
     let hover_started = hovered && !prev_hovered;
     let hover_ended = !hovered && prev_hovered;
 
-    let clicked = sense.click && hovered && input.is_clicked();
-    let double_clicked = sense.click && hovered && input.is_double_clicked();
-    let right_clicked = sense.click && hovered && input.is_right_clicked();
-    let middle_clicked = sense.click && hovered && input.is_middle_clicked();
+    // Stateless helper for a single rectangle. Persistent identity and layer
+    // arbitration belong to InputCoordinator.
+    let inside = |(x, y)| rect.contains(x, y);
+    let at_release = input.pointer.released_at.or(input.pointer.pos);
+    let eligible = sense.click && sense.hover && at_release.is_some_and(inside)
+        && input.pointer.pressed_at.is_none_or(inside);
+    let clicked = eligible && input.is_clicked();
+    let double_clicked = eligible && input.is_double_clicked();
+    let right_clicked = eligible && input.is_right_clicked();
+    let middle_clicked = eligible && input.is_middle_clicked();
 
     let (dragged, drag_delta, drag_started, drag_stopped) = if sense.drag {
         let is_dragging = input.is_dragging();
@@ -529,6 +535,21 @@ mod tests {
 
         assert!(response.hovered);
         assert!(response.clicked);
+    }
+
+    #[test]
+    fn create_response_uses_the_two_edges_independently_of_hover() {
+        let rect = WidgetRect::new(0., 0., 20., 20.);
+        let mut input = InputState::new();
+        input.pointer.clicked = Some(crate::input::MouseButton::Left);
+        input.pointer.released_at = Some((10., 10.));
+        input.pointer.pos = Some((30., 10.));
+        for (start, accepted) in [(21., false), (19., true)] {
+            input.pointer.pressed_at = Some((start, 10.));
+            let r = create_response(WidgetId::new("target"), rect, Sense::CLICK, &input, false, false);
+            assert_eq!(r.clicked, accepted);
+            assert!(!r.hovered);
+        }
     }
 
     #[test]

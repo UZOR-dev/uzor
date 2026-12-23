@@ -7,6 +7,9 @@
 //! widgets within a bounded screen region (e.g. a chart panel toolbar) without
 //! polluting the global widget namespace.
 
+mod ownership;
+pub use ownership::PointerRegistration;
+
 use crate::types::{Rect, WidgetId, CompositeId, AtomicId};
 use crate::input::core::sense::Sense;
 use crate::input::core::response::WidgetResponse;
@@ -187,6 +190,7 @@ pub struct InputCoordinator {
     /// Click count, drag arm and pointer grab, fed from each frame's
     /// pointer snapshot in `end_frame`.
     cook: CookState,
+    ownership: ownership::Ownership,
     /// `pointer.button_down` of the previous `end_frame`, for press edges.
     cook_prev_down: Option<MouseButton>,
     /// None means the host supplies a single pointer snapshot. Some(None)
@@ -234,6 +238,7 @@ impl InputCoordinator {
             hover_prev: None,
             default_layer: None,
             cook: CookState::default(),
+            ownership: Default::default(),
             cook_prev_down: None,
             release_position: None,
             cook_drag_release: None,
@@ -685,7 +690,9 @@ impl InputCoordinator {
             };
             match pressed_now {
                 Some(button) => {
-                    self.cook.press(x, y, button, now);
+                    let (px, py) = self.input.pointer.pressed_at.unwrap_or((x, y));
+                    self.cook.press(px, py, button, now);
+                    if (px, py) != (x, y) { self.cook.motion(x, y); }
                     if now <= 0.0 {
                         self.cook.click_count = 1;
                     }
@@ -932,18 +939,7 @@ impl InputCoordinator {
     /// widget registered above it (a button over a chart) keeps the ordinary
     /// tap / scroll behaviour.
     pub fn touch_capture_at(&self, x: f64, y: f64) -> Option<WidgetId> {
-        if !self.layers.iter().any(|l| l.modal) {
-            for region in self.scoped_regions.iter().rev() {
-                if region.contains(x, y) {
-                    let (lx, ly) = region.to_local(x, y);
-                    if let Some(local) = region.coordinator.hit_test_at(lx, ly) {
-                        return local.sense.touch.then(|| region.prefix_id(&local.id));
-                    }
-                }
-            }
-        }
-        let w = self.hit_test_at(x, y)?;
-        w.sense.touch.then(|| w.id.clone())
+        self.pointer_registration_at(x, y)?.touch_capture()
     }
 
     /// Live z-order probe: the LAYER z_order of the topmost widget at
@@ -1371,109 +1367,31 @@ impl InputCoordinator {
     }
 }
 
-impl Default for InputCoordinator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl crate::input::driver::CoordinatorDriver for InputCoordinator {
-    /// Start new frame — clear widget registrations and layers, keep persistent state.
-    ///
-    /// Propagates the input state to all registered scoped regions, converting
-    /// the pointer position to region-local coordinates.  If the pointer is
-    /// outside a region its position is set to `None` in the child's
-    /// `InputState` so widgets inside do not spuriously report hover.
-    fn begin_frame(&mut self, input: InputState) {
-        // Bake the persistent hover snapshot from the COMPLETE previous
-        // frame's widget accumulation at the FRESH pointer position
-        // (z-order + modal-barrier aware). `end_frame` used to bake this
-        // mid-frame — before top layers (dropdowns/modals rendered after
-        // it) had registered — so widgets under an open popup kept
-        // reporting `is_hovered() == true` (systemic z-order leak,
-        // 2026-07-28). Baking here sees every layer of the finished frame.
-        let hovered = self.pointer_target(input.pointer.pos);
-        self.bake_pressed(&hovered, input.pointer.button_down);
-        self.widget_state.hover.set_hovered(hovered);
-
-        self.widgets.clear();
-        self.a11y.clear();
-        self.a11y_masked.clear();
-        self.a11y_disabled.clear();
-        self.focus_radius.clear();
-        self.layers.clear();
-        self.default_layer = None;
-        self.layers.push(Layer {
-            id: LayerId::main(),
-            z_order: 0,
-            modal: false,
-            chrome: false,
-            opaque: false,
-        });
-        self.occluders.clear();
-        self.input = input.clone();
-        self.release_position = None;
-        self.frame += 1;
-        self.text_fields.begin_frame();
-        self.tab_indices.clear();
-        self.focus_trap = None;
-
-        // Propagate to scoped regions with coordinate conversion.
-        for region in &mut self.scoped_regions {
-            let mut local_input = input.clone();
-            if let Some((px, py)) = input.pointer.pos {
-                if region.rect.contains(px, py) {
-                    let (lx, ly) = (px - region.rect.x, py - region.rect.y);
-                    local_input.pointer.pos = Some((lx, ly));
-                    if let Some((ppx, ppy)) = input.pointer.prev_pos {
-                        local_input.pointer.prev_pos = Some((ppx - region.rect.x, ppy - region.rect.y));
-                    }
-                } else {
-                    // Pointer is outside — hide it from the child coordinator.
-                    local_input.pointer.pos = None;
-                    local_input.pointer.prev_pos = None;
-                }
-            }
-            region.coordinator.begin_frame(local_input);
-        }
-    }
-
-    /// Update the cursor position for the current frame without a full
-    /// `begin_frame` call.  Used by L3 `on_pointer_move/down/up` so
-    /// hover/hit-test sees the latest cursor without waiting for begin_frame.
-    fn set_cursor_pos(&mut self, x: f64, y: f64) {
-        self.input.pointer.pos = Some((x, y));
-    }
-
-    /// Push a new layer (for modals/popups). Chrome defaults to `false` —
-    /// use [`Self::push_layer_ex`] to mark a layer as application chrome
-    /// that must keep responding underneath an active modal.
-    fn push_layer(&mut self, id: LayerId, z_order: u32, modal: bool) {
-        self.push_layer_ex(id, z_order, modal, false);
-    }
-
-    /// Pop a layer — no-op, layers persist until begin_frame clears them.
-    ///
-    /// Layers must remain alive for click handling after render completes.
-    /// They will be cleared on the next begin_frame().
-    fn pop_layer(&mut self, _id: &LayerId) {
-        // No-op: layers accumulate during render and are cleared in begin_frame
-    }
-
-    /// Process all registered widgets against current input state.
-    ///
-    /// Returns responses for widgets that had interactions.  Responses from
-    /// scoped regions are included first with their widget IDs prefixed by
-    /// `"{region_id}:"`.
-    fn end_frame(&mut self) -> Vec<(WidgetId, WidgetResponse)> {
+impl InputCoordinator {
+    fn finish_frame(&mut self, permitted: bool, text_permitted: bool) -> Vec<(WidgetId, WidgetResponse)> {
         let mut responses = Vec::new();
+        let mouse_pos = self.input.pointer.pos;
+        let clicked = self.input.pointer.clicked;
+        let button_down = self.input.pointer.button_down;
+        let release_pos = self.release_position.unwrap_or(mouse_pos);
+        self.feed_cook(release_pos);
+        let activation = self.activation(permitted, text_permitted, release_pos);
 
         // Collect responses from scoped regions first (highest Z = last region).
         // We iterate in order so the caller receives them before global widgets.
         // Widget IDs are prefixed so the caller can route them to the right panel.
         for region in &mut self.scoped_regions {
             let region_id = region.id.clone();
-            let child_responses = region.coordinator.end_frame();
+            let allowed = activation.scope.as_ref() == Some(&region_id);
+            let text_allowed = activation.text_scope.as_ref() == Some(&region_id);
+            if clicked.is_some() {
+                // A region may have moved during this layout pass. Use its
+                // final transform for the release, never for the original press.
+                let local = release_pos.filter(|&(x, y)| region.contains(x, y))
+                    .map(|(x, y)| region.to_local(x, y));
+                region.coordinator.release_position = Some(local);
+            }
+            let child_responses = region.coordinator.finish_frame(allowed, text_allowed);
             for (wid, resp) in child_responses {
                 let prefixed_id = WidgetId::new(format!("{}:{}", region_id, wid.0));
                 // Rebuild response with prefixed id (keep all other fields).
@@ -1483,31 +1401,13 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
             }
         }
 
-        let mouse_pos = self.input.pointer.pos;
-        let clicked = self.input.pointer.clicked;
-        let button_down = self.input.pointer.button_down;
-
-        // 0. Cook this frame's pointer edges (press / motion / release):
-        // click count, drag arm.
-        let release_pos = self.release_position.unwrap_or(mouse_pos);
-        self.feed_cook(release_pos);
-
-        // 1. Determine hovered widget (Z-order aware hit test; a pointer
-        // grab wins over the hit test)
         let hovered_id = self.pointer_target(mouse_pos);
-        let clicked_id = if clicked.is_none() {
-            None
-        } else if release_pos == mouse_pos {
-            hovered_id.clone()
-        } else {
-            self.pointer_target(release_pos)
-        };
 
         // Track if we already generated a response for drag start
         let mut drag_started_this_frame = false;
 
         // 2. Update hover state for all widgets (except those being dragged)
-        for widget in &self.widgets {
+        for (index, widget) in self.widgets.iter().enumerate() {
             // Skip if this widget is currently being dragged (handled in section 3)
             if self.widget_state.drag.dragging.as_ref() == Some(&widget.id) {
                 continue;
@@ -1515,7 +1415,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
 
             let is_hovered = hovered_id.as_ref() == Some(&widget.id);
             let was_hovered = self.hover_prev.as_ref() == Some(&widget.id);
-            let is_clicked = clicked_id.as_ref() == Some(&widget.id) && widget.sense.click;
+            let is_clicked = activation.slot == Some(index);
 
             if (widget.sense.hover || widget.sense.click || widget.sense.drag)
                 && (is_hovered || was_hovered || is_clicked) {
@@ -1576,11 +1476,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
         // host built live via `on_drag_move` instead of collapsing it to a
         // caret at the release point.
         if let (Some((ox, oy)), Some((mx, my))) = (self.cook_drag_release, release_pos) {
-            let origin = self
-                .hit_test_at(ox, oy)
-                .filter(|w| w.sense.text)
-                .map(|w| w.id.clone());
-            if let Some(id) = origin {
+            if let Some(id) = activation.text_origin {
                 self.text_fields.select_drag_xy(id, (ox, oy), (mx, my));
             }
         }
@@ -1604,8 +1500,8 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
                         let mut response = WidgetResponse::new(drag_id.clone(), widget.rect, widget.sense);
                         response.drag_stopped = true;
                         responses.push((drag_id.clone(), response));
-                        self.widget_state.drag.end();
                     }
+                    self.widget_state.drag.end();
                 }
             }
         }
@@ -1639,6 +1535,112 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
         }
 
         responses
+    }
+}
+
+impl Default for InputCoordinator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl crate::input::driver::CoordinatorDriver for InputCoordinator {
+    /// Start new frame — clear widget registrations and layers, keep persistent state.
+    ///
+    /// Propagates the input state to all registered scoped regions, converting
+    /// the pointer position to region-local coordinates.  If the pointer is
+    /// outside a region its position is set to `None` in the child's
+    /// `InputState` so widgets inside do not spuriously report hover.
+    fn begin_frame(&mut self, input: InputState) {
+        // Bake the persistent hover snapshot from the COMPLETE previous
+        // frame's widget accumulation at the FRESH pointer position
+        // (z-order + modal-barrier aware). `end_frame` used to bake this
+        // mid-frame — before top layers (dropdowns/modals rendered after
+        // it) had registered — so widgets under an open popup kept
+        // reporting `is_hovered() == true` (systemic z-order leak,
+        // 2026-07-28). Baking here sees every layer of the finished frame.
+        self.observe_press(&input);
+        let hovered = self.pointer_target(input.pointer.pos);
+        let origin = input.pointer.pressed_at.map_or_else(|| hovered.clone(), |pos| self.pointer_target(Some(pos)));
+        self.bake_pressed(&origin, input.pointer.button_down);
+        self.widget_state.hover.set_hovered(hovered);
+
+        self.widgets.clear();
+        self.a11y.clear();
+        self.a11y_masked.clear();
+        self.a11y_disabled.clear();
+        self.focus_radius.clear();
+        self.layers.clear();
+        self.default_layer = None;
+        self.layers.push(Layer {
+            id: LayerId::main(),
+            z_order: 0,
+            modal: false,
+            chrome: false,
+            opaque: false,
+        });
+        self.occluders.clear();
+        self.input = input.clone();
+        self.release_position = input.pointer.released_at.map(Some);
+        self.frame += 1;
+        self.text_fields.begin_frame();
+        self.tab_indices.clear();
+        self.focus_trap = None;
+
+        // Propagate to scoped regions with coordinate conversion.
+        for region in &mut self.scoped_regions {
+            let mut local_input = input.clone();
+            local_input.pointer.pressed_at = input.pointer.pressed_at.map(|(x, y)| region.to_local(x, y));
+            local_input.pointer.released_at = input.pointer.released_at.map(|(x, y)| region.to_local(x, y));
+            if let Some((px, py)) = input.pointer.pos {
+                if region.rect.contains(px, py) {
+                    let (lx, ly) = (px - region.rect.x, py - region.rect.y);
+                    local_input.pointer.pos = Some((lx, ly));
+                    if let Some((ppx, ppy)) = input.pointer.prev_pos {
+                        local_input.pointer.prev_pos = Some((ppx - region.rect.x, ppy - region.rect.y));
+                    }
+                } else {
+                    // Pointer is outside — hide it from the child coordinator.
+                    local_input.pointer.pos = None;
+                    local_input.pointer.prev_pos = None;
+                }
+            }
+            region.coordinator.begin_frame(local_input);
+        }
+        if let Some(pos) = input.pointer.released_at {
+            self.set_release_position(Some(pos));
+        }
+    }
+
+    /// Update the cursor position for the current frame without a full
+    /// `begin_frame` call.  Used by L3 `on_pointer_move/down/up` so
+    /// hover/hit-test sees the latest cursor without waiting for begin_frame.
+    fn set_cursor_pos(&mut self, x: f64, y: f64) {
+        self.input.pointer.pos = Some((x, y));
+    }
+
+    /// Push a new layer (for modals/popups). Chrome defaults to `false` —
+    /// use [`Self::push_layer_ex`] to mark a layer as application chrome
+    /// that must keep responding underneath an active modal.
+    fn push_layer(&mut self, id: LayerId, z_order: u32, modal: bool) {
+        self.push_layer_ex(id, z_order, modal, false);
+    }
+
+    /// Pop a layer — no-op, layers persist until begin_frame clears them.
+    ///
+    /// Layers must remain alive for click handling after render completes.
+    /// They will be cleared on the next begin_frame().
+    fn pop_layer(&mut self, _id: &LayerId) {
+        // No-op: layers accumulate during render and are cleared in begin_frame
+    }
+
+    /// Process all registered widgets against current input state.
+    ///
+    /// Returns responses for widgets that had interactions.  Responses from
+    /// scoped regions are included first with their widget IDs prefixed by
+    /// `"{region_id}:"`.
+    fn end_frame(&mut self) -> Vec<(WidgetId, WidgetResponse)> {
+        self.finish_frame(true, true)
     }
 
     /// Route pointer input to `id` regardless of what is under the cursor,

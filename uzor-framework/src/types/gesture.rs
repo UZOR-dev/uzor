@@ -369,6 +369,12 @@ impl GestureRecognizer {
         }
     }
 
+    /// The host changed tap recipients. Timing and distance alone cannot
+    /// form a double tap across this boundary.
+    pub(crate) fn forget_tap(&mut self) {
+        self.last_tap = None;
+    }
+
     /// Thresholds in use.
     pub fn config(&self) -> &GestureConfig {
         &self.cfg
@@ -578,6 +584,7 @@ impl GestureRecognizer {
         self.contacts.retain(|c| c.0 != id);
         let mut out = Vec::new();
         if before != self.contacts.len() {
+            self.forget_tap();
             match self.phase {
                 Phase::Pinch if self.contacts.len() < 2 => out.push(Gesture::PinchEnd { scale: self.scale }),
                 Phase::Pan(_) => out.push(Gesture::PanEnd { pos: self.last, velocity: (0.0, 0.0), edge: self.edge }),
