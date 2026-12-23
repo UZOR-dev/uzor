@@ -1,6 +1,7 @@
 //! Portable application constructor and player. This page can also be projected
 //! into another Uzor scene. It never starts another program or owns a device.
 mod chrome;
+mod measure;
 pub(crate) mod story;
 mod collection;
 mod canvas;
@@ -40,6 +41,7 @@ pub(crate) struct Presentation{
 
 pub struct Boring{
     story:story::Session,
+    meter:measure::Meter,
     browsing:Option<collection::Browse>,
     #[cfg(feature="boring-inspection")]
     desk:Option<Box<inspection::Desk>>,
@@ -94,7 +96,7 @@ impl Boring{
         Ok((Self{
             #[cfg(feature="boring-inspection")]
             desk:None,
-            story:story::Session::default(),browsing:None,work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
+            meter:measure::Meter::default(),story:story::Session::default(),browsing:None,work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
             events:vec![],paused:false,channel:0,console:false,revision:0,hits:vec![],hot:None,
             pressed:None,down:false,area:Rect::new(0.,0.,0.,0.),trackers:vec![],block_click:false},recipe,study_only))
     }
@@ -120,6 +122,7 @@ impl Boring{
 
     pub(crate) fn apply_work(&mut self,op:W){
         let op=if matches!(op,W::Outside(_)){W::Close}else{op};
+        if op==W::Measure{self.toggle_meter();return}
         if let W::Story(act)=op{self.story_action(act);return}
         if matches!(op,W::New|W::Case(_)|W::Example|W::Pick(_)|W::Gallery|W::Pattern(_)){
             self.reset_thread();
@@ -222,6 +225,11 @@ impl Scene for Boring{
         self.record(a);
     }
     fn draw(&self,c:&mut dyn RenderContext,b:Rect)->Vec<(A,Rect)>{
+        self.metered_draw(c,b,|c|self.paint_content(c,b))
+    }
+}
+impl Boring{
+    fn paint_content(&self,c:&mut dyn RenderContext,b:Rect)->Vec<(A,Rect)>{
         c.save();c.clip_rect(b.x,b.y,b.width,b.height);c.translate(b.x,b.y);
         let mut d:Draw=Surface{c,x:b.x,y:b.y,scale:1.,hot:self.hot,hits:vec![],geometry:None};
         #[cfg(feature="boring-inspection")]
@@ -244,13 +252,14 @@ impl Page for Boring{
     fn show_chrome(&self)->bool{false}
     fn size(&self)->(u32,u32){(1360,860)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
-    fn queries(&self)->&'static [&'static str]{&["bs-thread","bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
+    fn queries(&self)->&'static [&'static str]{&["bs-measure","bs-thread","bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
         #[cfg(feature="boring-inspection")] "bs-inspection"]}
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
     fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
         match name{
             #[cfg(feature="boring-inspection")]
             "bs-inspection"=>Some(self.desk.as_ref().map(|d|d.state()).ok_or("inspection closed".into())),
+            "bs-measure"=>Some(self.meter.get(params["child"]==true)),
             "bs-thread"=>Some(Ok(self.thread_state())),
             "bs-project"=>Some(Ok(self.project())),
             "bs-review"=>Some(Ok(self.review())),
@@ -295,6 +304,9 @@ impl Page for Boring{
         if self.desk.is_some(){
             let i=match key.code{KeyCode::Escape=>0,KeyCode::F9=>5,_=>return false};
             self.activate(A::Work(W::Audit(i)));return true
+        }
+        if key.code==KeyCode::F8||key.code==KeyCode::Escape&&self.meter.enabled&&self.work.overlay==Overlay::None&&self.work.typing.is_none(){
+            self.activate(A::Work(W::Measure));return true
         }
         if key.code==KeyCode::F9{self.activate(A::Work(W::Track));return true;}
         if key.code==KeyCode::F10{self.activate(A::Work(W::Snapshot));return true;}

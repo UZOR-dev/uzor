@@ -3,6 +3,7 @@ use super::{Boring,Draw,W,A};
 use serde_json::{Value,json};
 use std::{collections::BTreeMap,fs,path::{Path,PathBuf}};
 mod bundle;
+mod calibrate;
 mod explore;
 mod panel;
 mod wire;
@@ -50,6 +51,7 @@ fn explore_into(options:&Options,c:&Value,dir:&Path)->Result<Value,String>{
 pub fn launch()->Result<Option<Boring>,String>{
     let mut args=std::env::args().skip(1);
     let Some(mode)=args.next() else{return Ok(None)};
+    if mode=="--calibrate"{calibrate::launch(args)?;return Ok(None)}
     if mode=="--stdio"{wire::stdio()?;std::process::exit(0)}
     if !matches!(mode.as_str(),"--explore"|"--inspection"|"--author"|"--replay"){return Ok(None)}
     let mut config=Options::default();

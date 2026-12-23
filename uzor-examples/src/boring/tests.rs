@@ -77,6 +77,47 @@ fn style_editor_updates_all_split_levels_and_the_next_split(){
     assert!(page(&h).review()["round_trip"].as_bool().unwrap());
 }
 #[test]
+fn attachment_shields_the_chat_and_returns_to_the_same_document(){
+    use story::Act;
+    for key in ["thread-report","thread-board"]{
+        let mut b=Boring::open(None).unwrap();b.browse(key).unwrap();
+        let mut h=open(b);
+        let doc=page(&h).project();
+        work(&mut h,W::Story(Act::Preview));
+        assert_eq!(page(&h).thread_state()["preview"],true);
+        assert!(page(&h).hits.iter().all(|(a,_)|!matches!(a,A::Work(W::Story(Act::Preview)|W::Compose(_)))));
+        work(&mut h,W::Story(Act::Section(1)));
+        assert_eq!(page(&h).thread_state()["section"],1);
+        work(&mut h,W::Story(Act::Fit));
+        assert_eq!(page(&h).thread_state()["section"],Value::Null);
+        let b=rect(&h,A::Work(W::Story(Act::Dismiss)));
+        click_at(&mut h,b.x+9.,b.y+9.);
+        assert_eq!(page(&h).thread_state()["preview"],false);
+        assert_eq!(page(&h).project(),doc);
+        assert_eq!(Boring::open(Some(&doc.to_string())).unwrap().project(),doc);
+    }
+}
+
+#[test]
+fn live_measurements_toggle_without_changing_the_project(){
+    let mut h=open(Boring::open(None).unwrap());
+    work(&mut h,W::Example);
+    let before=page(&h).project();
+    work(&mut h,W::Breakdown);
+    work(&mut h,W::Measure);
+    let m=page(&h).meter.get(false).unwrap();
+    assert_eq!(m["overlay"],true);
+    let seam=m["seams"].as_array().unwrap().iter().find(|t|t["path"]=="left").unwrap();
+    assert_eq!(seam["id"],"bs/work/resize/left");
+    assert!(seam["hit_px"].as_f64().unwrap()>=7.);
+    assert_eq!(page(&h).work.overlay,Overlay::None);
+    assert!(m["targets"].as_array().unwrap().iter().any(|t|t["id"]=="bs/work/measure"&&t["center"]==true));
+    work(&mut h,W::Measure);
+    assert!(page(&h).meter.get(false).is_err());
+    assert_eq!(page(&h).project(),before);
+}
+
+#[test]
 fn settings_backdrop_dismisses_without_changing_the_project(){
     let mut h=open(Boring::open(None).unwrap());
     work(&mut h,W::Example);

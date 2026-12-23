@@ -17,7 +17,13 @@ fn thumb(d:&mut Draw<'_>,k:usize,r:Rect){
     if k>=8{
         let (x,y,w,h)=(r.x,r.y,r.width,r.height);
         d.rect(if k==9||k==10{"#d3d8e6"}else{"#101216"},x,y,w,h,4.);
-        if k==9||k==10{
+        if k==13||k==14{
+            d.rect(PAPER,x+4.,y+3.,w*0.52,h-6.,2.);
+            for i in 0..if k==13{4}else{6}{
+                d.rect(if i%2==1{"#e59b69"}else{"#82c4c0"},x+6.+(i%2) as f64*w*0.23,y+5.+(i/2) as f64*(h-9.)*0.32,w*0.19,(h-10.)*0.27,0.5);
+            }
+            for i in 0..3{d.rect("#98a4aa",x+w*0.68,y+6.+i as f64*4.,w*0.22,1.,0.);}
+        }else if k==9||k==10{
             for j in 0..3{
                 d.rect(if j==1{PAPER}else{"#d3d8e6"},x+[0.,0.21,0.70][j]*w,y,[0.21,0.49,0.30][j]*w,h,1.);
             }
@@ -80,7 +86,7 @@ impl Boring{
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
             let line=((h-228.)/SAMPLES.len() as f64).clamp(18.,48.);
             let mut y=111.;
-            for i in [8,9,10,11,12,4,5,6,7,0,1,2,3]{
+            for i in [8,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
                 let item=&SAMPLES[i];
                 let heading=match i{8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
                 if !heading.is_empty(){
@@ -216,8 +222,10 @@ impl Boring{
                 else{status.into()};
             d.label(&short(&label,ww-31.,13.),x+16.,bottom-79.,13,DIM);
         }
-        let cell=(ww-30.)/2.;
-        btn(d,W::Rebuild,Rect::new(x+12.,bottom-46.,cell,34.),"Пересобрать",NIGHT,PAPER);
-        btn(d,W::Export,Rect::new(x+18.+cell,bottom-46.,cell,34.),"Экспорт JSON",BLUE,PAPER);
+        let cell=(ww-36.)/3.;
+        let full=cell>122.;
+        btn(d,W::Measure,Rect::new(x+12.,bottom-46.,cell,34.),if full{"Измерения · F8"}else{"Промер"},JADE,PAPER);
+        btn(d,W::Rebuild,Rect::new(x+18.+cell,bottom-46.,cell,34.),if full{"Пересобрать"}else{"Собрать"},NIGHT,PAPER);
+        btn(d,W::Export,Rect::new(x+24.+2.*cell,bottom-46.,cell,34.),if full{"Экспорт JSON"}else{"JSON"},BLUE,PAPER);
     }
 }

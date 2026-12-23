@@ -1,4 +1,5 @@
 use super::*;
+mod attachment;
 
 const BG:&str="#19191b";
 const RAIL:&str="#202023";
@@ -194,7 +195,10 @@ impl Boring{
         let start=d.hits.len();
         d.c.save();d.c.clip_rect(b.x,b.y,b.width,b.height);
         d.rect(if p.id==t.chat{BG}else{RAIL},b.x,b.y,b.width,b.height,0.);
-        if p.id==t.chat{self.message(d,b,t);}
+        if p.id==t.chat{
+            if let Some(kind)=t.attachment{self.article(d,b,t,kind);}
+            else{self.message(d,b,t);}
+        }
         else if p.id==t.side{self.sources(d,b,t,false);}
         else if t.place==Place::Dock{
             let width=(b.width-32.).min(780.);
@@ -264,6 +268,11 @@ impl Boring{
             }
         }
         if let Some(link)=&s.local_link{anchor(d,Act::Reader(1),x,y,width,link);y+=32.;}
+        self.message_tail(d,b,t,scroll,start,x,y,width,foot);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn message_tail(&self,d:&mut Draw<'_>,b:Rect,t:&Thread,scroll:Rect,start:usize,x:f64,mut y:f64,width:f64,foot:f64){
+        let s=&self.story;
         let current=&self.work.live[&t.chat];
         for (idx,(_,msg)) in current.messages.iter().enumerate(){
             d.label("Вы",x,y+9.,12,MUTED);y+=23.;
@@ -278,6 +287,7 @@ impl Boring{
             let hot=hit(d,Act::Scroll,a);
             d.rect(if hot{TEXT}else{"#65656d"},a.x+5.,scroll.y+(scroll.height-h)*(s.scroll/max).min(1.),4.,h,2.);
         }
+        if foot==0.{return}
         let r=Rect::new(x,b.bottom()-foot+5.,width,foot-15.);
         d.rect("#414146",r.x,r.y,r.width,r.height,18.);
         d.rect("#29292c",r.x+1.,r.y+1.,r.width-2.,r.height-2.,17.);
@@ -425,6 +435,7 @@ impl Boring{
         for (id,area) in [(t.chat,r),(t.widget,Rect::new(b.x,r.bottom()+1.,b.width,(b.height-r.height-1.).max(0.)))]{
             if id==t.widget&&!dock{break}
             if let Some(p)=self.work.doc.get(id){
+                self.meter.panel(d,&self.work.doc,p,area);
                 g.groups.push((id,global(d,area)));self.thread_widget(d,p,area);
             }
         }
@@ -433,7 +444,11 @@ impl Boring{
         let Some(t)=self.work.thread()else{return};
         if b.width<160.||b.height<136.{return}
         let s=&self.story;
-        let mobile=b.width<700.||t.mobile;
+        let mobile=b.width<700.||t.mobile||t.attachment.is_some();
+        if let Some(kind)=t.attachment.filter(|_|s.preview){
+            self.lightbox(d,b,t,kind,first);
+            return
+        }
         if s.reader.is_some()||mobile&&s.materials{
             let sheet=t.sheet&&s.reader.is_none();
             let w=if sheet{b.width}else{(b.width*0.90).min(469.)};
@@ -446,6 +461,7 @@ impl Boring{
             d.c.save();d.c.clip_rect(panel.x,panel.y,w,h);
             if let Some(page)=s.reader{self.reader(d,panel,t,page);}
             else{
+                if let Some(p)=self.work.doc.get(t.side){self.meter.panel(d,&self.work.doc,p,panel);}
                 g.groups.push((t.side,global(d,panel)));
                 self.sources(d,panel,t,true);
                 if sheet{d.rect(MUTED,panel.center_x()-19.,panel.y+4.,38.,3.,1.5);}

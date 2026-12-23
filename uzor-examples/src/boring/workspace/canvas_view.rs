@@ -182,7 +182,7 @@ impl Boring {
         let first=d.hits.len();
         s.viewport.set(global(d,b));
         if b.width>=40.&&b.height>=32.{
-            if let Some(t)=c.thread.as_ref().filter(|t|t.mobile||b.width<700.){
+            if let Some(t)=c.thread.as_ref().filter(|t|t.mobile||t.attachment.is_some()||b.width<700.){
                 self.thread_mobile(d,b,&mut g,t);
             }else{self.canvas_body(d,b,c,&mut g);}
         }
@@ -264,7 +264,16 @@ impl Boring {
                 let grid=if x{GridSpec::with_ratios(vec![1.],weights)}else{GridSpec::with_ratios(weights,vec![1.])}.unwrap();
                 let parts=grid.cell_rects(PanelRect::new(b.x as f32,b.y as f32,b.width as f32,b.height as f32),gap as f32);
                 let at=|i:usize|{let r=parts[i];Rect::new(r.x as f64,r.y as f64,r.width as f64,r.height as f64)};
-                let (a,z)=(at(0),at(1));
+                let (mut a,mut z)=(at(0),at(1));
+                // Quantize both sides of the same cut. Rounding just the painted
+                // separator leaves a fractional background stripe on its neighbour.
+                if x{
+                    let cut=a.right().round().clamp(b.x,b.right()-gap);
+                    a.width=cut-b.x;z.x=cut+gap;z.width=b.right()-z.x;
+                }else{
+                    let cut=a.bottom().round().clamp(b.y,b.bottom()-gap);
+                    a.height=cut-b.y;z.y=cut+gap;z.height=b.bottom()-z.y;
+                }
                 if open&&*mode==Mode::Peek{
                     // Keep the underlying tracks fixed and shield their covered hit regions.
                     let offset=(24.+gap).min(size*0.7);
@@ -288,7 +297,16 @@ impl Boring {
                 g.splits.insert(path,(parent,*axis,gap*d.scale));
                 let mut hot=false;
                 if (open||edge_drag)&&seam.draggable{
-                    let r=line((seam.hit as f64).min(size*0.75));
+                    let span=(seam.hit as f64).min(size*0.75);
+                    let mut r=line(span);
+                    // A folded grip starts at the edge. Reserve the framework's
+                    // window resize bezel in addition to the requested hit width.
+                    if edge_drag&&!open{
+                        let bezel=if self.mount.is_none(){uzor_framework::LayoutPolicy::default().bezel_px}else{0.};
+                        let wide=(span+bezel/d.scale).min(size);
+                        if x{r.width=wide;r.x=if near{b.x}else{b.right()-wide};}
+                        else{r.height=wide;r.y=if near{b.y}else{b.bottom()-wide};}
+                    }
                     let start=d.hits.len();
                     hot=d.hit(A::Work(W::Split(path,x)),r.x,r.y,r.width,r.height);
                     crop_hits(d,start,b);
@@ -298,6 +316,15 @@ impl Boring {
                     let mut r=line(if live{(seam.width as f64).max(3.)}else{seam.width as f64});
                     if x{r.x=r.x.round();}else{r.y=r.y.round();}
                     d.rect(if live{BLUE}else{&seam.color},r.x,r.y,r.width,r.height,0.);
+                }
+                if self.meter.active(){
+                    let painted=if live{(seam.width as f64).max(3.)}else{seam.width as f64};
+                    let mut r=line(painted);
+                    if x{r.x=r.x.round();}else{r.y=r.y.round();}
+                    self.meter.seam(json!({"id":format!("bs/work/canvas/split/{path}"),"path":path,"axis":axis,
+                        "gap":gap*d.scale,"width":seam.width,"paint_px":painted*d.scale,"line":rect_json(global(d,r)),
+                        "color":if live{BLUE}else{&seam.color},"draggable":seam.draggable,"open":open,
+                        "side":side,"mode":mode,"parent":rect_json(parent),"fold_on_drag":seam.fold_on_drag}));
                 }
                 if seam.preview==Preview::Guide{
                     if let Some(n)=pending{

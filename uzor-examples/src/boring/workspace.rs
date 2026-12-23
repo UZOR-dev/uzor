@@ -270,13 +270,23 @@ impl Boring{
         let hit=if z==3&&r.height<7.{Rect::new(r.x,r.center_y()-3.5,r.width,7.)}
             else if z!=3&&r.width<7.{Rect::new(r.center_x()-3.5,r.y,7.,r.height)}else{r};
         let hot=d.hit(A::Work(W::Ratio(z)),hit.x,hit.y,hit.width,hit.height);
-        if self.work.doc.line(z){
-            let flat=self.work.doc.style[0]==3&&!self.work.edit;
-            d.rect(if hot&&flat{"#76d9fa"}else if hot{BLUE}else if flat{"#474a54"}else{"#bfc9d5"},r.x,r.y,r.width,r.height,0.);return;
+        let line=self.work.doc.line(z);
+        let flat=self.work.doc.style[0]==3&&!self.work.edit;
+        let color=if hot&&flat&&line{"#76d9fa"}else if hot{BLUE}else if !line{"#a7aec6"}
+            else if flat{"#474a54"}else{"#bfc9d5"};
+        let mark=if line{r}else if z==3{Rect::new(r.center_x()-21.,r.y+3.,42.,3.)}
+            else{Rect::new(r.x+3.,r.center_y()-21.,3.,42.)};
+        d.rect(color,mark.x,mark.y,mark.width,mark.height,if line{0.}else{1.5});
+        if self.meter.active(){
+            let across=|r:Rect|if z==3{r.height}else{r.width};
+            let bar=Rect::new(d.x+mark.x*d.scale,d.y+mark.y*d.scale,mark.width*d.scale,mark.height*d.scale);
+            let side=workshop::ZONES[z];
+            let folded=self.work.folded_zones[z];
+            self.meter.seam(json!({"id":A::Work(W::Ratio(z)).id(self),"path":side,"axis":if z==3{"y"}else{"x"},
+                "gap":across(r)*d.scale,"width":across(mark),"paint_px":across(mark)*d.scale,
+                "line":canvas::rect_json(bar),"color":color,"draggable":true,"open":!folded,
+                "side":side,"mode":if folded{"collapsed"}else{"pinned"},"fold_on_drag":false}));
         }
-        let c=if hot{BLUE}else{"#a7aec6"};
-        if z==3{d.rect(c,r.center_x()-21.,r.y+3.,42.,3.,1.5);}
-        else{d.rect(c,r.x+3.,r.center_y()-21.,3.,42.,1.5);}
     }
 
     fn work_group(&self,d:&mut Draw<'_>,r:Rect,z:Option<usize>,active:Id){
@@ -385,6 +395,7 @@ impl Boring{
     }
 
     fn work_widget(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
+        self.meter.panel(d,&self.work.doc,p,r);
         if self.thread_widget(d,p,r){return;}
         let s=&self.work;
         let Some(live)=s.live.get(&p.id)else{return;};

@@ -26,7 +26,7 @@ pub(super) type Id=u32;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Command{
-    Fitting(usize,usize),LayoutStyle,Outside(u8),Story(super::story::Act),
+    Measure,Fitting(usize,usize),LayoutStyle,Outside(u8),Story(super::story::Act),
     Split(u32,bool),Cross(u32),Rail(u32),Band(usize),ToolAction(usize,usize),Ink,Pen,Erase,Canvas,
     #[cfg(feature="boring-inspection")]
     Audit(usize),
@@ -125,6 +125,7 @@ impl Command{
         match self{
             W::Fitting(i,v)=>canvas::STYLE_ROWS[i].2[v].into(),
             W::LayoutStyle=>"Стыки и панели".into(),
+            W::Measure=>"Измерения".into(),
             W::Outside(_)=>"Закрыть по фону".into(),
             W::Story(a)=>a.label().into(),
             W::Split(path,_)=>format!("Изменить пропорцию · {path}"),

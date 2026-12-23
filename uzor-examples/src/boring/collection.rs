@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;13]=[
+pub(super) const SAMPLES:[Sample;15]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -22,6 +22,8 @@ pub(super) const SAMPLES:[Sample;13]=[
     Sample{key:"flush",name:"Без зазора",pattern:None,hint:"Подведи курсор к границе панелей. Перетащи её к краю или обратно."},
     Sample{key:"thread-phone",name:"Чат · сбоку",pattern:None,hint:"Открой материалы справа. Нажми слева от панели для возврата."},
     Sample{key:"thread-sheet",name:"Чат · снизу",pattern:None,hint:"Открой материалы снизу. Перетащи график из сообщения в шторку и обратно."},
+    Sample{key:"thread-report",name:"Отчёт в сообщении",pattern:None,hint:"Открой миниатюру. Нажми на диаграмму для увеличения и на фон для возврата к сообщению."},
+    Sample{key:"thread-board",name:"Раскадровка",pattern:None,hint:"Открой лист из чата или перейди по ссылке сразу к одному из шести кадров."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -58,6 +60,7 @@ impl Boring{
             })?;
         let panel=|kind|s.doc.panels.iter().find(|p|p.kind==kind).map(|p|p.id);
         Some(match SAMPLES[index].key{
+            "thread-report"|"thread-board"=>("Открой лист из сообщения",self.story.preview),
             "thread"|"thread-phone"|"thread-sheet"=>("Перенеси график в материалы",s.thread()?.place==story::Place::Side),
             "thin"|"flush"=>("Сверни левую панель за край",matches!(s.doc.canvas.as_ref()?.root,Some(canvas::Tile::Split{mode:canvas::Mode::Collapsed,..}))),
             "field-pair"=>{

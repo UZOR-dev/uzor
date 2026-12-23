@@ -13,6 +13,10 @@ mod media;
 #[serde(rename_all="snake_case")]
 pub(crate) enum Place { #[default] Text, Side, Dock, Window }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub(crate) enum Attachment{Report,Board}
+
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(default,deny_unknown_fields)]
 pub(crate) struct Thread{
@@ -21,6 +25,8 @@ pub(crate) struct Thread{
     pub heading:String,pub intro:String,pub source:String,pub title:String,pub details:String,
     pub labels:[String;4],pub values:[u32;4],pub period:usize,pub metric:usize,pub row:usize,
     pub clip:bool,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub attachment:Option<Attachment>,
 }
 impl Default for Thread{
     fn default()->Self{
@@ -30,7 +36,7 @@ impl Default for Thread{
             details:"- **CPU** обрабатывает один кадр за другим или делит работу на блоки.\n- **GPU** выполняет блоки параллельно. Общий буфер сокращает число копирований.\n- Для каждого режима сравниваем медиану трёх запусков одной сцены.".into(),
             source:"Методика замера".into(),title:"Производительность".into(),
             labels:["CPU · один поток","CPU · блоки","GPU · базовый","GPU · общий буфер"].map(String::from),
-            values:[750,3570,4270,4310],period:0,metric:0,row:3,clip:false}
+            values:[750,3570,4270,4310],period:0,metric:0,row:3,clip:false,attachment:None}
     }
 }
 impl Thread{
@@ -58,12 +64,13 @@ impl Thread{
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub(crate) enum Act{
     Grip, Move, Period, Metric, Row(usize),Return,Reader(usize),Close,Insert,Browse,
-    Clip,Play,Seek,Panel,Link,Scroll,Dismiss,Up,Down,Slot,Target(Place),File,Wide,Video,
+    Preview,Section(usize),Fit,Clip,Play,Seek,Panel,Link,Scroll,Dismiss,Up,Down,Slot,Target(Place),File,Wide,Video,
 }
 impl Act{
     pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Scroll)}
     pub fn path(self)->String{
         match self{
+            Self::Section(i)=>format!("section/{i}"),
             Self::Row(i)=>format!("row/{i}"),Self::Reader(i)=>format!("link/{i}"),
             Self::Target(p)=>format!("drop/{p:?}").to_lowercase(),
             _=>format!("{self:?}").to_lowercase()
@@ -71,6 +78,7 @@ impl Act{
     }
     pub fn label(self)->&'static str{
         match self{
+            Self::Section(_)=>"Увеличить фрагмент",Self::Preview=>"Открыть иллюстрацию",Self::Fit=>"Весь лист",
             Self::Grip=>"Перетащить виджет",Self::Move=>"Передвинуть окно",Self::Period=>"Размер кадра",Self::Metric=>"Показатель",
             Self::Row(_)=>"Выбрать серию",Self::Return=>"Вернуть в сообщение",Self::Reader(_)=>"Открыть источник",
             Self::Browse=>"Открыть в сообщении",Self::Close=>"Закрыть",Self::Insert=>"Добавить в сообщение",Self::Clip=>"Вставить видео",Self::Play=>"Воспроизведение",
@@ -87,6 +95,7 @@ pub(super) struct WindowInput{
 }
 #[derive(Default)]
 pub(super) struct Session{
+    pub(super) preview:bool,section:Option<usize>,sheet_bounds:Cell<Option<Rect>>,
     pub drag:Option<(f64,f64)>,pub target:Option<Place>,
     pub regions:RefCell<Vec<(Place,Rect)>>,pub in_child:bool,
     pub main:Option<WindowId>,pub child:Option<WindowId>,pub pending:bool,
@@ -133,7 +142,7 @@ impl Boring{
     pub(super) fn story_escape(&mut self)->bool{
         if self.story.drag.take().is_some(){
             self.story.target=None;self.trackers.clear();self.block_click=true;
-        }else if self.story.reader.is_some()||self.story.menu||self.story.materials{
+        }else if self.story.preview||self.story.reader.is_some()||self.story.menu||self.story.materials{
             self.story_action(Act::Close);
         }else{return false}
         true
@@ -152,7 +161,7 @@ impl Boring{
         if !child&&self.work.thread().is_some()&&self.work.overlay==Overlay::None{
             let dy=cx.view.scroll().1;
             let s=&mut self.story;
-            if s.reader.is_none()&&!s.menu&&s.drag.is_none(){
+            if s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none(){
                 if dy!=0.{s.scroll=(s.scroll-dy).clamp(0.,s.max.get());}
             }
         }
@@ -163,7 +172,7 @@ impl Boring{
                 let n=self.work.live[&t.chat].messages.len();
                 if self.story.posted!=n{self.story.follow_post=true;self.story.posted=n;}
             }
-            self.story.web_rect.set(None);
+            self.story.web_rect.set(None);self.story.sheet_bounds.set(None);
         }
         self.frame(cx,now);
         if !child&&self.story.web{
@@ -213,6 +222,7 @@ impl Boring{
         let s=&self.story;
         json!({"revision":self.revision,"model":t,"rates":t.map(Thread::rates),"cursor":self.app_pointer(),
             "clock_ms":self.clock,"projection_ms":s.drag.map(|_|self.clock%3000),
+            "preview":s.preview,"section":s.section,"sheet_bounds":s.sheet_bounds.get().map(rect_json),
             "drag":s.drag,"target":s.target,"scroll":s.scroll,"max_scroll":s.max.get(),"reader":s.reader,"playing":s.playing,"time_ms":s.playhead(self.clock),"video_duration_ms":s.video_length,
             "child":s.child.map(|w|w.0),"main":s.main.map(|w|w.0),"detached":s.detached,
             "child_controls":s.child_input.hits.iter().map(|(a,r)|json!({"id":a.id(self),"rect":rect_json(*r)})).collect::<Vec<_>>(),
@@ -249,7 +259,9 @@ impl Boring{
             Period=>t.period=(t.period+1)%3,Metric=>t.metric^=1,Row(i)=>t.row=i,
             Browse=>s.web=true,
             Reader(i)=>{s.reader=Some(i);s.materials=true;},
-            Close|Dismiss=>{s.reader=None;s.materials=false;s.menu=false;},
+            Preview|Fit=>{s.preview=true;s.section=None;},
+            Section(i)=>{s.preview=true;s.section=Some(i);},
+            Close|Dismiss=>{s.reader=None;s.materials=false;s.menu=false;s.preview=false;s.section=None;},
             Insert=>s.menu=!open,Panel=>{
                 s.materials=!s.materials;s.reader=None;
                 if !t.mobile&&self.work.viewport.get().width>=700.{
@@ -330,8 +342,9 @@ fn link_parts(msg:&str)->Option<(&str,&str,&str,&str)>{
 pub(super) fn sample(w:&mut Workshop,key:&str){
     let mut c=Canvas::default();c.shell=false;
     for bar in &mut c.bars{bar.visibility=Visibility::Hidden;}
-    let live=matches!(key,"thread"|"thread-phone"|"thread-sheet");
-    let mobile=key.starts_with("thread-");
+    let attachment=match key{"thread-report"=>Some(Attachment::Report),"thread-board"=>Some(Attachment::Board),_=>None};
+    let live=attachment.is_some()||matches!(key,"thread"|"thread-phone"|"thread-sheet");
+    let mobile=matches!(key,"thread-phone"|"thread-sheet");
     let mut doc=Document{name:if live{"Разговор"}else{"Монтаж"}.into(),menu:false,dock:false,..Document::default()};
     let items=if live{[(1,8,"Чат"),(2,5,"Материалы"),(3,1,"Диаграмма")]}
         else{[(1,11,"Каналы"),(2,8,"Переписка"),(3,5,"Заметки")]};
@@ -345,9 +358,22 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
     c.seam=Seam{gap:u8::from(line),width:u8::from(line),hit:12,color:if live{"#35363a"}else{"#bbc1ca"}.into(),fold_on_drag:true,..Seam::default()};
     let split=|axis,pct,a,b,side|Tile::Split{axis,percent:pct,first:Box::new(a),second:Box::new(b),side,mode:Mode::Pinned,seam:c.seam.clone()};
     if live{
-        c.root=Some(split(Axis::X,73,split(Axis::Y,58,leaf(1),leaf(3),None),leaf(2),Some(Side::Second)));
+        c.root=Some(split(Axis::X,71,split(Axis::Y,58,leaf(1),leaf(3),None),leaf(2),Some(Side::Second)));
         c.frame.header=Header::None;
-        c.thread=Some(Thread{mobile,sheet:key=="thread-sheet",..Thread::default()});
+        let mut t=Thread{mobile,sheet:key=="thread-sheet",attachment,..Thread::default()};
+        if let Some(kind)=attachment{
+            let report=kind==Attachment::Report;
+            t.heading=if report{"Как работает передача"}else{"Как устроена модель"}.into();
+            t.title=if report{"Как передаётся движение?"}else{"Шесть этапов сборки"}.into();
+            t.intro=if report{"Это результаты виртуального опыта. На чертеже видно, где детали пересекаются и почему меняется ход рычага."}
+                else{"**Собрал модель с подвижными крыльями.** Сравнил положение деталей на схеме и в собранном механизме."}.into();
+            t.details=if report{"- **Профиль.** Отмечены две области контакта на соседних зубьях.\n- **Зазор.** Чем дальше друг от друга оси, тем слабее контакт.\n- **Импульс.** Первый привод передаёт движение второму.\n- **Рычаг.** После размыкания тяги угол не меняется."}
+                else{"- Отдельные детали корпуса и подвижное крыло.\n- Два ракурса на каждой стадии сборки.\n- Порядок соединения узлов на общей оси.\n- Готовый механизм с опорами и колёсами."}.into();
+            t.labels=["Профиль зубьев","Область контакта","Импульс на ведущей оси","Угол поворота рычага"].map(String::from);
+            doc.name=t.heading.clone();
+            c.background="#191819".into();
+        }
+        c.thread=Some(t);
         c.background="#19191b".into();
     }else{
         c.root=Some(split(Axis::X,22,leaf(1),split(Axis::X,68,leaf(2),leaf(3),Some(Side::Second)),Some(Side::First)));
