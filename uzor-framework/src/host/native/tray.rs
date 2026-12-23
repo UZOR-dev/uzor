@@ -159,7 +159,7 @@ impl TrayBuilder {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let _ = self;
-            return Err(TrayError::Build("ios has no status tray".into()));
+            return Err(TrayError::Build("this platform has no status tray".into()));
         }
         #[cfg(target_os = "linux")]
         {
@@ -288,6 +288,7 @@ impl TrayHandle {
             }
         }
         while let Ok(tray_ev) = TrayIconEvent::receiver().try_recv() {
+            if tray_ev.id() != self.tray.id() { continue; }
             let keep = |r: &tray_icon::Rect| {
                 self.rect.set(Some(IconRect { x: r.position.x, y: r.position.y, width: f64::from(r.size.width), height: f64::from(r.size.height) }));
             };

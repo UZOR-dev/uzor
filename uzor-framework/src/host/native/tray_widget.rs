@@ -98,8 +98,39 @@ impl TrayWidgetConfig {
 /// open the flyout and do not reach the app.
 pub const FLYOUT_MENU_ID: TrayItemId = TrayItemId(u32::MAX - 7);
 
+/// Actual tray installation state, shared with the host's widget handle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TrayStatus {
+    /// No icon is currently attached to this handle.
+    #[default]
+    Detached,
+    /// The OS tray adapter was created. Shell icon visibility is OS-controlled.
+    Ready {
+        /// An icon click can be mapped to an application action on this host.
+        left_click: bool,
+    },
+    /// Tray creation failed. Keep an alternative way of reopening the window.
+    Failed(String),
+}
+
+/// Failure to install an application click binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TrayClickError {
+    /// This adapter does not report icon clicks.
+    #[error("tray icon clicks are unavailable on this platform")]
+    Unsupported,
+    /// Internal menu triggers must never become application actions.
+    #[error("tray action ID reserved for the framework")]
+    Reserved,
+    /// An application DOM owns the icon's activation.
+    #[error("the tray DOM owns icon activation")]
+    DomOwned,
+}
+
 #[derive(Default)]
 struct Shared {
+    status: TrayStatus,
+    left_click: Option<TrayItemId>,
     cfg: TrayWidgetConfig,
     icon: Option<Arc<RgbaIcon>>,
     rev: u64,
@@ -127,6 +158,35 @@ impl TrayWidgetHandle {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Check after the first window opens before hiding the only window.
+    pub fn status(&self) -> TrayStatus {
+        self.lock().status.clone()
+    }
+
+    /// Opt in to a regular Intent::Tray(id) on an icon click. Use None to unbind.
+    /// The existing menu and widget keep their handlers. A DOM-owned flyout
+    /// keeps exclusive activation. A plain icon can use a config with widget=None.
+    pub fn set_left_click(&self, id: Option<TrayItemId>) -> Result<(), TrayClickError> {
+        let mut state = self.lock();
+        if let Some(action) = id {
+            if matches!(action, FLYOUT_MENU_ID | super::tray_menu::TRAY_MENU_ID) {
+                return Err(TrayClickError::Reserved);
+            }
+            if !cfg!(any(target_os = "windows", target_os = "macos")) {
+                return Err(TrayClickError::Unsupported);
+            }
+            if matches!(state.status, TrayStatus::Ready { left_click: false }) {
+                return Err(TrayClickError::DomOwned);
+            }
+        }
+        if state.left_click != id {
+            state.left_click = id;
+            drop(state);
+            crate::platform::wake();
+        }
+        Ok(())
     }
 
     /// Change the setup; the host is woken only when something changed.
@@ -383,7 +443,33 @@ pub(crate) struct TrayWidgets {
     dock: Option<Option<[u8; 4]>>,
 }
 
+impl Drop for TrayWidgets {
+    fn drop(&mut self) {
+        let mut state = self.handle.lock();
+        if matches!(state.status, TrayStatus::Ready { .. }) {
+            state.status = TrayStatus::Detached;
+        }
+    }
+}
+
 impl TrayWidgets {
+    pub(crate) fn installed(&self, result: Result<(), &super::TrayError>) {
+        self.handle.lock().status = match result {
+            Ok(()) => TrayStatus::Ready {
+                left_click: !self.has_dom() && cfg!(any(target_os = "windows", target_os = "macos")),
+            },
+            Err(err) => TrayStatus::Failed(err.to_string()),
+        };
+    }
+
+    pub(crate) fn left_click(&self) -> Option<TrayItemId> {
+        let state = self.handle.lock();
+        match state.status {
+            TrayStatus::Ready { left_click: true } => state.left_click,
+            _ => None,
+        }
+    }
+
     pub(crate) fn new(handle: TrayWidgetHandle) -> Self {
         let cfg = handle.config();
         TrayWidgets {

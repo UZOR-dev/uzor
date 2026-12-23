@@ -1724,6 +1724,35 @@ fn clicking_outside_a_field_drops_the_caret() {
 }
 
 #[test]
+fn keyboard_inset_is_local_to_the_dismissing_press_until_its_release_frame() {
+    let mut e = with_fields();
+    let other = WindowId(2);
+    e.apply(InputOp::Open(other));
+    focus(&mut e, 0.6, FocusOp::Set(id("a")));
+    assert_eq!(e.layout_keyboard(W, 301.), 301.);
+    to_content(&mut e, 0.7, down(250., 80.));
+    assert!(e.view().focused(W).is_none());
+    assert_eq!(e.layout_keyboard(W, 158.), 301.);
+    frame(&mut e, 0.8, two_fields);
+    assert_eq!(e.layout_keyboard(other, 120.), 120.);
+    assert_eq!(e.layout_keyboard(other, 0.), 0.);
+    to_content(&mut e, 0.9, up(250., 80.));
+    // The host may report zero in the same tick as Up.
+    assert_eq!(e.layout_keyboard(W, 0.), 301.);
+    frame(&mut e, 1.0, two_fields);
+    assert_eq!(e.layout_keyboard(W, 0.), 0.);
+
+    // Switching fields can change the keyboard without dismissing it.
+    focus(&mut e, 1.1, FocusOp::Set(id("a")));
+    assert_eq!(e.layout_keyboard(W, 301.), 301.);
+    to_content(&mut e, 1.2, down(20., 55.));
+    assert_eq!(e.layout_keyboard(W, 210.), 210.);
+    to_content(&mut e, 1.3, up(20., 55.));
+    frame(&mut e, 1.4, two_fields);
+    assert_eq!(e.view().focused(W), Some(&id("b")));
+}
+
+#[test]
 fn shift_enter_newline_only_in_multiline_fields() {
     let mut e = engine();
     frame(&mut e, 0.5, |c| {

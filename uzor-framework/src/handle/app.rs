@@ -447,7 +447,8 @@ impl<S: Spec> VisualView<S> {
         self.safe_area
     }
 
-    /// The soft keyboard's height over the bottom of the window (0 when hidden).
+    /// The soft keyboard's layout inset at the bottom of the window. A press
+    /// that dismisses it keeps the previous inset through release hit testing.
     /// A composer sits at `viewport bottom - max(keyboard, safe_area().bottom)`.
     pub fn keyboard(&self) -> f64 {
         self.keyboard

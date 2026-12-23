@@ -23,6 +23,7 @@ struct Request {
 
 #[derive(Default)]
 struct Frame {
+    hidden: bool,
     occluded: bool,
     serial: Option<u64>,
     attempted: bool,
@@ -63,6 +64,16 @@ impl Captures {
         });
     }
 
+    /// Application visibility is independent of OS occlusion. Resuming the
+    /// process cannot unhide a window intentionally parked in the tray.
+    pub fn set_visible(&mut self, win: WindowId, visible: bool) {
+        if let Some(frame) = self.frames.get_mut(&win) {
+            frame.hidden = !visible;
+            frame.serial = None;
+            frame.attempted = false;
+        }
+    }
+
     pub fn occluded(&mut self, win: WindowId, value: bool) {
         if let Some(frame) = self.frames.get_mut(&win) {
             frame.occluded = value;
@@ -96,12 +107,12 @@ impl Captures {
     }
 
     fn needs_recovery(&self, win: WindowId) -> bool {
-        self.frames.get(&win).is_some_and(|f| !f.occluded && f.serial.is_none())
+        self.frames.get(&win).is_some_and(|f| !f.hidden && !f.occluded && f.serial.is_none())
     }
 
     #[cfg(any(test, feature = "automation"))]
     pub fn readable(&self, win: WindowId) -> bool {
-        self.frames.get(&win).is_some_and(|f| !f.occluded && f.serial.is_some())
+        self.frames.get(&win).is_some_and(|f| !f.hidden && !f.occluded && f.serial.is_some())
     }
 
     /// RenderInfo is host-wide. Each accepted presentation consumes a serial.
@@ -110,7 +121,7 @@ impl Captures {
         if let Some(frame) = self.frames.get_mut(&win) {
             frame.attempted = true;
             frame.serial = None;
-            if accepted && !frame.occluded {
+            if accepted && !frame.hidden && !frame.occluded {
                 self.count = self.count.saturating_add(1);
                 frame.serial = Some(self.count);
             }
@@ -134,6 +145,8 @@ impl Captures {
                 Some("application suspended")
             } else if frame.is_none() {
                 Some("window unavailable")
+            } else if frame.is_some_and(|f| f.hidden) {
+                Some("window hidden")
             } else if now >= r.deadline {
                 Some(if frame.is_some_and(|f|f.occluded) { "window occluded" } else { "presentation timeout" })
             } else { None };
@@ -276,6 +289,25 @@ mod tests {
         assert!(q.finish(now,false,no_copy).answers.is_empty());
         assert_eq!(q.presented(W,true),5);
         assert_eq!(q.finish(now,false,|_,_|Ok(Arc::from([5]))).answers[0].1,Ticket(3));
+    }
+
+    #[test]
+    fn tray_hide_survives_resume_and_requires_a_new_frame_on_show() {
+        let mut q = Captures::default();
+        q.open(W);
+        let now = Instant::now();
+        q.presented(W, true);
+        q.set_visible(W, false);
+        q.occluded(W, true);
+        q.occluded(W, false);
+        q.request(W, Ticket(1), now);
+        assert_eq!(q.presented(W, true), 1);
+        assert!(!q.readable(W));
+        assert_eq!(q.finish(now, false, no_copy).answers[0].2, Err("window hidden"));
+        q.set_visible(W, true);
+        assert!(!q.readable(W));
+        assert_eq!(q.presented(W, true), 2);
+        assert!(q.readable(W));
     }
 
     #[test]

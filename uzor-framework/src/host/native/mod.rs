@@ -24,11 +24,16 @@ mod desktop;
 pub use desktop::DesktopShell;
 mod executor;
 mod mapper;
+mod notification;
+pub use notification::{NotificationError, NotificationSubmitted, SystemNotification};
 mod paint;
 mod prewarm;
 mod screenshot;
 mod single_instance;
 mod tray;
+mod tray_click;
+#[cfg(all(test, feature = "automation", any(target_os = "windows", target_os = "macos")))]
+pub(crate) use tray_click::TrayClick;
 mod tray_dom;
 mod tray_menu;
 mod tray_widget;
@@ -52,7 +57,7 @@ pub use tray_dom::TrayDomProbe;
 pub use tray_dom::{paint_tray_scrollbar, TrayDom, TrayDomAction, TrayDomEvent, TrayDomView};
 pub use tray_menu::{TrayMenuEntry, TrayMenuHandle, TrayMenuSpec, TRAY_MENU_ID};
 pub use tray_widget::{
-    flyout_position, rasterize_icon, render_rgba, FlyoutTrigger, TrayWidgetConfig, TrayWidgetHandle, FLYOUT_MENU_ID,
+    flyout_position, rasterize_icon, render_rgba, FlyoutTrigger, TrayClickError, TrayStatus, TrayWidgetConfig, TrayWidgetHandle, FLYOUT_MENU_ID,
 };
 pub use win32::{
     extract_hwnd, get_cursor_pos, install_borderless_resize, set_border_color, set_corner_style,

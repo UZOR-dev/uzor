@@ -885,6 +885,7 @@ mod tests {
         commands: bool,
         paints: u64,
         replies: Vec<(crate::Ticket, bool)>,
+        tray: Vec<crate::TrayItemId>,
     }
 
     impl App for Form {
@@ -900,8 +901,14 @@ mod tests {
             kit::field("token", Rect::new(20.0, 110.0, 200.0, 28.0)).name("Token").masked(true).build(cx);
         }
         fn overlay_body(&mut self, _cx: &mut OverlayCx<'_, TS>) {}
-        fn intent(&mut self, i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {
+        fn intent(&mut self, i: Intent<TS>, cx: &mut IntentCx<'_, TS>) {
             use crate::ScreenshotOutcome::*;
+            if let Intent::Tray(id) = &i {
+                self.tray.push(*id);
+                if id.0 == 31 {
+                    cx.command(AppCommand::Window(crate::WindowCmd::ShowAndFocus(cx.view.windows[0].id)));
+                }
+            }
             match i.screenshot_outcome() {
                 Some(Captured { ticket, png }) => {
                     assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
@@ -968,6 +975,51 @@ mod tests {
         host.advance(0.017);
         host.advance(0.017);
         assert_eq!(host.runtime().app().replies[2..], [(Ticket(9003), false), (Ticket(9004), false)]);
+    }
+
+    #[cfg(all(feature = "native-core", any(target_os = "windows", target_os = "macos")))]
+    #[test]
+    fn tray_intent_restores_the_original_window_through_the_native_executor() {
+        use crate::{HostEvent, WindowCmd, WindowCommand, TrayItemId};
+        use crate::host::native::{RecordingWindow, TrayClick, TrayEvent, execute};
+        let (mut host, handle) = HeadlessHost::new(Form::default(), RuntimeConfig::default());
+        let win = host.open_window(SizePx::new(400, 300), 1.0);
+        assert!(host.runtime_mut().presentation_cursor(win, Some(true)).0);
+        let mut os = RecordingWindow::default();
+        handle.dispatch(AppCommand::Window(WindowCmd::SetVisible { win, visible: false })).unwrap();
+        for (window, command) in &host.advance(0.017).window_commands {
+            assert_eq!(*window, win);
+            if let WindowCommand::SetVisible(_) = command {
+                execute(&mut os, command.clone());
+            }
+        }
+        assert_eq!(os.log, ["set_visible:false"]);
+        assert!(!host.runtime().should_exit());
+        // Resolve an actual icon release with the platform interval. No OS icon,
+        // cursor injection or real sleep is needed to exercise the timer.
+        let mut clicks = TrayClick::default();
+        let now = std::time::Instant::now();
+        let binding = Some(TrayItemId(31));
+        let id = clicks.route(&TrayEvent::LeftClick, binding, now).unwrap_or_else(|| {
+            let (action, wake) = clicks.due(binding, now);
+            assert!(action.is_none());
+            clicks.due(binding, wake.unwrap()).0.unwrap()
+        });
+        assert_eq!(clicks.due(binding, now), (None, None));
+        host.automation_input(win, InputEvent::Host(HostEvent::Tray { id }));
+        for (window, command) in &host.advance(0.017).window_commands {
+            assert_eq!(*window, win);
+            assert!(!matches!(command, WindowCommand::Spawn(_) | WindowCommand::Close | WindowCommand::ExitApp));
+            if matches!(command, WindowCommand::SetVisible(_) | WindowCommand::SetMinimized(_)
+                | WindowCommand::FocusWindow | WindowCommand::RequestRedraw)
+            {
+                execute(&mut os, command.clone());
+            }
+        }
+        assert_eq!(os.log, ["set_visible:false", "set_visible:true", "set_minimized:false",
+            "focus_window", "request_redraw"]);
+        assert_eq!(host.runtime().app().tray, [TrayItemId(31)]);
+        assert_eq!(host.snapshot().windows[0].id, win);
     }
 
     #[cfg(feature = "native-core")]

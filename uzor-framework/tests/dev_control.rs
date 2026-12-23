@@ -11,7 +11,8 @@ use uzor::types::Rect;
 use uzor_framework::dev_control::devtools::server::{http_call, Server};
 use uzor_framework::dev_control::devtools::token::Token;
 use uzor_framework::dev_control::Dispatcher;
-use uzor_framework::automation::{channel, AutomationPort};
+use uzor_framework::automation::{channel, AutoCmd, AutomationClient, AutomationPort};
+use uzor_framework::types::bus::{InputEvent, TouchInput, WindowInput};
 use uzor_framework::handle::{App, InitCx, IntentCx, OverlayCx, PanelCx};
 use uzor_framework::Handle;
 use uzor_framework::types::command::{AppCommand, DockTarget, LayoutCmd};
@@ -19,7 +20,7 @@ use uzor_framework::types::intent::Intent;
 use uzor_framework::types::overlay_model::OverlayModel;
 use uzor_framework::types::spec::{PanelHome, Spec};
 use uzor_framework::types::ids::WindowId;
-use uzor_framework::types::window::SizePx;
+use uzor_framework::types::window::{Insets, Point, SizePx, WindowCommand};
 use uzor_framework::{HeadlessHost, RuntimeConfig};
 
 #[derive(Clone, Debug)]
@@ -106,6 +107,100 @@ fn rpc(port: u16, method: &str, params: Value) -> Value {
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["id"], 9);
     v
+}
+
+/// A soft keyboard overlaps the bottom inset. Its dismissal moves the action
+/// away and exposes a second button at the original tap position.
+#[derive(Default)]
+struct KeyboardForm {
+    actions: u32,
+    behind: u32,
+    center: f64,
+}
+
+impl App for KeyboardForm {
+    type Spec = TS;
+    fn overlay_model(&self, _w: WindowId, id: Ov) -> OverlayModel { match id {} }
+    fn overlay_body(&mut self, _cx: &mut OverlayCx<'_, TS>) {}
+    fn intent(&mut self, _i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {}
+    fn panel(&mut self, cx: &mut PanelCx<'_, TS>) {
+        use uzor_framework::widgets::{kit, lm};
+        let keyboard = cx.view.keyboard();
+        assert_eq!(uzor::ui::media::current().keyboard, keyboard);
+        self.center = 702.0 - (keyboard - cx.view.safe_area().bottom).max(0.0);
+        kit::field("field", Rect::new(20., 100., 200., 28.)).name("Field").build(cx);
+        if keyboard == 0.0 {
+            lm::button("behind", Rect::new(20., 419., 120., 32.)).bind_count(&mut self.behind).build(cx);
+        }
+        lm::button("action", Rect::new(20., self.center - 16., 120., 32.)).bind_count(&mut self.actions).build(cx);
+    }
+}
+
+fn keyboard_press(drive: impl FnOnce(u16, AutomationClient) + Send + 'static, expected: u32) {
+    let (mut host, handle) = HeadlessHost::new(KeyboardForm::default(), RuntimeConfig::default());
+    let win = host.open_window(SizePx::new(1170, 2532), 3.0);
+    let insets = |keyboard| InputEvent::Window(WindowInput::Insets {
+        safe: Insets::new(47., 0., 34., 0.), keyboard,
+    });
+    host.input(win, insets(0.));
+    handle.dispatch(AppCommand::Layout(LayoutCmd::OpenPanel { win, panel: P, at: DockTarget::Root })).unwrap();
+    host.advance(0.017);
+    let (client, port) = channel();
+    let server = Server::start(Arc::new(Dispatcher::new("keyboard", client.clone())), Token::from_bytes(TOKEN)).unwrap();
+    let p = server.port();
+    let t = std::thread::spawn(move || {
+        assert_eq!(rpc(p, "cursor", json!({"visible":true}))["result"]["enabled"], true);
+        assert_eq!(rpc(p, "click", json!({"selector":"#field"}))["ok"], true);
+        drive(p, client);
+    });
+    let mut ime = Vec::new();
+    while !t.is_finished() {
+        let start = host.command_log().len();
+        host.serve_automation(&port, 0.017);
+        // Paint queues IME commands for the next tick. Model a host that
+        // flushes those commands before the next DevControl input job.
+        host.advance(0.0);
+        for i in start..host.command_log().len() {
+            if let (w, WindowCommand::SetImeAllowed(allowed)) = &host.command_log()[i] {
+                assert_eq!(*w, win);
+                ime.push(*allowed);
+                host.input(win, insets(if *allowed { 301. } else { 0. }));
+                host.advance(0.017);
+                assert_eq!(host.runtime().app().center, 435.0);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    t.join().unwrap();
+    host.advance(0.017);
+    assert_eq!(ime, [true, false]);
+    let form = host.runtime().app();
+    assert_eq!((form.actions, form.behind, form.center), (expected, 0, 702.0));
+}
+
+#[test]
+fn keyboard_dismissal_preserves_one_dev_control_click() {
+    keyboard_press(|p, _| {
+        let click = rpc(p, "click", json!({"selector":"#action"}));
+        assert_eq!(click["result"]["y"], 435.0, "{click}");
+    }, 1);
+}
+
+#[test]
+fn keyboard_dismissal_preserves_a_tap_but_not_cancel_or_release_elsewhere() {
+    let pos = Point::new(80., 435.);
+    for (finish, expected) in [
+        (TouchInput::End { id: 1, pos }, 1),
+        (TouchInput::Cancel { id: 1 }, 0),
+        (TouchInput::End { id: 1, pos: Point::new(300., 435.) }, 0),
+    ] {
+        keyboard_press(move |_, client| {
+            for input in [TouchInput::Start { id: 1, pos }, finish] {
+                let cmd = AutoCmd::Input { win: None, events: vec![InputEvent::Touch(input)] };
+                client.call(cmd, Duration::from_secs(5)).unwrap();
+            }
+        }, expected);
+    }
 }
 
 #[test]
