@@ -9,10 +9,14 @@ description = "Revisioned mechanical assemblies, planar drives and tooth contact
 [features]
 default = []
 urx = ["dep:uzor-urx-3d", "dep:uzor-urx-physics"]
+controls = ["urx", "dep:uzor", "dep:uzor-framework", "dep:serde_json"]
 gpu-proof = ["urx", "dep:wgpu", "dep:pollster", "dep:png"]
 
 [dependencies]
 serde.workspace = true
+serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
+uzor = { workspace = true, optional = true }
+uzor-framework = { workspace = true, features = ["automation"], optional = true }
 uzor-urx-3d = { workspace = true, optional = true }
 uzor-urx-physics = { workspace = true, optional = true }
 wgpu = { version = "29", optional = true }

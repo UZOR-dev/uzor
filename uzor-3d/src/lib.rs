@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod contact;
+#[cfg(feature = "controls")]
+pub mod controls;
+pub mod editor;
 pub mod motion;
 #[cfg(feature = "urx")]
 pub mod urx;
@@ -203,6 +206,8 @@ pub enum Error {
     UnreachableLinkage(OccurrenceId),
     UnresolvedStep(u32),
     InvalidProjection,
+    NothingToUndo,
+    AmbiguousAxis(OccurrenceId),
 }
 
 /// Validated current state. Only construction and an atomic edit can replace it.
