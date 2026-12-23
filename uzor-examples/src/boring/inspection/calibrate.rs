@@ -40,6 +40,7 @@ fn collection_plan()->Value{
             "stream"=>"panel/1/pause","inbox"=>"panel/1/compose",
             "terminal"=>"panel/1/primary","network"=>"panel/1/sheet/0",
             "thin"|"flush"=>"canvas/split/1",
+            "thread-feed"=>"panel/thread/playback",
             "thread-board"|"thread-report"=>"panel/thread/preview",
             "thread"|"thread-phone"|"thread-sheet"=>"panel/thread/grip",
             _=>"unassigned",

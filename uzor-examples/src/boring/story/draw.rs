@@ -1,5 +1,6 @@
 use super::*;
 mod attachment;
+mod playback;
 
 const BG:&str="#19191b";
 const RAIL:&str="#202023";
@@ -196,7 +197,8 @@ impl Boring{
         d.c.save();d.c.clip_rect(b.x,b.y,b.width,b.height);
         d.rect(if p.id==t.chat{BG}else{RAIL},b.x,b.y,b.width,b.height,0.);
         if p.id==t.chat{
-            if let Some(kind)=t.attachment{self.article(d,b,t,kind);}
+            if let Some(f)=&t.feed{self.playback_view(d,b,t,f);}
+            else if let Some(kind)=t.attachment{self.article(d,b,t,kind);}
             else{self.message(d,b,t);}
         }
         else if p.id==t.side{self.sources(d,b,t,false);}

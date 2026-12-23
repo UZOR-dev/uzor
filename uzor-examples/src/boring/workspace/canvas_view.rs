@@ -182,7 +182,7 @@ impl Boring {
         let first=d.hits.len();
         s.viewport.set(global(d,b));
         if b.width>=40.&&b.height>=32.{
-            if let Some(t)=c.thread.as_ref().filter(|t|t.mobile||t.attachment.is_some()||b.width<700.){
+            if let Some(t)=c.thread.as_ref().filter(|t|t.mobile||t.attachment.is_some()||t.feed.is_some()||b.width<700.){
                 self.thread_mobile(d,b,&mut g,t);
             }else{self.canvas_body(d,b,c,&mut g);}
         }

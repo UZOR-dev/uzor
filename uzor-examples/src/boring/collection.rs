@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;15]=[
+pub(super) const SAMPLES:[Sample;16]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -24,6 +24,7 @@ pub(super) const SAMPLES:[Sample;15]=[
     Sample{key:"thread-sheet",name:"Чат · снизу",pattern:None,hint:"Открой материалы снизу. Перетащи график из сообщения в шторку и обратно."},
     Sample{key:"thread-report",name:"Отчёт в сообщении",pattern:None,hint:"Открой миниатюру. Нажми на диаграмму для увеличения и на фон для возврата к сообщению."},
     Sample{key:"thread-board",name:"Раскадровка",pattern:None,hint:"Открой лист из чата или перейди по ссылке сразу к одному из шести кадров."},
+    Sample{key:"thread-feed",name:"Лента событий",pattern:None,hint:"Нажми «Сначала», останови запись и потяни ползунок. На одиннадцатом шаге ответ занимает три строки."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -60,6 +61,7 @@ impl Boring{
             })?;
         let panel=|kind|s.doc.panels.iter().find(|p|p.kind==kind).map(|p|p.id);
         Some(match SAMPLES[index].key{
+            "thread-feed"=>("Останови запись на 11-м шаге",self.feed_stopped_at(11)),
             "thread-report"|"thread-board"=>("Открой лист из сообщения",self.story.preview),
             "thread"|"thread-phone"|"thread-sheet"=>("Перенеси график в материалы",s.thread()?.place==story::Place::Side),
             "thin"|"flush"=>("Сверни левую панель за край",matches!(s.doc.canvas.as_ref()?.root,Some(canvas::Tile::Split{mode:canvas::Mode::Collapsed,..}))),

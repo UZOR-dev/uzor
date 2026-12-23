@@ -115,7 +115,10 @@ function details(f,m){
       const t=m.targets.find(t=>t.id===m.pointer[k])
       row([label,m.pointer[k]||'—',t?box(t.rect):'',t?val(t.aim):''],t?.rect)
     }
-    if(m.thread)row(['Виджет № '+m.thread.widget,m.thread.place,'Период '+m.thread.period,'Режим '+m.thread.metric])
+    if(m.feed){
+      row(['Шаг '+m.feed.step+' из '+m.feed.total,m.feed.playing?'Воспроизведение':'Остановлено','Ползунок',val(m.feed.knob)],m.feed.track)
+      row(['Ответ',box(m.feed.response),'Строк',m.feed.event.reply.length],m.feed.response)
+    }else if(m.thread)row(['Виджет № '+m.thread.widget,m.thread.place,'Период '+m.thread.period,'Режим '+m.thread.metric])
     for(const e of m.events)row([e.phase||e.op,'Окно № '+e.window,e.x==null?'':round(e.x),e.y==null?'':round(e.y)])
   }
   if(tab==='hits'){
@@ -129,7 +132,7 @@ function details(f,m){
   }
   if(tab==='type'){
     row(['Текст','Шрифт и слой','Размер и кегль','Срезано по X'],null,true)
-    const scopes={app:'Экран',thumbnail:'Миниатюра',sheet:'Лист',detail:'Фрагмент'}
+    const scopes={app:'Экран',thumbnail:'Миниатюра',sheet:'Лист',detail:'Фрагмент',player:'Проигрыватель'}
     m.text.forEach(t=>row([t.text,t.font+' · '+(scopes[t.scope]||'Экран'),box(t.rect)+' · '+round(t.px)+' px',round(t.clip_x)+' px'],t.rect))
   }
   if(tab==='paint'){

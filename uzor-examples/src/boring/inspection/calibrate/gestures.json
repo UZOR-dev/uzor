@@ -302,6 +302,91 @@
          {"label":"Позиция в сообщении","at":"/thread/scroll","is":0},
          {"label":"Указатель отпущен","at":"/pointer/capture","is":null}
        ]}
+     ]},
+    {"name":"Проигрыватель событий","template":"thread-feed","viewport":[732,674],
+     "steps": [
+       {"id":"Шаг 37", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":37},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Ось ползунка","at":"/thread/feed/track","is":[40,313,656,32],"tolerance":1},
+         {"label":"Стрелка вперёд отключена","in":"targets","by":{"id":"bs/work/panel/thread/next"},"at":"","absent":true},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[696,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 1","action":"tap","target":"bs/work/panel/thread/playback", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":1},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Шаг назад отключён","in":"targets","by":{"id":"bs/work/panel/thread/previous"},"at":"","absent":true},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[40,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 2","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":2},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[58,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 9","wait_ms":7660, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":9},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[186,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 10","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":10},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[204,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 11","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":11},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,157],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[222,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 12","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":12},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[240,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 13","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[259,329],"tolerance":1}
+       ]},
+       {"id":"Остановить","action":"tap","target":"bs/work/panel/thread/playback", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"Через две секунды","wait_ms":2000, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"На шаг назад","action":"tap","target":"bs/work/panel/thread/previous", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":12},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"На шаг вперёд","action":"tap","target":"bs/work/panel/thread/next", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"Захват ползунка","action":"grab","target":"bs/work/panel/thread/timeline", "checks": [
+         {"label":"Захват","at":"/pointer/capture","is":"bs/work/panel/thread/timeline"}
+       ]},
+       {"id":"Шаг 11 по координате","action":"move","point":[222,329], "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":11},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"Отпустить","action":"release","point":[222,329], "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":11},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false},
+         {"label":"Захват снят","at":"/pointer/capture","is":null}
+       ]},
+       {"id":"Сведения","action":"tap","target":"bs/work/panel/thread/info", "checks": [
+         {"label":"Открыта строка настроек","at":"/thread/feed/info","is":true}
+       ]}
      ]}
   ]
 }

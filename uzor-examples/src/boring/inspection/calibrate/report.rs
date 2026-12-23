@@ -9,7 +9,7 @@ pub(super) fn write(dir:&Path,index:&Value)->Result<(),String>{
         measurements.push(json!({"text":m["text"],"targets":m["targets"],"panels":m["panels"],
             "seams":m["seams"],"warnings":m["warnings"],"fonts":m["fonts"],"image":m["image"],
             "events":m["events"],"action":m["action"],"clock":m["clock_ms"],"window":m["window"],
-            "reference":m["reference"],"pointer":m["pointer"],"thread":m["thread"]["model"],
+            "reference":m["reference"],"pointer":m["pointer"],"thread":m["thread"]["model"],"feed":m["thread"]["feed"],
             "chips":m["canvas"]["chips"],"bars":m["canvas"]["toolbars"],"omitted":m["omitted"]}));
     }
     let payload=serde_json::to_string(&json!({"index":index,"metrics":measurements})).map_err(err)?
