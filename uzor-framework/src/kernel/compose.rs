@@ -76,10 +76,11 @@ impl<S: Spec> Kernel<S> {
         };
         let mut hook_ops: Vec<HookOp<S>> = Vec::new();
 
-        let Some(dpr) = self.windows.view().window(win).map(|w| w.geometry().scale) else {
+        let Some(geometry) = self.windows.view().window(win).map(|w| *w.geometry()) else {
             self.clock.idle();
             return out;
         };
+        let dpr = geometry.scale;
         let tokens = self.windows.view().tokens().clone();
 
         // The frame's truth, built BEFORE `BeginFrame` clears the last
@@ -330,7 +331,9 @@ impl<S: Spec> Kernel<S> {
         // Clicks evaluated here are read by the app on the NEXT compose; on a
         // dirty-driven cadence nothing else would schedule it until the next
         // input event, so a click would surface one interaction late.
-        if !self.input.view().clicked(win).is_empty() {
+        // Publish the current keyboard inset after release even on a miss.
+        let inset_released = view.press_origin.is_none() && view.keyboard > geometry.keyboard;
+        if inset_released || !self.input.view().clicked(win).is_empty() {
             self.invalidate(win, None, InvalidateBits::ALL);
             out.wants_frame = true;
         }
@@ -443,7 +446,7 @@ impl<S: Spec> Kernel<S> {
         let wv = self.windows.view();
         if let Some(g) = wv.window(win).map(|w| *w.geometry()) {
             view.safe_area = g.safe_area;
-            view.keyboard = g.keyboard;
+            view.keyboard = self.input.layout_keyboard(win, g.keyboard);
             // The CSS media environment this window's sheets parse against
             // (`@media`, `env(safe-area-inset-*)`); apps re-parse when
             // `uzor::ui::media::generation()` moves.
@@ -453,7 +456,7 @@ impl<S: Spec> Kernel<S> {
                 coarse: self.coarse_pointer,
                 hover: !self.coarse_pointer,
                 safe: g.safe_area,
-                keyboard: g.keyboard,
+                keyboard: view.keyboard,
                 dark: wv.dark(),
                 reduced_motion: wv.reduced_motion(),
             });
