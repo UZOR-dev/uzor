@@ -7,7 +7,7 @@ use std::time::{Duration,Instant};
 
 const CHECKPOINT_BYTES:usize=8<<20;
 const RESPONSE_BYTES:usize=64<<20;
-const SLICE_MS:u64=4500;
+const SLICE_MS:u64=6000;
 
 pub(super) struct Run {
     token:String,
@@ -120,7 +120,13 @@ impl Run {
             if (self.next!=initial || self.calls==1) && start.elapsed()>=slice {return Ok(None);}
             let pos=self.next;
             self.phase=if pos==0 {"reset"}else{"step"};
-            v.act(if pos==0 {Action::Reset}else{Action::Step})?;
+            // A live v1 checkpoint needs both CPU IDs. Ask the loopback
+            // adapter for all four PNGs on the final step and replay only.
+            // The same Session still executes each step in order.
+            v.session.ids_only=pos<total;
+            let advance=v.act(if pos==0 {Action::Reset}else{Action::Step});
+            v.session.ids_only=false;
+            advance?;
             let s=&v.session;
             self.observe(s);
             let cp=checkpoint(s,pos);
@@ -134,18 +140,36 @@ impl Run {
         }
         if self.next!=initial && start.elapsed()>=slice {return Ok(None);}
         self.phase="capture";
-        let stepped=v.captured_report(true)?;
-        if guest::LAYERS.iter().any(|k|!stepped["images"][*k].is_string()){
+        let mut stepped=v.captured_report(true)?;
+        if guest::LAYERS.iter().any(|k|v.frame(k).is_none() || !stepped["images"][*k].is_string()){
             return Err("all four final PNG planes are required".into());
         }
         self.phase="replay";
+        // Same encoder and dimensions imply identical PNGs for identical
+        // guest RGBA. Avoid a second encode for ordinary-sized inputs.
+        // For large planes compare the encoded images instead of copying
+        // another full uncompressed set.
+        let (w,h)=v.session.size;
+        let saved=(u64::from(w)*u64::from(h)*16<=16<<20)
+            .then(||guest::LAYERS.map(|layer|v.frame(layer).unwrap().to_vec()));
         let earliest=v.session.earliest.clone();
         let prior=self.info["checkpoints"][total-1]["seq"].as_u64().unwrap() as usize;
         let compared=(||->Result<(),String>{
             v.act(Action::Replay)?;
             validate(&v.session,total,prior)?;
-            let replay=v.captured_report(true)?;
-            let different=mismatch(&stepped,&replay,"report".into());
+            let different=if let Some(saved)=saved {
+                let planes=stepped.as_object_mut().unwrap().remove("images").unwrap();
+                let difference=mismatch(&stepped,&v.session.report,"report".into());
+                stepped["images"]=planes;
+                difference.or_else(||{
+                    guest::LAYERS.into_iter().zip(saved).find_map(|(layer,bytes)|{
+                        (v.frame(layer)!=Some(bytes.as_slice())).then(||format!("report.images.{layer}"))
+                    })
+                })
+            }else{
+                mismatch(&stepped,&v.captured_report(true)?,"report".into())
+            };
+            let replay=&v.session.report;
             self.info["replay"]=json!({"checked":true,"matched":different.is_none(),
                 "frame_ids":replay["pixels"]["frame_ids"],"case_id":replay["case_id"],
                 "position":replay["position"],"mismatch":different});

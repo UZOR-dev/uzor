@@ -33,10 +33,17 @@ def run_case(dev, index, case_id, *, pid, save=None, timeout=180, slice_ms=None)
         cmd["slice_ms"] = slice_ms
     start = time.monotonic()
     session = None
+    previous = None
     for call in range(1, 516):
         if time.monotonic()-start >= timeout:
             raise TimeoutError(f"{case_id} incomplete, inspect hus-run-status on PID {pid}")
-        result = dev("app-command", "cmd="+json.dumps(cmd, separators=(",", ":")))
+        try:
+            result = dev("app-command", "cmd="+json.dumps(cmd, separators=(",", ":")))
+        except Exception as error:
+            if save is not None:
+                save(dict(case_id=case_id, process_id=pid, session_id=session, complete=False,
+                          missing=[str(error)], last_response=previous))
+            raise
         if save is not None:
             save(result)
         if (result["process_id"] != pid or result["case_id"] != case_id
@@ -51,6 +58,7 @@ def run_case(dev, index, case_id, *, pid, save=None, timeout=180, slice_ms=None)
         if not token or result["complete"] or result["missing"]:
             raise RuntimeError(f"{case_id} invalid partial HUS response")
         cmd = dict(id="hus-run-case", case_id=case_id, continuation=token)
+        previous = result
     raise RuntimeError(f"{case_id} exceeded continuation limit")
 
 

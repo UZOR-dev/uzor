@@ -72,7 +72,7 @@ struct Wire {
 impl Guest for Wire {
     fn transport(&self) -> &'static str { "loopback-v1" }
     fn request(&mut self, mut command: Value) -> Result<Value,String> {
-        command["images"] = true.into();
+        if command.get("images").is_none(){command["images"] = true.into();}
         let stream = self.stream.get_mut();
         let warm = std::mem::take(&mut self.cold) && command["op"]=="load";
         if warm {
