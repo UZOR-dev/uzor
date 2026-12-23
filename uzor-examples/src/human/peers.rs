@@ -47,7 +47,7 @@ pub(super) struct Pages{
     last:Option<(f64,f64)>,
     held:bool,
     multiple:bool,
-    image:Option<RgbaImage>,
+    image:Option<preview::Frame>,
 }
 impl Pages{
     pub fn new(root:PathBuf,port:Arc<SurfacePort>)->Self{
@@ -137,7 +137,7 @@ impl Pages{
                     image.rgba[4*(y*w+col(r.x))..4*(y*w+col(r.right()))].fill(0);
                 }
             }
-            if preview::replace(&mut self.image,image).is_err(){output.failed=true;self.image=None;}
+            if preview::Frame::replace(&mut self.image,image).is_err(){output.failed=true;self.image=None;}
         }
         state["peer"]=serde_json::json!({"kind":"html-prototype","renderer":"WebView2","document":document(mount),"standalone":mount.standalone,"ready":self.image.is_some(),
             "failed":output.failed,"rect":[b.x,b.y,b.width,b.height]});
@@ -156,9 +156,7 @@ impl Pages{
             }
         }
         if let Some(image)=&self.image{
-            if let Some(painter)=c.image_painter(){
-                painter.draw_image_rgba(&image.rgba,image.width,image.height,b.x,b.y,b.width,b.height);
-            }
+            image.paint(c,b);
         }
         targets.push(WorkspaceTarget{id:format!("peer:{}",s.key),name:s.key.into(),rect:b});
     }

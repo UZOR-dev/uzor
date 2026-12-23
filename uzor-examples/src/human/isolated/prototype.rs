@@ -29,7 +29,7 @@ struct Session{
     input:mpsc::SyncSender<String>,shared:Arc<Mutex<Capture>>,size:(u32,u32),
 }
 pub struct Prototype{
-    slot:String,file:&'static str,session:Option<Session>,image:Option<RgbaImage>,
+    slot:String,file:&'static str,session:Option<Session>,image:Option<preview::Frame>,
     point:Option<(f64,f64)>,down:bool,
 }
 
@@ -105,17 +105,18 @@ impl Workspace for Prototype {
         let session=self.session.as_ref().unwrap();
         let mut capture=session.shared.lock().unwrap();
         if let Some(image)=capture.frame.take(){
-            if let Err(e)=preview::replace(&mut self.image,image){capture.error=Some(e);}
+            if let Err(e)=preview::Frame::replace(&mut self.image,image){capture.error=Some(e);}
         }
         if capture.error.is_some(){self.image=None;}
         let b=Rect::new(0.,0.,i.viewport.width,i.viewport.height);
-        if let (Some(image),Some(p))=(&self.image,c.image_painter()){
-            p.draw_image_rgba(&image.rgba,image.width,image.height,0.,0.,b.width,b.height);
+        if let Some(image)=&self.image{
+            image.paint(c,b);
             out.targets.push(WorkspaceTarget{id:format!("prototype:{}",self.slot),name:self.slot.clone(),rect:b});
         }
         out.state=json!({"peer":{"kind":"html-prototype","renderer":"WebView2","document":self.file,
             "ready":self.image.is_some(),"failed":capture.error.is_some(),"reason":capture.error,
             "captures":capture.total,"pending":u8::from(capture.pending),
+            "retained_tiles":self.image.as_ref().map_or(0,preview::Frame::count),
             "retained_frames":usize::from(self.image.is_some()),"presented_bytes":preview::used(),
             "limit_bytes":preview::BUDGET,"inner_targets":false}});
         out

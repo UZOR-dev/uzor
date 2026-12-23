@@ -121,7 +121,7 @@ fn worker(mut pin:Pin,size:(u32,u32),commands:Receiver<Value>,frames:&SyncSender
 }
 
 pub struct Adapter{
-    pin:Pin,session:Option<Link>,image:Option<RgbaImage>,data:Value,problem:Option<String>,
+    pin:Pin,session:Option<Link>,image:Option<preview::Frame>,data:Value,problem:Option<String>,
     point:Option<(f64,f64)>,held:bool,focused:bool,serial:u64,generation:u64,
 }
 
@@ -145,7 +145,7 @@ impl Adapter{
         match link.rx.try_recv(){
             Ok(reply)=>{
                 let snapshot=reply?;
-                preview::replace(&mut self.image,snapshot.image)?;
+                preview::Frame::replace(&mut self.image,snapshot.image)?;
                 self.data=snapshot.data;
                 link.pending=link.pending.saturating_sub(1);
                 Ok(())
@@ -169,7 +169,7 @@ impl Adapter{
     }
 
     fn pointer(&mut self,i:WorkspaceInput)->Result<(),String>{
-        if self.image.is_none(){return Ok(());}
+        if self.image.is_none(){self.point=i.point;return Ok(());}
         if i.overlay || (self.held && i.point.is_none()){
             if self.focused {
                 self.input("blur",json!({}),0)?;
@@ -202,9 +202,8 @@ impl Workspace for Adapter{
             "pending":self.session.as_ref().map_or(0,|s|s.pending),"retained_frames":usize::from(self.image.is_some()),
             "presented_bytes":preview::used(),"limit_bytes":preview::BUDGET});
         if let Some(image)=&self.image{
-            if let Some(p)=c.image_painter(){
-                p.draw_image_rgba(&image.rgba,image.width,image.height,0.,0.,i.viewport.width,i.viewport.height);
-            }
+            image.paint(c,Rect::new(0.,0.,i.viewport.width,i.viewport.height));
+            peer["retained_tiles"]=json!(image.count());
             peer["identity"]=self.pin.identity.clone();
             peer["freshness"]="pin-matched".into();
             peer["frame"]=self.data.clone();
@@ -234,11 +233,11 @@ impl Workspace for Adapter{
         match action{
             "reset"|"step"|"replay"=>{
                 self.queue(json!({"op":action}))?;
-                self.held=false;self.focused=true;self.point=None;
+                self.held=false;self.focused=true;
             }
             "blur"|"focus"=>{
                 self.input(action,json!({}),0)?;
-                self.held=false;self.focused=action=="focus";self.point=None;
+                self.held=false;self.focused=action=="focus";
             }
             "advance"=>{
                 let dt=cmd["dt_ms"].as_u64().filter(|v|*v<=60000).ok_or("invalid guest delay")?;
