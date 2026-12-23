@@ -70,6 +70,31 @@ fn random_seeking_places_a_rod_tip_back_on_the_rocker() {
 }
 
 #[test]
+fn rolling_seek_translates_the_frame_and_replays_both_pins() {
+    let model = build(5,32.0);
+    let mut drive = rolling(200);
+    drive.push.truncate(1);
+    let mut take = drive.simulate(&model).unwrap();
+    let display = Playback::rolling(&model,&take,0.02).unwrap();
+    let rest = Node::new_lit(Arc::new(MeshLit::sphere(0.01,4,8,[1.0;4])));
+    let [x,y] = take.frames[0].pose.links.rocker_pin_mm;
+    let tip = rest.clone().with_translation(Vec3::new(x as f32*0.02,y as f32*0.02,0.84));
+    for index in [60,0,13,48,1,60] {
+        let frame = display.place(&rest,Anchor::Chassis,index).unwrap();
+        let shift = take.frames[index].x_mm as f32*0.02;
+        assert_eq!(frame.translation,Vec3::X*shift);
+        let shaft = display.place(&rest,Anchor::Shaft(ID.occurrence(90)),index).unwrap();
+        let angle = take.frames[index].pose.angles_rad[2].1 as f32;
+        assert!((shaft.rotation.z-(0.5*angle).sin()).abs() < 1e-6);
+        let a = display.place(&tip,Anchor::Rod,index).unwrap();
+        let b = display.place(&tip,Anchor::Rocker,index).unwrap();
+        assert!(a.translation.distance(b.translation) < 1e-6);
+    }
+    take.frames[17].pose.links.rocker_rad += 0.02;
+    assert!(matches!(Playback::rolling(&model,&take,0.02),Err(Error::ReportMismatch)));
+}
+
+#[test]
 fn bore_sampling_is_independent_of_flank_width() {
     let model = build(2,32.0);
     for gear in &model.revision().design.parts {

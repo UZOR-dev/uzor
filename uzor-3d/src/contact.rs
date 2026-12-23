@@ -268,10 +268,10 @@ pub enum Response {
     ImpulsesObserved,
 }
 
-struct Constraint {
-    teeth: [u32; 2],
-    gap_mm: f64,
-    jacobian_m: Point,
+pub(crate) struct Constraint {
+    pub teeth: [u32; 2],
+    pub gap_mm: f64,
+    pub jacobian_m: Point,
 }
 
 // The face with the largest signed support gap is the separating axis.
@@ -300,6 +300,11 @@ fn constraint(teeth: [u32; 2], p: &[Point], q: &[Point], centers: [Point; 2]) ->
 }
 
 impl Pair<'_> {
+    pub(crate) fn constraints(&self, angles: Point, mut visit: impl FnMut(Constraint)) {
+        let centers = [self.rotors[0].center, self.rotors[1].center];
+        self.visit(angles, |ids, p, q| visit(constraint(ids, p, q, centers)));
+    }
+
     /// Speculative frictionless normal impulses, zero restitution. Initial
     /// penetration is recorded, never converted into a fictitious launch.
     /// No ratio term or target follower angle enters this solver.
@@ -319,13 +324,12 @@ impl Pair<'_> {
             response: Response::NoInput,
         };
         let dt = drive.pulse.dt_s;
-        let centers = [self.rotors[0].center, self.rotors[1].center];
         let mut angles = drive.start_rad;
         let mut velocity = [0.0; 2];
         let mut constraints = Vec::new();
         for step in 0..=drive.pulse.steps {
             constraints.clear();
-            self.visit(angles, |ids, p, q| constraints.push(constraint(ids, p, q, centers)));
+            self.constraints(angles, |c| constraints.push(c));
             for c in &constraints {
                 if !c.gap_mm.is_finite() { return Err(Error::UnresolvedStep(step)); }
                 if -c.gap_mm > result.worst_overlap.as_ref().map_or(0.0, |e| e.depth_mm) {

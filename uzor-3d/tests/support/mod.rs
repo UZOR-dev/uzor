@@ -72,3 +72,37 @@ pub fn narrowed(part: PartId, fraction: f64) -> Profile {
     for v in &mut profile.flank { v[0] *= fraction; }
     profile
 }
+
+pub fn rolling(us: u32) -> rolling::Drive {
+    use rolling::*;
+    // The exported tyre has radius 25 mm. Two tyres on each rigid axle share
+    // a slip velocity. Mass assumptions are independent of visual materials.
+    let shafts = rig().phases_rad.into_iter().enumerate().map(|(i,(id,phase_rad))| {
+        let wheels = i == 0 || i == 4;
+        let r: f64 = if i % 2 == 0 { 0.012 } else { 0.020 };
+        let wheels_j = if wheels { 2.0 * 0.015 * 0.018_f64.powi(2) } else { 0.0 };
+        Shaft {
+            id, phase_rad, inertia_kg_m2: 0.5 * 0.020 * r*r + wheels_j, damping_nm_s: 1e-5,
+            tyres: wheels.then_some(Tyres {
+                radius_mm: 25.0, weight_share: 0.5, friction: 0.7, traction_ns_m: 800.0,
+            }),
+        }
+    }).collect();
+    let segment = |ms: u32, end_m_s| Push { steps: ms*1000/us, end_m_s };
+    Drive {
+        shafts, profiles: [12,20].map(|n| narrowed(ID.part(n),TRIAL_WIDTH)).to_vec(),
+        disconnected: vec![], linkage: rig().linkage,
+        load: Some(LinkLoad {
+            rod_kg: 0.005, rocker_kg: 0.010,
+            // Uniform volume integration on Wing 114 and its twin Wing 123.
+            rocker_com_mm: [-48.4563,18.3607], rocker_pivot_kg_m2: 0.010 * 0.0608714_f64.powi(2),
+            hinge_damping_nm_s: 1e-5, crank_friction_nm: 0.0028,
+        }),
+        total_kg: 0.34, gravity_m_s2: 9.81, handle_ns_m: 42.0, force_limit_n: 1.65,
+        push: vec![
+            segment(600,0.135),segment(2500,0.135),segment(600,0.0),segment(300,0.0),
+            segment(600,-0.135),segment(2500,-0.135),segment(600,0.0),segment(300,0.0),
+        ],
+        dt_s: us as f64 * 1e-6, record_every: 10000/us, max_depth_mm: 0.025,
+    }
+}

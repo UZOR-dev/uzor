@@ -3,6 +3,7 @@
 
 use crate::contact::Profile;
 use crate::motion::{Pose, Take};
+use crate::rolling::RollingTake;
 use crate::{Assembly, Error, OccurrenceId, Revision};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use uzor_urx_physics::{Body, Collider, PhysicsWorld};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Anchor {
+    Chassis,
     Shaft(OccurrenceId),
     Rod,
     Rocker,
@@ -19,22 +21,50 @@ pub enum Anchor {
 /// All rest nodes must be in the take's world frame at its first sample.
 /// Scales and offsets from the pivot are preserved across the entire take.
 pub struct Playback<'a> {
-    take: &'a Take,
+    motion: Motion<'a>,
     model: &'a Assembly,
     units_per_mm: f32,
+}
+
+enum Motion<'a> {
+    Ideal(&'a Take),
+    Rolling(&'a RollingTake),
 }
 
 impl<'a> Playback<'a> {
     pub fn new(model: &'a Assembly, take: &'a Take, units_per_mm: f32) -> Result<Self, Error> {
         if !units_per_mm.is_normal() || units_per_mm < 0.0 { return Err(Error::InvalidProjection); }
         take.replay(model)?;
-        Ok(Self { take, model, units_per_mm })
+        Ok(Self { motion: Motion::Ideal(take), model, units_per_mm })
+    }
+
+    /// Validate the coupled trajectory against the assembly before binding
+    /// any URX nodes. Subsequent seeks reuse the immutable take.
+    pub fn rolling(model: &'a Assembly, take: &'a RollingTake, units_per_mm: f32) -> Result<Self, Error> {
+        if !units_per_mm.is_normal() || units_per_mm < 0.0 { return Err(Error::InvalidProjection); }
+        take.replay(model)?;
+        Ok(Self { motion: Motion::Rolling(take), model, units_per_mm })
+    }
+
+    fn sample(&self, index: usize) -> Result<(&Pose, f64), Error> {
+        match self.motion {
+            Motion::Ideal(t) => t.samples.get(index).map(|p| (p,0.0)),
+            Motion::Rolling(t) => t.frames.get(index).map(|f| (&f.pose,f.x_mm)),
+        }.ok_or(Error::InvalidProjection)
     }
 
     fn pivot(&self, anchor: Anchor, pose: &Pose) -> Result<(Vec3, f64), Error> {
+        let link = match self.motion {
+            Motion::Ideal(t) => t.rig.linkage,
+            Motion::Rolling(t) => {
+                if anchor == Anchor::Rod && t.drive.load.is_none() { return Err(Error::InvalidProjection); }
+                t.drive.linkage
+            }
+        };
         let ([x, y], angle) = match anchor {
+            Anchor::Chassis => ([0.0,0.0], 0.0),
             Anchor::Rod => (pose.links.crank_pin_mm, pose.links.rod_rad),
-            Anchor::Rocker => (self.take.rig.linkage.pivot_mm, pose.links.rocker_rad),
+            Anchor::Rocker => (link.pivot_mm, pose.links.rocker_rad),
             Anchor::Shaft(id) => {
                 let (axis, _) = self.model.axis(id)?;
                 let slot = pose.angles_rad.binary_search_by_key(&id, |p| p.0)
@@ -47,10 +77,22 @@ impl<'a> Playback<'a> {
 
     /// Always transform the rest node. Random seeking has no accumulated drift.
     pub fn place(&self, rest: &Node, anchor: Anchor, index: usize) -> Result<Node, Error> {
-        let sample = self.take.samples.get(index).ok_or(Error::InvalidProjection)?;
-        let (origin, angle0) = self.pivot(anchor, &self.take.samples[0])?;
+        let mut node = self.place_local(rest,anchor,index)?;
+        let x = self.sample(index)?.1 - self.sample(0)?.1;
+        node.translation.x += x as f32 * self.units_per_mm;
+        if !node.translation.is_finite() { return Err(Error::InvalidProjection); }
+        Ok(node)
+    }
+
+    /// Keep subassemblies in their chassis frame when exporting a moving
+    /// parent. This avoids losing contact precision to long travel in f32.
+    pub fn place_local(&self, rest: &Node, anchor: Anchor, index: usize) -> Result<Node, Error> {
+        let sample = self.sample(index)?.0;
+        let rest_pose = self.sample(0)?.0;
+        let (origin, angle0) = self.pivot(anchor, rest_pose)?;
         let (target, angle) = self.pivot(anchor, sample)?;
-        let rotation = Quat::from_rotation_z((angle - angle0) as f32);
+        let (s,c) = ((angle-angle0)*0.5).sin_cos();
+        let rotation = Quat::from_xyzw(0.0,0.0,s as f32,c as f32);
         let mut node = rest.clone();
         node.translation = target + rotation * (rest.translation - origin);
         // The shaft model has no axial displacement. Preserve the layer

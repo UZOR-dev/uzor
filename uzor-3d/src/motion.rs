@@ -135,7 +135,7 @@ pub struct Train<'a> {
 }
 
 impl Linkage {
-    fn solve(self, origin: Point, angle: f64) -> Result<LinkPose, Error> {
+    pub(crate) fn solve(self, origin: Point, angle: f64) -> Result<LinkPose, Error> {
         let pin = add(origin, polar(self.radius_mm, angle));
         let v = sub(pin, self.pivot_mm);
         let d = norm(v);
@@ -157,6 +157,29 @@ impl Linkage {
             crank_pin_mm: pin, rod_end_mm, rocker_pin_mm: elbow, rod_rad,
             rocker_rad: (-arm.sin()).atan2(-arm.cos()), closure_error_mm: Some(error),
         })
+    }
+}
+
+pub(crate) struct Rates {
+    pub centre: Point,
+    pub rod: f64,
+    pub rocker: f64,
+}
+
+impl Linkage {
+    // Differentiate the two closed pin constraints. Centre motion is in
+    // metres per unit input angle. The spin derivatives are dimensionless.
+    pub(crate) fn rates(self, origin: Point, pose: LinkPose, crank_rate: f64) -> Rates {
+        let wrist = scale(perp(sub(pose.crank_pin_mm, origin)), crank_rate);
+        let arm = perp(sub(pose.rocker_pin_mm, self.pivot_mm));
+        let rod = sub(pose.rocker_pin_mm, pose.crank_pin_mm);
+        let rocker = dot(rod, wrist) / dot(rod, arm);
+        let elbow = scale(arm, rocker);
+        Rates {
+            centre: scale(add(wrist, elbow), 0.0005),
+            rod: dot(perp(rod), sub(elbow, wrist)) / dot(rod, rod),
+            rocker,
+        }
     }
 }
 
@@ -244,13 +267,8 @@ impl<'a> Train<'a> {
     fn closed_terms(&self, q: f64, base: Point, loads: Loads) -> Result<(LinkPose, Point), Error> {
         let link = self.rig.linkage;
         let pose = link.solve(self.origin, self.crank_phase + self.crank_rate * q)?;
-        let wrist = scale(perp(sub(pose.crank_pin_mm, self.origin)), self.crank_rate);
-        let arm = perp(sub(pose.rocker_pin_mm, link.pivot_mm));
-        let rod = sub(pose.rocker_pin_mm, pose.crank_pin_mm);
-        let rocker_rate = dot(rod, wrist) / dot(rod, arm);
-        let elbow = scale(arm, rocker_rate);
-        let centre = scale(add(wrist, elbow), 0.0005);
-        let rod_rate = dot(perp(rod), sub(elbow, wrist)) / dot(rod, rod);
+        let Rates { centre, rod: rod_rate, rocker: rocker_rate } =
+            link.rates(self.origin, pose, self.crank_rate);
         let j = base[0] + loads.rod_kg * (dot(centre, centre)
             + (link.rod_mm * 0.001 * rod_rate).powi(2) / 12.0)
             + loads.rocker_kg * (link.arm_mm * 0.001 * rocker_rate).powi(2) / 3.0;

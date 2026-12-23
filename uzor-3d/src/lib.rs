@@ -15,12 +15,15 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(feature = "gpu-proof")]
+pub mod capture;
 pub mod contact;
 #[cfg(feature = "controls")]
 pub mod controls;
 pub mod editor;
 pub mod motion;
 pub mod plate;
+pub mod rolling;
 #[cfg(feature = "urx")]
 pub mod urx;
 
@@ -206,6 +209,9 @@ pub enum Error {
     InconsistentLoop(MeshId),
     UnreachableLinkage(OccurrenceId),
     UnresolvedStep(u32),
+    InitialInterference { mesh: MeshId, teeth: [u32; 2], depth_mm: f64 },
+    ExcessPenetration { step: u32, mesh: MeshId, teeth: [u32; 2], depth_mm: f64 },
+    ContactNotConverged { step: u32, residual: f64 },
     InvalidProjection,
     NothingToUndo,
     AmbiguousAxis(OccurrenceId),

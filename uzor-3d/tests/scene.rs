@@ -3,6 +3,8 @@
 #![cfg(feature = "gpu-proof")]
 
 mod support;
+#[path = "support/film.rs"]
+mod film;
 use std::io::BufWriter;
 use std::path::Path;
 use std::sync::Arc;
@@ -51,15 +53,21 @@ fn accessor(doc: &mut Value, bin: &mut Vec<u8>, ty: &str, values: &[Vec<f32>]) -
     entries.len() - 1
 }
 
-// Append a fourth animation in the source node frame. All authored geometry,
-// materials, timestamps and the original three clips stay byte-identical in BIN.
+// Append a clip in the source node frame. Existing binary data stays intact.
+// A moving parent carries long translations in metres.
 fn append_clip(
     mut doc: Value, mut bin: Vec<u8>, bindings: &[(usize, Option<Anchor>)],
-    frames: &[Vec<Node>], times: &[Vec<f32>], path: &Path,
+    frames: &[Vec<Node>], times: &[Vec<f32>], path: &Path, motion: Value,
+    root_positions_m: Option<&[Vec<f32>]>,
 ) {
     let clock = accessor(&mut doc, &mut bin, "SCALAR", times);
     let mut channels = Vec::new();
     let mut samplers = Vec::new();
+    if let Some(positions) = root_positions_m {
+        let idx = accessor(&mut doc,&mut bin,"VEC3",positions);
+        channels.push(json!({"sampler":0,"target":{"node":0,"path":"translation"}}));
+        samplers.push(json!({"input":clock,"output":idx,"interpolation":"LINEAR"}));
+    }
     for (i, &(id, anchor)) in bindings.iter().enumerate() {
         if anchor.is_none() { continue; }
         let mut positions = Vec::new();
@@ -80,8 +88,7 @@ fn append_clip(
         }
     }
     doc["animations"].as_array_mut().unwrap().push(json!({
-        "name":"Ideal drive - 80 ms torque pulse", "channels":channels, "samplers":samplers,
-        "extras":{"source":"take.json","scope":"ideal_meshes_without_surface_contact"}
+        "name":motion["name"], "channels":channels, "samplers":samplers, "extras":motion["extras"]
     }));
     doc["buffers"][0]["byteLength"] = json!(bin.len());
     save_glb(doc, &bin, path);
@@ -100,14 +107,14 @@ fn save_glb(doc: Value, bin: &[u8], path: &Path) {
 
 // Keep the accepted geometry and takes intact in the source. In the trial,
 // reuse a single generated resource for every occurrence of each gear.
-fn trial(model: &uzor_3d::Assembly, src: &Path, dst: &Path) {
+fn trial(model: &uzor_3d::Assembly, src: &Path, dst: &Path, bore_mm: f64) {
     let data = std::fs::read(src).unwrap();
     let length = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
     let mut doc: Value = serde_json::from_slice(&data[20..20+length]).unwrap();
     let mut bin = data[28+length..].to_vec();
     for gear in &model.revision().design.parts {
         let profile = narrowed(gear.id, TRIAL_WIDTH);
-        let mesh = uzor_3d::urx::gear_mesh(gear,&profile,7.0,7.95,0.45,360).unwrap();
+        let mesh = uzor_3d::urx::gear_mesh(gear,&profile,bore_mm,7.95,0.45,360).unwrap();
         let positions: Vec<_> = mesh.vertices.iter().map(|v| v.pos.map(|x| x*0.02).to_vec()).collect();
         let normals: Vec<_> = mesh.vertices.iter().map(|v| v.normal.to_vec()).collect();
         let p = accessor(&mut doc,&mut bin,"VEC3",&positions);
@@ -151,6 +158,7 @@ fn trial(model: &uzor_3d::Assembly, src: &Path, dst: &Path) {
     doc["buffers"][0]["byteLength"] = json!(bin.len());
     doc["asset"]["extras"] = json!({
         "angular_width_fraction":TRIAL_WIDTH,
+        "bore_mm":bore_mm,
         "limits":"Experimental mesh. No rolling, axial fit, strength or print validation.",
     });
     save_glb(doc,&bin,dst);
@@ -246,10 +254,13 @@ fn bind_edition_and_render_ideal_drive() {
     }
     let glb = dir.join("Paperwing-ideal.glb");
     assert_ne!(asset, glb);
-    append_clip(doc, bytes[28 + length..].to_vec(), &bindings, &frames, &times, &glb);
+    append_clip(doc, bytes[28 + length..].to_vec(), &bindings, &frames, &times, &glb, json!({
+        "name":"Ideal drive - 80 ms torque pulse",
+        "extras":{"source":"take.json","scope":"ideal_meshes_without_surface_contact"}
+    }),None);
     assert_eq!(load_gltf(&device, &queue, &glb).unwrap().len(), 138);
     let candidate = dir.join("Paperwing-trial.glb");
-    trial(&model,&glb,&candidate);
+    trial(&model,&glb,&candidate,7.0);
     assert_eq!(load_gltf(&device,&queue,&candidate).unwrap().len(),138);
 
     let size = (WIDTH, HEIGHT);
