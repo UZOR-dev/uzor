@@ -161,7 +161,13 @@ A single ordinary case uses the following Dev payload.
 - Check `complete`, `missing`, `pending`, `replay.checked` and
   `replay.matched`. An observed A/B defect can be reproducible and complete.
   `first_failure` preserves a transient divergence even when the final
-  comparison passes. Execution errors carry a phase and position. Save
+  comparison passes. Each mount retains its original load incident with
+  `phase="load"`, `position=0`, `first` and both original `frame_ids`.
+  Reusing the mount keeps that incident across input, reset and replay.
+  Prior manual actions and earlier step failures cannot seed a new run.
+  A fresh mount starts its own observation history. Checkpoint zero always
+  describes the actual reset, which can have a clean `first` even after a
+  failed load. Execution errors carry a phase and position. Save
   `replay.mismatch` before deciding whether to recollect evidence.
 - The Framework host-call timeout is 10 seconds. Long runs yield at operation
   boundaries after 6 seconds on loopback or 7.6 seconds in the local lab.
