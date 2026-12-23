@@ -16,6 +16,218 @@ html,body,#boring{width:100%;height:100%;margin:0;display:block;overflow:hidden;
 // Transport only. All application state, drawing and event routing live in Rust.
 const template='<!doctype html>\n'+document.documentElement.outerHTML;
 const canvas=document.getElementById('boring');
+// An ADE block owns a stable, opaque guest. Rust supplies geometry in logical
+// pixels, including clipping. Moving a guest never reparents its DOM node.
+window.uzorADE=(()=>{
+    const hosts=new Map();
+    let pointerScript='';
+    let inbox='',attachment;
+    let queued=false;
+    function wake(){
+        if(queued)return;
+        queued=true;
+        requestAnimationFrame(()=>{queued=false;wasm_bindgen.ade_repaint?.()});
+    }
+    function attach(id){
+        const file=document.createElement('input');
+        file.type='file';file.accept='image/png,image/jpeg,image/webp,image/gif,video/*,.html,.htm,.txt,.md';
+        inbox='pending';
+        file.oncancel=()=>{inbox='';wake()};
+        file.onchange=async()=>{
+            const f=file.files[0];
+            if(!f){inbox='';wake();return}
+            const title=Array.from(f.name).slice(0,35).join('');
+            let content;
+            try{
+                if(f.type.startsWith('video/')||['image/png','image/jpeg','image/webp','image/gif'].includes(f.type)){
+                    content={kind:f.type.startsWith('video/')?'video':'image',title,src:'local'};
+                    attachment={id,file:f};
+                }else if(f.size<=96000&&/\.html?$/i.test(f.name)){
+                    content={kind:'web',title,height:296,scripts:true,html:await f.text(),fallback:'Локальный HTML · '+title};
+                }else if(f.size<=4096&&/\.(md|txt)$/i.test(f.name)){
+                    content={kind:'text',body:await f.text()};
+                }
+                inbox=JSON.stringify({id,content});
+            }catch{inbox='invalid'}
+            wake();
+        };
+        file.click();
+        return 'pending';
+    }
+    function detach(host){
+        if(host.node?.tagName==='VIDEO')host.node.pause();
+        if(host.blob)URL.revokeObjectURL(host.blob);
+        host.node?.remove();
+    }
+    function bridge(){
+        let state=null;
+        window.openai={
+            get widgetState(){return state},
+            notifyIntrinsicHeight(height){
+                if(Number.isFinite(height))parent.postMessage({type:'ade-size',height},'*');
+            },
+            setWidgetState(value){
+                const encoded=JSON.stringify(value);
+                if(!encoded||encoded.length>4096)return;
+                state=JSON.parse(encoded);
+                parent.postMessage({type:'ade-state',value:encoded},'*');
+            }
+        };
+        // Only a private guest receives local Uzor pointer coordinates.
+        addEventListener('message',e=>{
+            if(e.source!==parent)return;
+            if(e.data?.type==='ade-cursor')window.__uzorCursor?.(e.data.value);
+            if(e.data?.type==='ade-tap'){
+                const el=document.elementFromPoint(e.data.x,e.data.y);
+                el?.closest('button,input,summary,[role=button],label,[onclick]')?.click();
+            }
+        });
+        document.addEventListener('click',e=>{
+            if(e.target.closest?.('a[href]'))e.preventDefault();
+        },true);
+    }
+    addEventListener('message',e=>{
+        if(e.origin!=='null'||!['ade-state','ade-size'].includes(e.data?.type))return;
+        for(const h of hosts.values()){
+            if(h.c.kind!=='web'||!h.c.scripts||!h.node||e.source!==h.node.contentWindow)continue;
+            if(e.data.type==='ade-size'){
+                if(!h.side&&Number.isFinite(e.data.height)){
+                    h.height=Math.max(72,Math.min(720,Math.ceil(e.data.height)));
+                    wake();
+                }
+                break;
+            }
+            const data=e.data.value;
+            if(typeof data!=='string'||data.length>4096)return;
+            try{h.state=JSON.parse(data);wake()}catch{}
+            break;
+        }
+    });
+    function create(h){
+        const c=h.c;
+        let node;
+        if(c.kind==='web'){
+            node=document.createElement('iframe');
+            node.title=c.title;
+            node.referrerPolicy='no-referrer';
+            node.setAttribute('credentialless','');
+            node.setAttribute('sandbox',c.scripts?'allow-scripts':'');
+            node.setAttribute('allow',"camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
+            if(c.url){
+                let u;
+                try{u=new URL(c.url)}catch{return}
+                if(u.protocol!=='https:'||u.username||u.password||c.scripts)return;
+                node.src=u.href;
+            }else{
+                const policy="default-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; connect-src 'none'; script-src "+(c.scripts?"'unsafe-inline'":"'none'");
+                const styles='<style>:root{color-scheme:dark;--background:#191819;--foreground:#f1f1f2;--card:#252528;--card-foreground:var(--foreground);--muted-foreground:#aba9ac;--border:#38383d;--primary:#73d9c0;--accent:#60b6fb}body{margin:0;color:var(--foreground);background:var(--background);font:14px/1.5 system-ui,sans-serif}*{box-sizing:border-box}img,video,svg{max-width:100%}button,input,select{font:inherit}</style>';
+                const init=c.scripts?'<script>'+pointerScript+'\n;('+bridge.toString()+')();<\/script>':'';
+                node.srcdoc='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+styles+init+c.html;
+            }
+        }else if(c.kind==='image'){
+            node=document.createElement('img');node.alt=c.title;node.style.objectFit='contain';
+            node.onload=wake;
+            node.onerror=()=>{h.error=true;wake()};
+        }else{
+            node=document.createElement('video');node.playsInline=true;node.muted=true;
+            node.preload='metadata';node.loop=true;
+            node.style.objectFit='contain';
+            for(const event of ['loadedmetadata','durationchange','play','pause','seeked'])node.addEventListener(event,wake);
+            node.onerror=()=>{h.error=true;wake()};
+            if(c.src!=='local')node.src=c.src;
+        }
+        if(h.file){h.blob=URL.createObjectURL(h.file);node.src=h.blob;h.file=null}
+        h.node=node;
+        node.dataset.ade=String(h.id);
+        Object.assign(node.style,{position:'fixed',display:'none',border:'0',padding:'0',margin:'0',zIndex:'1'});
+        document.body.appendChild(node);
+    }
+    function post(h,data){h.node?.contentWindow?.postMessage(data,'*')}
+    function pick(h){
+        const input=document.createElement('input');input.type='file';input.accept=h.c.kind==='image'?'image/png,image/jpeg,image/webp,image/gif':'video/*';
+        h.pending=true;
+        input.oncancel=()=>{h.pending=false;wake()};
+        input.onchange=()=>{
+            h.pending=false;wake();
+            if(!input.files.length||hosts.get(h.id)!==h)return;
+            const v=h.node;
+            v.pause?.();if(h.blob)URL.revokeObjectURL(h.blob);
+            h.error=false;
+            h.blob=URL.createObjectURL(input.files[0]);
+            v.src=h.blob;
+        };
+        input.click();
+    }
+    function frame(data){
+        const base=canvas.getBoundingClientRect();
+        const slots=new Map(data.slots.map(s=>[s.id,s])),rows=[];
+        for(const h of hosts.values()){
+            const slot=slots.get(h.id);
+            if(slot&&!h.node)create(h);
+            const el=h.node;
+            if(!el)continue;
+            const web=el.tagName==='IFRAME';
+            if(!slot){
+                if(!web&&!el.paused)el.pause?.();
+                el.style.display='none';
+            }else{
+                const [x,y,w,g]=slot.rect,[cx,cy,cw,ch]=slot.clip;
+                h.x=x;h.y=y;h.side=slot.side;
+                const crop=[cy-y,x+w-cx-cw,y+g-cy-ch,cx-x].map(n=>Math.max(0,n)+'px').join(' ');
+                Object.assign(el.style,{left:(base.left+x)+'px',top:(base.top+y)+'px',width:w+'px',height:g+'px',
+                    clipPath:'inset('+crop+')',display:'block',pointerEvents:web&&!data.down?'auto':'none'});
+                if(web&&h.c.scripts){
+                    const p=data.cursor;
+                    const inside=p&&p[0]>=cx&&p[0]<cx+cw&&p[1]>=cy&&p[1]<cy+ch;
+                    post(h,{type:'ade-cursor',value:inside?[p[0]-x,p[1]-y,w,g,p[2],p[3],true]:null});
+                }
+            }
+            if(web){rows.push([h.id,'mounted',0,0,false,h.state??null,h.height??null]);continue}
+            if(el.tagName==='IMG'){
+                const status=h.pending?'pending':h.error?'error':el.naturalWidth?'ready':el.src?'loading':'empty';
+                if(status!=='ready')el.style.display='none';
+                rows.push([h.id,status,0,0,false,null,null]);continue;
+            }
+            const duration=Number.isFinite(el.duration)?Math.round(el.duration*1000):0;
+            const status=h.pending?'pending':h.error?'error':duration?'ready':el.src?'loading':'empty';
+            if(!duration)el.style.display='none';
+            rows.push([h.id,status,Math.round(el.currentTime*1000)||0,duration,!el.paused,null,null]);
+        }
+        return JSON.stringify(rows);
+    }
+    return (op,encoded)=>{
+        const data=JSON.parse(encoded);
+        if(op==='attach')return attach(data);
+        if(op==='inbox')return inbox;
+        if(op==='reject'){attachment=null;inbox='';return ''}
+        if(op==='clear'){
+            hosts.forEach(detach);hosts.clear();inbox='';attachment=null;
+        }else if(op==='model'){
+            pointerScript=data.cursor;
+            const next=new Set();
+            for(const {id,content:c} of data.blocks){
+                if(c.kind!=='web'&&!(c.kind==='image'&&c.src==='local')&&!(c.kind==='video'&&c.src!=='uzor:ridge'))continue;
+                next.add(id);
+                const old=hosts.get(id);
+                if(old&&JSON.stringify(old.c)===JSON.stringify(c))continue;
+                if(old)detach(old);
+                const host={id,c};
+                if(attachment?.id===id&&c.src==='local'){host.file=attachment.file;attachment=null;}
+                hosts.set(id,host);
+            }
+            for(const [id,h] of hosts)if(!next.has(id)){detach(h);hosts.delete(id)}
+        }else if(op==='frame')return frame(data);
+        else{
+            const h=hosts.get(op==='pick'?data:data[0]);
+            if(!h?.node)return '';
+            if(op==='tap'&&h.c.scripts)post(h,{type:'ade-tap',x:data[1]-h.x,y:data[2]-h.y});
+            if(op==='play'){if(data[1])h.node.play().catch(()=>{h.error=true;wake()});else h.node.pause()}
+            if(op==='seek'){h.node.pause();h.node.currentTime=data[1]/1000}
+            if(op==='pick')pick(h);
+        }
+        return '';
+    };
+})();
 // Passive page and local video transports. The layout and controls belong to Uzor.
 let site;
 window.uzorThreadSite=(url,x,y,w,h)=>{
@@ -130,7 +342,7 @@ function loadProject(file){
     if(!file||file.size>131072)return alert('Ожидается проект JSON до 128 КБ');
     file.text().then(text=>{
         const project=JSON.parse(text);
-        if(!['uzor.bs.app/1','uzor.bs.study/1'].includes(project.format))throw Error('Формат проекта');
+        if(!['uzor.bs.app/1','uzor.bs.study/1','uzor.bs.ade/1'].includes(project.format))throw Error('Формат проекта');
         if(!confirm('Открыть проект и заменить текущий сеанс?'))return;
         window.name='uzor.bs.open:'+text;
         location.reload();

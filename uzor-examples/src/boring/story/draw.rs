@@ -1,6 +1,7 @@
 use super::*;
 mod attachment;
 mod playback;
+mod blocks_view;
 
 const BG:&str="#19191b";
 const RAIL:&str="#202023";
@@ -78,10 +79,12 @@ fn rich(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64)->f64{
             let words=if link{vec![*part]}else{part.split_whitespace().collect()};
             let mut bold=false;
             for word in words{
-                if word.starts_with("**"){bold=true;}
-                let end_bold=word.ends_with("**");
-                let code=word.starts_with('`')&&word.ends_with('`');
-                let word=word.trim_matches('*').trim_matches('`');
+                let core=word.trim_end_matches(['.',',','!', '?',':',';',')','»']);
+                let suffix=&word[core.len()..];
+                if core.starts_with("**"){bold=true;}
+                let end_bold=core.ends_with("**");
+                let code=core.starts_with('`')&&core.ends_with('`');
+                let word=format!("{}{suffix}",core.trim_matches('*').trim_matches('`'));
                 let font=if code{"13px Inter"}else if bold{"bold 15px Inter"}else{"15px Inter"};
                 d.c.set_font(font);
                 let mut text=word.to_owned();
@@ -197,10 +200,12 @@ impl Boring{
         d.c.save();d.c.clip_rect(b.x,b.y,b.width,b.height);
         d.rect(if p.id==t.chat{BG}else{RAIL},b.x,b.y,b.width,b.height,0.);
         if p.id==t.chat{
-            if let Some(f)=&t.feed{self.playback_view(d,b,t,f);}
+            if !t.blocks.is_empty(){self.block_flow(d,b,t);}
+            else if let Some(f)=&t.feed{self.playback_view(d,b,t,f);}
             else if let Some(kind)=t.attachment{self.article(d,b,t,kind);}
             else{self.message(d,b,t);}
         }
+        else if p.id==t.side&&!t.blocks.is_empty(){self.block_side(d,b,t,false);}
         else if p.id==t.side{self.sources(d,b,t,false);}
         else if t.place==Place::Dock{
             let width=(b.width-32.).min(780.);
@@ -293,9 +298,19 @@ impl Boring{
         let r=Rect::new(x,b.bottom()-foot+5.,width,foot-15.);
         d.rect("#414146",r.x,r.y,r.width,r.height,18.);
         d.rect("#29292c",r.x+1.,r.y+1.,r.width-2.,r.height-2.,17.);
-        key(d,Act::Insert,Rect::new(x+7.,r.center_y()-17.,32.,34.),"",s.menu);
-        d.rect(TEXT,x+16.,r.center_y()-1.,14.,2.,1.);
-        d.rect(TEXT,x+22.,r.center_y()-7.,2.,14.,1.);
+        if t.blocks.is_empty(){
+            key(d,Act::Insert,Rect::new(x+7.,r.center_y()-17.,32.,34.),"",s.menu);
+            d.rect(TEXT,x+16.,r.center_y()-1.,14.,2.,1.);
+            d.rect(TEXT,x+22.,r.center_y()-7.,2.,14.,1.);
+        }else if cfg!(target_arch="wasm32")&&self.mount.is_none(){
+            let hot=hit(d,Act::Block(0,blocks::Op::Attach),Rect::new(x+6.,r.center_y()-17.,34.,34.));
+            let tone=if hot{TEXT}else{MUTED};
+            d.rect(tone,x+16.,r.center_y()-1.,14.,2.,1.);
+            d.rect(tone,x+22.,r.center_y()-7.,2.,14.,1.);
+        }else{
+            let hot=hit(d,Act::Down,Rect::new(x+6.,r.center_y()-17.,34.,34.));
+            d.mid("↓",x+23.,r.center_y(),18,if hot{TEXT}else{MUTED});
+        }
         let input=Rect::new(x+42.,r.y+3.,width-93.,r.height-6.);
         d.hit(A::Work(W::Compose(t.chat)),input.x,input.y,input.width,input.height);
         let value=self.work.typing.as_ref().filter(|(k,_)|*k==W::Compose(t.chat)).map(|(_,v)|format!("{v}│")).unwrap_or_else(||current.draft.clone());
@@ -447,6 +462,10 @@ impl Boring{
         if b.width<160.||b.height<136.{return}
         let s=&self.story;
         let mobile=b.width<700.||t.mobile||t.attachment.is_some();
+        if !t.blocks.is_empty()&&s.reader.is_none(){
+            self.block_overlay(d,b,t,first,mobile);
+            return
+        }
         if let Some(kind)=t.attachment.filter(|_|s.preview){
             self.lightbox(d,b,t,kind,first);
             return

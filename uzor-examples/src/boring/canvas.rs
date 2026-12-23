@@ -191,6 +191,13 @@ pub(super) const STYLE_ROWS:[(&str,&str,&[&str]);5]=[
     ("titles","Заголовки",&["Всегда","При наведении","Нет"]),
 ];
 impl Canvas {
+    // Keep deserialization defaults for partial legacy recipes. New work starts flush.
+    fn compact()->Self{
+        let mut c=Self::default();
+        c.frame.border=0;c.frame.radius=0;
+        c.seam.width=1;c.seam.gap=1;c.seam.color="#c1c6ce".into();
+        c
+    }
     pub fn style_index(&self,k:usize)->Option<usize>{
         match k{
             0=>[(0,0),(1,1),(3,3),(0,12)].iter().position(|v|*v==(self.seam.width,self.seam.gap)),
@@ -317,7 +324,7 @@ fn hit_zone(p:(f64,f64),r:Rect,outer:bool)->(Edge,Rect){
 impl Workshop {
     pub fn enable_canvas(&mut self){
         if self.doc.canvas.is_some(){return}
-        let mut canvas=Canvas::default();
+        let mut canvas=Canvas::compact();
         for p in &self.doc.panels{
             let edge=[Edge::Right,Edge::Left,Edge::Right,Edge::Bottom][p.zone];
             let _=canvas.dock(p.id,None,edge);
@@ -379,6 +386,8 @@ impl Workshop {
         if self.zoom.is_some()||!pointer::inside(view,p)||matches!(op,W::Move(_))&&c.drag==Dnd::Off{return None}
         let margin=22_f64.min(view.width.min(view.height)*0.1);
         let rim=!pointer::inside(view.inset(margin),p);
+        // The outer drop band remains reserved when panels have no decorative inset.
+        if rim&&c.drag==Dnd::Inside&&c.root.is_some(){return None}
         if c.root.is_none()||rim&&matches!(c.drag,Dnd::Both|Dnd::Outer|Dnd::EdgeTab){
             let (edge,mut rect)=hit_zone(p,view,true);
             if c.drag==Dnd::EdgeTab{
@@ -432,7 +441,7 @@ fn patched<T:Serialize+serde::de::DeserializeOwned>(t:&T,p:Value)->Result<T,Stri
 pub(super) fn spec()->Value{
     json!({"command":"bs/work/canvas","query":"bs-canvas","revision_required":true,
         "max_ops":64,"limit":LIMIT,"operations":["reset","add","dock","widget","remove","link","set","split","bar","frame","focus","play","pen"],
-        "default":Canvas::default(),"edges":["tab","left","right","top","bottom"],"drag":["inside","outer","both","off","edge_tab"],
+        "default":Canvas::compact(),"edges":["tab","left","right","top","bottom"],"drag":["inside","outer","both","off","edge_tab"],
         "feeds":["static","fixed","focus"],"toolbar_items":TOOLS,"visibility":["pinned","toggle","hover","hidden"],
         "side":["first","second"],"mode":["pinned","collapsed","hover","peek","locked"],"header":["always","hover","none"],
         "preview":["live","guide"],"chip_width":["equal","content"],"bar_height":[28,56],
@@ -478,7 +487,7 @@ impl Boring {
             match op{
                 Edit::Reset{name}=>{
                     if i!=0{return Err("reset must come first".into())}
-                    d=Document{name,dock:false,canvas:Some(Canvas::default()),..Document::default()};
+                    d=Document{name,dock:false,canvas:Some(Canvas::compact()),..Document::default()};
                     focus=0;edit=true;pen=false;
                 }
                 Edit::Add{id,kind,name,target,edge}=>{

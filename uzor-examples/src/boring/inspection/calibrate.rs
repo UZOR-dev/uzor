@@ -41,6 +41,7 @@ fn collection_plan()->Value{
             "terminal"=>"panel/1/primary","network"=>"panel/1/sheet/0",
             "thin"|"flush"=>"canvas/split/1",
             "thread-feed"=>"panel/thread/playback",
+            "thread-ade"=>"panel/thread/block/2/scrub",
             "thread-board"|"thread-report"=>"panel/thread/preview",
             "thread"|"thread-phone"|"thread-sheet"=>"panel/thread/grip",
             _=>"unassigned",

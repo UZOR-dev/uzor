@@ -1,0 +1,61 @@
+<style>
+* { box-sizing:border-box }
+body { margin:0; font:14px/1.45 system-ui,sans-serif; color:#f0f3f5; background:#191819 }
+main { padding:13px 0; display:grid; grid-template-columns:1fr auto; align-items:center; gap:5px; border-block:1px solid #363737 }
+small { color:#b4bec5; font-size:12px }
+strong { font-size:21px; font-weight:550; letter-spacing:-.4px }
+button { border:1px solid #52575b; border-radius:20px; background:transparent; color:inherit; font:inherit; cursor:pointer; padding:6px 12px }
+button:hover { background:#394344 }
+header { color:#81d6b1; font-size:11px; font-weight:650; letter-spacing:1.2px; grid-column:1/-1 }
+p { margin:0; grid-column:1/-1; color:#c0c6ca; font-size:13px }
+@media(max-width:355px){main{padding:10px 12px}strong{font-size:17px}small{display:block}button{font-size:12px}}
+section{display:none}
+@media(min-height:280px){
+  main{padding-inline:0}
+  section{display:block;margin-top:22px}
+  h2{font-size:14px;font-weight:600;margin:0 0 15px}
+  ol{list-style:none;padding:0;margin:0 0 12px}
+  li{position:relative;padding-left:22px;display:grid;grid-template-columns:1fr 52px;align-items:baseline;line-height:20px;gap:0 8px;min-height:60px}
+  li:before{content:'';position:absolute;left:4px;top:11px;width:1px;height:60px;background:#54645d}
+  li:last-child:before{display:none}
+  li:after{content:'';position:absolute;top:7px;left:0;width:7px;height:7px;border-radius:50%;background:#191819;border:1px solid #81d6b1}
+  li:last-child:after{background:#81d6b1}
+  time{text-align:right;font-variant-numeric:tabular-nums;color:#81d6b1}
+  li small{grid-column:1/-1;align-self:start;margin-top:-14px}
+  label{display:flex;align-items:center;gap:8px;color:#ceced0;font-size:13px;border-top:1px solid #363737;padding-top:14px}
+  input{accent-color:#81d6b1}
+}
+</style>
+<main><header>СЕВЕРНАЯ ТРОПА</header><div><strong id="arrival"></strong> <small>у озера</small></div>
+<button id="pace"></button><p id="walk"></p></main>
+<section><h2>План перехода</h2>
+<ol>
+  <li>Начало тропы<time></time><small>0 км · 620 м</small></li>
+  <li>Лесная поляна<time></time><small>3 км · 1 002 м</small></li>
+  <li>Перевал<time></time><small>6,5 км · 1 784 м</small></li>
+  <li>Верхний ручей<time></time><small>9 км · 1 325 м</small></li>
+  <li>Берег озера<time></time><small>12 км · 990 м</small></li>
+</ol>
+<label><input id="stop" type="checkbox"> 20 минут отдыха на перевале</label>
+</section>
+<script>
+const speeds=[3,4,5], stopAtPass=document.getElementById('stop')
+let i=window.openai.widgetState?.pace??1
+stopAtPass.checked=window.openai.widgetState?.rest??false
+function update(){
+  const rest=stopAtPass.checked
+  const at=km=>{
+    const minutes=390+Math.round(km*60/speeds[i])+(rest&&km>6.5?20:0)
+    return [Math.floor(minutes/60),minutes%60].map(n=>String(n).padStart(2,'0')).join(':')
+  }
+  document.querySelectorAll('time').forEach((el,j)=>el.textContent=at([0,3,6.5,9,12][j]))
+  document.getElementById('arrival').textContent=at(12)
+  document.getElementById('walk').textContent='Старт в 06:30 · 12 км · '+(rest?'остановка 20 мин':'без остановок')
+  document.getElementById('pace').textContent=speeds[i]+' км/ч'
+  window.openai.setWidgetState({pace:i,rest,arrival:at(12)})
+  window.openai.notifyIntrinsicHeight(document.querySelector('main').offsetHeight+4)
+}
+stopAtPass.onchange=update
+document.getElementById('pace').onclick=()=>{i=(i+1)%3;update()}
+update()
+</script>

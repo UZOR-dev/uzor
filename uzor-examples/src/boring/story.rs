@@ -9,6 +9,7 @@ use uzor_framework::{WindowId,WindowCmd,AppCommand,WindowSpec,SizePx};
 mod draw;
 mod media;
 mod feed;
+pub(crate) mod blocks;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -30,6 +31,8 @@ pub(crate) struct Thread{
     pub attachment:Option<Attachment>,
     #[serde(skip_serializing_if="Option::is_none")]
     pub feed:Option<feed::Feed>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub blocks:Vec<blocks::Block>,
 }
 impl Default for Thread{
     fn default()->Self{
@@ -39,7 +42,7 @@ impl Default for Thread{
             details:"- **CPU** обрабатывает один кадр за другим или делит работу на блоки.\n- **GPU** выполняет блоки параллельно. Общий буфер сокращает число копирований.\n- Для каждого режима сравниваем медиану трёх запусков одной сцены.".into(),
             source:"Методика замера".into(),title:"Производительность".into(),
             labels:["CPU · один поток","CPU · блоки","GPU · базовый","GPU · общий буфер"].map(String::from),
-            values:[750,3570,4270,4310],period:0,metric:0,row:3,clip:false,attachment:None,feed:None}
+            values:[750,3570,4270,4310],period:0,metric:0,row:3,clip:false,attachment:None,feed:None,blocks:vec![]}
     }
 }
 impl Thread{
@@ -47,6 +50,12 @@ impl Thread{
     pub fn validate(&self,doc:&Document)->Result<(),String>{
         for (id,kind) in [(self.chat,8),(self.side,5),(self.widget,1)]{
             if doc.get(id).map(|p|p.kind)!=Some(kind){return Err("invalid message slot".into())}
+        }
+        if !self.blocks.is_empty(){
+            if self.feed.is_some()||self.attachment.is_some()||self.place!=Place::Text||self.clip{
+                return Err("blocks require the inline slot".into())
+            }
+            blocks::validate(&self.blocks)?;
         }
         if let Some(record)=&self.feed{
             if self.attachment.is_some()||self.place!=Place::Text{return Err("feed requires an inline slot".into())}
@@ -70,14 +79,16 @@ impl Thread{
 
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub(crate) enum Act{
+    Block(u16,blocks::Op),
     Grip, Move, Period, Metric, Row(usize),Return,Reader(usize),Close,Insert,Browse,
     Previous,Playback,Next,Timeline,Info,
     Preview,Section(usize),Fit,Clip,Play,Seek,Panel,Link,Scroll,Dismiss,Up,Down,Slot,Target(Place),File,Wide,Video,
 }
 impl Act{
-    pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll)}
+    pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|Self::Block(_,blocks::Op::Scrub))}
     pub fn path(self)->String{
         match self{
+            Self::Block(id,op)=>format!("block/{id}/{}",op.key()),
             Self::Section(i)=>format!("section/{i}"),
             Self::Row(i)=>format!("row/{i}"),Self::Reader(i)=>format!("link/{i}"),
             Self::Target(p)=>format!("drop/{p:?}").to_lowercase(),
@@ -86,6 +97,7 @@ impl Act{
     }
     pub fn label(self)->&'static str{
         match self{
+            Self::Block(_,op)=>op.label(),
             Self::Playback=>"Пуск или пауза",Self::Previous=>"Предыдущий шаг",Self::Next=>"Следующий шаг",
             Self::Timeline=>"Позиция в записи",Self::Info=>"Сведения о записи",
             Self::Section(_)=>"Увеличить фрагмент",Self::Preview=>"Открыть иллюстрацию",Self::Fit=>"Весь лист",
@@ -105,6 +117,7 @@ pub(super) struct WindowInput{
 }
 #[derive(Default)]
 pub(super) struct Session{
+    pub(super) blocks:blocks::Runtime,
     player:feed::Player,
     pub(super) preview:bool,section:Option<usize>,sheet_bounds:Cell<Option<Rect>>,
     pub drag:Option<(f64,f64)>,pub target:Option<Place>,
@@ -146,11 +159,13 @@ impl Session{
 }
 impl Boring{
     pub(super) fn reset_thread(&mut self){
+        self.story.blocks.clear();
         Self::discard_video();
         if self.story.web{Self::site(None,None);}
         self.story=Session{main:self.story.main,child:self.story.child,..Session::default()};
     }
     pub(super) fn story_escape(&mut self)->bool{
+        if self.close_block(){return true}
         if self.story.drag.take().is_some(){
             self.story.target=None;self.trackers.clear();self.block_click=true;
         }else if self.story.preview||self.story.reader.is_some()||self.story.menu||self.story.materials{
@@ -172,7 +187,7 @@ impl Boring{
         if !child&&self.work.thread().is_some()&&self.work.overlay==Overlay::None{
             let dy=cx.view.scroll().1;
             let s=&mut self.story;
-            if s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none(){
+            if s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none()&&!s.blocks.shielded(){
                 if dy!=0.{s.scroll=(s.scroll-dy).clamp(0.,s.max.get());}
             }
         }
@@ -191,7 +206,14 @@ impl Boring{
                 if self.story.player.running(){cx.out.request_frame();}
             }
         }
+        if !child{
+            let rt=&mut self.story.blocks;
+            rt.reconcile(self.work.thread().map(|t|t.blocks.as_slice()).unwrap_or_default());
+            if rt.side.is_some(){rt.drawer=self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile);}
+            rt.begin();
+        }
         self.frame(cx,now);
+        if !child&&self.sync_blocks(){cx.out.request_frame();}
         if !child&&self.story.player.running(){cx.out.request_frame();}
         if !child&&self.story.web{
             let area=self.story.web_rect.get().filter(|_|self.work.overlay==Overlay::None);
@@ -230,7 +252,11 @@ impl Boring{
     }
     fn story_url(&self,i:usize)->Option<&str>{
         let id=self.work.thread()?.chat;
-        let msg=if i==5{&self.work.thread()?.intro}
+        let msg=if let Some(key)=i.checked_sub(100000){
+            let item=self.work.thread()?.blocks.iter().find(|b|b.id as usize==key)?;
+            let blocks::Content::Text{body}=&item.content else{return None};
+            body
+        }else if i==5{&self.work.thread()?.intro}
             else if i==6{&self.work.thread()?.details}
             else{&self.work.live[&id].messages.get(i.checked_sub(10)?)?.1};
         Some(link_parts(msg)?.2)
@@ -240,7 +266,7 @@ impl Boring{
         let s=&self.story;
         json!({"revision":self.revision,"model":t,"feed":t.and_then(|t|t.feed.as_ref()).map(|f|s.player.state(f)),"rates":t.map(Thread::rates),"cursor":self.app_pointer(),
             "clock_ms":self.clock,"projection_ms":s.drag.map(|_|self.clock%3000),
-            "preview":s.preview,"section":s.section,"sheet_bounds":s.sheet_bounds.get().map(rect_json),
+            "blocks":s.blocks.state(t,self.clock),"preview":s.preview,"section":s.section,"sheet_bounds":s.sheet_bounds.get().map(rect_json),
             "drag":s.drag,"target":s.target,"scroll":s.scroll,"max_scroll":s.max.get(),"reader":s.reader,"playing":s.playing,"time_ms":s.playhead(self.clock),"video_duration_ms":s.video_length,
             "child":s.child.map(|w|w.0),"main":s.main.map(|w|w.0),"detached":s.detached,
             "child_controls":s.child_input.hits.iter().map(|(a,r)|json!({"id":a.id(self),"rect":rect_json(*r)})).collect::<Vec<_>>(),
@@ -260,6 +286,7 @@ impl Boring{
         self.work.select(id);self.work.remember(old);
     }
     pub(super) fn story_action(&mut self,op:Act){
+        if let Act::Block(id,action)=op{self.block_action(id,action);return}
         use Act::*;
         let s=&mut self.story;
         let open=s.menu;
@@ -314,6 +341,11 @@ impl Boring{
             Drag::Move{pos,..}=>(pos,false),
             Drag::End{pos,..}=>(if self.story.touch{pos}else{self.work.pointer.unwrap_or(pos)},true),
         };
+        if let Act::Block(id,blocks::Op::Scrub)=act{
+            self.block_seek(id,p.0);
+            if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
+            return
+        }
         let s=&mut self.story;
         match act{
             Act::Grip=>{
@@ -367,7 +399,7 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
     let mut c=Canvas::default();c.shell=false;
     for bar in &mut c.bars{bar.visibility=Visibility::Hidden;}
     let attachment=match key{"thread-report"=>Some(Attachment::Report),"thread-board"=>Some(Attachment::Board),_=>None};
-    let live=key=="thread-feed"||attachment.is_some()||matches!(key,"thread"|"thread-phone"|"thread-sheet");
+    let live=key=="thread-ade"||key=="thread-feed"||attachment.is_some()||matches!(key,"thread"|"thread-phone"|"thread-sheet");
     let mobile=matches!(key,"thread-phone"|"thread-sheet");
     let mut doc=Document{name:if live{"Разговор"}else{"Монтаж"}.into(),menu:false,dock:false,..Document::default()};
     let items=if live{[(1,8,"Чат"),(2,5,"Материалы"),(3,1,"Диаграмма")]}
@@ -405,6 +437,14 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
             t.intro="Передал запись между двумя обработчиками и сохранил результат каждого шага.".into();
             t.details="Состояние можно проверить на любом шаге. Перемотка сохраняет исходные данные.".into();
             doc.name="Ход обработки".into();
+        }
+        if key=="thread-ade"{
+            doc.name="Профиль маршрута".into();
+            t.heading="Маршрут через перевал".into();
+            t.blocks=blocks::sample();
+            if let Some(Tile::Split{percent,seam,..})=&mut c.root{
+                *percent=78;seam.color="#303032".into();
+            }
         }
         c.thread=Some(t);
         c.background="#19191b".into();

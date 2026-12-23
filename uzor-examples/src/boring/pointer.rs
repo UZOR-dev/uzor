@@ -35,6 +35,8 @@ impl Boring{
     pub(crate) fn app_layer(&self,a:A)->&'static str{
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest)))=>"web",
+            A::Work(W::Story(story::Act::Block(..)))=>"inline",
             A::Work(W::Story(_))=>"message",
             A::Work(W::Ink)=>"ink",
             A::Work(W::Split(..)|W::Cross(_)|W::Rail(_)|W::Move(_))=>"dock",
@@ -49,6 +51,8 @@ impl Boring{
             A::Work(W::Cross(_))=>Icon::Move,
             A::Work(W::Split(_,false))=>Icon::ResizeVertical,
             A::Work(W::Ink)=>Icon::Crosshair,
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Scrub)))=>Icon::Crosshair,
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Zoom)))=>Icon::ZoomIn,
             A::Work(W::Adjust(_)|W::Ratio(3)|W::Scroll(_))=>Icon::ResizeVertical,
             A::Work(W::Ratio(_)|W::Slide(_))=>Icon::ResizeHorizontal,
             A::Work(W::Write(_)|W::Compose(_))=>Icon::Text,

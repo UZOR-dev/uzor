@@ -77,7 +77,14 @@ impl Boring{
         let (document,recipe,jobs)=if let Some(source)=source{
             if source.len()>131072{return Err("project exceeds 128 KiB".into());}
             let root:Value=serde_json::from_str(source).map_err(|e|e.to_string())?;
-            if root["format"]=="uzor.bs.study/1"{
+            if root["format"]=="uzor.bs.ade/1"{
+                story::blocks::open(&mut work,root)?;
+                let parsed=Recipe::parse(None)?;
+                if json!({"format":"uzor.bs.app/1","study":parsed.0,"app":work.doc.json()}).to_string().len()>131072{
+                    return Err("expanded ADE project exceeds 128 KiB".into())
+                }
+                parsed
+            }else if root["format"]=="uzor.bs.study/1"{
                 study_only=true;
                 work.apply(W::Trial,&[]);
                 Recipe::parse(Some(source))?
@@ -280,6 +287,7 @@ impl Page for Boring{
             if c["revision"].as_u64()!=Some(self.revision){return Err("stale revision".into());}
             if self.trackers.iter().any(|(_,t)|t.active()){return Err("gesture in progress".into());}
             if c["id"]=="bs/work/canvas"{return self.edit_canvas(c)}
+            if c["id"]=="bs/work/blocks"{return self.edit_blocks(c)}
             if c["id"]=="bs/work/compose"{
                 #[cfg(feature="boring-inspection")]
                 if self.desk.is_some(){return Err("close inspection first".into())}

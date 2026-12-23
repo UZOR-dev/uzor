@@ -5,6 +5,80 @@ use uzor::input::ModifierKeys;
 use std::collections::BTreeSet;
 
 fn page(h:&Host<Boring>)->&Boring {&h.runtime().app().page}
+#[test]
+fn ade_packet_accepts_inline_png_and_rejects_bad_sources(){
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    let mut image=vec![];
+    let mut encoder=png::Encoder::new(&mut image,2,1);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header().unwrap().write_image_data(&[40,50,70,0,1,2]).unwrap();
+    let mut input=json!({"format":"uzor.bs.ade/1","heading":"Message","blocks":[
+        {"id":5,"content":{"kind":"image","title":"A","src":format!("data:image/png;base64,{}",STANDARD.encode(&image))}},
+        {"id":2,"content":{"kind":"web","title":"B","height":110,"html":"<p>Text</p>","fallback":"Text"}}
+    ]});
+    let app=Boring::open(Some(&input.to_string())).unwrap();
+    let saved=app.project();
+    assert_eq!(saved,Boring::open(Some(&saved.to_string())).unwrap().project());
+    let mut h=open(app);
+    work(&mut h,W::Story(story::Act::Block(5,story::blocks::Op::Zoom)));
+    assert_eq!(page(&h).thread_state()["blocks"]["lightbox"],5);
+    input["blocks"][0]["content"]["src"]=json!("data:image/png;base64,YQ==");
+    assert!(Boring::open(Some(&input.to_string())).is_err());
+}
+#[test]
+fn new_canvas_has_one_pixel_seam_and_separate_grip(){
+    let mut b=Boring::open(None).unwrap();b.blank();
+    let c=b.work.doc.canvas.as_ref().unwrap();
+    assert_eq!((c.seam.width,c.seam.gap,c.seam.hit,c.frame.border,c.frame.radius),(1,1,12,0,0));
+}
+#[test]
+fn ade_reorder_is_atomic_and_keeps_instances_by_id(){
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut rt=story::blocks::Runtime::default();
+    let model=app.work.thread().unwrap().blocks.clone();
+    rt.reconcile(&model);
+    app.story.blocks=rt;
+    let mut blocks=json!(model);
+    blocks.as_array_mut().unwrap().reverse();
+    let change=|v:&Value,rev:u64|json!({"id":"bs/work/blocks","revision":rev,"blocks":v});
+    app.edit(&change(&blocks,0)).unwrap().unwrap();
+    assert_eq!(app.thread_state()["blocks"]["items"][0]["id"],7);
+    let saved=app.project();
+    assert_eq!(Boring::open(Some(&saved.to_string())).unwrap().project(),saved);
+    assert!(app.edit(&change(&blocks,0)).unwrap().is_err());
+    for bad in [
+        json!({"id":2,"content":{"kind":"text","body":"duplicate"}}),
+        json!({"id":9,"content":{"kind":"web","url":"file:///bad","height":180,"title":"page","fallback":"text"}}),
+        json!({"id":9,"content":{"kind":"web","url":"https://example.test","height":180,"title":"page","fallback":"text","scripts":true}}),
+        json!({"id":9,"content":{"kind":"image","title":"bad","src":"data:image/png;base64,AAAA"}}),
+        json!({"id":9,"content":{"kind":"plot","title":"bad","unit":"x","values":[5,8],"x":["x"],"initial":0}})
+    ]{
+        let mut next=blocks.clone();next[0]=bad;
+        assert!(app.edit(&change(&next,app.revision)).unwrap().is_err());
+        assert_eq!(app.project(),saved);
+    }
+}
+#[test]
+fn ade_virtual_pointer_works_across_overlay_and_side(){
+    use story::{Act,blocks::Op};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut h=open(app);
+    let op=|id,k|W::Story(Act::Block(id,k));
+    let r=rect(&h,A::Work(op(2,Op::Scrub)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.x+1.,r.center_y()));
+    assert_eq!(page(&h).thread_state()["blocks"]["items"][1]["selected"],0);
+    work(&mut h,op(5,Op::Expand));
+    work(&mut h,op(4,Op::Zoom));
+    assert_eq!(page(&h).thread_state()["blocks"]["lightbox"],4);
+    assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(op(2,Op::Scrub))));
+    let b=rect(&h,A::Work(op(4,Op::Shield)));
+    click_at(&mut h,b.x+11.,b.center_y());
+    assert_eq!(page(&h).thread_state()["blocks"]["lightbox"],Value::Null);
+    assert_eq!(page(&h).thread_state()["blocks"]["side"],5);
+    work(&mut h,op(0,Op::Close));
+    assert_eq!(page(&h).thread_state()["blocks"]["side"],Value::Null);
+    assert_eq!(page(&h).thread_state()["blocks"]["items"][1]["selected"],0);
+}
 fn rect(h:&Host<Boring>,a:A)->Rect{
     page(h).hits.iter().find(|(k,_)|*k==a).unwrap_or_else(||panic!("missing {a:?}: {:?}",page(h).hits.iter().map(|(op,_)|op).take(48).collect::<Vec<_>>())).1
 }

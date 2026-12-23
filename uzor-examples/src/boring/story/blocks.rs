@@ -1,0 +1,375 @@
+//! Ordered ADE message content. IDs are local to the document, never array indices.
+//! Only declarative input is persisted. Browsing, selection and playback belong to a session.
+use super::*;
+use std::collections::{BTreeMap,BTreeSet};
+use base64::{Engine,engine::general_purpose::STANDARD};
+#[cfg(target_arch="wasm32")]
+use wasm_bindgen::prelude::*;
+
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Block {
+    pub id:u16,
+    pub content:Content,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Message { format:String,heading:String,blocks:Vec<Block> }
+pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String>{
+    let Message{format,heading,blocks}=serde_json::from_value(source).map_err(|e|e.to_string())?;
+    if format!="uzor.bs.ade/1"||blocks.is_empty()||heading.chars().any(char::is_control){
+        return Err("invalid ADE message".into())
+    }
+    super::sample(work,"thread-ade");
+    work.welcome=false;
+    work.doc.name=heading.chars().take(28).collect();
+    let t=work.doc.canvas.as_mut().unwrap().thread.as_mut().unwrap();
+    t.heading=heading;t.blocks=blocks;
+    work.doc=Document::parse(&work.doc.json())?;
+    Ok(())
+}
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub(crate) enum Content {
+    Text { body:String },
+    Plot { title:String, unit:String, values:Vec<i32>, x:Vec<String>, initial:usize },
+    Image { title:String, src:String },
+    Video { title:String, src:String },
+    Web { title:String, height:u16, #[serde(default)] html:String, #[serde(default)] url:String,
+        #[serde(default)] scripts:bool, fallback:String },
+}
+impl Content {
+    pub fn title(&self)->&str {
+        match self {
+            Self::Text{..}=>"Текст",
+            Self::Plot{title,..}|Self::Image{title,..}|Self::Video{title,..}|Self::Web{title,..}=>title,
+        }
+    }
+    pub fn kind(&self)->&'static str {
+        match self {
+            Self::Text{..}=>"text",Self::Plot{..}=>"plot",Self::Image{..}=>"image",
+            Self::Video{..}=>"video",Self::Web{..}=>"web",
+        }
+    }
+}
+
+pub(super) fn sample()->Vec<Block>{
+    use Content::*;
+    vec![
+        Block{id:1,content:Text{body:"Самый крутой участок начинается на **пятом километре**. После перевала тропа спускается к озеру.".into()}},
+        Block{id:2,content:Plot{title:"Профиль высоты".into(),unit:"м".into(),
+            values:vec![620,684,700,795,838,956,1002,974,1090,1280,1450,1510,1660,1784,1725,1580,1490,1360,1325,1190,1095,1080,1015,980,990],
+            x:(0..=24).map(|i|if i%2==0{format!("{} км",i/2)}else{format!("{},5 км",i/2)}).collect(),initial:13}},
+        Block{id:3,content:Text{body:"**Седловина на рассвете**\nСлева остаётся вершина, а справа впервые становится видно воду.".into()}},
+        Block{id:4,content:Image{title:"Вид на озеро".into(),src:"uzor:ridge".into()}},
+        Block{id:5,content:Web{title:"Путеводитель".into(),height:128,html:include_str!("guide.html").into(),
+            url:String::new(),scripts:true,fallback:"Северная тропа · 12 км. До перевала 6,5 км. Выбери темп, чтобы узнать время прибытия к озеру.".into()}},
+        Block{id:6,content:Video{title:"Смена света на перевале".into(),src:"uzor:ridge".into()}},
+        Block{id:7,content:Text{body:"На последнем отрезке перепад высот меньше 40 м. Здесь хорошо видно, как тропа огибает берег.".into()}},
+    ]
+}
+pub(super) struct Bitmap { pub w:u32,pub h:u32,pub pixels:Vec<u8> }
+fn decode(src:&str)->Option<Bitmap>{
+    let bytes=STANDARD.decode(src.strip_prefix("data:image/png;base64,")?).ok()?;
+    let mut decoder=png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_limits(png::Limits{bytes:16*1024*1024});
+    decoder.set_transformations(png::Transformations::EXPAND|png::Transformations::STRIP_16);
+    let mut reader=decoder.read_info().ok()?;
+    let (w,h)=reader.info().size();
+    if w==0||h==0||w>4096||h>4096||w.checked_mul(h)?>4_000_000{return None}
+    let mut buf=vec![0;reader.output_buffer_size()];
+    let info=reader.next_frame(&mut buf).ok()?;
+    let pixels=match info.color_type{
+        png::ColorType::Rgba=>buf,
+        png::ColorType::Rgb=>buf.chunks_exact(3).flat_map(|p|[p[0],p[1],p[2],255]).collect(),
+        png::ColorType::Grayscale=>buf.iter().flat_map(|v|[*v,*v,*v,255]).collect(),
+        png::ColorType::GrayscaleAlpha=>buf.chunks_exact(2).flat_map(|p|[p[0],p[0],p[0],p[1]]).collect(),
+        _=>return None,
+    };
+    (pixels.len()==(w*h*4) as usize).then_some(Bitmap{w,h,pixels})
+}
+pub(super) fn validate(items:&[Block])->Result<(),String>{
+    let mut ids=BTreeSet::new();
+    if !(1..=48).contains(&items.len()){return Err("expected 1..48 blocks".into())}
+    let plain=|s:&str,n:usize|!s.trim().is_empty()&&s.len()<=n&&!s.chars().any(|c|c.is_control()&&c!='\n');
+    let mut bytes=0;
+    for b in items{
+        use Content::*;
+        if b.id==0||!ids.insert(b.id)||!plain(b.content.title(),150){return Err("invalid or duplicate block ID or title".into())}
+        let ok=match &b.content{
+            Text{body}=>plain(body,4096),
+            Plot{unit,x,values,initial,..}=>plain(unit,32)&&(2..=256).contains(&x.len())&&x.len()==values.len()
+                &&*initial<x.len()&&x.iter().all(|v|plain(v,48)),
+            Image{src,..}=>matches!(src.as_str(),"uzor:ridge"|"local")||decode(src).is_some_and(|im|{bytes+=im.pixels.len();bytes<=32*1024*1024}),
+            Video{src,..}=>matches!(src.as_str(),"uzor:ridge"|"local")||
+                ["data:video/mp4;base64,","data:video/webm;base64,"].iter().any(|prefix|
+                    src.strip_prefix(prefix).is_some_and(|v|!v.is_empty()&&STANDARD.decode(v).is_ok())),
+            Web{height,html,url,scripts,fallback,..}=>{
+                let remote=url.strip_prefix("https://").is_some_and(|rest|!rest.is_empty()&&url.len()<=2048
+                    &&!url.contains(['@','\\','\n'])&&!url.chars().any(char::is_whitespace));
+                (72..=720).contains(height)&&plain(fallback,1000)&&
+                    (url.is_empty()&&!html.trim().is_empty()&&html.len()<=96000||
+                     html.is_empty()&&remote&&!*scripts)
+            }
+        };
+        if !ok{return Err(format!("invalid {} block {}",b.content.kind(),b.id))}
+    }
+    Ok(())
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Op { Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Play,Jump,Pick,Panel,Attach }
+impl Op{
+    pub fn key(self)->&'static str{
+        match self{Self::Attach=>"attach",Self::Scrub=>"scrub",Self::Expand=>"expand",Self::Back=>"back",Self::Zoom=>"zoom",
+            Self::Close=>"close",Self::Shield=>"shield",Self::Start=>"start",Self::Guest=>"guest",
+            Self::Play=>"play",Self::Jump=>"jump",Self::Pick=>"pick",Self::Panel=>"panel"}
+    }
+    pub fn label(self)->&'static str{
+        match self{Self::Attach=>"Добавить файл",Self::Scrub=>"Перемотка или выбор точки",Self::Expand=>"Открыть справа",Self::Back=>"В ленту",
+            Self::Zoom=>"Увеличить изображение",Self::Close=>"Закрыть",Self::Shield=>"Закрыть по фону",
+            Self::Start=>"Запустить встроенную страницу",Self::Guest=>"Страница",Self::Play=>"Пуск или пауза",
+            Self::Jump=>"К блоку",Self::Pick=>"Загрузить файл",Self::Panel=>"Материалы"}
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Control{
+    pub selected:Option<usize>,pub active:bool,pub started:Option<u64>,pub offset:u64,
+    pub duration:u64,pub status:String,pub guest:Value,pub intrinsic:Option<u16>,
+}
+impl Control{
+    pub fn time(&self,now:u64)->u64{
+        let d=self.duration.max(1);
+        (self.offset+self.started.map_or(0,|t|now.saturating_sub(t)))%d
+    }
+}
+#[derive(Default)]
+pub(crate) struct Runtime{
+    pub side:Option<u16>,pub(super) lightbox:Option<u16>,pub(super) drawer:bool,
+    pub(super) controls:BTreeMap<u16,Control>,
+    pub(super) boxes:RefCell<BTreeMap<u16,Rect>>,
+    pub(super) images:RefCell<BTreeMap<u16,Bitmap>>,
+    pub(super) placements:RefCell<Vec<Value>>,
+    pub(super) tracks:RefCell<BTreeMap<u16,Rect>>,
+    pub(super) view:Cell<Option<Rect>>,
+    model:Vec<Block>,
+    importing:bool,
+    reveal:bool,
+}
+#[cfg(target_arch="wasm32")]
+#[wasm_bindgen]
+extern "C"{
+    #[wasm_bindgen(catch,js_name=uzorADE)]
+    fn send(action:&str,data:&str)->Result<String,JsValue>;
+}
+fn port(_action:&str,_data:Value)->String{
+    #[cfg(target_arch="wasm32")]
+    {send(_action,&_data.to_string()).unwrap_or_default()}
+    #[cfg(not(target_arch="wasm32"))]
+    {String::new()}
+}
+impl Runtime{
+    pub fn shielded(&self)->bool{self.lightbox.is_some()||self.drawer}
+    pub fn clear(&mut self){
+        if !self.model.is_empty(){port("clear",Value::Null);}
+        *self=Self::default();
+    }
+    pub fn begin(&self){
+        self.placements.borrow_mut().clear();
+        self.boxes.borrow_mut().clear();
+        self.tracks.borrow_mut().clear();
+        self.view.set(None);
+    }
+    // Reconcile before paint, including undo and full document replacement.
+    pub fn reconcile(&mut self,items:&[Block]){
+        if self.model==items{return}
+        let same=|id:u16|items.iter().any(|b|b.id==id&&self.model.contains(b));
+        self.controls.retain(|id,_|same(*id));
+        self.images.get_mut().retain(|id,_|same(*id));
+        if self.side.is_some_and(|id|!same(id)){self.side=None;self.drawer=false;}
+        if self.lightbox.is_some_and(|id|!same(id)){self.lightbox=None;}
+        if items.is_empty(){self.drawer=false;}
+        for block in items{
+            if same(block.id){continue}
+            let control=self.controls.entry(block.id).or_default();
+            match &block.content{
+                Content::Plot{initial,..}=>control.selected=Some(*initial),
+                Content::Image{src,..}=>if let Some(im)=decode(src){self.images.get_mut().insert(block.id,im);},
+                Content::Web{scripts,url,..}=>control.active=!*scripts&&url.is_empty(),
+                Content::Video{src,..} if src=="uzor:ridge"=>control.duration=12000,
+                _=>{}
+            }
+        }
+        #[cfg(target_arch="wasm32")]
+        port("model",json!({"blocks":items,"cursor":uzor_framework::automation::web_cursor_script()}));
+        self.model=items.to_vec();
+    }
+    pub fn state(&self,thread:Option<&Thread>,now:u64)->Value{
+        let items=thread.map(|t|t.blocks.as_slice()).unwrap_or_default();
+        let rows:Vec<_>=items.iter().map(|b|{
+            let state=self.controls.get(&b.id);
+            json!({"id":b.id,"kind":b.content.kind(),"rect":self.boxes.borrow().get(&b.id).copied().map(rect_json),
+                "track":self.tracks.borrow().get(&b.id).copied().map(rect_json),
+                "selected":state.and_then(|c|c.selected),"active":state.is_some_and(|c|c.active),
+                "time_ms":state.map(|c|c.time(now)),"playing":state.is_some_and(|c|c.started.is_some()),
+                "duration_ms":state.map(|c|c.duration),"status":state.map(|c|c.status.as_str()),
+                "guest":state.map(|c|&c.guest),"intrinsic":state.and_then(|c|c.intrinsic)})
+        }).collect();
+        json!({"items":rows,"side":self.side,"drawer":self.drawer,"lightbox":self.lightbox,
+            "viewport":self.view.get().map(rect_json),"surfaces":*self.placements.borrow(),
+            "web_host":cfg!(target_arch="wasm32")})
+    }
+}
+
+impl Boring{
+    pub(in crate::boring) fn edit_blocks(&mut self,c:&Value)->Result<Value,String>{
+        #[cfg(feature="boring-inspection")]
+        if self.desk.is_some(){return Err("close inspection first".into())}
+        if self.console||self.down||self.work.overlay!=Overlay::None||self.work.typing.is_some()
+            ||self.story.blocks.shielded()||self.story.menu||self.story.reader.is_some(){
+            return Err("finish the active interaction first".into())
+        }
+        let raw=c.get("blocks").ok_or("missing blocks")?;
+        if raw.to_string().len()>131072{return Err("blocks exceed project budget".into())}
+        let items:Vec<Block>=serde_json::from_value(raw.clone()).map_err(|e|e.to_string())?;
+        let mut doc=self.work.doc.clone();
+        let t=doc.canvas.as_mut().and_then(|c|c.thread.as_mut()).filter(|t|!t.blocks.is_empty()).ok_or("open thread-ade first")?;
+        t.blocks=items;
+        if t.blocks.is_empty(){return Err("empty block list".into())}
+        validate(&t.blocks)?;
+        let mut project=self.project();project["app"]=doc.json();
+        if project.to_string().len()>131072{return Err("project exceeds 128 KiB".into())}
+        let old=std::mem::replace(&mut self.work.doc,doc);
+        self.work.remember(old);
+        self.story.blocks.reconcile(&self.work.thread().unwrap().blocks);
+        self.story.blocks.begin();
+        self.hits.clear();
+        self.log(A::Work(W::Canvas),"bs/work/blocks".into(),2,String::new());
+        Ok(json!({"revision":self.revision,"count":self.work.thread().unwrap().blocks.len()}))
+    }
+    pub(super) fn close_block(&mut self)->bool{
+        let rt=&mut self.story.blocks;
+        if rt.lightbox.take().is_some(){return true}
+        if self.story.reader.is_some()||self.story.menu{return false}
+        if rt.drawer||rt.side.is_some(){rt.side=None;rt.drawer=false;return true}
+        false
+    }
+    pub(super) fn block_seek(&mut self,id:u16,x:f64){
+        let rt=&mut self.story.blocks;
+        let Some(r)=rt.tracks.borrow().get(&id).copied()else{return};
+        let u=((x-r.x)/r.width.max(1.)).clamp(0.,1.);
+        let Some(c)=rt.controls.get_mut(&id)else{return};
+        let Some(block)=rt.model.iter().find(|b|b.id==id)else{return};
+        match &block.content{
+            Content::Plot{values,..}=>c.selected=Some((u*(values.len()-1) as f64).round() as usize),
+            Content::Video{src,..}=>{
+                c.offset=(u*c.duration.saturating_sub(1) as f64) as u64;
+                c.started=None;
+                if src!="uzor:ridge"{port("seek",json!([id,c.offset]));}
+            }
+            _=>{}
+        }
+    }
+    pub(super) fn block_action(&mut self,id:u16,op:Op){
+        let narrow=self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile);
+        let rt=&mut self.story.blocks;
+        let p=self.work.pointer;
+        match op{
+            Op::Attach=>{
+                if rt.model.len()>=48{self.work.notice="В ленте уже 48 блоков".into();self.notice_at=self.clock;return}
+                if let Some(key)=(1..=u16::MAX).find(|key|!rt.controls.contains_key(key)){
+                    rt.importing=port("attach",json!(key))=="pending";
+                }
+            }
+            Op::Scrub=>if let Some((x,_))=p{self.block_seek(id,x)},
+            Op::Expand=>{
+                rt.side=Some(id);rt.drawer=narrow;
+                if !narrow{
+                    if let Some(Tile::Split{mode,..})=self.work.doc.canvas.as_mut().and_then(|c|c.root.as_mut()){
+                        if *mode==Mode::Collapsed{*mode=Mode::Pinned;}
+                    }
+                }
+            }
+            Op::Panel=>{
+                if narrow{rt.drawer=!rt.drawer;rt.side=None;}
+                else if let Some(Tile::Split{mode,..})=self.work.doc.canvas.as_mut().and_then(|c|c.root.as_mut()){
+                    *mode=if *mode==Mode::Collapsed{Mode::Pinned}else{Mode::Collapsed};
+                    rt.side=None;
+                }
+            }
+            Op::Zoom=>rt.lightbox=Some(id),
+            Op::Back|Op::Close|Op::Shield=>{self.close_block();}
+            Op::Jump=>{
+                if let (Some(b),Some(v))=(rt.boxes.borrow().get(&id),rt.view.get()){
+                    self.story.scroll=(self.story.scroll+(b.y-v.y-10.)).clamp(0.,self.story.max.get());
+                }
+                rt.drawer=false;
+            }
+            Op::Guest=>if let Some((x,y))=p{port("tap",json!([id,x,y]));},
+            Op::Start|Op::Play|Op::Pick=>{
+                let Some(c)=rt.controls.get_mut(&id)else{return};
+                if op==Op::Start{c.active=true;}
+                else if op==Op::Pick{port("pick",json!(id));}
+                else{
+                    c.offset=c.time(self.clock);
+                    c.started=if c.started.is_some(){None}else{Some(self.clock)};
+                    port("play",json!([id,c.started.is_some()]));
+                }
+            }
+        }
+    }
+    pub(super) fn sync_blocks(&mut self)->bool{
+        if std::mem::take(&mut self.story.blocks.reveal){self.story.follow_post=true;}
+        if self.story.blocks.importing{
+            let next=port("inbox",Value::Null);
+            if next=="pending"{return false}
+            self.story.blocks.importing=false;
+            if let Some(t)=self.work.thread().filter(|_|!next.is_empty()){
+                let mut blocks=json!(t.blocks);
+                blocks.as_array_mut().unwrap().push(serde_json::from_str(&next).unwrap_or_default());
+                match self.edit_blocks(&json!({"blocks":blocks})){
+                    Ok(_)=>self.story.blocks.reveal=true,
+                    Err(_)=>{
+                        port("reject",Value::Null);
+                        self.work.notice="Файл не подходит или проект превышает 128 КБ".into();
+                        self.notice_at=self.clock;
+                    }
+                }
+                return true
+            }
+        }
+        let rt=&mut self.story.blocks;
+        if rt.model.is_empty(){return false}
+        let hide=self.console||self.work.overlay!=Overlay::None||self.story.menu||self.story.reader.is_some()
+            ||self.mount.is_some()||self.meter.enabled;
+        if hide{rt.placements.borrow_mut().clear();}
+        // A release can open a modal after the canvas layout has been painted.
+        // Retire stale guest hit surfaces in that very tick, before the next paint.
+        else if let Some(id)=rt.lightbox{
+            rt.placements.borrow_mut().retain(|slot|slot["id"]==id&&slot["side"]==true);
+        }else if rt.drawer{
+            rt.placements.borrow_mut().retain(|slot|slot["side"]==true);
+        }
+        #[cfg(target_arch="wasm32")]
+        {
+            let cursor=self.take.pointer.get().map(|f|json!([f.point.x,f.point.y,f.icon.css_name(),f.size()]));
+            let response=port("frame",json!({"slots":*rt.placements.borrow(),"down":self.down,"cursor":cursor}));
+            let mut changed=false;
+            if let Ok(rows)=serde_json::from_str::<Vec<(u16,String,u64,u64,bool,Value,Option<u16>)>>(&response){
+                for (id,status,at,len,running,guest,height) in rows{
+                    if let Some(c)=rt.controls.get_mut(&id){
+                        let height=height.map(|h|h.clamp(72,720));
+                        changed|=c.status!=status||c.duration!=len||running!=c.started.is_some()||height!=c.intrinsic;
+                        c.intrinsic=height;
+                        c.status=status;c.duration=len;c.guest=guest;
+                        c.offset=at;
+                        c.started=running.then_some(self.clock);
+                    }
+                }
+            }
+            if changed{return true}
+        }
+        rt.controls.values().any(|c|c.started.is_some())
+    }
+}
