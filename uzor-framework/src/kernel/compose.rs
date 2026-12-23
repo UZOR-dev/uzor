@@ -317,6 +317,15 @@ impl<S: Spec> Kernel<S> {
         let focus_before = self.input.view().window(win).map(|v| (v.focused.clone(), v.focus_visible));
         let fx = self.input.apply(InputOp::EndFrame { win, now });
         self.conduct_input(now, fx);
+        if self.touch_win == Some(win) {
+            if let Some(at) = self.touch_tap {
+                let current = self.input.view().coordinator(win).and_then(|c| c.pointer_registration_at(at.x, at.y));
+                if self.last_touch_owner != Some((win, current)) {
+                    self.touch_tap = None;
+                    self.last_touch_owner = None;
+                }
+            }
+        }
         // Hover evaluated here is painted by the NEXT compose (like clicks below);
         // without a follow-up frame the hover state shows one input late.
         // Same for focus: a Tab resolved here moves the ring on the next compose,
