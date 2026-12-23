@@ -38,6 +38,13 @@ fn ade_trace_drag_filter_search_and_shared_sidebar(){
     assert!(range[0].as_u64().unwrap().abs_diff(2220)<70&&range[1].as_u64().unwrap().abs_diff(7770)<70,"{range}");
     drag(&mut h,at(0.48),at(0.58));
     assert!(item(&h)["trace"]["range_ms"][0].as_u64().unwrap()>3100);
+    assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(cmd(Search))));
+    work(&mut h,cmd(Row(2)));
+    assert!(page(&h).story.blocks.full.is_none());
+    assert_eq!(item(&h)["selected"],2);
+    work(&mut h,cmd(Row(2)));
+    assert_eq!(page(&h).story.blocks.full,Some(2));
+    let cmd=|op|W::Story(Act::Data(2,true,op));
     work(&mut h,cmd(Reset));
     work(&mut h,cmd(Alerts));
     assert_eq!(item(&h)["trace"]["visible"],json!([0,2,3]));
@@ -47,14 +54,54 @@ fn ade_trace_drag_filter_search_and_shared_sidebar(){
     h.advance(0.03);
     assert_eq!(item(&h)["trace"]["visible"],json!([0,2]));
     work(&mut h,cmd(Clear));
-    work(&mut h,W::Story(Act::Block(2,Op::Expand)));
     work(&mut h,W::Story(Act::Data(2,true,In)));
-    assert_eq!(page(&h).thread_state()["cursor"]["surface"],"sidebar");
-    work(&mut h,W::Story(Act::Block(2,Op::Back)));
+    assert_eq!(page(&h).thread_state()["cursor"]["surface"],"modal");
+    work(&mut h,W::Story(Act::Block(2,Op::Pin)));
+    assert_eq!(page(&h).story.blocks.side,Some(2));
+    assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(cmd(Search))));
     assert_eq!(item(&h)["trace"]["range_ms"],json!([2775,8325]));
     assert_eq!(item(&h)["selected"],2);
+    work(&mut h,cmd(Row(2)));
+    assert_eq!(page(&h).thread_state()["cursor"]["surface"],"sidebar");
+    work(&mut h,cmd(Row(2)));
+    assert_eq!(page(&h).story.blocks.full,Some(2));
     work(&mut h,cmd(Fold));
     assert_eq!(item(&h)["trace"]["visible"],json!([0]));
+    work(&mut h,W::Story(Act::Block(0,Op::Close)));
+    assert_eq!(page(&h).story.blocks.side,Some(2));
+}
+#[test]
+fn figures_use_one_model_and_isolate_double_click_from_drag_and_backdrop(){
+    use story::{Act,data::Command::Cell,blocks::Op};
+    let mut packet=data_packet();
+    packet["blocks"].as_array_mut().unwrap().drain(..2);
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    let act=|op|W::Story(Act::Block(3,op));
+    let row=W::Story(Act::Data(3,false,Cell(1)));
+    work(&mut h,act(Op::Lift));
+    assert!(page(&h).story.blocks.side.is_none());
+    work(&mut h,row);work(&mut h,row);
+    assert_eq!(page(&h).story.blocks.full,Some(3));
+    assert!(page(&h).hits.iter().all(|(a,_)|page(&h).app_layer(*a)=="modal"));
+    work(&mut h,act(Op::Numbers));
+    work(&mut h,act(Op::RowScale));
+    click_at(&mut h,5.,15.);
+    assert!(page(&h).story.blocks.full.is_none());
+    let item=&page(&h).thread_state()["blocks"]["items"][0];
+    assert_eq!(item["selected"],1);
+    assert_eq!(item["series"],json!({"by_row":true,"numbers":false}));
+    let r=rect(&h,A::Work(row));
+    let zone=page(&h).story.regions.borrow().iter().find(|(p,_)|*p==story::Place::Side).unwrap().1;
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(zone.center_x(),zone.center_y()));
+    assert_eq!(page(&h).story.blocks.side,Some(3));
+    let other=W::Story(Act::Data(3,true,Cell(2)));
+    work(&mut h,other);work(&mut h,other);
+    assert_eq!(page(&h).story.blocks.full,Some(3));
+    send(&mut h,[InputEvent::Key(KeyInput{code:KeyCode::Escape,text:None,mods:ModifierKeys::default(),state:KeyState::Down})]);
+    h.advance(0.03);
+    assert!(page(&h).story.blocks.full.is_none());
+    assert_eq!(page(&h).story.blocks.side,Some(3));
+    assert_eq!(page(&h).thread_state()["blocks"]["items"][0]["selected"],2);
 }
 #[test]
 fn ade_float_runs_across_paragraph_ids_and_clears_before_the_next_figure(){
@@ -87,6 +134,43 @@ fn ade_float_runs_across_paragraph_ids_and_clears_before_the_next_figure(){
     let after=page(&h).thread_state()["blocks"]["items"].clone();
     assert_eq!(after[0]["selected"],1);
     assert_eq!(after[4]["selected"],8);
+}
+#[test]
+fn companion_uses_space_only_on_request_and_roundtrips_an_explicit_sidebar(){
+    use story::{Act,blocks::Op};
+    let mut packet=data_packet();
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    let split=|h:&Host<Boring>|page(h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Split(1,_))));
+    assert!(!split(&h));
+    let toggle=W::Story(Act::Block(0,Op::Panel));
+    work(&mut h,toggle);assert!(split(&h));
+    work(&mut h,toggle);assert!(!split(&h));
+    let lift=W::Story(Act::Block(2,Op::Lift));
+    work(&mut h,lift);work(&mut h,lift);
+    assert_eq!(page(&h).story.blocks.full,Some(2));
+    work(&mut h,W::Story(Act::Block(2,Op::Pin)));
+    assert!(split(&h));
+    work(&mut h,W::Story(Act::Block(0,Op::Close)));
+    assert!(!split(&h));
+    packet["auto_side"]=json!(false);
+    let saved=Boring::open(Some(&packet.to_string())).unwrap().project();
+    let h=open(Boring::open(Some(&saved.to_string())).unwrap());
+    assert!(split(&h));
+}
+#[test]
+fn plot_double_click_and_scrub_are_distinct_and_keep_the_same_selection(){
+    use story::{Act,blocks::Op};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut h=open(app);
+    let cmd=|op|W::Story(Act::Block(2,op));
+    let r=rect(&h,A::Work(cmd(Op::Scrub)));
+    drag(&mut h,Point::new(r.x+12.,r.center_y()),Point::new(r.right()-12.,r.center_y()));
+    assert!(page(&h).story.blocks.full.is_none());
+    work(&mut h,cmd(Op::Scrub));work(&mut h,cmd(Op::Scrub));
+    assert_eq!(page(&h).story.blocks.full,Some(2));
+    work(&mut h,cmd(Op::Peak));
+    work(&mut h,W::Story(Act::Block(0,Op::Close)));
+    assert_eq!(page(&h).thread_state()["blocks"]["items"][1]["selected"],13);
 }
 #[test]
 fn ade_trace_categories_do_not_hide_overlapping_spans(){
@@ -163,7 +247,11 @@ fn ade_panel_body_preserves_its_commands_without_a_second_dock_or_frame(){
     let saved=app.project();
     assert_eq!(Boring::open(Some(&saved.to_string())).unwrap().project(),saved);
     let mut h=open(app);
+    assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Period(11,_)))));
+    work(&mut h,W::Inspect(11,5));work(&mut h,W::Inspect(11,5));
+    assert_eq!(page(&h).story.blocks.full,Some(7));
     work(&mut h,W::Period(11,2));
+    work(&mut h,W::Story(story::Act::Block(0,story::blocks::Op::Close)));
     assert_eq!(page(&h).work.live[&11].route,2);
     assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Move(11)))));
     assert!(!page(&h).work.canvas.layout.borrow().groups.iter().any(|(id,_)|*id==11));

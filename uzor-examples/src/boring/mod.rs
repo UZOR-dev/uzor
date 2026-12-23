@@ -250,6 +250,7 @@ impl Boring{
         else if self.console{self.terminal(&mut d,b.width,b.height,0.,"Boring",None);}
         else if let Some(browse)=&self.browsing{self.collection_view(&mut d,b.width,b.height,browse.index);}
         else{self.work_view(&mut d,b.width,b.height,0.,false);}
+        if !self.story.in_child&&!self.console{self.full_figure(&mut d,b.width,b.height);}
         d.c.restore();
         d.hits
     }
@@ -309,6 +310,12 @@ impl Page for Boring{
     }
     fn on_key(&mut self,key:&KeyInput)->bool{
         if key.state!=KeyState::Down{return false;}
+        if self.story.blocks.full.is_some(){
+            if key.code==KeyCode::Escape{self.story_escape();return true}
+            if self.data_key(key){return true}
+            self.full_navigation(key.code);
+            return true
+        }
         #[cfg(feature="boring-inspection")]
         if self.desk.is_some(){
             let i=match key.code{KeyCode::Escape=>0,KeyCode::F9=>5,_=>return false};

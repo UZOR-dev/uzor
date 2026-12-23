@@ -34,11 +34,12 @@ impl Boring{
     }
     pub(crate) fn app_layer(&self,a:A)->&'static str{
         use story::{blocks::Op,Place};
+        if self.story.blocks.full.is_some()&&!self.story.in_child{return "modal"}
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Detail)))=>"web",
             A::Work(W::Story(story::Act::Data(_,true,_)|
-                story::Act::Block(_,Op::PaceDetail|Op::Rest|Op::Trace|Op::Point(_)|Op::Shift|Op::FloatBody)))=>{
+                story::Act::Block(_,Op::PaceDetail|Op::Rest|Op::Trace|Op::Point(_)|Op::Shift|Op::FloatBody|Op::Companion|Op::Candle(_))))=>{
                 match self.story.blocks.spot{
                     Place::Window=>"window",Place::Side=>"sidebar",Place::Dock=>"dock",Place::Text=>"inline",
                 }
@@ -60,6 +61,9 @@ impl Boring{
             A::Work(W::Cross(_))=>Icon::Move,
             A::Work(W::Split(_,false))=>Icon::ResizeVertical,
             A::Work(W::Ink)=>Icon::Crosshair,
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::FloatBody|story::blocks::Op::Shield)))=>Icon::Default,
+            A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Cell(_)|story::data::Command::Row(_))))=>
+                if pressed&&self.story.blocks.full.is_none(){Icon::Grabbing}else{Icon::PointingHand},
             A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Search)))=>Icon::Text,
             A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Left|story::data::Command::Right)))=>Icon::ResizeHorizontal,
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Scrub|story::blocks::Op::Trace)))=>Icon::Crosshair,

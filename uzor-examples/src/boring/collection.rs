@@ -26,7 +26,7 @@ pub(super) const SAMPLES:[Sample;18]=[
     Sample{key:"thread-board",name:"Раскадровка",pattern:None,hint:"Открой лист из чата или перейди по ссылке сразу к одному из шести кадров."},
     Sample{key:"thread-feed",name:"Лента событий",pattern:None,hint:"Нажми «Сначала», останови запись и потяни ползунок. На одиннадцатом шаге ответ занимает три строки."},
     Sample{key:"thread-ade",name:"Лента ADE",pattern:None,hint:"Потяни точку на профиле. Увеличь рисунок или открой страницу справа."},
-    Sample{key:"thread-trace",name:"Время и нагрузка",pattern:None,hint:"Выдели интервал на верхней диаграмме. Найди отменённую задачу."},
+    Sample{key:"thread-trace",name:"Время и нагрузка",pattern:None,hint:"Выбери событие. Двойной щелчок откроет инструменты. Потяни заголовок вправо, чтобы закрепить."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -39,6 +39,9 @@ pub(super) fn catalogue()->Value{
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
         "canvas":canvas::spec(),
         "blocks":{"id":"bs/work/blocks","template":"thread-ade","requires":["revision","blocks"],
+            "presentations":{"template":"thread-trace","kinds":["plot","trace","series","panel:candles"],
+                "click":"select","double_tap":"full","drag":"companion","state":"blocks.full",
+                "close":["escape","backdrop","block/0/close"],"auto_side":true},
             "kinds":["text","plot","panel","image","video","web","trace","series"],"state":"bs-thread","limit":48},
         "templates":SAMPLES.iter().enumerate().map(|(i,s)|json!({
             "key":s.key,"name":s.name,"try":s.hint,"command":format!("bs/{}",W::Pick(i).path())

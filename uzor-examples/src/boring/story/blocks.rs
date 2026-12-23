@@ -20,12 +20,12 @@ pub(crate) enum Flow { #[default] Full, Left, Right }
 impl Flow {fn full(&self)->bool{*self==Self::Full}}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Message { format:String,heading:String,blocks:Vec<Block>,#[serde(default)] panels:Vec<LibraryPanel> }
+struct Message { format:String,heading:String,blocks:Vec<Block>,auto_side:Option<bool>,#[serde(default)] panels:Vec<LibraryPanel> }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LibraryPanel { id:Id,name:String,kind:String,#[serde(default)] from:Option<Id> }
 pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String>{
-    let Message{format,heading,blocks,panels}=serde_json::from_value(source).map_err(|e|e.to_string())?;
+    let Message{format,heading,blocks,auto_side,panels}=serde_json::from_value(source).map_err(|e|e.to_string())?;
     if format!="uzor.bs.ade/1"||blocks.is_empty()||heading.chars().any(char::is_control){
         return Err("invalid ADE message".into())
     }
@@ -34,6 +34,7 @@ pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String
     work.doc.name=heading.chars().take(28).collect();
     let t=work.doc.canvas.as_mut().unwrap().thread.as_mut().unwrap();
     t.heading=heading;t.blocks=blocks;
+    t.auto_side=auto_side.unwrap_or(true);
     let chat=t.chat;
     for LibraryPanel{id,name,kind,from} in panels{
         if work.doc.panels.len()>=canvas::LIMIT||work.doc.get(id).is_some(){return Err("duplicate or excess panel".into())}
@@ -151,10 +152,15 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Op { Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Play,Jump,Pick,Panel,Attach,
+    Body,Companion,Pin,ResetView,Numbers,RowScale,Previous,Peak,Next,FocusRange,Candle(usize),
     Lift,Shift,Detail,Trace,FloatBody,Pace,PaceDetail,Rest,Point(usize) }
 impl Op{
     pub fn key(self)->&'static str{
         match self{Self::Pace=>"pace",Self::PaceDetail=>"detail-pace",Self::Rest=>"rest",Self::Point(_)=>"point",
+            Self::Body=>"body-inline",Self::Companion=>"body-detail",Self::Candle(_)=>"candle",
+            Self::Pin=>"full/pin",Self::ResetView=>"full/reset",Self::Numbers=>"full/numbers",
+            Self::RowScale=>"full/scale",Self::Previous=>"full/previous",Self::Peak=>"full/peak",
+            Self::Next=>"full/next",Self::FocusRange=>"full/focus",
             Self::Lift=>"lift",Self::Shift=>"shift",Self::Detail=>"detail",Self::Trace=>"trace",Self::FloatBody=>"body",
             Self::Attach=>"attach",Self::Scrub=>"scrub",Self::Expand=>"expand",Self::Back=>"back",Self::Zoom=>"zoom",
             Self::Close=>"close",Self::Shield=>"shield",Self::Start=>"start",Self::Guest=>"guest",
@@ -162,7 +168,12 @@ impl Op{
     }
     pub fn label(self)->&'static str{
         match self{Self::Pace|Self::PaceDetail=>"Сменить скорость",Self::Rest=>"Остановка на перевале",Self::Point(_)=>"Выбрать точку",
-            Self::Lift=>"Показать рядом или перетащить",Self::Shift=>"Перенести вид",Self::Detail=>"Второй вид",
+            Self::Body|Self::Companion|Self::Lift=>"Перетащить или открыть двойным щелчком",
+            Self::Pin=>"Закрепить или убрать боковой вид",Self::ResetView=>"Сбросить вид",
+            Self::Numbers=>"Показать или скрыть числа",Self::RowScale=>"Изменить шкалу по строкам",
+            Self::Previous=>"Предыдущая точка",Self::Next=>"Следующая точка",Self::Peak=>"Максимум",
+            Self::FocusRange=>"Интервал выбранного события",Self::Candle(_)=>"Выбрать свечу",
+            Self::Shift=>"Перенести вид",Self::Detail=>"Второй вид",
             Self::Trace=>"Выбор точки в панели",Self::FloatBody=>"Окно виджета",
             Self::Attach=>"Добавить файл",Self::Scrub=>"Перемотка или выбор точки",Self::Expand=>"Открыть справа",Self::Back=>"Оставить в ленте",
             Self::Zoom=>"Увеличить изображение",Self::Close=>"Закрыть",Self::Shield=>"Закрыть по фону",
@@ -194,6 +205,12 @@ impl Control{
 }
 #[derive(Default)]
 pub(crate) struct Runtime{
+    pub(in crate::boring) full:Option<u16>,
+    pub(super) summary:bool,
+    pub(super) full_rect:Cell<Option<Rect>>,
+    pub(super) full_track:Cell<Option<Rect>>,
+    pub(super) full_scroll:f64,
+    pub(super) full_max:Cell<f64>,
     pub(super) search:Option<(u16,bool)>,
     pub(super) lines:RefCell<BTreeMap<u16,Vec<Value>>>,
     pub side:Option<u16>,pub(super) lightbox:Option<u16>,pub(super) drawer:bool,
@@ -228,7 +245,16 @@ fn port(_action:&str,_data:Value)->String{
 impl Runtime{
     pub fn at(&self,p:Place)->bool{self.side.is_some()&&self.spot==p}
     pub fn dismiss(&mut self){self.search=None;self.side=None;self.spot=Place::Text;self.drawer=false;self.reveal_origin=None;}
-    pub fn shielded(&self)->bool{self.lightbox.is_some()||self.drawer}
+    pub fn shielded(&self)->bool{self.lightbox.is_some()||self.drawer||self.full.is_some()}
+    pub(super) fn exit_full(&mut self){
+        self.full=None;self.search=None;
+        self.full_rect.set(None);self.full_track.set(None);
+        self.full_scroll=0.;self.full_max.set(0.);
+    }
+    pub(super) fn track(&self,id:u16,detail:bool)->Option<Rect>{
+        if !detail{return self.tracks.borrow().get(&id).copied()}
+        if self.full==Some(id){self.full_track.get()}else{self.detail_track.get()}
+    }
     pub fn clear(&mut self){
         if !self.model.is_empty(){port("clear",Value::Null);}
         *self=Self::default();
@@ -253,6 +279,7 @@ impl Runtime{
         if self.search.is_some_and(|(id,_)|!same(id)){self.search=None;}
         self.images.get_mut().retain(|id,_|same(*id));
         let dismiss=self.side.is_some_and(|id|!same(id));
+        let close=self.full.is_some_and(|id|!same(id));
         if self.lightbox.is_some_and(|id|!same(id)){self.lightbox=None;}
         if items.is_empty(){self.drawer=false;}
         for block in items{
@@ -277,12 +304,13 @@ impl Runtime{
             }
         }
         if dismiss{self.dismiss();}
+        if close{self.exit_full();}
         #[cfg(target_arch="wasm32")]
         port("model",json!({"blocks":items,"cursor":uzor_framework::automation::web_cursor_script()}));
         self.model=items.to_vec();
     }
-    pub fn state(&self,thread:Option<&Thread>,now:u64)->Value{
-        let items=thread.map(|t|t.blocks.as_slice()).unwrap_or_default();
+    pub fn state(&self,work:&Workshop,now:u64)->Value{
+        let items=work.thread().map(|t|t.blocks.as_slice()).unwrap_or_default();
         let rows:Vec<_>=items.iter().map(|b|{
             let state=self.controls.get(&b.id);
             let trace=match (&b.content,state){
@@ -291,6 +319,13 @@ impl Runtime{
             };
             json!({"id":b.id,"kind":b.content.kind(),"rect":self.boxes.borrow().get(&b.id).copied().map(rect_json),
                 "trace":trace,"lines":self.lines.borrow().get(&b.id),
+                "views":b.supports_views(work).then_some(["inline","companion","full"]),
+                "candles":if let Content::Panel{panel,..}=b.content{
+                    work.live.get(&panel).filter(|_|b.supports_views(work)).map(|l|
+                        json!({"period":work.route(panel),"index":l.inspect.unwrap_or(31)}))
+                }else{None},
+                "series":state.filter(|_|matches!(b.content,Content::Series{..})).map(|c|
+                    json!({"numbers":!c.data.hide_numbers,"by_row":c.data.by_row})),
                 "track":self.tracks.borrow().get(&b.id).copied().map(rect_json),
                 "selected":state.and_then(|c|c.selected),"active":state.is_some_and(|c|c.active),
                 "time_ms":state.map(|c|c.time(now)),"playing":state.is_some_and(|c|c.started.is_some()),
@@ -299,6 +334,8 @@ impl Runtime{
                 "flow":b.flow,"intrinsic":state.and_then(|c|c.intrinsic)})
         }).collect();
         json!({"items":rows,"side":self.side.filter(|_|self.spot==Place::Side),"drawer":self.drawer,"lightbox":self.lightbox,
+            "full":self.full.map(|id|json!({"id":id,"rect":self.full_rect.get().map(rect_json),
+                "track":self.full_track.get().map(rect_json),"scroll":self.full_scroll,"max_scroll":self.full_max.get()})),
             "detail":self.side.map(|id|json!({"id":id,"place":self.spot,"rect":self.detail_rect.get().map(rect_json),
                 "track":self.detail_track.get().map(rect_json)})),
             "lifting":self.lifting,"phantom":self.phantom.get().map(rect_json),
@@ -335,6 +372,7 @@ impl Boring{
     }
     pub(super) fn close_block(&mut self)->bool{
         let rt=&mut self.story.blocks;
+        if rt.full.is_some(){rt.exit_full();return true}
         if rt.lifting.take().is_some(){
             rt.cancelled_lift=true;
             self.story.drag=None;self.story.target=None;self.trackers.clear();self.block_click=true;
@@ -349,7 +387,7 @@ impl Boring{
         let mobile=self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile);
         let rt=&mut self.story.blocks;
         let Some(block)=rt.model.iter().find(|b|b.id==id)else{return};
-        if !matches!(block.content,Content::Plot{..}|Content::Web{..}|Content::Trace{..}|Content::Series{..}){return}
+        if !matches!(block.content,Content::Web{..})&&!block.supports_views(&self.work){return}
         let child=place==Place::Window&&cfg!(not(target_arch="wasm32"))&&self.mount.is_none();
         if place==Place::Text{
             rt.dismiss();
@@ -371,7 +409,7 @@ impl Boring{
     }
     pub(super) fn block_seek(&mut self,id:u16,x:f64,detail:bool){
         let rt=&mut self.story.blocks;
-        let track=if detail{rt.detail_track.get()}else{rt.tracks.borrow().get(&id).copied()};
+        let track=rt.track(id,detail);
         let Some(r)=track else{return};
         let u=((x-r.x)/r.width.max(1.)).clamp(0.,1.);
         let Some(c)=rt.controls.get_mut(&id)else{return};
@@ -399,7 +437,12 @@ impl Boring{
                 }
             }
             Op::Scrub|Op::Trace=>if let Some((x,_))=p{self.block_seek(id,x,op==Op::Trace)},
+            Op::Lift if rt.model.iter().any(|b|b.id==id&&b.supports_views(&self.work))=>{}
             Op::Expand|Op::Lift=>self.locate_block(id,Place::Side),
+            Op::Body|Op::Companion=>{}
+            Op::Candle(_)|Op::Pin|Op::ResetView|Op::Numbers|Op::RowScale|Op::Previous|Op::Peak|Op::Next|Op::FocusRange=>{
+                self.view_control(id,op);
+            }
             Op::Point(index)=>{
                 if let Some(c)=rt.controls.get_mut(&id){c.selected=Some(index);}
             }
@@ -413,6 +456,10 @@ impl Boring{
             Op::Shift|Op::FloatBody=>{}
             Op::Panel=>{
                 if narrow{let open=!rt.drawer;rt.dismiss();rt.drawer=open;}
+                else if self.work.thread().is_some_and(|t|t.auto_side){
+                    if rt.at(Place::Side){rt.dismiss();rt.summary=false;}
+                    else{rt.summary=!rt.summary;}
+                }
                 else if let Some(Tile::Split{mode,..})=self.work.doc.canvas.as_mut().and_then(|c|c.root.as_mut()){
                     *mode=if *mode==Mode::Collapsed{Mode::Pinned}else{Mode::Collapsed};
                     if rt.spot==Place::Side{rt.dismiss();}
@@ -463,7 +510,7 @@ impl Boring{
         if rt.model.is_empty(){return false}
         let hide=self.console||self.work.overlay!=Overlay::None||self.story.menu||self.story.reader.is_some()
             ||self.mount.is_some()||self.meter.enabled;
-        if hide{rt.placements.borrow_mut().clear();}
+        if hide||rt.full.is_some(){rt.placements.borrow_mut().clear();}
         // A release can open a modal after the canvas layout has been painted.
         // Retire stale guest hit surfaces in that very tick, before the next paint.
         else if let Some(id)=rt.lightbox{

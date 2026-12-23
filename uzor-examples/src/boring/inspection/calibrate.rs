@@ -22,7 +22,7 @@ struct Case{
 }
 #[derive(Default,Copy,Clone,Deserialize,PartialEq,Debug)]
 #[serde(rename_all="snake_case")]
-enum Action{#[default] Inspect,Hover,Tap,Grab,Move,Release}
+enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step{
@@ -42,7 +42,7 @@ fn collection_plan()->Value{
             "thin"|"flush"=>"canvas/split/1",
             "thread-feed"=>"panel/thread/playback",
             "thread-ade"=>"panel/thread/block/2/scrub",
-            "thread-trace"=>"panel/thread/block/2/fold",
+            "thread-trace"=>"panel/thread/block/2/row/2",
             "thread-board"|"thread-report"=>"panel/thread/preview",
             "thread"|"thread-phone"|"thread-sheet"=>"panel/thread/grip",
             _=>"unassigned",
@@ -204,12 +204,18 @@ impl Session{
             if self.held.as_ref().is_some_and(|(w,_)|*w!=win){return Err("drag belongs to a different window".into())}
             let p=self.destination(s)?;
             match s.action{
-                Action::Tap|Action::Grab=>{
+                Action::Tap|Action::DoubleTap|Action::Grab=>{
                     if self.held.is_some(){return Err("finish the active drag first".into())}
                     self.pointer(win,"moved",p)?;
                     self.pointer(win,"down",p)?;
                     if s.action==Action::Grab{self.held=Some((win,s.target.clone().unwrap_or_default()));}
                     else{self.pointer(win,"up",p)?;}
+                    if s.action==Action::DoubleTap{
+                        // A second real pointer cycle at the original position. Do
+                        // not retarget after the first click changes the layout.
+                        self.pointer(win,"down",p)?;
+                        self.pointer(win,"up",p)?;
+                    }
                 }
                 Action::Move|Action::Release=>{
                     if self.held.is_none(){return Err("grab before moving or releasing".into())}
@@ -251,7 +257,7 @@ fn render_case(c:&Case,dir:&Path,root:&Path,seq:&mut usize,rows:&mut Vec<Value>)
         frame["name"]=json!(c.name);
         frame["step"]=json!(s.id);
         frame["events"]=json!(session.events);
-        frame["action"]=json!(format!("{:?}",s.action).to_ascii_lowercase());
+        frame["action"]=if s.action==Action::DoubleTap{json!("double_tap")}else{json!(format!("{:?}",s.action).to_ascii_lowercase())};
         frame["input_target"]=json!(s.target);
         frame["reference"]=Value::Null;
         let stem=format!("frame-{:03}",*seq);

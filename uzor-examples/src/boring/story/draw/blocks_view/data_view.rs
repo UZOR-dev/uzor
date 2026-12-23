@@ -19,7 +19,7 @@ pub(super) fn height(rt:&Runtime,b:&Block)->f64{
     match &b.content{
         Content::Trace{spans,..}=>{
             let count=rt.controls.get(&b.id).map_or(spans.len(),|c|rows(spans,&c.data).count());
-            261.+28.*count as f64
+            215.+28.*count as f64
         }
         Content::Series{rows,..}=>82.+rows.len() as f64*30.,
         _=>0.,
@@ -105,12 +105,13 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let (x,y,w)=(r.x,r.y,r.width);
     let end=spans.iter().map(Span::end).max().unwrap_or(1);
     let stamp=|u:f64|ms((u*end as f64).round() as u32);
-    let detail=view==View::Detail;
+    let full=view==View::Full;
+    let detail=matches!(view,View::Detail|View::Full);
     let target=|cmd|Act::Data(b.id,detail,cmd);
     let micro=r.height<222.||view==View::Phantom;
     let narrow=w<460.;
     if !narrow&&view!=View::Phantom{
-        d.end(&format!("{}  ·  {} событий",ms(end),spans.len()),r.right()-41.,y+15.,12,QUIET);
+        d.end(&format!("{}  ·  {} событий",ms(end),spans.len()),r.right()-if view==View::Detail{41.}else{1.},y+15.,12,QUIET);
     }
     let sub=fit(d,subtitle,w,12);d.label(&sub,x,y+39.,12,QUIET);
     let area=Rect::new(x,y+54.,w,if micro{(r.height-88.).clamp(20.,69.)}else{68.});
@@ -144,7 +145,8 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         d.rect(if hot{MINT}else{TEXT},p-1.5,area.center_y()-8.,3.,16.,1.5);
     }
     if view==View::Inline{rt.tracks.borrow_mut().insert(b.id,global(d,track));}
-    if detail{rt.detail_track.set(Some(global(d,track)));}
+    if full{rt.full_track.set(Some(global(d,track)));}
+    else if detail{rt.detail_track.set(Some(global(d,track)));}
     let v=area.bottom()+13.;
     if micro{
         d.label(&format!("{} — {}",stamp(lo),stamp(hi)),x,v,12,MINT);
@@ -158,16 +160,19 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         d.label(&name,px+13.,v,11,QUIET);
         px+=(d.c.measure_text(&name)+29.).min(per);
     }
-    d.rect(RULE,x,y+149.,w,1.,0.);
-    tools(d,rt,b.id,detail,Rect::new(x,y+158.,w,30.),st);
-    if r.height<258.{return}
+    if full{
+        d.rect(RULE,x,y+149.,w,1.,0.);
+        tools(d,rt,b.id,detail,Rect::new(x,y+158.,w,30.),st);
+    }
+    let base=if full{261.}else{215.};
+    if r.height<base{return}
     let count=rows(spans,st).count();
-    let row_h=((r.height-261.)/count as f64).clamp(16.,28.);
+    let row_h=((r.height-base)/count as f64).clamp(16.,if full{36.}else{28.});
     let compact=w<390.&&row_h>=24.;
     let name_w=(w*0.35).min(251.);
     let x0=if compact{x+9.}else{x+name_w};
     let x1=r.right()-if compact{9.}else if narrow{57.}else{81.};
-    let top=y+197.;
+    let top=y+base-64.;
     let body=top+32.;
     let bottom=body+count as f64*row_h;
     let ticks=if w<230.{1}else if compact||w<595.{2}else{4};
@@ -192,7 +197,7 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     for (k,(i,s)) in rows(spans,st).enumerate(){
         let line=body+row_h*k as f64;
         let cy=line+row_h/2.-if compact{3.}else{0.};
-        let cmd=if i==0{Command::Fold}else{Command::Row(i)};
+        let cmd=if i==0&&full{Command::Fold}else{Command::Row(i)};
         let hot=hit(d,target(cmd),Rect::new(x,line,w,row_h));
         let on=c.selected==Some(i);
         if hot{hover_span=Some(s);}
@@ -202,9 +207,11 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         }
         d.rect("#ffffff0f",x+1.,line,w-2.,1.,0.);
         let branch=x+if narrow{11.}else{21.};
-        if i==0{
+        if i==0&&full{
             if st.folded{d.path(QUIET,&[(branch-2.,cy-4.),(branch+2.,cy),(branch-2.,cy+4.)],1.6);}
             else{d.path(QUIET,&[(branch-4.,cy-2.),(branch,cy+2.),(branch+4.,cy-2.)],1.6);}
+        }else if i==0{
+            d.dot(COLORS[s.lane],branch,cy,3.);
         }else{
             d.rect(RULE,branch,line,1.,if k+1==count{row_h/2.}else{row_h},0.);
             d.rect(RULE,branch,cy,if narrow{6.}else{12.},1.,0.);
@@ -229,7 +236,7 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         d.end(&total,r.right()-7.,cy,11,TEXT);
     }
     let footer=bottom+19.;
-    let info=if let Some(s)=hover_span.or(selected){
+    let info=if let Some(s)=selected.or(hover_span){
         format!("{}   ·   {} — {}",s.name,ms(s.start_ms),ms(s.end()))
     }else if count==1&&!st.folded&&spans.len()>1{
         "Совпадений нет".into()
@@ -243,7 +250,7 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     }
     // The second view has room to explain what the brush includes. Sum the
     // intersections per category, including overlaps between parallel events.
-    if detail&&r.bottom()>footer+82.+lanes.len() as f64*28.{
+    if view==View::Detail&&r.bottom()>footer+82.+lanes.len() as f64*28.{
         let start=(lo*end as f64).round() as u32;
         let finish=(hi*end as f64).round() as u32;
         d.rect(RULE,x,footer+23.,w,1.,0.);
@@ -279,7 +286,7 @@ fn series(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let left=x+name_w;
     let cell_w=(w-name_w)/columns.len() as f64;
     let top=r.y+55.;
-    let row_h=((r.height-82.)/rows.len() as f64).clamp(7.,if view==View::Detail{44.}else{30.});
+    let row_h=((r.height-82.)/rows.len() as f64).clamp(7.,match view{View::Full=>66.,View::Detail=>44.,_=>30.});
     let max=columns.iter().flat_map(|s|&s.values).max().copied().unwrap_or(1).max(1) as f64;
     let mut focus=None;
     let mut selected=None;
@@ -305,7 +312,8 @@ fn series(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
             let s=fit(d,name,name_w-6.,12);
             d.label(&s,x,mid,12,TEXT);
         }
-        let act=|n|Act::Data(b.id,view==View::Detail,Command::Cell(n));
+        let act=|n|Act::Data(b.id,matches!(view,View::Detail|View::Full),Command::Cell(n));
+        let max=if c.data.by_row{columns.iter().map(|s|s.values[i]).max().unwrap_or(1).max(1) as f64}else{max};
         let hot=bars&&hit(d,act(i),Rect::new(x,y,w,row_h));
         if bars&&hot{focus=Some(i);}
         if bars&&c.selected==Some(i){selected=Some(i);}
@@ -316,11 +324,11 @@ fn series(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
             if bars{
                 let band=(row_h-3.)/columns.len() as f64;
                 let v=mid+(j as f64-(columns.len()-1) as f64/2.)*band;
-                let bar_h=(band-2.).clamp(1.,7.);
-                let width=(w-name_w-42.).max(1.)*u;
+                let bar_h=(band-2.).clamp(1.,if view==View::Full{15.}else{7.});
+                let width=(w-name_w-if c.data.hide_numbers{2.}else{42.}).max(1.)*u;
                 let active=hot||selected==Some(i);
                 d.rect(if active{[LINK,MINT][j]}else{colors[j]},left,v-bar_h/2.,width,bar_h,1.);
-                if row_h>=25.{
+                if row_h>=25.&&!c.data.hide_numbers{
                     let s=fit(d,&val.to_string(),39.,10);
                     d.label(&s,left+width+4.,v,10,if active{TEXT}else{QUIET});
                 }
@@ -334,7 +342,7 @@ fn series(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
                 if on||hover{d.rect(if on{TEXT}else{QUIET},px,y,cell_w-1.,row_h-1.,4.);}
                 let color=["#24272f","#263549","#2e4760","#335e76","#367c88","#439fa3","#67d7c2"][level];
                 d.rect(color,px+1.,y+1.,cell_w-3.,row_h-3.,3.);
-                if row_h>=17.&&cell_w>24.&&val<1000{
+                if !c.data.hide_numbers&&row_h>=17.&&cell_w>24.&&val<1000{
                     d.mid(&val.to_string(),px+(cell_w-1.)/2.,mid,11,if level>=5{"#0e2424"}else{TEXT});
                 }
                 px+=cell_w;
@@ -344,7 +352,7 @@ fn series(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
             d.rect(AQUA,x,mid+9.,(name_w-12.).min(45.),1.,0.);
         }
     }
-    let at=focus.or(selected);
+    let at=selected.or(focus);
     let info=match at{
         Some(k) if bars=>{
             let values=columns.iter().map(|s|s.values[k].to_string()).collect::<Vec<_>>().join(" → ");
@@ -355,6 +363,7 @@ fn series(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
             let (i,j)=(k/columns.len(),k%columns.len());
             format!("{}   ·   {}   ·   {} {}",rows[i],columns[j].name,columns[j].values[i],unit)
         }
+        None if c.data.by_row=>"Своя шкала для каждой строки".into(),
         None if bars=>format!("Значения в {unit}"),
         None=>format!("Шкала от 0 до {} {}",max,unit),
     };

@@ -89,15 +89,10 @@ impl Boring{
             9=>{
                 let inline=s.thread().is_some_and(|t|t.embeds(id));
                 if !inline{d.rect("#121925",x,y,w,h,0.);}
-                d.label(&short(&p.name,w-133.,14.),x+12.,y+20.,14,"#dbe6f8");
+                d.label(&short(&p.name,w-if inline{88.}else{133.},14.),x+12.,y+20.,14,"#dbe6f8");
+                if inline{d.end(PERIODS[index.min(2)],r.right()-12.,y+20.,12,MINT);}
                 for (j,period) in PERIODS.iter().enumerate(){
-                    if inline{
-                        let u=r.right()-116.+38.*j as f64;
-                        let hot=d.hit(A::Work(W::Period(id,j)),u,y+4.,35.,31.);
-                        d.mid(period,u+17.,y+20.,13,if hot||index==j{MINT}else{"#a7a5ab"});
-                        if index==j{d.rect(MINT,u+6.,y+34.,22.,1.,0.);}
-                        continue
-                    }
+                    if inline{break}
                     btn(d,W::Period(id,j),Rect::new(r.right()-119.+38.*j as f64,y+5.,35.,29.),period,
                         if index==j{"#315fff"}else{"#222c3e"},PAPER);
                 }
@@ -109,7 +104,8 @@ impl Boring{
                     d.rect("#2b3545",x,v,span,1.,0.);
                     d.end(&format!("{:.1}",124.-6.*i as f64),r.right()-8.,v,12,"#8a9ab2");
                 }
-                let n=((span/7.) as usize).clamp(12,104);
+                // Every projection of an embedded chart must address the same candle.
+                let n=if inline{32}else{((span/7.) as usize).clamp(12,104)};
                 let step=span/n as f64;
                 let value=|j:usize|{
                     let t=j as f64/n as f64;
@@ -133,7 +129,7 @@ impl Boring{
                     d.rect(color,mid-0.5,a.min(b)-wick,1.,(a-b).abs()+1.6*wick,0.);
                     d.rect(color,u+step*0.15,a.min(b),step*0.7,(a-b).abs().max(1.5),0.);
                     let vol=height*(0.03+((i*13)%17) as f64*0.006);
-                    d.rect(if b<=a{"#1d5352"}else{"#652f44"},u+1.,y+43.+height-vol,step-1.,vol,0.);
+                    d.rect(if b<=a{"#1d5352"}else{"#652f44"},u+1.,y+43.+height-vol,(step-1.).max(0.5),vol,0.);
                 }
                 d.label(&format!("№ {}    {:.2}",active+1,124.-value(active+1)*24.),x+12.,r.bottom()-14.,13,MINT);
                 if w>244.{d.end("учебный ряд",r.right()-13.,r.bottom()-14.,12,"#93a2b9");}

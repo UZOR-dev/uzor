@@ -3,6 +3,7 @@
 use super::*;
 use super::super::blocks::{Content,Block,Flow,Op,Runtime};
 mod data_view;
+mod focus;
 
 const PAPER:&str="#191819";
 const RULE:&str="#323134";
@@ -99,14 +100,18 @@ fn picture(d:&mut Draw<'_>,rt:&Runtime,id:u16,area:Rect)->Rect{
     r
 }
 #[derive(Clone,Copy,PartialEq)]
-enum View { Inline, Detail, Phantom }
+enum View { Inline, Detail, Phantom, Full }
 
 // Use the existing caption as the handle. The body retains its own gestures.
 fn caption(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let detail=view==View::Detail;
-    let plain=view==View::Phantom;
-    let end=if plain{0.}else{32.};
+    let plain=matches!(view,View::Phantom|View::Full);
+    let clean=view==View::Inline&&!matches!(b.content,Content::Web{..});
+    let end=if plain||clean{0.}else{32.};
     let width=(r.width-end).max(1.);
+    if !plain&&!matches!(b.content,Content::Web{..}){
+        hit(d,action(b.id,if detail{Op::Companion}else{Op::Body}),r);
+    }
     let hot=!plain&&hit(d,action(b.id,if detail{Op::Shift}else{Op::Lift}),Rect::new(r.x,r.y,width,30.));
     let h=r.y+15.;
     let text_w=match b.content{
@@ -114,8 +119,8 @@ fn caption(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         Content::Trace{..} if r.width>=460.=>width-155.,
         _=>width-4.,
     };
-    title(d,b.content.title(),r.x,h,text_w,if detail{16}else{14});
-    if plain{return}
+    title(d,b.content.title(),r.x,h,text_w,if view==View::Full{19}else if detail{16}else{14});
+    if plain||clean{return}
     let arrow=Rect::new(r.right()-30.,r.y,30.,30.);
     if detail{cross(d,0,Op::Close,arrow);return}
     let active=rt.side==Some(b.id);
@@ -155,7 +160,7 @@ fn chart_area(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let label=fit(d,&right,if center{r.width}else{r.width*0.46},14);
     if center{d.label(&label,r.x,r.y+36.,14,MINT);}
     else{d.end(&label,r.right()-34.,r.y+15.,14,MINT);}
-    caption(d,rt,b,Rect::new(r.x,r.y,r.width,30.),view);
+    caption(d,rt,b,r,view);
     let chart=Rect::new(r.x+1.,r.y+36.+row,r.width-2.,(r.height-60.-row).max(16.));
     let hot=match view{
         View::Inline=>{
@@ -164,6 +169,10 @@ fn chart_area(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         }
         View::Detail=>{
             rt.detail_track.set(Some(global(d,chart)));
+            hit(d,action(b.id,Op::Trace),chart)
+        }
+        View::Full=>{
+            rt.full_track.set(Some(global(d,chart)));
             hit(d,action(b.id,Op::Trace),chart)
         }
         View::Phantom=>false,
@@ -334,7 +343,7 @@ impl Boring{
         let foot=if narrow{64.}else{77.};
         d.rect(PAPER,b.x,b.y,b.width,b.height,0.);
         title(d,&t.heading,b.x+19.,b.y+22.,b.width-134.,14);
-        key(d,action(0,Op::Panel),Rect::new(b.right()-112.,b.y+6.,99.,32.),"Материалы",rt.drawer);
+        key(d,action(0,Op::Panel),Rect::new(b.right()-112.,b.y+6.,99.,32.),"Материалы",rt.drawer||rt.summary);
         let scroll=Rect::new(b.x,top,b.width,b.bottom()-foot-top);
         rt.view.set(Some(global(d,scroll)));
         let start=d.hits.len();
@@ -367,6 +376,10 @@ impl Boring{
                     if let Some(p)=self.work.doc.get(*panel){
                         let first=d.hits.len();
                         d.c.save();d.c.clip_rect(r.x,r.y,r.width,r.height);
+                        if block.supports_views(&self.work){
+                            hit(d,action(id,Op::Body),r);
+                            hit(d,action(id,Op::Lift),Rect::new(x,y,w,37.));
+                        }
                         if !matches!(p.kind,6|9|10){d.rect("#ffffff",x,y,w,r.height,0.);}
                         self.work_widget(d,p,r);
                         crop(d,first,r);
@@ -461,7 +474,7 @@ impl Boring{
         let all=global(d,b);
         let region=|id|g.groups.iter().find(|(k,_)|*k==id).map(|(_,r)|*r);
         let chat=region(t.chat).unwrap_or(all);
-        let rail=region(t.side).unwrap_or_else(||{
+        let rail=region(t.side).filter(|r|r.width>40.).unwrap_or_else(||{
             let w=(all.width*0.16).min(98.);
             Rect::new(all.right()-w,all.y,w,all.height)
         });
@@ -507,6 +520,7 @@ impl Boring{
             Content::Web{..}=>web(d,rt,block,inner,b,View::Phantom),
             Content::Plot{..}=>chart_area(d,rt,block,inner,View::Phantom),
             Content::Trace{..}|Content::Series{..}=>data_view::figure(d,rt,block,inner,View::Phantom),
+            Content::Panel{panel,..}=>self.panel_projection(d,block,panel,inner,View::Phantom),
             _=>{}
         }
     }
@@ -523,6 +537,7 @@ impl Boring{
             Content::Web{..}=>web(d,rt,block,inner,r,View::Detail),
             Content::Plot{..}=>chart_area(d,rt,block,inner,View::Detail),
             Content::Trace{..}|Content::Series{..}=>data_view::figure(d,rt,block,inner,View::Detail),
+            Content::Panel{panel,..}=>self.panel_projection(d,block,panel,inner,View::Detail),
             _=>{}
         }
         if child{

@@ -85,11 +85,14 @@ pub(super) struct State{
     pub window:[f64;2],
     pub folded:bool,
     pub alerts:bool,
+    pub hide_numbers:bool,
+    pub by_row:bool,
     pub query:String,
     drag:Option<RangeDrag>,
 }
 impl Default for State{
-    fn default()->Self{Self{window:[0.,1.],folded:false,alerts:false,query:String::new(),drag:None}}
+    fn default()->Self{Self{window:[0.,1.],folded:false,alerts:false,query:String::new(),
+        hide_numbers:false,by_row:false,drag:None}}
 }
 const MIN_WIDTH:f64=0.01;
 impl State{
@@ -145,7 +148,7 @@ impl Boring{
             In=>state.zoom(0.5,0.5),
             Out=>state.zoom(2.,0.5),
             Reset=>state.window=[0.,1.],
-            Row(index)|Cell(index)=>control.selected=(control.selected!=Some(index)).then_some(index),
+            Row(index)|Cell(index)=>control.selected=Some(index),
             _=>{}
         }
     }
@@ -167,10 +170,10 @@ impl Boring{
     pub(super) fn data_drag(&mut self,id:u16,detail:bool,cmd:Command,x:f64,start:bool,end:bool){
         let rt=&mut self.story.blocks;
         rt.search=None;
+        let area=rt.track(id,detail);
         let Some(control)=rt.controls.get_mut(&id)else{return};
         let state=&mut control.data;
         if start{
-            let area=if detail{rt.detail_track.get()}else{rt.tracks.borrow().get(&id).copied()};
             let Some(area)=area.filter(|a|a.width>0.)else{return};
             state.drag=Some(RangeDrag{area,window:state.window,start:((x-area.x)/area.width).clamp(0.,1.)});
         }
@@ -182,7 +185,7 @@ impl Boring{
         let Some(p)=pointer else{return false};
         let Some(A::Work(W::Story(Act::Data(id,detail,Command::Range|Command::Left|Command::Right))))=self.over(p)else{return false};
         let rt=&mut self.story.blocks;
-        let track=if detail{rt.detail_track.get()}else{rt.tracks.borrow().get(&id).copied()};
+        let track=rt.track(id,detail);
         let Some(r)=track.filter(|r|r.width>0.)else{return false};
         let Some(c)=rt.controls.get_mut(&id)else{return false};
         let before=c.data.window;

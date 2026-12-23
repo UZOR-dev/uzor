@@ -11,6 +11,7 @@ mod media;
 mod feed;
 pub(crate) mod blocks;
 pub(crate) mod data;
+mod views;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -28,6 +29,8 @@ pub(crate) struct Thread{
     pub heading:String,pub intro:String,pub source:String,pub title:String,pub details:String,
     pub labels:[String;4],pub values:[u32;4],pub period:usize,pub metric:usize,pub row:usize,
     pub clip:bool,
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    pub auto_side:bool,
     #[serde(skip_serializing_if="Option::is_none")]
     pub attachment:Option<Attachment>,
     #[serde(skip_serializing_if="Option::is_none")]
@@ -37,7 +40,7 @@ pub(crate) struct Thread{
 }
 impl Default for Thread{
     fn default()->Self{
-        Self{chat:1,side:2,widget:3,place:Place::Text,mobile:false,sheet:false,slot:0,
+        Self{chat:1,side:2,widget:3,place:Place::Text,mobile:false,sheet:false,slot:0,auto_side:false,
             heading:"Скорость обработки кадров".into(),
             intro:"Сравнил четыре способа обработки одной сцены. Выбери размер кадра и показатель, чтобы увидеть разницу.".into(),
             details:"- **CPU** обрабатывает один кадр за другим или делит работу на блоки.\n- **GPU** выполняет блоки параллельно. Общий буфер сокращает число копирований.\n- Для каждого режима сравниваем медиану трёх запусков одной сцены.".into(),
@@ -99,11 +102,14 @@ pub(crate) enum Act{
 }
 impl Act{
     pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|
+        Self::Block(_,blocks::Op::Body|blocks::Op::Companion)|
+        Self::Data(_,_,data::Command::Cell(_)|data::Command::Row(_))|
         Self::Data(_,_,data::Command::Range|data::Command::Left|data::Command::Right)|
         Self::Block(_,blocks::Op::Scrub|blocks::Op::Trace|blocks::Op::Lift|blocks::Op::Shift))}
     pub fn path(self)->String{
         match self{
             Self::Block(id,blocks::Op::Point(n))=>format!("block/{id}/point/{n}"),
+            Self::Block(id,blocks::Op::Candle(n))=>format!("block/{id}/detail/candle/{n}"),
             Self::Data(id,detail,cmd)=>format!("block/{id}/{}{}",if detail{"detail/"}else{""},cmd.path()),
             Self::Block(id,op)=>format!("block/{id}/{}",op.key()),
             Self::Section(i)=>format!("section/{i}"),
@@ -135,6 +141,7 @@ pub(super) struct WindowInput{
 }
 #[derive(Default)]
 pub(super) struct Session{
+    previous_click:Option<A>,
     pub(super) blocks:blocks::Runtime,
     player:feed::Player,
     pub(super) preview:bool,section:Option<usize>,sheet_bounds:Cell<Option<Rect>>,
@@ -174,8 +181,11 @@ impl Session{
 }
 impl Boring{
     pub(super) fn thread_visible(&self,id:Id)->bool{
-        self.work.thread().is_none_or(|t|!t.embeds(id)&&(t.widget!=id||t.place==Place::Dock||
-            !t.blocks.is_empty()&&self.story.blocks.at(Place::Dock)))
+        self.work.thread().is_none_or(|t|{
+            let rt=&self.story.blocks;
+            if t.side==id&&t.auto_side&&!t.blocks.is_empty(){return rt.summary||rt.at(Place::Side)&&!rt.drawer}
+            !t.embeds(id)&&(t.widget!=id||t.place==Place::Dock||!t.blocks.is_empty()&&rt.at(Place::Dock))
+        })
     }
     pub(super) fn reset_thread(&mut self){
         self.story.blocks.clear();
@@ -204,6 +214,7 @@ impl Boring{
             self.swap_child();
         }
         self.story.touch=cx.view.coarse_pointer();
+        if !child{self.figure_clicks(cx);}
         if !self.down&&cx.view.button_down(){
             self.story.blocks.search=None;
         }
@@ -211,8 +222,13 @@ impl Boring{
             let dy=cx.view.scroll().1;
             let s=&self.story;
             if dy!=0.&&s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none(){
-                if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.story.blocks.shielded(){
-                    self.story.scroll=(self.story.scroll-dy).clamp(0.,self.story.max.get());
+                if !self.data_wheel(dy,cx.view.raw_pointer())&&!child{
+                    let rt=&mut self.story.blocks;
+                    if rt.full.is_some(){
+                        rt.full_scroll=(rt.full_scroll-dy).clamp(0.,rt.full_max.get());
+                    }else if !rt.shielded(){
+                        self.story.scroll=(self.story.scroll-dy).clamp(0.,self.story.max.get());
+                    }
                 }
             }
         }
@@ -304,7 +320,7 @@ impl Boring{
         let s=&self.story;
         json!({"revision":self.revision,"model":t,"feed":t.and_then(|t|t.feed.as_ref()).map(|f|s.player.state(f)),"rates":t.map(Thread::rates),"cursor":self.app_pointer(),
             "clock_ms":self.clock,"projection_ms":s.drag.map(|_|self.clock%3000),
-            "blocks":s.blocks.state(t,self.clock),"preview":s.preview,"section":s.section,"sheet_bounds":s.sheet_bounds.get().map(rect_json),
+            "blocks":s.blocks.state(&self.work,self.clock),"preview":s.preview,"section":s.section,"sheet_bounds":s.sheet_bounds.get().map(rect_json),
             "drag":s.drag,"target":s.target,"scroll":s.scroll,"max_scroll":s.max.get(),"reader":s.reader,"playing":s.playing,"time_ms":s.playhead(self.clock),"video_duration_ms":s.video_length,
             "child":s.child.map(|w|w.0),"main":s.main.map(|w|w.0),"detached":s.detached,
             "child_controls":s.child_input.hits.iter().map(|(a,r)|json!({"id":a.id(self),"rect":rect_json(*r)})).collect::<Vec<_>>(),
@@ -375,6 +391,17 @@ impl Boring{
         }
     }
     pub(super) fn story_drag(&mut self,act:Act,r:Rect,ev:Drag){
+        use blocks::Op;
+        self.story.previous_click=None;
+        let act=match act{
+            Act::Data(id,detail,data::Command::Cell(_)|data::Command::Row(_))=>{
+                if self.story.blocks.full.is_some(){return}
+                Act::Block(id,if detail{Op::Shift}else{Op::Lift})
+            }
+            Act::Block(id,Op::Body)=>Act::Block(id,Op::Lift),
+            Act::Block(id,Op::Companion)=>Act::Block(id,Op::Shift),
+            _=>act,
+        };
         let start=matches!(ev,Drag::Start{..});
         let (p,end)=match ev{
             Drag::Start{origin,..}=>{self.story.origin=None;(origin,false)}
@@ -512,6 +539,7 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
         }
         if matches!(key,"thread-ade"|"thread-trace"){
             if key=="thread-trace"{
+                t.auto_side=true;
                 doc.name="Временная диаграмма".into();
                 t.heading="Разбор выполнения".into();
                 t.blocks=data::sample();
