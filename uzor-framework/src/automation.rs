@@ -884,6 +884,7 @@ mod tests {
         clicks: u32,
         commands: bool,
         paints: u64,
+        replies: Vec<(crate::Ticket, bool)>,
     }
 
     impl App for Form {
@@ -899,7 +900,17 @@ mod tests {
             kit::field("token", Rect::new(20.0, 110.0, 200.0, 28.0)).name("Token").masked(true).build(cx);
         }
         fn overlay_body(&mut self, _cx: &mut OverlayCx<'_, TS>) {}
-        fn intent(&mut self, _i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {}
+        fn intent(&mut self, i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {
+            use crate::ScreenshotOutcome::*;
+            match i.screenshot_outcome() {
+                Some(Captured { ticket, png }) => {
+                    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+                    self.replies.push((ticket, true));
+                }
+                Some(Unavailable { ticket }) => self.replies.push((ticket, false)),
+                None => {}
+            }
+        }
         fn automation_state(&self) -> Option<String> {
             Some(format!("{{\"clicks\":{}}}", self.clicks))
         }
@@ -928,6 +939,51 @@ mod tests {
         host.advance(0.017);
         let (client, port) = channel();
         (host, client, port)
+    }
+
+    #[test]
+    fn screenshot_tickets_reach_the_app_once_even_for_invalid_or_destroyed_windows() {
+        use crate::{HostEvent, RenderInfo, Ticket, WindowInput};
+        let (mut host, handle) = HeadlessHost::new(Form::default(), RuntimeConfig::default());
+        let win = host.open_window(SizePx::new(400, 300), 1.0);
+        assert!(host.runtime_mut().presentation_cursor(win, Some(true)).0);
+        let request = |win, ticket| {
+            handle.dispatch(AppCommand::Screenshot { win, ticket: Ticket(ticket) }).unwrap();
+        };
+        request(win, 9001);
+        request(WindowId(999), 9002);
+        host.advance(0.017);
+        host.advance(0.017);
+        assert_eq!(host.runtime().app().replies, [(Ticket(9002), false), (Ticket(9001), true)]);
+        host.automation_input(win, InputEvent::Host(HostEvent::RenderInfo(RenderInfo {
+            frame_count: 7, ..Default::default()
+        })));
+        host.automation_input(win, InputEvent::Host(HostEvent::Screenshot {
+            ticket: Ticket(9003), png: Default::default(),
+        }));
+        host.advance(0.017);
+        assert_eq!(host.snapshot().render.frame_count, 7);
+        request(win, 9004);
+        host.automation_input(win, InputEvent::Window(WindowInput::Destroyed));
+        host.advance(0.017);
+        host.advance(0.017);
+        assert_eq!(host.runtime().app().replies[2..], [(Ticket(9003), false), (Ticket(9004), false)]);
+    }
+
+    #[cfg(feature = "native-core")]
+    #[test]
+    fn screenshot_shutdown_flushes_transit_and_pending_tickets_once() {
+        use crate::{HostEvent, Ticket};
+        let (mut host, _, _) = setup();
+        let win = host.snapshot().windows[0].id;
+        assert!(host.runtime_mut().presentation_cursor(win, Some(true)).0);
+        host.automation_input(win, InputEvent::Host(HostEvent::Screenshot {
+            ticket: Ticket(4), png: Default::default(),
+        }));
+        host.runtime_mut().cancel_screenshots([Ticket(5)].into_iter());
+        host.runtime_mut().cancel_screenshots(std::iter::empty());
+        host.advance(0.017);
+        assert_eq!(host.runtime().app().replies, [(Ticket(4), false), (Ticket(5), false)]);
     }
 
     /// Run `cmd` from another thread while the host serves, like a real tool.

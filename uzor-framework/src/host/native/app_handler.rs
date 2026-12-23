@@ -17,7 +17,7 @@ use winit::window::WindowId as WinitWindowId;
 use super::clipboard::NativeClipboard;
 use super::executor::{self, ExecutorFollowUp};
 use super::paint::paint_frame;
-use super::screenshot::{capture_screenshot, encode_window_png};
+use super::screenshot::{capture_until, encode_window_png, visible_frame};
 use super::single_instance::{self, SingleInstanceGuard};
 use super::tray::{TrayBuilder, TrayEvent, TrayHandle, TraySpec};
 use super::tray_menu::{TrayMenu, TrayMenuHandle};
@@ -66,7 +66,7 @@ pub struct NativeHost<S: Spec, A: App<Spec = S>> {
     /// Pending spawn specs that could not be created yet (before resumed).
     pending: Vec<(WindowId, WindowSpec)>,
     // The command phase precedes painting. Read the resulting presentation afterwards.
-    screenshots: Vec<(WindowId, crate::types::ids::Ticket, u8)>,
+    screenshots: super::capture_queue::Captures,
     start: Instant,
     /// When true, the next about_to_wait should exit after draining.
     exit: bool,
@@ -174,6 +174,8 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
             back.push((nw.id, geometry_echo(&nw.window)));
         }
         for (id, (size, dpr, _)) in back {
+            self.screenshots.occluded(id, false);
+            self.runtime.request_window_frame(id);
             self.push(id, InputEvent::Window(WindowInput::Occluded(false)));
             // The surface may come back at another size (rotated while away).
             self.push(id, InputEvent::Window(WindowInput::Resized { size, dpr }));
@@ -193,8 +195,12 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
 
     fn execute_all(&mut self, el: &ActiveEventLoop, cmds: Vec<(WindowId, WindowCommand)>) {
         for (id, cmd) in cmds {
-            self.execute_one(el, id, cmd);
-            if self.exit { break; }
+            // Account for tickets even if the window closed earlier in this batch.
+            if let WindowCommand::Screenshot(ticket) = cmd {
+                self.screenshots.request(id, ticket, Instant::now());
+            } else if !self.exit {
+                self.execute_one(el, id, cmd);
+            }
         }
     }
 
@@ -230,6 +236,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                         let wid = nw.winit_id();
                         self.windows.insert(wid, nw);
                         self.by_id.insert(id, wid);
+                        self.screenshots.open(id);
                         self.push(
                             id,
                             InputEvent::Window(WindowInput::Created {
@@ -325,7 +332,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                     self.push(id, InputEvent::ClipboardImage(img));
                 }
             }
-            ExecutorFollowUp::Screenshot(ticket) => self.screenshots.push((id, ticket, 0)),
+            ExecutorFollowUp::Screenshot(ticket) => self.screenshots.request(id, ticket, Instant::now()),
             ExecutorFollowUp::Spawn(spec) => {
                 // Unreachable: Spawn handled above. Keep for exhaustiveness.
                 let _ = spec;
@@ -333,6 +340,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
             ExecutorFollowUp::Close => {
                 if let Some(wid) = self.by_id.remove(&id) {
                     self.windows.remove(&wid);
+                    self.screenshots.close(id);
                     self.push(id, InputEvent::Window(WindowInput::Destroyed));
                 }
                 if self.windows.is_empty() {
@@ -367,30 +375,35 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
         }
     }
 
-    fn answer_screenshots(&mut self, attempted: &[WindowId]) -> bool {
-        if self.suspended { return false; }
-        let mut delivered = false;
-        for (id, ticket, attempts) in std::mem::take(&mut self.screenshots) {
-            let Some(nw) = self.by_id.get(&id).and_then(|wid| self.windows.get_mut(wid)) else {
-                continue;
-            };
-            // Layout and timer ticks without a paint do not spend a retry.
-            if attempts > 0 && !attempted.contains(&id) {
-                self.screenshots.push((id, ticket, attempts));
-                continue;
+    fn answer_screenshots(&mut self) -> (bool, Option<Instant>) {
+        let (ids, windows) = (&self.by_id, &mut self.windows);
+        let batch = self.screenshots.finish(Instant::now(), self.suspended, |id, deadline| {
+            let nw = ids.get(&id).and_then(|wid| windows.get_mut(wid)).ok_or("window unavailable")?;
+            let frame = Self::window_png(nw, Some(deadline));
+            if Instant::now() >= deadline {
+                return Err("readback timeout");
             }
-            if let Some((png, _, _)) = Self::window_png(nw) {
-                delivered = true;
-                self.push(id, InputEvent::Host(HostEvent::Screenshot { ticket, png: Arc::from(png) }));
-            } else if attempts < 3 {
-                // Initial allocation, occlusion or resize can precede a usable drawable.
-                self.screenshots.push((id, ticket, attempts + 1));
-                self.runtime.request_window_frame(id);
-            } else {
-                log::warn!("screenshot: no presented frame for {id:?}");
-            }
+            let (png, _, _) = frame.ok_or("empty, resized or unreadable frame")?;
+            Ok(Arc::from(png))
+        });
+        for id in batch.redraw {
+            self.runtime.request_window_frame(id);
         }
-        delivered
+        let delivered = !batch.answers.is_empty();
+        for (id, ticket, result) in batch.answers {
+            let png = result.unwrap_or_else(|reason| {
+                log::warn!("screenshot {ticket:?} for {id:?} unavailable: {reason}");
+                eprintln!("[uzor] screenshot {ticket:?} for {id:?} unavailable: {reason}");
+                Arc::default()
+            });
+            self.push(id, InputEvent::Host(HostEvent::Screenshot { ticket, png }));
+        }
+        (delivered, batch.wake)
+    }
+
+    fn abort_screenshots(&mut self) {
+        // There is no next event-loop turn after exit.
+        self.runtime.cancel_screenshots(self.screenshots.abort().map(|(_, ticket)| ticket));
     }
 
     /// Take queued automation jobs: input goes into this turn's tick, its
@@ -470,22 +483,28 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
     /// What window `id` last presented, read back from its surface.
     #[cfg(feature = "automation")]
     fn window_readback(&mut self, id: WindowId) -> Option<crate::automation::AutoShot> {
+        if self.suspended || !self.screenshots.readable(id) { return None; }
         let wid = *self.by_id.get(&id)?;
         let nw = self.windows.get_mut(&wid)?;
-        let (png, width, height) = Self::window_png(nw)?;
+        let (png, width, height) = Self::window_png(nw, None)?;
         Some(crate::automation::AutoShot { window: id, png, width, height, source: "window" })
     }
 
-    fn window_png(nw: &mut NativeWindow) -> Option<(Vec<u8>, u32, u32)> {
+    fn window_png(nw: &mut NativeWindow, deadline: Option<Instant>) -> Option<(Vec<u8>, u32, u32)> {
         let rs = nw.render_state.as_mut()?;
         if !nw.presented || (rs.backend().is_urx() && !rs.urx_frame_presented()) {
             return None;
         }
         let (pixels, w, h) = if let Some((device, queue, surface)) = rs.gpu_handles() {
-            capture_screenshot(device, queue, surface, None)?
+            let until = deadline.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(10));
+            capture_until(device, queue, &surface.target_texture, None, until)?
         } else {
             rs.software_readback()?
         };
+        if deadline.is_some() {
+            let px = super::window_create::surface_px(&nw.window);
+            if !visible_frame(&pixels, w, h, (px.width, px.height)) { return None; }
+        }
         Some((encode_window_png(pixels, w, h)?, w, h))
     }
 
@@ -572,8 +591,11 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 continue;
             };
             let t_paint = Instant::now();
-            match paint_frame(&mut self.runtime, &mut self.hub, rs, &req) {
-                Ok(()) if rs.backend().is_urx() && !rs.urx_frame_presented() => {
+            let result = paint_frame(&mut self.runtime, &mut self.hub, rs, &req);
+            let accepted = result.is_ok() && (!rs.backend().is_urx() || rs.urx_frame_presented());
+            let frame_count = self.screenshots.presented(req.window, accepted);
+            match result {
+                Ok(()) if !accepted => {
                     // A skipped drawable must not reveal a held window or certify a screenshot.
                     if !nw.presented && nw.created.elapsed() < HOLD_MAX {
                         self.runtime.request_window_frame(req.window);
@@ -611,7 +633,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                 available: self.hub.available_backends(),
                 fps_ema: 0.0,
                 frame_ms: t_paint.elapsed().as_secs_f64() * 1e3,
-                frame_count: 0,
+                frame_count,
             };
             self.windows.insert(wid, nw);
             self.push(req.window, InputEvent::Host(HostEvent::RenderInfo(info)));
@@ -651,12 +673,14 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             }
         }
         for id in ids {
+            self.screenshots.occluded(id, true);
             self.push(id, InputEvent::Window(WindowInput::Occluded(true)));
         }
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.begin_exit();
+        self.abort_screenshots();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WinitWindowId, ev: WindowEvent) {
@@ -682,6 +706,13 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             return;
         };
         let framework_id = nw.id;
+
+        if self.screenshots.window_event(framework_id, &ev) && !self.suspended {
+            self.runtime.request_window_frame(framework_id);
+            if matches!(ev, WindowEvent::Occluded(false)) {
+                nw.window.request_redraw();
+            }
+        }
 
         // Scale factor: update mapper and emit a real Resized with current size.
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = &ev {
@@ -812,6 +843,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         self.execute_all(el, out.window_commands);
         if self.exit || self.runtime.should_exit() {
             self.begin_exit();
+            self.abort_screenshots();
             #[cfg(feature = "automation")]
             self.automation_answer();
             el.exit();
@@ -826,11 +858,8 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         if std::env::var_os("UZOR_TRACE_PAINT").is_some() {
             eprintln!("[tick] frames {} wake {:?}", out.frames.len(), out.wake);
         }
-        let attempted = if self.screenshots.is_empty() { Vec::new() } else {
-            out.frames.iter().map(|req| req.window).collect()
-        };
         self.paint_due(out.frames);
-        let screenshot_delivered = self.answer_screenshots(&attempted);
+        let (screenshot_delivered, screenshot_wake) = self.answer_screenshots();
         let mut held = false;
         if hold {
             let mut shown = Vec::new();
@@ -862,7 +891,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         // In the background nothing paints: park until the OS brings the app back
         // (frames the cadence still asks for would spin the loop for nothing).
         if self.suspended {
-            el.set_control_flow(ControlFlow::Wait);
+            el.set_control_flow(if screenshot_delivered { ControlFlow::Poll } else { ControlFlow::Wait });
             return;
         }
 
@@ -909,7 +938,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        if let Some(at) = next {
+        if let Some(at) = next.into_iter().chain(screenshot_wake).min() {
             match el.control_flow() {
                 ControlFlow::Poll => {}
                 ControlFlow::WaitUntil(t) if t <= at => {}
@@ -1181,7 +1210,7 @@ where
         tray_widgets: native.tray_widget.clone().map(|handle| TrayWidgets::new(handle).with_dom(native.tray_dom)),
         tray_menu: native.tray_menu.clone().map(TrayMenu::new),
         pending: Vec::new(),
-        screenshots: Vec::new(),
+        screenshots: Default::default(),
         start: Instant::now(),
         exit: false,
         raw_delta: false,

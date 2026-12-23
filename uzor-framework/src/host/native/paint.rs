@@ -123,8 +123,8 @@ mod tests {
         ctx.fill_rect(width/2.-2.,height/2.-2.,4.,4.);
     }
 
-    // Only the test fixture has guaranteed opaque coverage. Transparent application
-    // windows must never be rejected by an alpha heuristic.
+    // Only the test fixture has guaranteed opaque coverage. Real window tickets
+    // permit arbitrary transparency as long as some visible content exists.
     fn verify(pixels: &[u8], w: u32, h: u32, scale: u32) -> Result<(), &'static str> {
         if pixels.len()!=(w*h*4) as usize {return Err("wrong size");}
         if pixels.chunks_exact(4).all(|p|p[3]==0) {return Err("empty");}
@@ -179,6 +179,64 @@ mod tests {
     }
 
     #[test]
+    fn native_urx_same_surface_recovers_after_failed_present_and_visibility_return() {
+        use crate::{Ticket, WindowId};
+        use super::super::{capture_queue::Captures, screenshot::{visible_frame, encode_window_png}};
+        use std::{sync::Arc, time::{Instant, Duration}};
+        use winit::event::WindowEvent;
+        struct Gate(bool);
+        impl SoftwarePresenter for Gate {
+            fn resize(&mut self, _: u32, _: u32) {}
+            fn present(&mut self, _: &[u8], _: u32, _: u32) { unreachable!() }
+            fn try_present(&mut self, _: &[u8], _: u32, _: u32) -> bool {
+                std::mem::replace(&mut self.0, true)
+            }
+        }
+        let win = WindowId::FIRST;
+        let mut rs = WindowRenderState::new_urx_cpu(960, 600, Box::new(Gate(false)));
+        let mut q = Captures::default();
+        q.open(win);
+        let mut now = Instant::now();
+        q.request(win, Ticket(9001), now);
+        let paint = |rs: &mut WindowRenderState, w, h| {
+            rs.begin_frame();
+            rs.with_render_context_at_dpr(1., |ctx| pattern(ctx, w, h, 1.)).unwrap();
+            submit_frame(rs, SubmitParams { base_color: color_from_u32(0), msaa_samples: 1 });
+            rs.urx_frame_presented()
+        };
+        assert_eq!(q.presented(win, paint(&mut rs, 960, 600)), 0);
+        assert!(!q.window_event(win, &WindowEvent::Occluded(true)));
+        assert!(q.finish(now, false, |_, _| unreachable!()).answers.is_empty());
+        now += Duration::from_secs(4);
+        let expired = q.finish(now, false, |_, _| unreachable!());
+        assert_eq!(expired.answers, [(win, Ticket(9001), Err("window occluded"))]);
+        assert!(q.window_event(win, &WindowEvent::Occluded(false)));
+        for (i, (w, h)) in [(960, 600), (960, 600), (800, 520)].into_iter().enumerate() {
+            if i == 2 {
+                rs.resize_surface(w, h);
+                q.window_event(win, &WindowEvent::Resized(winit::dpi::PhysicalSize::new(w, h)));
+                assert!(!q.readable(win));
+            }
+            let ticket = Ticket(9002 + i as u64);
+            q.request(win, ticket, now);
+            assert_eq!(q.presented(win, paint(&mut rs, w, h)), 1 + i as u64);
+            let batch = q.finish(now, false, |_, _| {
+                let (rgba, width, height) = rs.software_readback().unwrap();
+                assert!(visible_frame(&rgba, width, height, (w, h)));
+                verify(&rgba, w, h, 1).unwrap();
+                Ok(Arc::from(encode_window_png(rgba, width, height).unwrap()))
+            });
+            assert_eq!(batch.answers.len(), 1);
+            let (id, reply, png) = &batch.answers[0];
+            assert_eq!((*id, *reply), (win, ticket));
+            let bytes = png.as_ref().unwrap();
+            let reader = png::Decoder::new(std::io::Cursor::new(bytes.as_ref())).read_info().unwrap();
+            assert_eq!((reader.info().width, reader.info().height), (w, h));
+            eprintln!("recovered {ticket:?} {w}x{h} frame {}", i + 1);
+        }
+    }
+
+    #[test]
     #[ignore = "requires a hardware URX adapter"]
     fn native_urx_gpu_reads_the_submitted_scaled_target() {
         let auto=super::super::window_create::build_hub(None);
@@ -192,7 +250,7 @@ mod tests {
         let format=wgpu::TextureFormat::Rgba8Unorm;
         let mut renderer=NativeUrxRenderer::with_sample_count(gpu.device.clone(),gpu.queue.clone(),format,4);
         let mut ctx=uzor_render_urx::UrxRenderContext::new(1.);
-        for (width,height,scale) in [(960,600,2),(1170,2532,3)] {
+        for (width,height,scale) in [(960,600,1),(960,600,1),(800,520,1),(960,600,2),(1170,2532,3)] {
             ctx.begin_frame_at_dpr(width,height,scale as f64);
             pattern(&mut ctx,width,height,scale as f64);
             let texture=gpu.device.create_texture(&wgpu::TextureDescriptor {
