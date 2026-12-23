@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from shutil import copyfile
 import subprocess
 
 
@@ -68,6 +69,66 @@ def main():
     check("required", 2, "--input", ref, "--require-gpu")
     check("unavailable", 2, "--input", bundle("empty", []))
     check("invalid", 2, "--input", bundle("unsafe", [{"a": "../ref/report.json", "b": "missing.png"}]))
+
+    # Construct recorded comparisons from two existing neutral CPU snapshots.
+    # These substituted GPU planes exercise the inspector, not hardware.
+    source = args.out / "equal" / "capture"
+
+    def graphics(label, *, changed=False, omit=(), fallback=False, broken=False, seq=1, size=False):
+        dest = args.out / f"gpu-{label}"
+        dest.mkdir()
+        copyfile(source / "step-000.a.png", dest / "old.png")
+        copyfile(source / "step-002.a.png", dest / "new.png")
+        if size:
+            copyfile(args.out / "equal" / "overview.png", dest / "wrong-size.png")
+        frames = []
+        for i, step in enumerate(["load", "edit", "settle"]):
+            gpu = "new.png" if changed and i == 1 else "old.png"
+            row = dict(step_id=step, seq=seq if i == 1 else i, t_ms=i * 20,
+                       a="old.png", b="old.png", gpu_a=gpu, gpu_b=gpu)
+            if i == 1:
+                for plane in omit:
+                    row.pop(plane)
+                if size:
+                    row.update(gpu_a="wrong-size.png", gpu_b="wrong-size.png")
+                if broken:
+                    row["link"] = {"gpu": ["stale", "stale"]}
+            frames.append(row)
+        report = {"version": 1, "case_id": "shared_gpu", "status": "pass", "frames": frames,
+                  "fixture": "Synthetic frame substitution only",
+                  "inspection": {"gpu": {"adapter": "synthetic", "device_type": "DiscreteGpu",
+                                         "fallback": fallback}}}
+        (dest / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        (dest / "exploration.json").write_text(json.dumps({"guest_sha256": "ba" * 32}), encoding="utf-8")
+        return dest
+
+    prior = graphics("reference")
+    current = graphics("shared", changed=True)
+    comparison = ["--input", current, "--baseline", prior, "--require-gpu"]
+    check("gpu-equal", 0, "--input", prior, "--baseline", prior, "--require-gpu")
+    check("gpu-cross-only", 0, "--input", current, "--require-gpu")
+    check("gpu-tolerated", 0, *comparison, "--threshold", "255")
+    result = check("gpu-regression", 1, *comparison)
+    assert result["first"]["field"] == "baseline.gpu_a.pixels" and result["first"]["step_id"] == "edit"
+    assert result["preferred"] == 1 and result["selected"] == [0, 1, 2]
+    assert [f["field"] for f in result["findings"]] == ["baseline.gpu_a.pixels", "baseline.gpu_b.pixels"]
+    diff = result["views"][1]
+    assert diff["pixels"]["changed"] == diff["gpu"]["pair"]["changed"] == 0
+    assert diff["baseline"]["a"]["changed"] == diff["baseline"]["b"]["changed"] == 0
+    assert diff["baseline"]["gpu_a"]["changed"] == diff["baseline"]["gpu_b"]["changed"] > 0
+    assert result["views"][2]["baseline"]["gpu_a"]["changed"] == 0
+    evidence = args.out / "gpu-regression"
+    index = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
+    assert index["provenance"]["guest_sha256"] == index["provenance"]["baseline_guest_sha256"] == "ba" * 32
+    for side in "ab":
+        heat = evidence / diff["baseline"][f"gpu_{side}"]["map"]
+        assert heat.is_file() and heat == evidence / result["dir"] / f"frame-0001-regression-gpu-{side}.png"
+    for key, patch in [("no-pair", dict(omit=("gpu_a", "gpu_b"))), ("partial", dict(omit=("gpu_b",))),
+                       ("fallback", dict(fallback=True)), ("unlinked", dict(broken=True)),
+                       ("wrong-seq", dict(seq=2)), ("wrong-size", dict(size=True))]:
+        partial = graphics(key, **patch)
+        check(f"old-{key}", 2, "--input", prior, "--baseline", partial, "--require-gpu")
+        check(f"new-{key}", 2, "--input", partial, "--baseline", prior, "--require-gpu")
     (args.out / "checks.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"{len(results)} checks passed")
 
