@@ -573,6 +573,19 @@ mod tests {
     }
 
     #[test]
+    fn rpc_preserves_adjacent_f64_effects() {
+        let x = 3.9849367543773164_f64;
+        let y = f64::from_bits(x.to_bits() + 1);
+        let mut v = p("app-command", &[r#"{"effects":{"items":[{"value":3.9849367543773164},{"value":3.984936754377317}]}}"#]).unwrap();
+        for _ in 0..4 {
+            let items = &v["effects"]["items"];
+            assert_eq!(items[0]["value"].as_f64().unwrap().to_bits(), x.to_bits());
+            assert_eq!(items[1]["value"].as_f64().unwrap().to_bits(), y.to_bits());
+            v = serde_json::from_slice(&serde_json::to_vec(&v).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn bare_arguments_of_the_stage_two_methods() {
         assert_eq!(p("wait-for", &["#go", "state=gone"]).unwrap(), json!({"target": "#go", "state": "gone"}));
         assert_eq!(p("wait-for", &[r#"cond={"screen":"main"}"#]).unwrap(), json!({"cond": {"screen": "main"}}));
