@@ -4,6 +4,11 @@ use base64::{Engine,engine::general_purpose::STANDARD};
 use std::io::Write;
 use wire::Session;
 
+pub(super) fn matches_first(frame:&Value,first:&Value)->bool{
+    if first["seq"]==0 {frame["seq"]==0}
+    else {first["step_id"].is_string() && frame["step_id"]==first["step_id"]}
+}
+
 pub(super) fn write(path:&Path,data:&Value)->Result<(),String>{
     let f=fs::OpenOptions::new().create_new(true).write(true).open(path).map_err(err)?;
     let mut out=std::io::BufWriter::new(f);
