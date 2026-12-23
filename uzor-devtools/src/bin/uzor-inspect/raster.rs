@@ -98,6 +98,31 @@ fn rect(v:&V,dpr:f64,img:&Image)->Option<[usize;4]>{
 fn masks(f:&V,a:&Image)->Vec<[usize;4]>{
     rows(&f["cursor_rects"]).iter().filter_map(|v|rect(v,1.,a)).collect()
 }
+// A small, cursor-aware sample for presentation only. Work on both panes so a
+// missing candidate cannot make its still-visible reference disappear too.
+fn preview(pair:&Pair,mask:&[[usize;4]])->V {
+    let mut hash=0xcbf29ce484222325u64;
+    let mut edges=0;
+    for img in pair {
+        let (w,h)=(img.w.min(80),img.h.min(60));
+        for row in 0..h {
+            let mut last=None;
+            let y=(2*row+1)*img.h/(2*h);
+            for col in 0..w {
+                let x=(2*col+1)*img.w/(2*w);
+                let i=4*(y*img.w+x);
+                let px=&img.data[i..i+4];
+                let masked=mask.iter().any(|r|x>=r[0]&&y>=r[1]&&x<r[0]+r[2]&&y<r[1]+r[3]);
+                let color=if masked {last.unwrap_or([0;4])} else if px[3]==0 {[0;4]}
+                    else {[px[0],px[1],px[2],px[3]]};
+                if last.is_some_and(|p|delta(&p,&color)>16) {edges+=1;}
+                last=Some(color);
+                for c in color {hash=(hash^(c>>4) as u64).wrapping_mul(0x100000001b3);}
+            }
+        }
+    }
+    json!({"state":format!("{hash:016x}"),"edges":edges})
+}
 fn controls(b:&Bundle,f:&V,p:&Pair,dpr:f64,t:u8)->V {
     let mut result=BTreeMap::new();
     let equal=p[0].data==p[1].data;
@@ -235,6 +260,7 @@ pub fn compare(b:&Bundle,old:Option<&Bundle>,audit:&mut Audit,opt:&Options,adapt
             let pair_ab=pair(b,f,["a","b"])?;
             let [a,c]=&pair_ab;
             let mask=masks(f,a);
+            v["preview"]=preview(&pair_ab,&mask);
             let dpr=b.report["dpr"].as_f64().or(b.report["viewport"]["dpr"].as_f64()).unwrap_or(1.);
             v["size"]=json!([a.w,a.h]);
             v["dpr"]=json!(dpr);
@@ -327,20 +353,4 @@ pub fn compare(b:&Bundle,old:Option<&Bundle>,audit:&mut Audit,opt:&Options,adapt
         views.push(v);
     }
     Ok(views)
-}
-pub fn select(views:&[V],first:&V)->Vec<usize>{
-    let mut picks=BTreeSet::new();
-    if !first.is_null(){
-        if let Some(i)=first["frame"].as_u64().map(|n|n as usize)
-            .or_else(||views.iter().position(|v|v["seq"]==first["seq"] && v["step_id"]==first["step_id"]))
-            .or_else(||views.iter().position(|v|v["step_id"]==first["step_id"]))
-            .or_else(||views.iter().position(|v|v["seq"]==first["seq"])){
-            picks.insert(i.saturating_sub(1));picks.insert(i);
-        }
-    }
-    if let Some((i,_))=views.iter().enumerate().max_by_key(|(_,v)|{
-        let m=&v["motion"]; (num(&v["pixels"]["changed"]),num(&m["a_only"])+num(&m["b_only"]),num(&m["both"]))
-    }){picks.insert(i);}
-    if !views.is_empty(){picks.insert(views.len()-1);}
-    picks.into_iter().collect()
 }

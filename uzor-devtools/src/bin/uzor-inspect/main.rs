@@ -1,6 +1,7 @@
 //! Boring's offline inspector and v1 guest driver. No application or window dependencies.
 mod evidence;
 mod audit;
+mod overview;
 mod raster;
 mod wire;
 
@@ -103,7 +104,6 @@ fn inspect(opt: &Options) -> Result<V> {
     let graph = evidence::optional(root, "exploration.json")?;
     let adapter = evidence::optional(root, "acceptance.json")?["gpu"].clone();
     let mut cases = Vec::new();
-    let mut cards = Vec::new();
     let mut groups = BTreeMap::<String,Vec<usize>>::new();
     // Bound the number of decoded timelines. Join in source order for a reproducible index.
     let mut inputs = sources.into_iter().enumerate();
@@ -119,7 +119,6 @@ fn inspect(opt: &Options) -> Result<V> {
                 workers.push(scope.spawn(move || {
                     let dir = format!("case-{index:04}");
                     let dest = opt.out.join(&dir);
-                    let mut cards=Vec::new();
                     let result = (|| -> Result<V> {
                         fs::create_dir(&dest)?;
                         let b = source.load()?;
@@ -127,36 +126,29 @@ fn inspect(opt: &Options) -> Result<V> {
                         let mut audit = audit::Audit::new(&b, past.as_ref(), opt);
                         let mut views = raster::compare(&b, past.as_ref(), &mut audit, opt, adapter, prior_adapter)?;
                         if !views.is_empty() {
-                            let picks = raster::select(&views, &audit.first());
-                            for &j in &picks {
+                            audit.selection = overview::select(&mut views, &audit.first());
+                            for &j in &audit.selection.frames {
                                 let prefix = format!("{dir}/frame-{j:04}");
-                                let shot = raster::export(&b, j, &opt.out, &prefix, opt.threshold, past.as_ref(), &views[j])?;
-                                if let Some(card) = shot {
-                                    for side in ["a","b"]{
-                                        let key=format!("gpu_{side}");
-                                        if views[j]["baseline"][&key].is_object(){
-                                            views[j]["baseline"][&key]["map"]=json!(format!("{prefix}-regression-gpu-{side}.png"));
-                                            views[j]["baseline"][&key]["reference"]=json!(format!("{prefix}-baseline-gpu-{side}.png"));
-                                        }
+                                raster::export(&b, j, &opt.out, &prefix, opt.threshold, past.as_ref(), &views[j])?;
+                                for side in ["a","b"]{
+                                    let key=format!("gpu_{side}");
+                                    if views[j]["baseline"][&key].is_object(){
+                                        views[j]["baseline"][&key]["map"]=json!(format!("{prefix}-regression-gpu-{side}.png"));
+                                        views[j]["baseline"][&key]["reference"]=json!(format!("{prefix}-baseline-gpu-{side}.png"));
                                     }
-                                    cards.push((index, j, card));
                                 }
                             }
-                            audit.selection = picks;
                         }
                         audit.finish(&b, &dest, &dir, views)
                     })();
                     let item = result.unwrap_or_else(|e|json!({"id":key,"status":"incomplete","missing":[e.to_string()],"views":[],"events":0}));
-                    (index,item,cards)
+                    (index,item)
                 }));
             }
             workers.into_iter().map(|t|t.join()).collect::<Vec<_>>()
         });
         for outcome in outcomes {
-            let (index,item,images)=outcome.map_err(|_|"Evidence analysis did not complete")?;
-            if !rows(&item["views"]).is_empty() && (cards.len()<64 || (cards.len()<128 && item["status"]!="pass")){
-                cards.extend(images);
-            }
+            let (index,item)=outcome.map_err(|_|"Evidence analysis did not complete")?;
             let field = name(&item["first"]["field"]);
             let group = format!("{}|{}|{}",name(&item["status"]),field,name(&item["first"]["target"]));
             groups.entry(group).or_default().push(index);
@@ -170,16 +162,7 @@ fn inspect(opt: &Options) -> Result<V> {
     let total = |s: &str| cases.iter().map(|c| num(&c[s])).sum::<u64>();
     let verdict = if !missing.is_empty() || count("incomplete")>0 { "incomplete" }
         else if count("fail")>0 || launch==Some(1) || graph["status"]=="fail" { "fail" } else { "pass" };
-    let mut chosen = Vec::new();
-    // Round robin by defect and action. Preserve every individual result in the index.
-    let mut seen = BTreeSet::new();
-    cards.sort_by_key(|(i,j,_)|(cases[*i]["status"]=="pass", cases[*i]["views"][*j]["step_id"]!=cases[*i]["first"]["step_id"], *i));
-    for (i,j,card) in &cards {
-        let c=&cases[*i];
-        let f=&c["views"][*j];
-        let signature = format!("{}|{}|{}|{}", c["first"]["field"],f["action"],f["target"],c["status"]);
-        if seen.insert(signature) && chosen.len()<8 { chosen.push((*i,*j,card)); }
-    }
+    let (chosen,visual_groups) = overview::choose(&cases, &groups);
     if !chosen.is_empty() { raster::sheet(&chosen, &cases, &opt.out)?; }
     let baseline_gpu=|key:&str|cases.iter().flat_map(|c|rows(&c["views"]))
         .filter_map(|v|v["baseline"][key]["changed"].as_u64()).reduce(|a,b|a+b);
@@ -197,7 +180,7 @@ fn inspect(opt: &Options) -> Result<V> {
         "scope":"Recorded evidence only. A/B within each renderer and each side against its own renderer baseline. Cross-renderer deltas are diagnostic.",
         "provenance":{"guest_sha256":graph["guest_sha256"].as_str(),"baseline_guest_sha256":prior_graph["guest_sha256"].as_str(),
             "source":"declared in exploration.json"},
-        "adapter_declared":adapter,"groups":groups,"overview":chosen.iter().map(|(i,j,_)|[i,j]).collect::<Vec<_>>(),
+        "adapter_declared":adapter,"groups":groups,"visual_groups":visual_groups,"overview":chosen,
         "cases":cases}))
 }
 
