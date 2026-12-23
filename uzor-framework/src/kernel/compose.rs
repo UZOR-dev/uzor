@@ -18,6 +18,7 @@ use uzor::input::{LayerId, Sense};
 use uzor::render::{InvalidateBits, RenderContext};
 
 use crate::handle::{App, FrameTime, HookOp, HookOps, OverlayCx, PanelCx, VisualView, Widgets};
+use crate::embedded::overlay_layer;
 use crate::types::command::{AppCommand, LayoutCmd};
 use crate::types::ids::{Seconds, WindowId};
 use crate::types::ops::{FocusOp, InputOp, LayoutOp, OverlayOp, ScopeOwner, WindowOp};
@@ -469,12 +470,6 @@ impl<S: Spec> Kernel<S> {
         view.prev_focus_path = self.focus_paths.insert(win, view.focus_path.clone()).unwrap_or_default();
         view
     }
-}
-
-/// The coordinator layer of an overlay instance (`overlay:{slot}` — the
-/// name the scope-members collection and the body registrations share).
-fn overlay_layer(slot: crate::types::ids::OverlaySlot) -> LayerId {
-    LayerId::new(&format!("overlay:{}", slot.0))
 }
 
 /// The frame's widget id (`overlay-{slot}` — the prefix the window's
