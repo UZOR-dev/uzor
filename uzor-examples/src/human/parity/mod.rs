@@ -54,6 +54,7 @@ struct Session {
     device: device::Device,
     earliest: Value,
     guest: Box<dyn Guest>,
+    source: Value,
     case: Value,
     viewport: [f64;2],
     report: Value,
@@ -65,9 +66,14 @@ struct Session {
 }
 
 impl Session {
-    fn new(open: &Mount, mut case: Value) -> Result<Self,String> {
+    fn new(open: &Mount, case: Value) -> Result<Self,String> {
+        Self::mount(open,case,false)
+    }
+
+    fn mount(open:&Mount,mut case:Value,ids_only:bool)->Result<Self,String>{
         // Only the usable viewport can differ. The guest and viewer use
         // the same Framework translation for recording and seek IDs.
+        let source=case.clone();
         let device = device::Device::apply(&mut case)?;
         let load = json!({"op":"load","case":case});
         if let Some(recording) = case.get("recording") {
@@ -82,10 +88,11 @@ impl Session {
         let viewport = device.size();
         let mut session = Self {
             id:device::identity(), device, earliest:Value::Null,
-            guest:open()?, case, viewport, report:Value::Null, size:(0,0),
-            manual:0, next_delta_ms:0, ids_only:false, blurred:None,
+            guest:open()?,source,case, viewport, report:Value::Null, size:(0,0),
+            manual:0, next_delta_ms:0, ids_only, blurred:None,
         };
         session.execute(load)?;
+        session.ids_only=false;
         if session.position()!=0 || !session.report["a"].is_object() || !session.report["b"].is_object() {
             return Err(format!("cannot mount pair: {}",session.report["missing"]));
         }

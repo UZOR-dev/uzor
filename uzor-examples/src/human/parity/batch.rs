@@ -86,14 +86,14 @@ fn mismatch(a:&Value,b:&Value,path:String)->Option<String>{
 }
 
 impl Run {
-    fn start(v:&Viewer)->Self{
+    fn start(v:&Viewer,started:Instant)->Self{
         let s=&v.session;
         let info=json!({"version":1,"case_id":s.case["id"],"index":v.index,"total":s.total(),
             "session_id":s.id,"window_id":v.evidence()["window_id"],"process_id":std::process::id(),
             "checkpoints":[],"first_failure":null,"error":null,"missing":[],
             "pending":false,"complete":false,"continuation":null,
             "replay":{"checked":false,"matched":false}});
-        Self{token:String::new(),info,next:0,bytes:0,started:Instant::now(),calls:0,phase:"load"}
+        Self{token:String::new(),info,next:0,bytes:0,started,calls:0,phase:"load"}
     }
 
     fn observe(&mut self,s:&Session){
@@ -223,6 +223,7 @@ impl Viewer{
         }
         let slice=match cmd.get("slice_ms"){
             Some(ms)=>ms.as_u64().filter(|n|(1..=SLICE_MS).contains(n)).ok_or("invalid slice_ms")?,
+            None if self.session.guest.transport()=="framework-lab"=>7600,
             None=>SLICE_MS,
         };
         let mut run=if let Some(token)=cmd.get("continuation"){
@@ -241,13 +242,28 @@ impl Viewer{
             let (index,case)=self.batch_source(cmd,name)?;
             // Read exactly once. Validate the selected file and its loaded v1
             // identity before replacing the inspectable session.
-            let staged=Session::new(&self.open,case)?;
-            if !(1..=512).contains(&staged.total()) || staged.report["missing"]!=json!([]){
-                return Err("invalid case length or missing load evidence".into());
+            let reuse=index==self.index && self.problem.is_none() && self.session.source==case
+                && self.session.report["case_id"]==name && self.session.report["missing"]==json!([])
+                && (1..=512).contains(&self.session.total());
+            if reuse {
+                // The initial --case is already mounted. Never rewind by
+                // copying its report. The live reset below is still mandatory.
+                self.playing=false;
+                self.offset=0;
+                self.pointer=Default::default();
+                self.session.id=device::identity();
+                self.session.earliest=Value::Null;
+                self.generation+=1;
+            }else{
+                let staged=Session::mount(&self.open,case,true)?;
+                if !(1..=512).contains(&staged.total()) || staged.report["missing"]!=json!([]){
+                    return Err("invalid case length or missing load evidence".into());
+                }
+                self.install(index,staged);
             }
-            self.install(index,staged);
-            let mut r=Run::start(self);
-            r.observe(&self.session);
+            let mut r=Run::start(self,start);
+            r.info["reused_mount"]=reuse.into();
+            if !reuse {r.observe(&self.session);}
             r
         };
         run.calls+=1;
