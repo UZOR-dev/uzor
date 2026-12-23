@@ -1,0 +1,26 @@
+[
+  {
+    "id": "local",
+    "w": 390,
+    "h": 844,
+    "style": "b",
+    "scale": 1.18,
+    "bands": 4,
+    "samples": [
+      [
+        0,
+        "local",
+        1,
+        false,
+        true
+      ],
+      [
+        16000,
+        "local",
+        1,
+        false,
+        true
+      ]
+    ]
+  }
+]

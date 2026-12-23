@@ -1,6 +1,6 @@
 //! Windowless production example. Inputs are explicit clock samples.
 mod scene;
-use scene::{Oasis,Pose};
+use scene::{Civil,Oasis,Pose};
 use uzor_examples::page_app::{Page,PageApp,PageSpec};
 use uzor_framework as fw;
 use std::sync::{Arc,Mutex};
@@ -27,17 +27,31 @@ impl Page for Stage {
     }
     fn report(&self)->Option<String>{
         let p=*self.pose.lock().unwrap();
-        Some(json!({"style":self.art.style,"size":self.size,"t":p.ms,
+        Some(json!({"style":self.art.style,"size":self.size,"t":if self.art.style=="b"{p.seconds*1000.}else{p.ms},
             "light":p.night,"entrance":p.reveal,"static":p.still,
             "inventory":self.art.inventory()}).to_string())
     }
     fn edit(&mut self,args:&Value)->Option<Result<Value,String>>{
-        let (Some(t),Some(l))=(args["ms"].as_f64(),args["night"].as_f64()) else{
-            return Some(Err("provide ms and night".into()))
+        let Some(t)=args["ms"].as_f64() else{return Some(Err("provide ms".into()))};
+        let reveal=args["reveal"].as_f64().unwrap_or(1.);
+        let still=args["still"]==true;
+        let key=&args["light"];
+        let p=if let Some(n)=key.as_f64(){
+            Pose::new(t,n,reveal,still)
+        }else{
+            let civil=if let Some(h)=key["hour"].as_f64(){
+                let Some(day)=key["ordinal"].as_u64().filter(|n|(1..=366).contains(n)) else{
+                    return Some(Err("ordinal must be 1 through 366".into()))
+                };
+                Civil::new(h,day as u16,key["dst"]==true)
+            }else if key=="local" || key.is_null(){
+                #[cfg(windows)] {Civil::local()}
+                #[cfg(not(windows))] {return Some(Err("supply the host civil clock".into()))}
+            }else{return Some(Err("invalid light cue".into()))};
+            Pose::from_clock(t,civil,reveal,still)
         };
-        let p=Pose::new(t,l,args["reveal"].as_f64().unwrap_or(1.),args["still"]==true);
         *self.pose.lock().unwrap()=p;
-        Some(Ok(json!({"ms":p.ms,"night":p.night})))
+        Some(Ok(json!({"ms":if self.art.style=="b"{p.seconds*1000.}else{p.ms},"night":p.night})))
     }
 }
 type Host=fw::HeadlessHost<PageSpec,PageApp<Stage>>;
@@ -61,7 +75,7 @@ fn run(job:&Value,root:&Path,output:&Path){
     fs::create_dir(&out).unwrap();
     let style=job["style"].as_str().unwrap();
     let (w,h)=(job["w"].as_u64().unwrap() as u32,job["h"].as_u64().unwrap() as u32);
-    assert!(matches!(style,"a"|"b") && w>0 && h>0 && w<=4096 && h<=4096);
+    assert!(matches!(style,"a"|"b"|"o") && w>0 && h>0 && w<=4096 && h<=4096);
     let load=Instant::now();
     let load_source=|suffix:&str|fs::read_to_string(root.join(format!("{style}.{suffix}"))).unwrap();
     let cuts=load_source("cuts");
@@ -94,7 +108,7 @@ fn run(job:&Value,root:&Path,output:&Path){
     let mut samples=Vec::new();
     let mut ids=BTreeSet::<u64>::new();
     for (i,key) in job["samples"].as_array().unwrap().iter().enumerate(){
-        let edit=json!({"ms":key[0],"night":key[1],"reveal":key[2],"still":key[3]});
+        let edit=json!({"ms":key[0],"light":key[1],"reveal":key[2],"still":key[3]});
         call(&mut host,"app-command",json!({"cmd":edit}));
         let current=*pose.lock().unwrap();
         let start=Instant::now();
@@ -126,7 +140,7 @@ fn run(job:&Value,root:&Path,output:&Path){
                     "t_ms":key[0].as_f64().unwrap() as u64,"a":path,"b":other}));
             }
         }
-        samples.push(json!({"pose":edit,"frame":if png_ms>0. {Some(path)}else{None},"viewport":viewport,
+        samples.push(json!({"pose":edit,"actual":current.observation(w.into(),h.into(),style),"frame":if png_ms>0. {Some(path)}else{None},"viewport":viewport,
                  "ms":total,"png_ms":png_ms,"emission_ms":painted,"images":images,"new_ids":fresh}));
     }
     let paired=json!({"case_id":name,"frames":inspection,"source":"retained URX versus Framework DevControl offscreen"});

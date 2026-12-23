@@ -2,11 +2,11 @@
 use super::{Pose, TAU, RenderContext};
 use std::f64::consts::PI;
 
-fn ink(c:&mut dyn RenderContext,n:f64,day:[u8;3],night:[u8;3]){
+pub(super) fn ink(c:&mut dyn RenderContext,n:f64,day:[u8;3],night:[u8;3]){
     let v=|i:usize|(night[i] as f64*n+day[i] as f64*(1.-n)).round() as u8;
     c.set_fill_color(&format!("#{:02x}{:02x}{:02x}",v(0),v(1),v(2)));
 }
-fn slash(c:&mut dyn RenderContext,x:f64,y:f64,w:f64,h:f64){
+pub(super) fn slash(c:&mut dyn RenderContext,x:f64,y:f64,w:f64,h:f64){
     c.move_to(x-w,y);
     c.quadratic_curve_to(x,y-h,x+w,y);
     c.quadratic_curve_to(x,y+h,x-w,y);
@@ -69,7 +69,7 @@ fn dunes(c:&mut dyn RenderContext,t:f64,n:f64,near:bool,print:bool) {
     }
 }
 
-fn reflection(c:&mut dyn RenderContext,t:f64,n:f64,opacity:f64,print:bool){
+fn reflection(c:&mut dyn RenderContext,t:f64,n:f64,opacity:f64,print:bool,center:f64,original:bool){
     ink(c,n,[255,250,201],[202,251,255]);
     for band in 0..3 {
         c.set_global_alpha((0.42+band as f64*0.27)*opacity);
@@ -78,8 +78,11 @@ fn reflection(c:&mut dyn RenderContext,t:f64,n:f64,opacity:f64,print:bool){
             let k=(band*32+j) as f64;
             let f=(k*0.618034).fract();
             let z=0.5+0.5*(t*(3.+(j%4) as f64)+18.3*k).sin();
-            let x=1150.+(47.+f*89.)*(3.74*k).cos()+11.*(t*2.+k).sin();
-            let y=551.+f*172.+2.5*(4.*t+1.1*k).sin();
+            let x=center+(47.+f*89.)*(3.74*k).cos()+11.*(t*2.+k).sin();
+            let y=(if print{615.}else if original {583.}else{565.})+f*145.+2.5*(4.*t+1.1*k).sin();
+            if print{
+                if x<212.+283.*f*f || x>1090.-79.*f*f{continue;}
+            }else if x<(if original{403.}else{260.}) || x>1315.-f*f*123. {continue;}
             slash(c,x,y,z*(12.+f*29.),z*(if print{5.}else{2.9}));
             if j%7==0 {
                 let d=z.powi(3)*(8.+11.*f);
@@ -120,12 +123,12 @@ fn sand(c:&mut dyn RenderContext,t:f64,n:f64,print:bool){
     }
 }
 
-fn smoke(c:&mut dyn RenderContext,t:f64,n:f64,opacity:f64,print:bool){
+fn smoke(c:&mut dyn RenderContext,t:f64,n:f64,opacity:f64,print:bool,original:bool){
     let (x,y)=if print{(737.,160.)}else{(693.,154.)};
     // Two eyelids close together in a short irregular beat.
     let blink=(1.-(t-2.51).abs()/0.115).clamp(0.,1.);
     if blink>0. {
-        let (ex,ey,gap)=if print{(638.,107.,32.)}else{(593.,90.,29.)};
+        let (ex,ey,gap)=if print{(638.,107.,32.)}else if original{(599.,83.,26.)}else{(593.,90.,29.)};
         ink(c,n,if print{[39,19,17]}else{[3,5,7]},[9,11,26]);
         c.set_global_alpha(opacity);
         for mx in [ex,ex+gap] {
@@ -162,14 +165,149 @@ fn smoke(c:&mut dyn RenderContext,t:f64,n:f64,opacity:f64,print:bool){
         c.fill();
     }
 }
-pub(super) fn draw(c:&mut dyn RenderContext,id:&str,pose:Pose,print:bool,alpha:f64){
-    let t=pose.ms*TAU/6000.;
+fn neck(c:&mut dyn RenderContext,m:&super::Motion,n:f64,alpha:f64){
+    // A broad cubic for the back of the neck and another for the throat.
+    // The jaw and the neck share two attachment points in head-local space.
+    let [x,y]=m.jaw.at([782.,341.]);
+    let [tx,ty]=m.jaw.at([879.,363.]);
+    let d=m.drink;
+    let [ux,uy]=m.jaw.at([817.,361.]);
+    c.set_global_alpha(alpha);
+    for outer in [true,false] {
+        let q=if outer{4.}else{0.};
+        if outer {ink(c,n,[36,20,19],[8,11,26]);}
+        else {ink(c,n,[175,140,96],[82,86,118]);}
+        c.begin_path();
+        c.move_to(690.,466.-q);
+        c.bezier_curve_to(727.+37.*d,459.-44.*d-q,x-10.-85.*d,y+75.-195.*d-q,x-q,y);
+        c.line_to(tx+q,ty);
+        c.bezier_curve_to(tx+q-56.-33.*d,ty+77.-175.*d,794.+27.*d,603.+q,674.,599.+q);
+        if outer {c.line_to(711.,574.);c.line_to(726.,502.);}
+        else {c.line_to(656.,566.);c.line_to(681.,488.);}
+        c.close_path();c.fill();
+    }
+    ink(c,n,[133,97,62],[44,56,85]);
+    c.begin_path();c.move_to(tx,ty);
+    c.bezier_curve_to(tx-56.-33.*d,ty+77.-175.*d,794.+27.*d,603.,674.,599.);
+    c.line_to(630.,574.);
+    c.bezier_curve_to(796.-26.*d,573.-17.*d,ux+19.-94.*d,uy+109.-202.*d,ux,uy);
+    c.line_to(tx,ty);c.fill();
+    ink(c,n,[219,185,138],[153,187,209]);
+    c.begin_path();c.move_to(701.,467.);
+    c.bezier_curve_to(737.+27.*d,449.-35.*d,x-10.-85.*d,y+75.-195.*d,x,y);
+    c.bezier_curve_to(x+18.-110.*d,y+91.-195.*d,729.+54.*d,469.-42.*d,681.,483.);
+    c.close_path();c.fill();
+}
+fn ripples(c:&mut dyn RenderContext,m:&super::Motion,t:f64,n:f64,alpha:f64){
+    super::projection::mirrored(c,m,t,n,alpha);
+    let contact=super::interpolate((m.drink-0.925)/0.075);
+    let elapsed=t*6./TAU-1.91;
+    let x=super::motion::POOL_X;
+    if elapsed>0. && elapsed<3.12{
+        ink(c,n,[255,253,196],[153,231,247]);
+        for i in 0..5{
+            let u=(elapsed-i as f64*0.39)/1.48;
+            if !(0.0..1.0).contains(&u){continue;}
+            let radius=7.+111.*u;
+            c.set_global_alpha(alpha*(1.-u).sqrt());
+            c.begin_path();
+            for side in [-1.,1.]{
+                let h=side*radius*0.25;
+                c.move_to(x-radius,613.);
+                c.bezier_curve_to(x-radius,613.+h,x+radius,613.+h,x+radius,613.);
+                c.bezier_curve_to(x+radius-5.,613.+h*0.92,x-radius+4.,613.+h*0.92,x-radius,613.);
+                c.close_path();
+            }
+            c.fill();
+        }
+    }
+    if contact>0. {
+        c.set_global_alpha(alpha*contact);
+        ink(c,n,[251,250,189],[225,254,255]);
+        c.begin_path();slash(c,x-7.,613.,35.+4.*(8.*t).sin(),3.6);c.fill();
+    }
+    if (3.85..4.57).contains(&(t*6./TAU)) {
+        let time=t*6./TAU;
+        for i in 0..3 {
+            let at=3.92+i as f64*0.14;
+            let f=time-at;
+            if !(0.0..0.35).contains(&f){continue;}
+            let lip=super::Motion::new(Pose::new(at*1000.,n,1.,false),false).jaw.at([974.,313.]);
+            let y=lip[1]+790.*f*f;
+            if y>=614.{continue}
+            c.set_global_alpha(0.94*alpha);
+            ink(c,n,[192,249,230],[160,216,255]);
+            c.begin_path();slash(c,lip[0],y,2.4,6.6);c.fill();
+        }
+    }
+}
+fn scuff(c:&mut dyn RenderContext,m:&super::Motion,n:f64,print:bool,alpha:f64){
+    if !(0.0..1.0).contains(&m.puff){return;}
+    let u=m.puff;
+    let (x,y)=if print{(596.,1233.)}else{(555.,1211.)};
+    ink(c,n,[255,225,164],[157,178,234]);
+    c.begin_path();
+    c.set_global_alpha(alpha*(1.-u)*0.84);
+    for i in 0..31{
+        let k=i as f64*1.382;
+        let x=x+m.reach+u*(118.*k.cos()-65.)+29.*k.cos();
+        let y=y-(u*PI).sin()*k.sin().abs()*38.+5.*(k+u).cos();
+        slash(c,x,y,1.7+4.*k.sin().powi(8),2.7-u*2.);
+    }
+    c.fill();
+}
+fn sky(c:&mut dyn RenderContext,pose:Pose,w:f64,h:f64,print:bool){
+    let Some(o)=pose.orbit else{return};
+    let (x,y,_)=o.location(w,h,print);
+    if !print{
+        c.set_global_alpha(0.23*o.dusk);
+        c.set_fill_color("#e1442b");c.begin_path();c.move_to(-4.,-4.);c.line_to(1604.,-4.);
+        c.line_to(1604.,570.);c.line_to(-4.,570.);c.close_path();c.fill();
+    }
+    if print || o.moon {return;}
+    let p=super::interpolate((1.48-w/h)/0.82);
+    let (x,y)=(1600.*x/w,1000.*y/h/(1.-0.18*p));
+    c.set_fill_color("#ffe697");c.set_global_alpha(0.09*o.strength);
+    c.begin_path();
+    for j in 0..47{
+        let a=j as f64*TAU/47.;
+        c.move_to(x,y);
+        c.line_to(x+2070.*a.cos(),y+2070.*a.sin());
+        c.line_to(x+2070.*(a+0.036).cos(),y+2070.*(a+0.036).sin());
+        c.close_path();
+    }
+    c.fill();
+}
+pub(super) fn draw(c:&mut dyn RenderContext,id:&str,pose:Pose,style:&str,alpha:f64,w:f64,h:f64){
+    let t=pose.wave(style=="b");
     let n=pose.night;
+    let print=style=="b";
+    let m=super::Motion::new(pose,print);
     match id{
         "wind"=>dunes(c,t,n,false,print),
         "drift"=>{dunes(c,t,n,true,print);sand(c,t,n,print);}
-        "flicker"=>reflection(c,t,n,alpha,print),
-        "curl"=>smoke(c,t,n,alpha,print),
+        "sky-beams"=>sky(c,pose,w,h,print),
+        "flicker"=>{
+            let (x,energy)=pose.orbit.map_or((1150.,1.),|o|(o.location(w,h,print).0/w*1600.,o.strength));
+            let x=if print{
+                let p=super::Poster::fit(w,h);
+                (x*w/1600.-p.x)/p.s
+            }else{x};
+            reflection(c,t,n,alpha*energy,print,x,style=="o");
+        }
+        "curl"=>{
+            if style=="o"{c.translate(621.,119.);c.scale(0.81,0.81);c.translate(-693.,-154.);}
+            smoke(c,t,n,alpha,print,style=="o");
+        }
+        "cast"=>super::projection::cast(c,&m,pose,alpha),
+        "neck" if print=>{
+            super::caravan::shadow(c,&m,pose,alpha);
+            super::caravan::neck(c,&m,n,alpha);
+        }
+        "rings" if print=>super::caravan::water(c,&m,pose,alpha),
+        "neck"=>neck(c,&m,n,alpha),
+        "rings"=>ripples(c,&m,t,n,alpha),
+        "scuff"=>scuff(c,&m,n,print,alpha),
         _=>panic!("unknown brush {id}"),
     }
 }

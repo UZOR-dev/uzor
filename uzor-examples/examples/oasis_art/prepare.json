@@ -1,55 +1,20 @@
 [
   {
-    "id": "a",
-    "style": "a",
-    "w": 1600,
-    "h": 1000,
-    "scale": 1.04,
-    "plates": true,
-    "samples": [
-      [
-        555,
-        0,
-        1,
-        false
-      ],
-      [
-        3000,
-        0.55,
-        1,
-        false
-      ],
-      [
-        4320,
-        1,
-        1,
-        false
-      ]
-    ]
-  },
-  {
-    "id": "b",
     "style": "b",
+    "id": "b",
     "w": 1600,
     "h": 1000,
     "scale": 1.04,
+    "bands": 4,
     "plates": true,
     "samples": [
       [
-        555,
-        0,
-        1,
-        false
-      ],
-      [
-        3000,
-        0.55,
-        1,
-        false
-      ],
-      [
-        4320,
-        1,
+        1770,
+        {
+          "hour": 14,
+          "ordinal": 81,
+          "dst": false
+        },
         1,
         false
       ]

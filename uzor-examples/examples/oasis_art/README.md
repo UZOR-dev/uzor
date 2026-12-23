@@ -1,41 +1,48 @@
-# Oasis Art
+# Oasis Art · Magic Sunset
 
-Two independent 2D sets for an example Framework panel, with no product, window, network, JavaScript or 3D dependency. The normal executable uses Framework, URX, the existing PNG codec and Rust. It never renders an encoded frame of the whole composition as the background.
+The active example is the third illustration, `b`. This is a standalone 2D Framework panel rendered by URX. It contains no client services, UI controls or JavaScript. Keep the two earlier studies (`o`, `a`) frozen. Their old cuts have their own placement and pose rules. The current demo, clock job and preparation job only select `b`.
 
-- **A, Copper Lantern** uses atmospheric amber ridges, a small settlement, a broad cool lagoon, a pen-and-ink dromedary, a pool of warm lamplight and cold contours at night.
-- **B, Magic Print** uses characteristic ink outlines, paper grain, four strong bands of ground, a striped robe and saddlecloth, constellation lines and spot colors. The title on the supplied cover is intentionally excluded.
-- Two transparent foreground illustrations were created with ImageGen from the original rider and the album-cover style reference, then selected by the owner. The surrounding artwork is authored as separate vector parts. No Mason or client files are loaded by this example.
+## Use the scene
 
-## Invocation
-
-Use the task-local materialized executable with three arguments in order. These are the art directory, a trusted jobs JSON file and a new output directory. The supplied `demo.json` uses four bands and renders ten frames with a second DevControl path for each. It produces no window or pointer input. The first command to the Framework dispatcher enables the virtual cursor.
-
-```powershell
-$view = (Get-Content './runtime\oasis-art\run.txt' -Raw).Trim()
-$example = '././uzor-examples\examples\oasis_art'
-& $view "$example\art" "$example\demo.json" "./runtime\oasis-art\review-$(Get-Date -Format yyyyMMddHHmmssfff)"
-```
-
-A job has an alphanumeric or hyphenated `id`, a `style` of `a` or `b`, integer `w`, `h`, optional preparation density `scale` (default 1), and an array of `samples`. Optional `bands` selects 1 through 4 CPU strips. The default is one. Four strips use extra reusable CPU surfaces at the same global origin and a two-pixel overlap. They were checked against the single-pass capture. Use the included `compositor.rs` with `Compositor::new(width, height, 4)` for that path. The output is a full panel surface which the compositor clears before rendering. Each sample is `[clock_ms, night, reveal, still, also_capture_via_devcontrol]`. The last entry is optional. The first frame always gets both paths. Use `bench: true` to skip PNGs for subsequent frames. The directory includes the raw clock and timing evidence in `proof.json` and an external Boring/Inspect frame-pair input in `report.json`. Pass the job directory or a directory of such jobs as the inspector input.
-
-## Embedding
-
-Copy the scene module and its two submodules into a panel, or import it locally. Keep `art/<style>.cuts`, `.png` and `.plates` together. The definitions and color table are only needed for editing and offline preparation. The example uses its existing workspace `uzor`, `uzor-framework`, `uzor-render-urx`, `uzor-urx-core`, `uzor-urx-cpu`, `serde_json` and `png` dependencies. Keep the optional preparation feature off. Prepare the plates once when entering the screen or changing size class.
+Keep `scene.rs` and its `scene/` directory together. Only `art/b.png`, `art/b.cuts` and `art/b.plates` are needed in the host. The PNG is the approved isolated rider illustration. The master foreground was generated with ImageGen from the supplied references. The other artwork is made from separate ink planes. The drawing is articulated in Rust. No camera captures or completed scene frames are inputs.
 
 ```rust
-let art = Oasis::load("a", &cuts, &rider_png, &plates, (width, height), 1.0);
+use scene::{Civil, Oasis, Pose};
+
+// At mount or a real change of panel size.
+let art = Oasis::load("b", &cuts, &rider_png, &plates, (width, height), 1.0);
 let mut retained = art.retain();
-// Reuse art and retained on subsequent frames.
-let pose = Pose::new(clock_ms, night, reveal, reduce_motion);
+
+// Each tick. Use the calendar date and time in the host's local zone.
+let civil = Civil::new(hour, ordinal, daylight_saving);
+let pose = Pose::from_clock(elapsed_ms, civil, visibility, reduce_motion);
 let scene = art.frame(&mut retained, panel_rect, pose);
 backend.render(scene, &mut target)?;
 ```
 
-Pass a device-pixel rectangle for the retained path and clip it to a panel-sized target. The returned scene borrows pinned image leases until the next frame. The receiving URX scene can also append a clone if it needs to keep the commands. Use `art.draw(cx.render, cx.rect, pose)` for the regular panel route with a parent clip. This route lets the host manage its own image cache, whose capacity is backend-dependent. The measurements use the retained route. Rebuild only on an actual size or density change. No new image registrations are needed while playing the retained scene.
+The example owns no client-specific widget or shared defaults. The drawing path for an ordinary clipped panel is `art.draw(cx.render, cx.rect, pose)`. Use the entire surface underneath the controls. Safe areas and keyboard insets belong to the separate interactive overlay. The retained path uses a panel-sized target, in device pixels. Reuse its image leases throughout the animation. In this example `compositor.rs` splits a CPU pass into up to four overlapping bands. Each band preserves the global origin and copies only its interior rows.
 
-Pass `reveal = (elapsed_ms / 550.0).clamp(0.0, 1.0)` for the entrance. Leave it at 1 for the resting scene. Animate `night` continuously between 0 and 1, or set it once. In still mode the clock freezes at zero and the entrance is complete. A static host can omit the next frame request. The idle clock has a 6000 ms period. The delivered 12 s films play it twice with an independent sun-to-moon-to-sun lighting curve.
+`elapsed_ms` is monotonic. The 23 s gesture timeline covers a short foreleg adjustment, four wind cycles and a drink. The descent occupies phases 0.50 to 0.58. Sipping ends at 0.84 and the head is up at 0.93. A bending neck carries a rigid cheek ring and a constant-width bridle. The shadow, reflected muzzle, surface rings and falling droplets are driven by the pose. Use `visibility` in 0..1 for the host transition. Zero shows the desert alone. The reference entrance lasts 550 ms. Reduced motion freezes the gesture while leaving lighting and visibility under host control. Reuse one pose to freeze everything.
 
-The integrated foreground is a jointed 2D cutout. Stationary legs overlap the seated torso, hood, camel head and tail under the ink shapes. Rotation uses two URX image triangles per moving part. The silhouette is projected onto the shelf once, with a broader penumbra away from each planted foot. Wind and sparkles are live paths. No full gait, skeletal 3D simulation or physics solver is present. The composition is anchored separately for the sun, palms, basin, shelf and figure. A portrait camera lifts the water and moves the feet up. Keep lower-right interactive content inside the clear area starting at approximately 78% width and 82% height. Client hit testing and navigation are outside this example.
+`Civil` takes fractional local hour, one-based day of year and a daylight-saving flag. On Windows `Civil::local()` samples all three. Other platforms can use the clock already supplied by their window host. The solar model uses the client's illustrative latitude of 55 degrees. The disc moves along the rider's back line across the full width. Use the clock path for normal playback. The older numeric `light` interface only mixes inks for still studies.
+
+## Framing
+
+The layout in `scene/poster.rs` uses the full window. Scene coordinates share the client's 1120 × 912 poster, including the horizon at y=438 and the water anchor at (992, 590). The print cutout is registered to these landmarks once for all viewports. Landscape keeps the 16% foreground strip. Portrait keeps the client's 1.26 zoom about the pool. The larger poster extends naturally beyond the sides of a phone. Narrow portraits receive the same view as the desktop window of the same size.
+
+There is one deliberate fit exception. If the tablet hood shift would put the feet below the bottom edge, preserve the short portrait margins from the reviewed 320 × 390 night capture. A proof reports this as `actual.layout.compact`. The 390 × 844 phone, 844 × 390 rotation, 768 × 1024 tablet and 1280 × 800 wide preview all use the standard camera. Window controls and the mobile menu remain host-owned.
+
+## Reproduce
+
+The private executable accepts an art directory, a trusted jobs JSON file and a fresh output directory. From the Flint root, use the task-local materialized run copy. The demo captures twelve pairs, including the empty desert, gesture phases and night. The separate local-time job is Windows-only. No application window is launched.
+
+```powershell
+$view = (Get-Content './runtime\oasis-art\sunset\run.txt' -Raw).Trim()
+$example = '././uzor-examples\examples\oasis_art'
+& $view "$example\art" "$example\demo.json" "./runtime\oasis-art\sunset\review-$(Get-Date -Format yyyyMMddHHmmssfff)"
+```
+
+Each job has `id`, `style`, `w`, `h`, optional preparation density `scale`, optional CPU `bands` and `samples`. Each sample is `[elapsed_ms, light, visibility, static, also_capture_via_devcontrol]`. The last item is optional. The first frame always gets both paths. Use `{"hour":14,"ordinal":81,"dst":false}` or `"local"` for the light. The first Framework dispatcher command enables the virtual cursor. No physical input occurs. For throughput runs set `bench` to true to skip PNG output after the first frame. The timing and pose evidence is in `proof.json`. Boring/Inspect reads `report.json` in each job folder.
 
 ## Build and regenerate
 
@@ -51,4 +58,4 @@ The packaged backgrounds are small, lossless sets of transparent planes. For reg
 python -B cicd/cargo.py --dry-run --task oasis-art uzor dev -- build -p uzor-examples --example oasis-art --features oasis-plates --config profile.dev.package.uzor-urx-cpu.opt-level=3 --config profile.dev.package.uzor-render-urx.opt-level=3 --config profile.dev.package.uzor-urx-image.opt-level=3 --config profile.dev.package.uzor-examples.opt-level=2 --config profile.dev.package.tiny-skia.opt-level=3 --config profile.dev.package.resvg.opt-level=2 --config profile.dev.package.miniz_oxide.opt-level=3 --config profile.dev.package.png.opt-level=3
 ```
 
-Use the offline program with `art`, `prepare.json` and a new output directory. Copy the resulting `a/a.plates` and `b/b.plates` alongside the cuts that generated them. A plate stream contains the header `UZOasis1` followed by little-endian u32 lengths and RGBA PNGs in cut order, day first. Brushes and all generated actor/shadow parts are excluded. A cut header specifies the name, space, motion, local box and pivot, followed by SVG fragments with palette tokens. Keep the order of the cuts and the matching packed stream synchronized. These are local trusted assets.
+Use the offline program with `art`, `prepare.json` and a new output directory. Copy the resulting `b/b.plates` alongside the cuts that generated them. A plate stream contains the header `UZOasis1` followed by little-endian u32 lengths and RGBA PNGs in cut order, day first. Brushes and all generated actor/shadow parts are excluded. A cut header specifies the name, space, motion, local box and pivot, followed by SVG fragments with palette tokens. Keep the order of the cuts and the matching packed stream synchronized. These are local trusted assets.

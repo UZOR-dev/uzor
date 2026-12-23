@@ -8,6 +8,14 @@ use uzor_render_urx::UrxRenderContext;
 use uzor_urx_core::{Affine, DrawCommand, ImageId, Rect as Box2, Scene};
 
 mod paint;
+mod solar;
+mod motion;
+mod projection;
+mod poster;
+mod caravan;
+use poster::Poster;
+pub use solar::{Civil,Orbit};
+use motion::{Motion,Joint};
 mod wind;
 use paint::Paint;
 
@@ -38,40 +46,91 @@ pub struct Retained {
 #[derive(Clone,Copy)]
 pub struct Pose {
     pub ms: f64,
+    pub seconds:f64,
     pub night: f64,
     pub reveal: f64,
     pub still: bool,
+    pub orbit:Option<Orbit>,
 }
 impl Pose {
     pub fn new(ms:f64, night:f64, reveal:f64, still:bool)->Self {
-        Self{ms:if still{0.}else{ms.rem_euclid(6000.)},night:night.clamp(0.,1.),
-            reveal:if still{1.}else{reveal.clamp(0.,1.)},still}
+        Self{seconds:if still{0.}else{ms.rem_euclid(23000.)/1000.},
+            ms:if still{0.}else{ms.rem_euclid(6000.)},night:night.clamp(0.,1.),
+            reveal:reveal.clamp(0.,1.),still,orbit:None}
+    }
+    pub fn from_clock(ms:f64,civil:Civil,reveal:f64,still:bool)->Self {
+        let orbit=Orbit::sample(civil);
+        Self{orbit:Some(orbit),..Self::new(ms,orbit.night,reveal,still)}
+    }
+    fn wave(self,print:bool)->f64{
+        if print{(4.*self.seconds/23.).fract()*TAU}else{self.ms/6000.*TAU}
+    }
+    pub fn observation(self,w:f64,h:f64,style:&str)->Value{
+        let motion=Motion::new(self,style=="b");
+        let body=space(if style=="o"{"source"}else{"figure"},w,h,self,style=="b");
+        let (origin,ground)=if style=="o"{([548.,12.],893.)}else{([607.,8.],1239.)};
+        let mut state=json!({"top":body.y+body.sy*origin[1],"bottom":body.y+body.sy*ground,
+            "step":if style=="o"{0.}else{motion.reach},"lift":if style=="o"{0.}else{motion.lift},"drink":if style=="a"{0.}else{motion.drink}});
+        if style=="b"{
+            let p=Poster::fit(w,h);
+            let lip=motion.jaw.printed(caravan::LIP);
+            state["seconds"]=json!(self.seconds);
+            state["muzzle"]=json!([body.x+body.sx*lip[0],body.y+body.sy*lip[1]]);
+            state["water_contact"]=json!(body.y+body.sy*caravan::WATER);
+            state["layout"]=json!({"origin":[p.x,p.y],"scale":p.s,
+                "portrait":p.portrait,"compact":p.compact,"horizon":p.horizon(),
+                "muzzle_anchor":p.at(992.,590.),"pool_left":p.at(110.,650.),"pool_right":p.at(1164.,668.),
+                "disc_axis":p.at(0.,240.)[1],"linked":self.reveal>0.});
+        }
+        if style=="o"{
+            let lip=motion.jaw.at([977.,303.]);
+            state["muzzle"]=json!([body.x+body.sx*lip[0],body.y+body.sy*lip[1]]);
+            state["water_contact"]=json!(body.y+body.sy*613.);
+        }
+        if let Some(o)=self.orbit{
+            let (x,y,r)=o.location(w,h,style=="b");
+            state["sky"]=json!({"hour":o.civil.hour,"ordinal":o.civil.ordinal,"dst":o.civil.dst,
+                "sunrise":o.sunrise,"sunset":o.sunset,"altitude":o.altitude,"moon":o.moon,
+                "center":[x,y],"radius":r,"night":self.night});
+        }
+        state
     }
 }
 fn interpolate(t:f64)->f64 {let s=t.clamp(0.,1.);s*s*(3.-2.*s)}
 
 #[derive(Clone, Copy)]
 struct Place {
-    x:f64, y:f64, sx:f64, sy:f64, alpha:f64, angle:f64,
+    x:f64, y:f64, sx:f64, sy:f64, alpha:f64, angle:f64, skew:f64,
 }
 impl Place {
     fn apply(self,c:&mut dyn RenderContext) {
         c.translate(self.x,self.y);
         if self.angle!=0. {c.rotate(self.angle);}
-        c.scale(self.sx,self.sy);
+        if self.skew==0. {c.scale(self.sx,self.sy)}
+        else {c.transform(self.sx,0.,self.skew,self.sy,0.,0.);}
         c.set_global_alpha(self.alpha);
     }
 }
 
 // World is a 1600 x 1000 landscape. In portrait the shoreline moves up
 // independently of the foreground, the crowns and the circular sun.
-fn space(id:&str,w:f64,h:f64,pose:Pose)->Place{
+fn space(id:&str,w:f64,h:f64,pose:Pose,print:bool)->Place{
+    if print{return Poster::fit(w,h).place(id,w,h,pose);}
     let p=interpolate((1.48-w/h)/0.82);
     let u=w/1600.;
     let v=h/1000.;
     let d=v*(1.-0.18*p);
     let (mut x,mut y,mut sx,mut sy,mut alpha)=(0.,0.,u,d,1.);
     match id {
+        "source"=>{
+            // Anchor the original camel at the point where its lip meets the pool.
+            sx=(w/1124.).min(v*0.90);
+            sy=sx;
+            let k=1.-interpolate(pose.reveal);
+            x=w*(0.388-0.055*p)-(546.-k*66.)*sx;
+            y=h*(0.667-0.074*p)-613.*sy;
+            alpha=interpolate(pose.reveal/0.64);
+        }
         "figure"=>{
             sx=(w/1450.).min(v*0.68);
             sy=sx;
@@ -96,14 +155,14 @@ fn space(id:&str,w:f64,h:f64,pose:Pose)->Place{
         "lake"=>{alpha=interpolate(pose.reveal/0.8);}
         _=>{}
     }
-    Place{x,y,sx,sy,alpha,angle:0.}
+    Place{x,y,sx,sy,alpha,angle:0.,skew:0.}
 }
 
 impl Oasis {
     #[cfg(feature="oasis-plates")]
     pub fn prepare(style:&str, paper:&str, inks:&str, source:&str, rider:&[u8],
                 size:(u32,u32), quality:f64)->Self {
-        assert!(matches!(style,"a"|"b") && (0.25..=3.).contains(&quality));
+        assert!(matches!(style,"a"|"b"|"o") && (0.25..=3.).contains(&quality));
         let palette:Value=serde_json::from_str(inks).expect("ink table");
         Self::assemble(style,source,rider,size,quality,|rect,w,h,k,body|{
             let mut svg=format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="{} {} {} {}" preserveAspectRatio="none"><defs>{paper}</defs><g stroke-linejoin="round" stroke-linecap="round">{body}</g></svg>"#,rect[0],rect[1],rect[2],rect[3]);
@@ -145,25 +204,30 @@ impl Oasis {
 
     fn assemble(style:&str, source:&str, rider:&[u8], size:(u32,u32), quality:f64,
             mut make_plate:impl FnMut([f64;4],u32,u32,usize,&str)->Paint)->Self {
-        assert!(matches!(style,"a"|"b") && (0.25..=3.).contains(&quality));
+        assert!(matches!(style,"a"|"b"|"o") && (0.25..=3.).contains(&quality));
         let mut layers=Vec::new();
         let mut bytes=0;
         let master=paint::decode(rider);
-        assert_eq!((master.width,master.height),(1254,1254));
+        assert_eq!((master.width,master.height),if style=="o"{(1120,912)}else{(1254,1254)});
         for section in source.split("%% ").skip(1) {
             let (line,body)=section.split_once('\n').unwrap();
             let hdr:Vec<_>=line.split_whitespace().collect();
             let n=|i:usize| hdr[i].parse::<f64>().unwrap();
             let rect=[n(3),n(4),n(5),n(6)];
-            let base=space(hdr[1],size.0.into(),size.1.into(),Pose::new(0.,0.,1.,true));
-            let w=(rect[2]*quality*base.sx).round().max(1.) as u32;
-            let h=(rect[3]*quality*base.sy).round().max(1.) as u32;
+            let base=space(hdr[1],size.0.into(),size.1.into(),Pose::new(0.,0.,1.,true),style=="b");
+            // Store print planes in their authored units. The live camera
+            // resamples them exactly once at the destination size.
+            let (dx,dy)=if cfg!(feature="oasis-plates") && style=="b" && hdr[1]!="figure"{
+                (1.,1.)
+            }else{(base.sx,base.sy)};
+            let w=(rect[2]*quality*dx).round().max(1.) as u32;
+            let h=(rect[3]*quality*dy).round().max(1.) as u32;
             let mut light=Vec::new();
             if hdr[2]!="brush" {
                 for k in 0..2 {
                     let layer=match hdr[0] {
                         part if paint::joint(part)=>paint::nomad(&master,w,h,k==1,style=="b",rect,part),
-                        "umbra"=>paint::umbra(&master,w,h,k==1,rect),
+                        "umbra"=>paint::umbra(&master,w,h,k==1,rect,style=="b"),
                         _=>make_plate(rect,w,h,k,body),
                     };
                     #[cfg(not(feature="oasis-plates"))]
@@ -188,32 +252,38 @@ impl Oasis {
     }
     fn visit(&self, r:Rect, pose:Pose,
              mut emit:impl FnMut(&Cut,Place,Option<(usize,&Paint)>)) {
-        let t=pose.ms/6000.*TAU;
+        let t=pose.wave(self.style=="b");
         let slow=(t*2.).sin();
         let wind=(t*3.+0.7).sin();
         let mut index=0;
+        let original=self.style=="o";
+        let motion=Motion::new(pose,self.style=="b");
         for layer in &self.layers {
             let [x,y,a,b]=layer.rect;
             let [cx,cy]=layer.pivot;
-            let mut pos=space(&layer.space,r.width,r.height,pose);
+            let mut pos=space(&layer.space,r.width,r.height,pose,self.style=="b");
             pos.x+=r.x;
             pos.y+=r.y;
-            // The hips are seated on a fixed saddle. The pipe follows the torso.
-            // Tail and cloth trail that action and the lead stays slack at the neck.
-            let (angle,px,py)=match layer.id.as_str(){
-                "traveler"|"gaze"|"fire"|"curl"=>(0.022*t.sin()+0.013*slow,548.,363.),
-                "mantle"=>(0.075*(t*2.-0.6).sin()+0.025*wind,435.,220.),
-                "poll"=>(0.068*(t+0.32).sin()+0.021*(t*3.).sin(),953.,437.),
-                "switch"=>(0.087*(t*2.+0.7).sin()+0.13*((t*2.-1.1).cos().max(0.)).powi(8),
-                    if self.style=="b"{184.}else{213.},656.),
-                _=>(0.,0.,0.)
+            let swing=|angle,origin|Joint{origin,angle,shift:[0.,0.]};
+            let joint=match layer.id.as_str(){
+                "traveler"|"gaze"|"fire"|"curl" if original=>
+                    swing(0.048*motion.drink+0.015*slow,[498.,326.]),
+                "traveler"|"gaze"|"fire"|"curl"=>swing(0.022*t.sin()+0.013*slow-0.026*motion.balance+if self.style=="b"{0.042*motion.drink}else{0.},[548.,363.]),
+                "mantle" if original=>swing(0.082*(2.*t-0.2).sin()+0.036*wind,[439.,144.]),
+                "mantle"=>swing(0.075*(t*2.-0.6).sin()+0.025*wind,[435.,220.]),
+                "poll" if self.style=="b"=>motion.jaw,
+                "poll" if !original=>swing(0.068*(t+0.32).sin()+0.021*(t*3.).sin()+0.081*motion.balance,[953.,437.]),
+                "switch" if self.style=="b"=>swing(-0.085+0.076*(2.*t+0.3).sin(),[184.,656.]),
+                "switch"=>swing(0.087*(t*2.+0.7).sin()+0.13*((t*2.-1.1).cos().max(0.)).powi(8),
+                    [if self.style=="b"{184.}else{213.},656.]),
+                other=>motion.part(other,original),
             };
-            if angle!=0. {
-                let (s,q)=angle.sin_cos();
-                pos.angle=angle;
-                pos.x+=((x-px)*(q-1.)-(y-py)*s)*pos.sx;
-                pos.y+=((y-py)*(q-1.)+(x-px)*s)*pos.sy;
-            }
+            let [jx,jy]=if self.style=="b"{joint.printed([x,y])}else{joint.at([x,y])};
+            pos.angle=joint.angle;
+            pos.x+=(jx-x)*pos.sx;
+            pos.y+=(jy-y)*pos.sy;
+            if layer.id=="moving-contact"{pos.alpha*=1.-0.92*interpolate(motion.lift/35.);}
+            if layer.id=="ripple" && self.style!="b"{pos.alpha*=interpolate(pose.reveal/0.8);}
             let (mut dx,mut dy,mut zx,mut zy)=(0.,0.,1.,1.);
             match layer.motion.as_str() {
                 "leaf"=>{dx=6.5*slow+2.*wind;dy=2.3*wind;zx+=0.026*wind;}
@@ -232,11 +302,35 @@ impl Oasis {
             pos.y+=(y+dy+(y-cy)*(zy-1.))*pos.sy;
             pos.sx*=a*zx;
             pos.sy*=b*zy;
+            if layer.id=="light" && pose.orbit.is_some() {
+                let o=pose.orbit.unwrap();
+                let i=usize::from(o.moon);
+                let (lx,ly,rad)=o.location(r.width,r.height,self.style=="b");
+                let size=match (self.style.as_str(),o.moon){
+                    ("b",true)=>121.,("b",false)=>177.,(_,true)=>77.,_=>137.,
+                };
+                pos.sx=rad*a/size;
+                pos.sy=rad*b/size;
+                pos.x=r.x+lx-pos.sx*0.5;
+                pos.y=r.y+ly-pos.sy*0.5;
+                pos.alpha*=o.strength;
+                if pos.alpha>0. {emit(layer,pos,Some((index+i,&layer.light[i])));}
+                index+=layer.light.len();
+                continue;
+            }
+            if layer.id=="umbra" {
+                let (shear,compression,energy)=pose.shadow();
+                pos.y+=pos.sy*(1.-compression)*0.07;
+                pos.sy*=compression;
+                pos.skew=pos.sx*shear;
+                pos.x-=pos.skew*0.07;
+                pos.alpha*=energy;
+            }
             // Keep the 1:1 sampler path when sized for the current window.
             for (i,p) in layer.light.iter().enumerate(){
                 let mut at=pos;
-                if layer.space!="figure" && (pos.sx-p.width as f64).abs()<0.501 {at.sx=p.width as f64}
-                if layer.space!="figure" && (pos.sy-p.height as f64).abs()<0.501 {at.sy=p.height as f64}
+                if !matches!(layer.space.as_str(),"figure"|"source"|"poster") && (pos.sx-p.width as f64).abs()<0.501 {at.sx=p.width as f64}
+                if !matches!(layer.space.as_str(),"figure"|"source"|"poster") && (pos.sy-p.height as f64).abs()<0.501 {at.sy=p.height as f64}
                 let thin=matches!(layer.id.as_str(),"light"|"fire"|"gaze"|"umbra"|"contact"|"lantern"|"flashes"|"wake"|"cirrus"|"ripple");
                 let n=pose.night;
                 let disk=layer.id=="light";
@@ -266,7 +360,7 @@ impl Oasis {
             c.save();
             at.apply(c);
             if let Some((_,p))=src {
-                if at.angle==0. {
+                if at.angle==0. && at.skew==0. {
                     if let Some(img)=c.image_painter(){
                         img.draw_image_rgba(&p.pixels,p.width,p.height,0.,0.,1.,1.);
                     }
@@ -286,7 +380,7 @@ impl Oasis {
                     }
                 }
             } else {
-                wind::draw(c,&cut.id,pose,self.style=="b",at.alpha);
+                wind::draw(c,&cut.id,pose,&self.style,at.alpha,r.width,r.height);
             }
             c.restore();
         });
@@ -310,10 +404,10 @@ impl Oasis {
         self.visit(r,pose,|cut,at,src|{
             if let Some((index,_))=src {
                 let transform=Affine::translate((at.x,at.y)).pre_rotate(at.angle)
-                    .pre_scale_non_uniform(at.sx,at.sy);
+                    *Affine::new([at.sx,0.,at.skew,at.sy,0.,0.]);
                 let src=cache.ids[index];
                 let alpha=at.alpha as f32;
-                if at.angle==0. {
+                if at.angle==0. && at.skew==0. {
                     cache.scene.push(DrawCommand::Image{
                         src,src_rect:None,dest:Box2::new(0.,0.,1.,1.),transform,alpha,
                     });
@@ -329,7 +423,7 @@ impl Oasis {
                 let c=&mut cache.pen;
                 c.begin_frame(r.width as u32,r.height as u32);
                 at.apply(c);
-                wind::draw(c,&cut.id,pose,self.style=="b",at.alpha);
+                wind::draw(c,&cut.id,pose,&self.style,at.alpha,r.width,r.height);
                 cache.scene.append(c.take_scene());
             }
         });
