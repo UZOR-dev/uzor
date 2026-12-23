@@ -26,11 +26,13 @@ pub const LAYERS: [&str; 4] = ["a", "b", "hits", "pixels"];
 pub trait Guest {
     fn request(&mut self, command: Value) -> Result<Value, String>;
     fn rgba(&self, layer: &str) -> Option<&[u8]>;
+    fn transport(&self) -> &'static str { "adapter" }
 }
 
 pub type Mount = Box<dyn Fn() -> Result<Box<dyn Guest>, String>>;
 
 impl Guest for Lab {
+    fn transport(&self) -> &'static str { "framework-lab" }
     fn request(&mut self, command:Value) -> Result<Value,String> { Ok(self.command(command)) }
     fn rgba(&self, layer:&str) -> Option<&[u8]> { Lab::rgba(self,layer) }
 }
@@ -48,30 +50,44 @@ pub fn dimensions(report: &Value) -> Result<(u32, u32), String> {
 /// External adapters own their executable, lifecycle and dependencies. Only
 /// the operator selects a port. A case or an RPC cannot start a process.
 pub fn loopback(port: u16) -> Mount {
+    // The first load runs before the viewer loop. Subsequent interactive
+    // reloads retain the short timeout, including after a broken connection.
+    let cold = std::cell::Cell::new(true);
     Box::new(move || {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let timeout = Duration::from_secs(3);
         let wire = TcpStream::connect_timeout(&address, timeout).map_err(|e| e.to_string())?;
         wire.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
         wire.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        Ok(Box::new(Wire { stream: BufReader::new(wire), frames: Default::default() }))
+        Ok(Box::new(Wire { stream: BufReader::new(wire), frames: Default::default(), cold:cold.replace(false) }))
     })
 }
 
 struct Wire {
     stream: BufReader<TcpStream>,
     frames: [Option<Vec<u8>>; 4],
+    cold: bool,
 }
 
 impl Guest for Wire {
+    fn transport(&self) -> &'static str { "loopback-v1" }
     fn request(&mut self, mut command: Value) -> Result<Value,String> {
         command["images"] = true.into();
         let stream = self.stream.get_mut();
+        let warm = std::mem::take(&mut self.cold) && command["op"]=="load";
+        if warm {
+            eprintln!("HUS: waiting for the initial guest frame (clock stopped)");
+            stream.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e|e.to_string())?;
+        }
         writeln!(stream, "{command}").map_err(|e| e.to_string())?;
         let mut line = Vec::new();
         (&mut self.stream).take(64 << 20).read_until(b'\n', &mut line).map_err(|e| e.to_string())?;
         if line.last() != Some(&b'\n') { return Err("truncated or oversized guest response".into()); }
         let mut report: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        if warm {
+            self.stream.get_ref().set_read_timeout(Some(Duration::from_secs(3))).map_err(|e|e.to_string())?;
+        }
+        if report["ready"]==false { return Err("guest is not ready".into()); }
         let size = dimensions(&report)?;
         let images = report.as_object_mut().and_then(|r| r.remove("images")).unwrap_or_default();
         let mut frames: [Option<Vec<u8>>;4] = Default::default();
@@ -79,6 +95,7 @@ impl Guest for Wire {
             *frame = images[layer].as_str().map(|b64| decode(b64, size)).transpose()?;
         }
         self.frames = frames;
+        if warm { eprintln!("HUS: initial guest response decoded"); }
         Ok(report)
     }
 

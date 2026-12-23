@@ -132,6 +132,7 @@ impl Viewer {
             button(d,a,x,14.,b,t,false);
         }
         button(d,A::Link,w-192.,14.,170.,if self.linked {"Связанный ввод"} else {"Раздельный ввод"},self.linked);
+        button(d,A::Align,728.,14.,108.,"Уравнять",self.zoom[0]==self.zoom[1]);
         let r = &self.session.report;
         let (text,color) = match r["status"].as_str() {
             _ if self.problem.is_some() => ("Ошибка",DIFF),
@@ -169,7 +170,9 @@ impl Viewer {
         d.label("УСЛОВИЯ ЗАПУСКА",20.,y+25.,11,DIM);
         d.label(&format!("{} × {}   ·   DPR {}",v["width"],v["height"],v["dpr"]),20.,y+52.,14,INK);
         d.label(&format!("{}   /   {}",show(&case["renderer"],16),show(&case["locale"],5)),20.,y+77.,13,DIM);
-        d.label(&show(&case["fixture"]["revision"],24),20.,y+101.,13,DIM);
+        if let Some(device)=case.get("device") {
+            d.label(&format!("{} · {}",show(&device["kind"],10),show(&device["orientation"],10)),20.,y+101.,13,DIM);
+        } else { d.label(&show(&case["fixture"]["revision"],24),20.,y+101.,13,DIM); }
         d.label(&format!("v1   ·   seed {}",show(&case["seed"],14)),20.,y+125.,13,DIM);
         d.label(&format!("Сеанс {:02}",self.generation),20.,y+167.,13,INK);
         d.end(&format!("{} вручную",self.session.manual),204.,y+167.,12,DIM);
@@ -179,6 +182,12 @@ impl Viewer {
         let (w,h) = self.session.size;
         if let (Some(bytes),Some(p)) = (self.frame(id),d.c.image_painter()) {
             p.draw_image_rgba(bytes,w,h,r.x,r.y,r.width,r.height);
+        } else if let Some(rows)=self.session.report[format!("cells_{id}")].as_array() {
+            d.rect(BASE,r.x,r.y,r.width,r.height,0.);
+            let line=(r.height/rows.len().max(1) as f64).min(23.);
+            for (i,row) in rows.iter().take(128).enumerate() {
+                d.label(&show(row,72),r.x+6.,r.y+(i as f64+0.5)*line,(line*0.68).max(5.) as i32,INK);
+            }
         } else {
             d.rect(BASE,r.x,r.y,r.width,r.height,0.);
             d.mid("Нет кадра",r.x+r.width/2.,r.y+r.height/2.,13,DIFF);
@@ -237,7 +246,7 @@ impl Viewer {
 
     fn timeline(&self,d:&mut Draw<'_>,w:f64,y:f64) {
         let s = &self.session;
-        let first = &s.report["first"];
+        let first = if s.earliest.is_object() { &s.earliest } else { &s.report["first"] };
         d.rect(BASE,224.,y,w-224.,86.,0.);
         d.rect(LINE,224.,y,w-224.,1.,0.);
         d.label(&format!("Шаг {} / {}",s.position(),s.total()),244.,y+23.,14,INK);
@@ -264,7 +273,12 @@ impl Viewer {
             } else { String::new() };
             d.label(&format!("A   {}       B   {}       {}",show(&first["a"],12),
                 show(&first["b"],12),expectation),690.,y+62.,13,INK);
-            button(d,A::First,w-179.,y+12.,158.,"К расхождению",true);
+            if first["seq"]==0 {
+                button(d,A::Seek(0),w-179.,y+12.,158.,"К началу",true);
+                if s.report["first"].is_object() {
+                    button(d,A::First,w-179.,y+47.,158.,"К событию",false);
+                }
+            } else { button(d,A::First,w-179.,y+12.,158.,"К расхождению",true); }
         } else {
             let text = if s.report["interactive"]==true { "Ручной ввод   /   Для чистой проверки нажмите «Повторить»".into() }
                 else if s.report["status"]=="pass" { "Все проверки пройдены".into() }

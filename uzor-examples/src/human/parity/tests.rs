@@ -10,6 +10,41 @@ use uzor::input::MouseButton;
 
 type Host = HeadlessHost<PageSpec, Viewer>;
 
+#[test]
+fn device_insets_identity_focus_and_atomic_load() {
+    let mut case = fw::parity::builtin("dialog_capture_reset").unwrap();
+    case["viewport"]=json!({"width":420,"height":520,"dpr":1.25});
+    case["device"]=json!({"kind":"phone","orientation":"portrait",
+        "keyboard":{"visible":true,"height":180},"safe_area":{"top":20,"right":8,"bottom":30,"left":12}});
+    let mut h=open_cases(vec![super::Source::Embedded(case.clone())]);
+    let mut other=open_cases(vec![super::Source::Embedded(case.clone())]);
+    let initial=h.runtime().app().evidence();
+    let isolated=other.runtime().app().evidence();
+    assert_ne!(isolated["window_id"],initial["window_id"]);
+    assert_ne!(isolated["session_id"],initial["session_id"]);
+    assert_eq!(initial["content_rect"],json!([12.,20.,400.,320.]));
+    assert_eq!(h.runtime().app().session.size,(500,400));
+    tap(&mut h,Action::Align);
+    assert_eq!(h.runtime().app().panels[0].width,h.runtime().app().panels[1].width);
+    tap(&mut h,Action::Seek(6));
+    assert_eq!(h.runtime().app().evidence()["focus"]["b"]["window"],false);
+    tap(&mut h,Action::Step);
+    assert_eq!(h.runtime().app().evidence()["focus"]["b"]["window"],true);
+    assert_eq!(isolated,other.runtime().app().evidence());
+    case["device"]["runtime"]=json!("wasm");
+    let load=|case|AutoCmd::DevRpc{method:"app-command".into(),params:json!({"cmd":{"id":"hus-load","case":case}})};
+    assert!(matches!(dispatch(&mut other,load(case)),AutoReply::DevRpc(Some(Err(_)))));
+    assert_eq!(isolated,other.runtime().app().evidence());
+    assert!(matches!(dispatch(&mut other,load(fw::parity::builtin("dialog_shifted_hit").unwrap())),AutoReply::DevRpc(Some(Ok(_)))));
+    tap(&mut other,Action::Replay);
+    let app=other.runtime().app();
+    assert_eq!(app.evidence()["window_id"],isolated["window_id"]);
+    assert_ne!(app.evidence()["session_id"],isolated["session_id"]);
+    assert_eq!(app.session.earliest["seq"],0);
+    assert_eq!(app.session.earliest["field"],"hits");
+    assert_eq!(app.session.report["first"]["step_id"],"edge");
+}
+
 fn dispatch(host:&mut Host, cmd:AutoCmd) -> AutoReply {
     let (client, port) = fw::automation::channel();
     let mut reply = std::pin::pin!(client.call_async(cmd,Duration::from_secs(30)));
