@@ -60,6 +60,7 @@ struct Session {
     size: (u32,u32),
     manual: u64,
     next_delta_ms: u64,
+    ids_only: bool,
     blurred: Option<&'static str>,
 }
 
@@ -82,7 +83,7 @@ impl Session {
         let mut session = Self {
             id:device::identity(), device, earliest:Value::Null,
             guest:open()?, case, viewport, report:Value::Null, size:(0,0),
-            manual:0, next_delta_ms:0, blurred:None,
+            manual:0, next_delta_ms:0, ids_only:false, blurred:None,
         };
         session.execute(load)?;
         if session.position()!=0 || !session.report["a"].is_object() || !session.report["b"].is_object() {
@@ -93,6 +94,7 @@ impl Session {
 
     fn execute(&mut self, mut cmd: Value) -> Result<(),String> {
         cmd["version"] = 1.into();
+        if self.ids_only { cmd["images"]=false.into(); }
         let reset = matches!(cmd["op"].as_str(),Some("reset"|"replay"));
         let reply = self.guest.request(cmd)?;
         if reply["status"]=="incomplete" && !reply["a"].is_object() {
