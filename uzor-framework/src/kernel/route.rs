@@ -49,7 +49,11 @@ impl<S: Spec> Kernel<S> {
         let view = self.input.view();
         if view.capture(win).is_some() || view.cook(win).is_some_and(|c| c.press_origin.is_some()) {
             self.trace.clear();
+            #[cfg(feature = "parity")]
+            let cancellation = self.observe_input(win, now, &InputEvent::Pointer(PointerInput::Cancelled));
             self.route_pointer(now, win, PointerInput::Cancelled);
+            #[cfg(feature = "parity")]
+            self.finish_input(win, cancellation);
             #[cfg(feature = "parity")]
             if let Some(record) = &mut self.evidence {
                 record.push(win, &self.trace);
@@ -65,6 +69,8 @@ impl<S: Spec> Kernel<S> {
         for env in inputs.drain(..) {
             self.trace.clear();
             let win = env.window;
+            #[cfg(feature = "parity")]
+            let diagnostic = self.observe_input(win, env.t, &env.event);
             match &env.event {
                 InputEvent::Touch(_) if !self.coarse_pointer => {
                     self.coarse_pointer = true;
@@ -100,6 +106,8 @@ impl<S: Spec> Kernel<S> {
             if let Some(record) = &mut self.evidence {
                 record.push(win, &self.trace);
             }
+            #[cfg(feature = "parity")]
+            self.finish_input(win, diagnostic);
             self.trace_max = self.trace_max.max(self.trace.len());
         }
     }
@@ -523,6 +531,10 @@ impl<S: Spec> Kernel<S> {
         if let Some(record) = &mut self.evidence {
             record.widget = target.as_ref().and_then(Option::as_ref).map(|id| id.as_str().to_owned());
         }
+        #[cfg(feature = "parity")]
+        {
+            self.history.widget = target.as_ref().and_then(Option::as_ref).map(|id|id.as_str().to_owned());
+        }
         // Hover moved, or a wheel delta waits in the hook view (scroll
         // containers read it at compose): content hooks must see it now,
         // also on `TickRate::Dirty` windows.
@@ -605,6 +617,10 @@ impl<S: Spec> Kernel<S> {
         #[cfg(feature = "parity")]
         if let Some(record) = &mut self.evidence {
             record.widget = target.as_ref().and_then(Option::as_ref).map(|id| id.as_str().to_owned());
+        }
+        #[cfg(feature = "parity")]
+        {
+            self.history.widget = target.as_ref().and_then(Option::as_ref).map(|id|id.as_str().to_owned());
         }
         // Hover moved, or a wheel delta waits in the hook view (scroll
         // containers read it at compose): content hooks must see it now,

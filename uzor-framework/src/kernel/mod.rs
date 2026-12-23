@@ -30,6 +30,8 @@ mod furniture;
 mod phases;
 mod publish;
 mod route;
+#[cfg(feature = "parity")]
+mod inspection;
 
 use crate::types::vecmap::VecMap;
 
@@ -129,6 +131,8 @@ pub(crate) struct Kernel<S: Spec> {
     trace: Vec<&'static str>,
     #[cfg(feature = "parity")]
     evidence: Option<crate::parity::Routing>,
+    #[cfg(feature = "parity")]
+    history: inspection::History,
     /// Longest per-event trace seen so far.
     trace_max: usize,
     /// Live touch contacts (id -> last position); the first is the pointer.
@@ -207,6 +211,8 @@ impl<S: Spec> Kernel<S> {
             trace: Vec::new(),
             #[cfg(feature = "parity")]
             evidence: None,
+            #[cfg(feature = "parity")]
+            history: Default::default(),
             trace_max: 0,
             touches: Vec::new(),
             gesture: Default::default(),

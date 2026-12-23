@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use uzor::render::RenderContext;
 
 mod evidence;
+mod inspection;
+#[cfg(all(feature="parity-gpu",not(target_arch="wasm32")))]
+mod hardware;
+pub(crate) mod live;
 mod settings;
 
 /// One ordered delivery through the Framework kernel.
@@ -59,6 +63,16 @@ pub struct Target {
 /// In-process adapter for a product or a remote guest. Use only declared safe
 /// fields in observations. No guest receives a reference to its peer.
 pub trait Guest {
+    /// Explicit inspection support. Undeclared operations are unavailable.
+    fn capabilities(&self) -> &'static [&'static str] { &[] }
+    /// Read the composed guest's layout, registrations and effects metadata.
+    fn inspection(&self) -> Result<Value,String> { Err("guest has no inspection channel".into()) }
+    /// Exact permitted synthetic exploration steps. Empty by default.
+    fn allowed_actions(&self) -> Vec<Value> { Vec::new() }
+    /// Resolve a guest-declared subcontrol served by another registered widget.
+    fn alias(&self,_selector:&str) -> Option<(String,Target)> { None }
+    /// Detailed immutable probe, optionally including rejected candidates.
+    fn inspect_point(&self,x:f64,y:f64,kind:&str) -> Value { self.probe(x,y,kind) }
     /// Last composed mappings, in stacking order.
     fn targets(&self) -> Vec<Target>;
     /// Read-only click, hover, wheel or drag-start prediction, including blockers.
@@ -143,6 +157,7 @@ pub struct Lab {
     height: u32,
     dpr: f64,
     interactive: bool,
+    inspection: Option<inspection::Inspection>,
 }
 
 impl Default for Lab {
@@ -169,7 +184,7 @@ impl Lab {
         Self {
             factory, case: Value::Null, pair: vec![], position: 0, clocks: [0; 2],
             events: vec![], first: Value::Null, missing: vec![], frames: Default::default(),
-            width: 0, height: 0, dpr: 1., interactive: false,
+            width: 0, height: 0, dpr: 1., interactive: false, inspection: None,
         }
     }
 
@@ -222,7 +237,7 @@ impl Lab {
             return Err("unsupported viewport".into());
         }
         self.pair = vec![(self.factory)(c, "a")?, (self.factory)(c, "b")?];
-        Ok(())
+        self.enable_inspection()
     }
 
     fn resolve(&self, i: usize, step: &Value) -> Result<Vec<Value>, String> {
@@ -239,7 +254,13 @@ impl Lab {
                 let name = string(p, "target")?;
                 let list = self.pair[i].targets();
                 let mut found = list.iter().filter(|t| t.name == name);
-                let t = found.next().ok_or_else(|| format!("{} missing target {name}", SIDES[i]))?;
+                let alias = self.pair[i].alias(name);
+                let (name,t) = match (found.next(),&alias) {
+                    (Some(t),None) => (name,t),
+                    (None,Some((owner,t))) => (owner.as_str(),t),
+                    (Some(_),Some(_)) => return Err(format!("ambiguous target {name}")),
+                    _ => return Err(format!("{} missing target {name}", SIDES[i])),
+                };
                 let [x, y, w, h] = t.clipped;
                 if found.next().is_some() || list.iter().filter(|item| item.widget == t.widget).count() != 1
                     || !t.clipped.iter().all(|v| v.is_finite()) || w <= 0. || h <= 0. {
@@ -303,6 +324,23 @@ impl Lab {
             "blur" | "focus" => Ok(vec![json!({"kind":"window","phase":"focused","flag":method=="focus"})]),
             "reload" => Ok(vec![json!({"kind":"reload","fixture":p["fixture"],"theme":p["theme"]})]),
             "wait" => Ok(vec![json!({"kind":"wait"})]),
+            "advance" if self.inspection.is_some() => {
+                let dt=step["dt_ms"].as_u64().ok_or("missing duration")?;
+                let tick=match p.get("tick_ms") {
+                    None=>16,Some(v)=>v.as_u64().filter(|v|*v>0 && *v<=1000).ok_or("invalid tick_ms")?,
+                };
+                if dt.div_ceil(tick)>512 {return Err("truncated clock sequence".into());}
+                let mut left=dt;
+                let mut out=vec![];
+                loop {
+                    out.push(json!({"kind":"advance","dt_ms":left.min(tick)}));
+                    left=left.saturating_sub(tick);
+                    if left==0 {break;}
+                }
+                Ok(out)
+            }
+            "slot" if self.inspection.is_some() => Ok(vec![json!({"kind":"slot","selector":p["selector"],
+                "operation":p["operation"],"value":p["value"]})]),
             _ => Err("unsupported method".into()),
         }
     }
@@ -330,7 +368,7 @@ impl Lab {
         }
         let n = inputs[0].len().max(inputs[1].len());
         if self.events.len() + n > 512 { return Err(format!("{id} truncated event trace")); }
-        self.advance(selected,dt)?;
+        if step["method"]!="advance" { self.advance(selected,dt)?; }
         if step["method"] == "wait" {
             let p = &step["params"];
             let path = string(p,"field")?;
@@ -344,8 +382,13 @@ impl Lab {
             }
         }
         for index in 0..n {
+            let before = self.inspection.as_ref().map(|_| [self.pair[0].observe(),self.pair[1].observe()]);
+            if step["method"]=="advance" {
+                let tick=inputs[usize::from(!selected[0])][index]["dt_ms"].as_u64().ok_or("bad tick")?;
+                self.advance(selected,tick)?;
+            }
             for i in 0..2 {
-                if selected[i] && step["method"] != "wait" {
+                if selected[i] && !matches!(step["method"].as_str(),Some("wait"|"advance")) {
                     self.pair[i].input(&inputs[i][index]).map_err(|e| format!("{id} {} {e}", SIDES[i]))?;
                 }
             }
@@ -373,7 +416,13 @@ impl Lab {
                 // A step's expectation can explain an early mismatch (Enter
                 // down), but only becomes an assertion at the final transition.
                 let diff = evidence::difference(&a,&b,step, index+1 == n, seq, &input)?;
+                if let Some(i)=&mut self.inspection {
+                    if i.first_delivery.is_null() && !diff.is_null() {i.first_delivery=diff.clone();}
+                }
                 if self.first.is_null() { self.first = diff; }
+            }
+            if let Some(before)=before {
+                self.sample(id,Some(before))?;
             }
         }
         Ok(())
@@ -383,8 +432,14 @@ impl Lab {
         if req["version"] != 1 { return Err("unsupported request version".into()); }
         let op = string(req, "op")?;
         if op == "load" {
-            self.load(req["case"].clone())?;
+            let mut case=req["case"].clone();
+            if let Some(option)=req.get("inspection") {
+                if !case.is_object() {return Err("missing case".into());}
+                case["inspection"]=option.clone();
+            }
+            self.load(case)?;
         } else if matches!(op, "reset" | "replay") {
+            // A reset starts a new session. Old frame and event IDs cannot be reused.
             self.load(self.case.clone())?;
         }
         if self.pair.len() != 2 { return Err("no active pair".into()); }
@@ -403,6 +458,11 @@ impl Lab {
                     self.position += 1;
                 }
             }
+            "action" => {
+                let (step,side)=self.authorize(req)?;
+                self.interactive=true;
+                self.step(&step,&side)?;
+            }
             "input" => {
                 self.interactive = true;
                 self.step(&req["step"], string(req, "side")?)?;
@@ -416,7 +476,7 @@ impl Lab {
                     let x = number(p, "x")?;
                     let y = number(p, "y")?;
                     probes.push(json!({"point":{"x":p["x"],"y":p["y"],"kind":kind},
-                        "a":self.pair[0].probe(x,y,kind),"b":self.pair[1].probe(x,y,kind)}));
+                        "a":self.pair[0].inspect_point(x,y,kind),"b":self.pair[1].inspect_point(x,y,kind)}));
                 }
                 for (i,prev) in before.iter().enumerate() {
                     if self.pair[i].observe() != *prev { return Err("probe mutated guest".into()); }
@@ -434,7 +494,13 @@ impl Lab {
 
     /// Run one command. Errors, partial runs and unsupported evidence are explicit.
     pub fn command(&mut self, request: Value) -> Value {
+        if request["version"]==1 && request["op"]=="capabilities" { return self.capabilities(); }
+        let mut error=None;
         let probes = self.execute(&request).unwrap_or_else(|e| {
+            if request["op"]=="action" && e.starts_with("denied") {
+                error=Some(e);
+                return Value::Null;
+            }
             if self.missing.len() < 32 { self.missing.push(e); }
             Value::Null
         });
@@ -463,6 +529,7 @@ impl Lab {
                 }
             }
         }
+        self.inspection_report(&mut report);
         if self.first.is_null() && self.missing.is_empty() && !self.interactive
             && self.position > 0 && report["position"] == report["total"] {
             let difference = if report["hits"]["changed"] != 0 {
@@ -483,6 +550,10 @@ impl Lab {
             else if self.interactive || report["position"] != report["total"] { "incomplete" }
             else { "pass" });
         report["missing"] = json!(self.missing);
+        if let Some(reason)=error {
+            report["status"]=json!("incomplete");
+            report["missing"]=json!([reason]);
+        }
         if let Some(seq) = self.first["seq"].as_u64() {
             let at = seq.saturating_sub(1) as usize;
             report["trace"] = json!(&self.events[at.saturating_sub(3)..self.events.len().min(at+4)]);

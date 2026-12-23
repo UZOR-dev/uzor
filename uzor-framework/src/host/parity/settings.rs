@@ -1,5 +1,7 @@
 //! Synthetic dialog. The canvas adapter receives unhandled events. The migrated
 //! adapter binds to deliveries from the normal Framework widget coordinator.
+mod layout;
+mod inspection;
 use super::{Guest, Target, number, string};
 use crate::{self as fw, App, HeadlessHost, InputEvent, Intent, KeyInput, KeyState, PointerInput,
             UnhandledInput, WindowInput, WindowId, WindowIntent, dev_control};
@@ -62,6 +64,13 @@ struct Dialog {
     origin: [f64; 2],
     size: [f64; 2],
     scene: Vec<Target>,
+    parts: Vec<layout::Slot>,
+    isolated: bool,
+    motion_enabled: bool,
+    motion_since: Option<u64>,
+    motion: u64,
+    now: u64,
+    detailed: bool,
     inspector: Inspector,
     canvas_route: Option<Value>,
     canvas_icon: CursorIcon,
@@ -84,34 +93,6 @@ impl Dialog {
         Ok(())
     }
 
-    fn compose(&mut self) {
-        self.scene.clear();
-        let [w, h] = self.size;
-        let mut add = |name: &str, layer: &str, bounds: [f64; 4]| {
-            let [x, y, width, height] = bounds;
-            let clipped = [x, y, width.min(w - x).max(0.), height.min(h - y).max(0.)];
-            if clipped[2] > 0. && clipped[3] > 0. {
-                let prefix = if self.legacy { "canvas" } else { "ui" };
-                self.scene.push(Target { name:name.into(), widget:format!("{prefix}.{name}"),
-                    layer:layer.into(), bounds, clipped });
-            }
-        };
-        let background = [288., 102., 96., 118.];
-        if !self.popup {
-            add("background", "background", background);
-            add("value", "dialog", [24., 58., 116., 34.]);
-            add("list", "dialog", [24., 106., 226., 108.]);
-            add("popup", "dialog", [156., 58., 94., 34.]);
-            add("drag", "dialog", [24., 248., 198., 34.]);
-            let dx = if self.defect == "shift" { 8. } else { 0. };
-            add("save", "dialog", [252.+dx, 248., 112., 34.]);
-        } else {
-            add("shield", "popup", [0., 0., w, h]);
-            if self.defect == "leak" { add("background", "background", background); }
-            add("option", "popup", [188., 111., 164., 32.]);
-        }
-    }
-
     // Independent canvas routing. The legacy guest has no coordinator widgets.
     // Only the ordinary unhandled intent can reach this adapter.
     fn canvas_input(&mut self, input: UnhandledInput) {
@@ -129,13 +110,13 @@ impl Dialog {
                 let name = capture.clone().or_else(|| hit.clone());
                 if matches!(pointer, PointerInput::Up { .. }) { capture = None; }
                 // The canvas owns its virtual cursor artwork within this guest.
-                self.canvas_icon = icon(capture.as_deref().or(hit.as_deref()));
+                self.canvas_icon = capture.as_deref().or(hit.as_deref()).map(|n|self.cursor_for(n)).unwrap_or_default();
                 self.canvas_route = Some(self.route(name.as_deref(), owner.as_deref()));
                 self.pointer(pointer, name, capture);
                 return;
             }
             UnhandledInput::Wheel { wheel, .. } => {
-                let name = owner.clone().or_else(|| self.local_hit(wheel.pos.x, wheel.pos.y).map(|t| t.name.clone()));
+                let name = owner.clone().or_else(|| self.canvas_hit(wheel.pos.x, wheel.pos.y, true).map(|t| t.name.clone()));
                 self.wheel(wheel,name.as_deref());
                 name
             }
@@ -151,7 +132,12 @@ impl Dialog {
     }
 
     fn local_hit(&self, x: f64, y: f64) -> Option<&Target> {
+        self.canvas_hit(x,y,false)
+    }
+
+    fn canvas_hit(&self,x:f64,y:f64,wheel:bool) -> Option<&Target> {
         self.scene.iter().rev().find(|t| {
+            if wheel && t.name=="shield" && self.defect=="wheel_leak" { return false; }
             let [l, top, w, h] = t.clipped;
             Rect::new(l, top, w, h).contains(x, y)
         })
@@ -203,10 +189,14 @@ impl Dialog {
             "option" => { self.popup = false; self.focus = None; self.hover = None; }
             "save" => {
                 let save = json!({"name":"save","value":self.value,"selected":self.selected});
+                if self.motion_enabled { self.motion_since=Some(self.now);self.motion=0; }
                 self.saves.push(save.clone());
                 if self.defect == "double_save" { self.saves.push(save); }
             }
-            "list" => self.selected = ((y as i64 - 106 + self.scroll) / 22).clamp(0, 99),
+            "list" => {
+                let row=((y as i64 - 106 + self.scroll) / 22).clamp(0,99);
+                if self.parts.iter().any(|s|s.row==Some(row) && s.enabled) { self.selected=row; }
+            }
             "background" => self.background += 1,
             _ => {}
         }
@@ -252,55 +242,6 @@ impl Dialog {
         self.popup = false;
     }
 
-    fn draw(&self, c: &mut dyn RenderContext) {
-        fn rect(c: &mut dyn RenderContext, color: &str, x: f64, y: f64, w: f64, h: f64) {
-            c.set_fill_color(color);
-            c.fill_rect(x, y, w, h);
-        }
-        fn text(c: &mut dyn RenderContext, color: &str, s: &str, x: f64, y: f64) {
-            c.set_fill_color(color);
-            c.fill_text(s, x, y);
-        }
-        let (bg, card, ink, soft, muted) = if self.theme == "dark" {
-            ("#151622", "#262837", "#f7f6fc", "#333648", "#bec3dc")
-        } else {
-            ("#e9edf4", "#ffffff", "#182442", "#eff3fa", "#485979")
-        };
-        let [w, h] = self.size;
-        rect(c,bg,0.,0.,w,h);
-        rect(c,card,10.,12.,256.,218.);
-        c.set_font("bold 17px sans-serif");
-        text(c,ink,"Settings",24.,39.);
-        c.set_font("14px sans-serif");
-        rect(c,if self.focus.as_deref()==Some("value"){&self.accent}else{soft},24.,58.,116.,34.);
-        rect(c,card,26.,60.,112.,30.);
-        text(c,ink,&self.draft,36.,74.);
-        rect(c,soft,156.,58.,94.,34.);
-        text(c,ink,"Options",174.,74.);
-        rect(c,soft,24.,106.,226.,108.);
-        for row in 0..6 {
-            let item = self.scroll / 22 + row;
-            let top = 106 + row * 22 - self.scroll % 22;
-            if !(106..=194).contains(&top) || item > 99 { continue; }
-            if self.selected == item { rect(c,&self.accent,24.,top as f64,220.,21.); }
-            text(c,if self.selected==item {"#ffffff"} else {ink},&format!("Item {:02}",item+1),34.,top as f64+10.);
-        }
-        rect(c,muted,245.,106.+self.scroll as f64/2092.*87.,3.,21.);
-        rect(c,card,288.,102.,96.,118.);
-        text(c,muted,"Behind",300.,126.);
-        text(c,ink,&format!("Clicks {}", self.background),300.,158.);
-        text(c,muted,&format!("Y {}", self.background_scroll),300.,194.);
-        rect(c,muted,24.,263.,198.,3.);
-        rect(c,&self.accent,24.+self.slider as f64*1.86,255.,12.,19.);
-        rect(c,&self.accent,252.,248.,112.,34.);
-        text(c,"#ffffff","Save",290.,264.);
-        if self.popup {
-            rect(c,card,180.,98.,186.,98.);
-            rect(c,&self.accent,188.,111.,164.,32.);
-            text(c,"#ffffff","Choose",200.,126.);
-            text(c,muted,"Esc to close",200.,173.);
-        }
-    }
 }
 
 impl App for Dialog {
@@ -329,17 +270,23 @@ impl App for Dialog {
             if !self.legacy {
                 let sense = if target.name == "drag" { Sense::click_and_drag() } else { Sense::click() };
                 let id = WidgetId::from(target.widget.clone());
-                cx.widgets.coord.register(id.clone(), rect, sense.with_scroll());
-                cx.widgets.coord.set_widget_cursor(&id, icon(Some(&target.name)));
+                let sense = if target.name=="shield" && self.defect=="wheel_leak" { sense } else { sense.with_scroll() };
+                cx.widgets.coord.register(id.clone(), rect, sense);
+                cx.widgets.coord.set_widget_cursor(&id, self.cursor_for(&target.name));
             }
         }
         self.draw(cx.render);
     }
     fn automation_state(&self) -> Option<String> {
-        Some(json!({"value":self.value,"draft":self.draft,"selected":self.selected,
+        let mut snapshot=json!({"value":self.value,"draft":self.draft,"selected":self.selected,
             "revision":self.revision,"theme":self.theme,"accent":self.accent,"slider":self.slider,
             "background":self.background,"background_scroll":self.background_scroll,
-            "clipboard_empty":self.clipboard.is_empty()}).to_string())
+            "clipboard_empty":self.clipboard.is_empty()});
+        if self.detailed {
+            snapshot["motion"]=json!(self.motion);
+            snapshot["isolated"]=json!(self.isolated);
+        }
+        Some(snapshot.to_string())
     }
 }
 
@@ -362,13 +309,17 @@ pub(super) fn guest(c: &Value, side: &str) -> Result<Box<dyn Guest>, String> {
         _ => return Err("unknown implementation or revision".into()),
     };
     let defect = string(variant, "defect")?;
-    if !matches!(defect, "none" | "clamp20" | "double_save" | "leak" | "shift") {
+    if !matches!(defect, "none" | "clamp20" | "double_save" | "leak" | "shift" |
+        "clip_1px" | "shift_1px" | "hit_1px" | "cursor" | "duplicate" | "wheel_leak" |
+        "miss_transition" | "dead_row") {
         return Err("unknown defect".into());
     }
     let v = &c["viewport"];
     let size = [number(v, "width")?, number(v, "height")?];
     let dpr = number(v, "dpr")?;
-    let mut dialog = Dialog { legacy, defect:defect.into(), size, slider:45, ..Default::default() };
+    let mut dialog = Dialog { legacy, defect:defect.into(), size, slider:45,
+        motion_enabled:c["fixture"]["motion"]==true, now:c["initial_ms"].as_u64().unwrap_or_default(),
+        detailed:c["inspection"].is_object() || c["inspection"]==true, ..Default::default() };
     dialog.fixture(&c["fixture"], string(c, "theme")?)?;
     let route = dialog.route(None, None);
     let (mut host, _) = HeadlessHost::new(dialog, fw::RuntimeConfig::default());
@@ -413,7 +364,8 @@ impl Instance {
         if !app.legacy {
             let widgets = self.host.runtime().widget_snapshot(self.win);
             for t in &app.scene {
-                if widgets.iter().filter(|w| w.id.as_str() == t.widget).count() != 1 {
+                if widgets.iter().filter(|w| w.id.as_str() == t.widget).count() !=
+                    app.scene.iter().filter(|s|s.widget==t.widget).count() {
                     return Err(format!("missing or ambiguous coordinator widget {}", t.name));
                 }
             }
@@ -426,6 +378,7 @@ impl Instance {
         if !self.host.runtime_mut().presentation_cursor(win, None).0 {
             return Err("Uzor Dev cursor is disabled".into());
         }
+        let pre = if self.host.runtime().app().detailed { self.preview(&input) } else { Value::Null };
         let d = self.host.runtime_mut().app_mut();
         let old_owner = d.capture.clone();
         let key_route = d.route(d.focus.as_deref(), None);
@@ -476,11 +429,48 @@ impl Instance {
         }
         self.route["hops"] = json!(event.map(|e| &e.hops));
         self.route["content_widget"] = json!(widget);
+        if d.detailed {
+            if d.capture.is_some() && self.route["capture"].is_null() {
+                self.route["capture"] = json!(d.capture);
+            }
+            let mut path:Vec<String>=event.into_iter().flat_map(|e|e.hops.iter().map(|s|s.to_string())).collect();
+            if let Some(owner)=d.capture.as_deref().filter(|_|old_owner.is_none()) {
+                path.push(format!("capture:{}",d.widget(owner)));
+            }
+            if lifecycle {path.push("window:focus".into());}
+            self.route["path"] = json!(path);
+            self.route["blocked"] = json!(!self.route["blocker"].is_null());
+            self.route["candidates"] = pre["candidates"].clone();
+            self.route["prediction"] = pre["target"].clone();
+            for candidate in self.route["candidates"].as_array_mut().into_iter().flatten() {
+                if d.capture.is_some() && candidate["selector"]!=json!(d.capture) {
+                    candidate["rejection"]=json!("captured");
+                }
+            }
+        }
         self.repaint()
     }
 }
 
 impl Guest for Instance {
+    fn capabilities(&self) -> &'static [&'static str] {
+        &["nodes","routes","frames","actions","slots","clock","probe","reset","selectors","effects"]
+    }
+
+    fn inspection(&self) -> Result<Value,String> { self.read_scene() }
+
+    fn allowed_actions(&self) -> Vec<Value> { self.actions() }
+
+    fn inspect_point(&self,x:f64,y:f64,kind:&str) -> Value { self.detail(x,y,kind) }
+
+    fn alias(&self,name:&str) -> Option<(String,Target)> {
+        let d=self.host.runtime().app();
+        let slot=d.parts.iter().find(|p|p.row.is_some() && p.name==name && p.enabled && p.blocked.is_none())?;
+        let mut t=d.scene.iter().find(|t|t.name=="list")?.clone();
+        t.clipped=slot.visible;
+        Some((t.name.clone(),t))
+    }
+
     fn targets(&self) -> Vec<Target> { self.host.runtime().app().scene.clone() }
 
     fn probe(&self, x: f64, y: f64, kind: &str) -> Value {
@@ -490,11 +480,10 @@ impl Guest for Instance {
             return json!({"result":"unresolved","reason":"unsupported gesture"});
         }
         let hit = if d.legacy {
-            d.local_hit(x, y)
+            d.canvas_hit(x,y,kind=="wheel")
         } else {
-            // All controls in this scene have click, hover and wheel senses.
-            // A drag start is the initial press, capture follows motion.
-            rt.content_hit(self.win,x,y).and_then(|id| d.scene.iter().find(|t| t.widget == id))
+            let id=if kind=="wheel" { rt.scroll_hit(self.win,x,y) } else { rt.content_hit(self.win,x,y) };
+            id.and_then(|id|d.scene.iter().find(|t|t.widget==id))
         };
         let owner = d.capture.as_deref();
         let mut answer = d.route(owner.or_else(|| hit.map(|t| t.name.as_str())), owner);
@@ -506,10 +495,20 @@ impl Guest for Instance {
 
     fn advance(&mut self, dt_ms: u64) -> Result<(), String> {
         self.host.advance(dt_ms as f64 / 1000.);
+        let d=self.host.runtime_mut().app_mut();
+        d.now=d.now.checked_add(dt_ms).ok_or("guest clock overflow")?;
+        if let Some(start)=d.motion_since {
+            let elapsed=d.now-start;
+            d.motion=if elapsed>=32 { d.motion_since=None;64 }
+                else if d.defect=="miss_transition" {0} else {elapsed*2};
+            self.repaint()?;
+        }
         Ok(())
     }
 
     fn input(&mut self, e: &Value) -> Result<(), String> {
+        if e["kind"]=="slot" { return self.edit_slot(e); }
+        if e["kind"]=="advance" { return Ok(()); }
         if e["kind"] == "reload" {
             let d = self.host.runtime_mut().app_mut();
             let theme = e["theme"].as_str().unwrap_or(&d.theme).to_owned();

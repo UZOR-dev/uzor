@@ -801,6 +801,20 @@ pub(crate) fn answer_plain<S: Spec, A: App<Spec = S>>(
         }
         AutoCmd::AppState => AutoReply::State(rt.app().automation_state()),
         AutoCmd::DevMethods => AutoReply::DevMethods(rt.app().dev_methods()),
+        #[cfg(feature = "parity")]
+        AutoCmd::DevRpc { method, params } if method == "inspection" => {
+            let win = match params.get("window") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(n) => match n.as_u64().and_then(|n|u32::try_from(n).ok()) {
+                    Some(id) => Some(WindowId(id)),
+                    None => return Some(AutoReply::Error(AutoError::NoWindow)),
+                }
+            };
+            match resolve_window(rt,win) {
+                Some(w) => AutoReply::DevRpc(Some(rt.inspection(w,dpr_of(w),params))),
+                None => AutoReply::Error(AutoError::NoWindow),
+            }
+        }
         AutoCmd::DevRpc { method, params } if method == APP_COMMAND => {
             let Some(cmd) = params.get("cmd").filter(|v| v.is_object()) else {
                 return Some(AutoReply::Error(AutoError::Failed("cmd must be a JSON object".into())));
@@ -925,6 +939,35 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         t.join().expect("client thread")
+    }
+
+    #[cfg(feature="parity")]
+    #[test]
+    fn inspection_reads_registered_delivery_without_dispatching_or_exposing_text() {
+        use serde_json::json;
+        let (mut host,c,p)=setup();
+        let win=host.snapshot().windows[0].id;
+        assert!(matches!(call(&mut host,&c,&p,AutoCmd::Cursor{win:Some(win),visible:Some(true)}),
+            Ok(AutoReply::Cursor{enabled:true,..})));
+        let pos=Point::new(50.,34.);
+        let events=vec![InputEvent::Pointer(PointerInput::Moved{pos,mods:Default::default()}),
+            InputEvent::Ime(crate::ImeInput::Commit("SENSITIVE_TEST_TEXT".into())),
+            InputEvent::Touch(crate::TouchInput::Start{id:7,pos}),
+            InputEvent::Touch(crate::TouchInput::Cancel{id:7})];
+        call(&mut host,&c,&p,AutoCmd::Input{win:Some(win),events}).unwrap();
+        let params=json!({"version":1,"op":"probe","points":[{"x":50,"y":34,"kind":"click"}]});
+        let reply=call(&mut host,&c,&p,AutoCmd::DevRpc{method:"inspection".into(),params:params.clone()}).unwrap();
+        let AutoReply::DevRpc(Some(Ok(r)))=reply else {panic!("missing inspection")};
+        assert_eq!(r["probes"][0]["target"],"go");
+        assert!(r["registrations"].as_array().unwrap().iter().any(|w|w["masked"]==true && w["label"].is_null()));
+        assert!(!r.to_string().contains("SENSITIVE_TEST_TEXT"));
+        let events=r["events"].as_array().unwrap();
+        assert!(events.iter().any(|e|e["input"]["kind"]=="ime" && e["input"]["phase"]=="commit"));
+        assert!(events.iter().any(|e|e["input"]["contact"]==7 && e["input"]["phase"]=="cancel"));
+        assert!(events.windows(2).all(|p|p[0]["event_id"].as_u64().unwrap()+1==p[1]["event_id"]));
+        let rt=host.runtime();
+        assert_eq!(rt.inspection(win,1.,&params).unwrap(),rt.inspection(win,1.,&params).unwrap());
+        assert_eq!(rt.app().clicks,0);
     }
 
     #[test]

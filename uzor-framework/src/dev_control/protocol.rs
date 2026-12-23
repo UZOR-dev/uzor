@@ -35,6 +35,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const METHODS: &[&str] = &[
     "ping", "windows", "dump-tree", "click", "hover", "focus", "type", "key", "scroll", "drag", "input", "screenshot", "capture", "state",
     "wait-for", "settle", "record", "replay", "watch", "cursor",
+    #[cfg(feature = "parity")]
+    "inspection",
 ];
 
 /// Methods a replay may run.

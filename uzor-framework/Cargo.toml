@@ -124,6 +124,7 @@ layout-blob = ["dep:postcard"]
 inspector = ["uzor/inspector"]
 # Development-only paired guest diagnostics, also usable without a window host.
 parity = ["dev-control", "inspector"]
+parity-gpu = ["parity", "native-urx"]
 # Web: mirror the accessibility tree into hidden ARIA DOM nodes after each frame.
 a11y-dom = ["web"]
 # Ordinary windows use URX. Applications needing only 2D can omit 3D and physics.
