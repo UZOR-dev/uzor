@@ -111,6 +111,79 @@ Working at 20 ms, then both show Finished at 70 ms. Expect exit 1 and
 `example.json` carries the expected result, coverage and exact rerun line.
 No OS input, terminal emulator, desktop capture or hit maps are involved.
 
+## Batch verification on a live viewer PID
+
+The same `uzor-hus-parity` Dev application supports the mutating
+`app-command` ID `hus-run-case`. Use the already running viewer, its
+launch-time `--case` list and the same optional `--connect` adapter.
+The [Python client](parity/examples/batch.py) uses the normal Dev CLI.
+Check the returned cursor state before any case. The client never invokes
+a guest or reads saved results as a fallback.
+
+```python
+from batch import pid_client, run_case, verified_report
+
+dev = pid_client(dev_exe, viewer.pid)
+if not dev("cursor", "visible=true")["enabled"]:
+    raise RuntimeError("Enable the Dev cursor first")
+batch = run_case(dev, index, expected["case_id"], pid=viewer.pid, save=save_response)
+report, planes, linked = verified_report(batch, expected, gpu_entries)
+```
+
+The response callback saves the batch before verification. Use
+`compare_hus_case(dev, pid, index, pair, gpu_entries, compare, save_response)`
+to reuse an existing v1 comparison function. A pair contains the expected
+report and PNG dictionary. Pass `None` for GPU entries when unavailable.
+
+A single ordinary case uses the following Dev payload.
+
+```json
+{"method":"app-command","params":{"cmd":{"id":"hus-run-case","index":0,"case_id":"dialog_reload","images":true}}}
+```
+
+- The zero-based index must match the source ID. Omit the index to select a
+  unique ID. A changed input under the same ID requires a fresh mount.
+  An unchanged active source reuses the live guest. Both execute a real reset.
+  Unknown or ambiguous sources, active gestures and disallowed parameters
+  are rejected before replacing the selected session.
+- The response identifies the PID, viewer window and session. `checkpoints`
+  starts at position zero and follows every step. Each point includes
+  `case_id`, `position`, `step_id`, `seq`, `t_ms`, `frame_ids`, `backend`,
+  `missing`, `first`, `hits_changed`, `pixels_changed` and v1 `status`.
+  Compare both CPU IDs to the corresponding external evidence. Intermediate
+  loopback requests omit PNGs. The guest still computes the report and IDs.
+- `final` is the stepped v1 report with all four PNGs, using the same encoder
+  as `hus-report images=true`. A separate `replay` runs on the live guest.
+  The viewer compares the full reports and all four planes. Up to 16 MiB
+  of raw image data are compared byte for byte before duplicate encoding.
+  Larger frames are compared as encoded PNGs. The live viewer remains at
+  the replay result. The original stepped report survives a replay mismatch.
+- Check `complete`, `missing`, `pending`, `replay.checked` and
+  `replay.matched`. An observed A/B defect can be reproducible and complete.
+  `first_failure` preserves a transient divergence even when the final
+  comparison passes. Execution errors carry a phase and position. Save
+  `replay.mismatch` before deciding whether to recollect evidence.
+- The Framework host-call timeout is 10 seconds. Long runs yield at operation
+  boundaries after 6 seconds on loopback or 7.6 seconds in the local lab.
+  Set `slice_ms` to 1 through 6000 for a shorter interval. A yielded reply
+  has `pending=true`, `complete=false` and a single-use continuation.
+  Resume on the same PID with `{"id":"hus-run-case","case_id":NAME,"continuation":TOKEN}`.
+  Add `cancel:true` to stop. Other app commands cannot mutate a pending run.
+  Manual input interrupts it. `hus-run-status` returns the last summary,
+  including a pending token, without copying final images. After a timeout,
+  verify the session before acting. An individual slow operation can still
+  exceed a deadline.
+- The command limits compact checkpoints to 8 MiB and the compact response
+  to 64 MiB. The CLI may pretty-print more bytes. A batch requires URX CPU
+  IDs, all four final guest planes and complete observations. Ordinary
+  `hus-report` and directory export still support cell-only and GUI-only guests.
+
+On this revision build both the guest viewer and the Dev transport with
+`serde_json/float_roundtrip` to preserve decimal values across the extra
+JSON hops. For HUS use `--features hus-parity,serde_json/float_roundtrip`.
+Keep each measured worker binary under its own revision-specific binstore
+root. Record the full source ID and SHA-256 before sharing the path.
+
 ## Regular Human launcher
 
 The Windows `isolated/Cargo.toml` assembly uses the Human page without any
