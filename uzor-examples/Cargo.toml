@@ -28,6 +28,10 @@ zip = { version = "2.6", default-features = false, optional = true }
 serde_json = { version = "1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+resvg = { version = "0.45", optional = true, default-features = false }
+uzor-render-urx = { workspace = true, features = ["offscreen"], optional = true }
+uzor-urx-core = { workspace = true, optional = true }
+uzor-urx-cpu = { workspace = true, optional = true }
 png = { version = "0.17", optional = true }
 uzor-urx-3d = { workspace = true, optional = true }
 wgpu = { version = "29", optional = true }
@@ -40,6 +44,8 @@ miniz_oxide = { version = "0.8", optional = true }
 uzor-render-canvas2d = { workspace = true, optional = true }
 
 [features]
+oasis-plates = ["oasis-art", "dep:resvg"]
+oasis-art = ["page-dev", "dep:base64", "dep:uzor-render-urx", "dep:uzor-urx-core", "dep:uzor-urx-cpu", "dep:png"]
 office = ["dep:uzor-office", "dep:uzor-typography", "dep:uzor-export", "dep:serde_json"]
 office-web = ["office", "uzor-framework/web", "dep:wasm-bindgen"]
 # Native host for the dashboard bin. Not a default feature: `cargo test`
@@ -60,6 +66,11 @@ studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
+
+[[example]]
+name = "oasis-art"
+path = "examples/oasis_art/main.rs"
+required-features = ["oasis-art"]
 
 [[bin]]
 name = "uzor-hus-parity"
