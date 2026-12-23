@@ -78,7 +78,7 @@ fn glyph(c:char)->[u8;7]{
         '-'=>[0,0,0,31,0,0,0],'_'=>[0,0,0,0,0,0,31],' '=>[0;7],_=>[0,0,4,0,4,0,0],
     }
 }
-pub struct Card(Image);
+pub struct Card(Image,Option<&'static str>);
 
 fn heatmap(a:&Image,b:&Image,t:u8)->Image{
     let mut heat=Image::blank(a.w,a.h);
@@ -117,7 +117,7 @@ fn diagrams(ab:&Pair,prev:Option<&Pair>,t:u8,mask:&[[usize;4]])->[Image;4] {
     [heat,signed,motion,clean]
 }
 
-pub fn export(b:&Bundle,i:usize,out:&Path,prefix:&str,t:u8,old:Option<&Bundle>)->Result<Option<Card>> {
+pub fn export(b:&Bundle,i:usize,out:&Path,prefix:&str,t:u8,old:Option<&Bundle>,view:&V)->Result<Option<Card>> {
     let f=&b.frames[i];
     if !f["a"].is_string(){return Ok(None);}
     let ab=pair(b,f,["a","b"])?;
@@ -137,12 +137,30 @@ pub fn export(b:&Bundle,i:usize,out:&Path,prefix:&str,t:u8,old:Option<&Bundle>)-
         save("hits",&image)?;
         hits=Some(image);
     }
-    if f["gpu_a"].is_string(){
+    let mut gpu_card=None;
+    if view["gpu"].is_object(){
         let gpu=pair(b,f,["gpu_a","gpu_b"])?;
         save("gpu-a",&gpu[0])?;save("gpu-b",&gpu[1])?;
         save("gpu-delta",&heatmap(&gpu[0],&gpu[1],t))?;
         if a.same(&gpu[0]){
             save("raster-b",&heatmap(c,&gpu[1],t))?;
+        }
+        if let Some(base)=old.filter(|_|view["baseline"]["gpu_a"].is_object()){
+            let earlier=pair(base,&base.frames[i],["gpu_a","gpu_b"])?;
+            let changed=|side:&str|num(&view["baseline"][side]["changed"])>0;
+            let side=if changed("gpu_a"){0}else{1};
+            if changed("gpu_a") || changed("gpu_b"){
+                let mut card=Image::blank(1000,164);
+                card.tile(&earlier[side],4,4,236,156);
+                card.tile(&gpu[side],254,4,236,156);
+                gpu_card=Some(Card(card,Some(if side==0{"A"}else{"B"})));
+            }
+            for (j,key) in ["a","b"].into_iter().enumerate(){
+                let map=heatmap(&earlier[j],&gpu[j],t);
+                save(&format!("baseline-gpu-{key}"),&earlier[j])?;
+                save(&format!("regression-gpu-{key}"),&map)?;
+                if let Some(card)=&mut gpu_card{card.0.tile(&map,504+j*250,4,236,156);}
+            }
         }
     }
     if let Some(base)=old {
@@ -177,7 +195,7 @@ pub fn export(b:&Bundle,i:usize,out:&Path,prefix:&str,t:u8,old:Option<&Bundle>)-
         card.fill(j*250,0,244,164,PANEL);
         card.tile(pic,j*250+4,4,236,156);
     }
-    Ok(Some(Card(card)))
+    Ok(gpu_card.or(Some(Card(card,None))))
 }
 
 pub fn sheet(chosen:&[(usize,usize,&Card)],cases:&[V],out:&Path)->Result<()>{
@@ -185,10 +203,14 @@ pub fn sheet(chosen:&[(usize,usize,&Card)],cases:&[V],out:&Path)->Result<()>{
     img.text(30,26,"UZOR / BORING",3,24,MINT);
     img.text(336,31,"INTERFACE REVIEW",2,30,WHITE);
     img.text(817,31,&format!("{} CASE{}",cases.len(),if cases.len()==1{""}else{"S"}),2,18,MUTED);
-    img.text(30,72,"MOTION",2,12,MUTED);
-    for (j,(title,ink)) in [("A ONLY",BLUE),("B ONLY",PEACH),("BOTH",MINT)].iter().enumerate(){
-        img.fill(166+j*160,72,14,14,*ink);
-        img.text(190+j*160,72,title,2,10,WHITE);
+    if chosen.iter().all(|(_,_,card)|card.1.is_some()){
+        img.text(30,72,"GPU BASELINE / SAME SIDE AND STEP ACROSS RUNS",2,70,MUTED);
+    }else{
+        img.text(30,72,"MOTION",2,12,MUTED);
+        for (j,(title,ink)) in [("A ONLY",BLUE),("B ONLY",PEACH),("BOTH",MINT)].iter().enumerate(){
+            img.fill(166+j*160,72,14,14,*ink);
+            img.text(190+j*160,72,title,2,10,WHITE);
+        }
     }
     for (k,(case,idx,card)) in chosen.iter().enumerate(){
         let c=&cases[*case];
@@ -202,7 +224,12 @@ pub fn sheet(chosen:&[(usize,usize,&Card)],cases:&[V],out:&Path)->Result<()>{
         img.text(808,y+13,&format!("{} MS",num(&v["t_ms"])),2,16,WHITE);
         img.tile(&card.0,30,y+38,1000,164);
         let map=if num(&c["hit_changes"])>0 && v["hits"]==true{"HIT MAP"}else{"RGBA DELTA"};
-        for (col,label) in ["A / REFERENCE","B / CANDIDATE",map,if v["motion"].is_null(){"DETAIL"}else{"MOTION"}].iter().enumerate(){
+        let labels=match card.1{
+            Some("A")=>["GPU A / BASELINE","GPU A / CURRENT","GPU A REGRESSION","GPU B REGRESSION"],
+            Some(_)=>["GPU B / BASELINE","GPU B / CURRENT","GPU A REGRESSION","GPU B REGRESSION"],
+            None=>["A / REFERENCE","B / CANDIDATE",map,if v["motion"].is_null(){"DETAIL"}else{"MOTION"}],
+        };
+        for (col,label) in labels.iter().enumerate(){
             img.text(30+col*250,y+209,label,1,32,MUTED);
         }
     }

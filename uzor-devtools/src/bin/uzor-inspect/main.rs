@@ -94,6 +94,10 @@ fn inspect(opt: &Options) -> Result<V> {
         dir
     };
     let mut old = if let Some(root) = &opt.baseline { evidence::catalog(root)? } else { BTreeMap::new() };
+    let prior_root=opt.baseline.as_deref().map(|p|if p.is_dir(){p}else{p.parent().unwrap_or(Path::new("."))});
+    let prior_adapter=prior_root.map(|p|evidence::optional(p,"acceptance.json")).transpose()?
+        .unwrap_or_default()["gpu"].clone();
+    let prior_graph=prior_root.map(|p|evidence::optional(p,"exploration.json")).transpose()?.unwrap_or_default();
     let sources = evidence::catalog(&input)?;
     let root = if input.is_dir() { input.as_path() } else { input.parent().unwrap_or(Path::new(".")) };
     let graph = evidence::optional(root, "exploration.json")?;
@@ -111,6 +115,7 @@ fn inspect(opt: &Options) -> Result<V> {
             for (index,(key,source)) in batch {
                 let prior=old.remove(&key);
                 let adapter=&adapter;
+                let prior_adapter=&prior_adapter;
                 workers.push(scope.spawn(move || {
                     let dir = format!("case-{index:04}");
                     let dest = opt.out.join(&dir);
@@ -120,13 +125,20 @@ fn inspect(opt: &Options) -> Result<V> {
                         let b = source.load()?;
                         let past = prior.map(|p| p.load()).transpose()?;
                         let mut audit = audit::Audit::new(&b, past.as_ref(), opt);
-                        let views = raster::compare(&b, past.as_ref(), &mut audit, opt, adapter)?;
+                        let mut views = raster::compare(&b, past.as_ref(), &mut audit, opt, adapter, prior_adapter)?;
                         if !views.is_empty() {
                             let picks = raster::select(&views, &audit.first());
                             for &j in &picks {
                                 let prefix = format!("{dir}/frame-{j:04}");
-                                let shot = raster::export(&b, j, &opt.out, &prefix, opt.threshold, past.as_ref())?;
+                                let shot = raster::export(&b, j, &opt.out, &prefix, opt.threshold, past.as_ref(), &views[j])?;
                                 if let Some(card) = shot {
+                                    for side in ["a","b"]{
+                                        let key=format!("gpu_{side}");
+                                        if views[j]["baseline"][&key].is_object(){
+                                            views[j]["baseline"][&key]["map"]=json!(format!("{prefix}-regression-gpu-{side}.png"));
+                                            views[j]["baseline"][&key]["reference"]=json!(format!("{prefix}-baseline-gpu-{side}.png"));
+                                        }
+                                    }
                                     cards.push((index, j, card));
                                 }
                             }
@@ -169,17 +181,22 @@ fn inspect(opt: &Options) -> Result<V> {
         if seen.insert(signature) && chosen.len()<8 { chosen.push((*i,*j,card)); }
     }
     if !chosen.is_empty() { raster::sheet(&chosen, &cases, &opt.out)?; }
+    let baseline_gpu=|key:&str|cases.iter().flat_map(|c|rows(&c["views"]))
+        .filter_map(|v|v["baseline"][key]["changed"].as_u64()).reduce(|a,b|a+b);
     let summary = json!({"cases":cases.len(),"pass":count("pass"),"fail":count("fail"),"incomplete":count("incomplete"),
+        "baseline_gpu_a_changed":baseline_gpu("gpu_a"),"baseline_gpu_b_changed":baseline_gpu("gpu_b"),
         "events":total("events"),"frames":total("frames"),"gpu_pairs":total("gpu_pairs"),"probes":total("probes"),
         "hit_samples":total("hit_samples"),"pixel_pairs":total("pixel_pairs"),"cell_pairs":total("cell_pairs"),
         "cpu_gpu_b_changed":cases.iter().flat_map(|c|rows(&c["views"])).filter(|v|v["gpu"]["cpu_gpu_b"].is_object())
             .map(|v|num(&v["gpu"]["cpu_gpu_b"]["changed"])).reduce(|a,b|a+b)});
-    let graph_summary = ["status","coverage","states","nodes","actions","edges","skipped","skips","missing","findings","remaining","frontier","budget","depth"]
+    let graph_summary = ["status","guest_sha256","coverage","states","nodes","actions","edges","skipped","skips","missing","findings","remaining","frontier","budget","depth"]
         .into_iter().filter_map(|k| graph.get(k).map(|v| (k,if let Some(a)=v.as_array(){json!(a.len())}else{v.clone()}))).collect::<BTreeMap<_,_>>();
     if !graph.is_null() { write(&opt.out.join("exploration.json"), &graph)?; }
     Ok(json!({"schema":"uzor-inspect/1","status":verdict,"summary":summary,"missing":missing,
         "exploration":graph_summary,"threshold":opt.threshold,"require_gpu":opt.gpu,"baseline":opt.baseline,
-        "scope":"Recorded evidence only. A/B within each renderer. Cross-renderer deltas are diagnostic.",
+        "scope":"Recorded evidence only. A/B within each renderer and each side against its own renderer baseline. Cross-renderer deltas are diagnostic.",
+        "provenance":{"guest_sha256":graph["guest_sha256"].as_str(),"baseline_guest_sha256":prior_graph["guest_sha256"].as_str(),
+            "source":"declared in exploration.json"},
         "adapter_declared":adapter,"groups":groups,"overview":chosen.iter().map(|(i,j,_)|[i,j]).collect::<Vec<_>>(),
         "cases":cases}))
 }

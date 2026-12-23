@@ -75,11 +75,15 @@ function frame(){
  if(v.hits)modes.push(['hits','Hit map']);
  if(v.motion)modes.push(['motion','Motion'],['before','Before + after']);
  if(v.cursor_rects?.length)modes.push(['content','Outside cursor']);
- if(v.gpu)modes.push(['gpu','GPU pair'],['gpu-delta','GPU delta'],['raster-b','B / CPU vs GPU']);
+ if(v.gpu)modes.push(['gpu','GPU A + B'],['gpu-delta','GPU A/B delta']);
+ if(v.gpu?.cpu_gpu_b)modes.push(['raster-b','B / CPU vs GPU']);
  if(v.baseline?.b)modes.push(['baseline','Baseline + B'],['regression','B regression']);
+ if(v.baseline?.gpu_a)modes.push(['history-a','GPU A then / now'],['history-b','GPU B then / now'],['gpu-regression','GPU regressions']);
  if(!modes.some(m=>m[0]===mode))mode='pair';
  for(const [k,text] of modes){const btn=make('button',text,mode===k?'active':'');btn.onclick=()=>{mode=k;frame()};tools.append(btn)}
  const layouts={pair:['a','b'],crop:['crop-a','crop-b'],gpu:['gpu-a','gpu-b'],before:['before-b','b'],baseline:['baseline','b']};
+ layouts['history-a']=['baseline-gpu-a','gpu-a'];layouts['history-b']=['baseline-gpu-b','gpu-b'];
+ layouts['gpu-regression']=['regression-gpu-a','regression-gpu-b'];
  if(mode==='mix'||mode==='wipe'){
   const wrap=make('div','','stack'),b=img('b'),s=document.createElement('input');s.type='range';s.value=50;s.setAttribute('aria-label',mode);
   s.oninput=()=>{if(mode==='mix')b.style.opacity=s.value/100;else b.style.clipPath='inset(0 '+(100-s.value)+'% 0 0)'};
@@ -89,10 +93,14 @@ function frame(){
   for(const key of keys){let fig=make('figure','');fig.append(make('figcaption',key.toUpperCase()),img(key));stage.append(fig)}
  }
  const legends={motion:'Blue · A only     Coral · B only     Mint · both',direction:'Blue · A brighter     Coral · B brighter     Mint · equal luminance, different RGBA',hits:'Sampled input routes. Independent of color and pointer frequency.',content:'Cursor rectangles excluded here only. Raw measurements retain every pixel.'};
- put('legend',(legends[mode]||'Original samples scored at native resolution.')+'   '+v.size.join(' × ')+'   ·   '+v.pixels.changed+' changed   ·   threshold '+doc.threshold);
+ const metrics={gpu:v.gpu?.pair,'gpu-delta':v.gpu?.pair,'raster-b':v.gpu?.cpu_gpu_b,
+   baseline:v.baseline?.b,regression:v.baseline?.b,'history-a':v.baseline?.gpu_a,'history-b':v.baseline?.gpu_b};
+ const count=mode==='gpu-regression'?'GPU A '+v.baseline.gpu_a.changed+'  ·  GPU B '+v.baseline.gpu_b.changed:(metrics[mode]||v.pixels).changed;
+ put('legend',(legends[mode]||'Original samples scored at native resolution.')+'   '+v.size.join(' × ')+'   ·   '+count+' changed   ·   threshold '+doc.threshold);
 }
 function show(){
  list();const c=cases[index];if(!c)return;
+ if(c.first?.field?.startsWith('baseline.gpu_'))mode='gpu-regression';
  put('title',c.id);put('summary',c.status.toUpperCase()+'   ·   '+(c.events||0)+' events   ·   '+(c.frames||0)+' frames   ·   '+(c.gpu_pairs||0)+' GPU pairs');
  $('summary').className=c.status;
  const d=c.first, a=c.first_action;
@@ -100,7 +108,7 @@ function show(){
  a&&a.seq!==d?.seq?['First action',a.step_id,a.field,a.target].filter(Boolean).join(' → '):''].filter(Boolean).join('\n'));
  $('finding').hidden=!$('finding').textContent;
  put('detail',pretty({first:d,first_action:c.first_action,guest_assertion:c.guest_assertion,findings:c.findings}));
- put('scope',pretty({scope:c.scope,unavailable:c.unavailable,missing:c.missing,renderer:c.renderer,variants:c.variants,runtime:c.runtime,capabilities:c.capabilities,identity:c.identity}));
+ put('scope',pretty({scope:c.scope,unavailable:c.unavailable,missing:c.missing,renderer:c.renderer,variants:c.variants,runtime:c.runtime,capabilities:c.capabilities,identity:c.identity,provenance:doc.provenance}));
  $('links').replaceChildren();if(c.replay)link('Replay case',c.replay);if(c.dir){link('Events',c.dir+'/events.json');link('Layout and dispatch',c.dir+'/details.json')}
  $('frame').replaceChildren();for(const i of c.selected||[]){const v=c.views[i];const op=make('option',i+' / '+v.step_id);op.value=i;op.selected=i===c.preferred;$('frame').append(op)}
  $('frame').disabled=!c.selected?.length;frame();
