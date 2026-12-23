@@ -172,6 +172,16 @@ pub enum WindowCmd {
         /// New icon, or the default.
         icon: Option<RgbaIcon>,
     },
+    /// Change native visibility without closing or recreating a window.
+    SetVisible {
+        /// Target window.
+        win: WindowId,
+        /// Show when true, hide when false.
+        visible: bool,
+    },
+    /// Show, restore, ask the OS for focus and redraw the same native window.
+    /// The OS owns focus policy. Observe the focus echo for confirmation.
+    ShowAndFocus(WindowId),
     /// Minimize or restore.
     Minimize {
         /// Target window.

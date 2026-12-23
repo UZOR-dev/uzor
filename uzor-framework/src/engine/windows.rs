@@ -431,6 +431,21 @@ impl WindowEngine {
             WindowCmd::Close(win) => self.push(win, WindowCommand::Close),
             WindowCmd::SetTitle { win, title } => self.push(win, WindowCommand::SetTitle(title)),
             WindowCmd::SetIcon { win, icon } => self.push(win, WindowCommand::SetIcon(icon)),
+            WindowCmd::SetVisible { win, visible } => self.push(win, WindowCommand::SetVisible(visible)),
+            WindowCmd::ShowAndFocus(win) => {
+                let Some(st) = self.windows.get_mut(&win) else { return false };
+                if st.status == WindowStatus::Closing { return false; }
+                // A visible spec can still be waiting for its first presentation.
+                // Issue the show even then, before restore and the OS focus request.
+                let changed = !std::mem::replace(&mut st.spec.visible, true);
+                self.queue.extend([
+                    WindowCommand::SetVisible(true),
+                    WindowCommand::SetMinimized(false),
+                    WindowCommand::FocusWindow,
+                    WindowCommand::RequestRedraw,
+                ].map(|cmd| (win, cmd)));
+                changed
+            }
             WindowCmd::Minimize { win, minimized } => {
                 self.push(win, WindowCommand::SetMinimized(minimized))
             }
@@ -1182,6 +1197,32 @@ mod tests {
         assert!(e.view().queued().is_empty());
         // title, cursor, ime area = three state changes; draining is not one.
         assert_eq!(e.revision(), Revision(rev.get() + 3));
+    }
+
+    #[test]
+    fn hide_then_show_keeps_the_window_and_waits_for_real_focus() {
+        let mut e = two_open(ClosePolicy::Auto);
+        let focus = e.view().window(W1).unwrap().geometry().focused;
+        let hide = || WindowOp::Cmd(WindowCmd::SetVisible { win: W1, visible: false });
+        e.apply(hide());
+        e.apply(hide());
+        assert_eq!(e.view().window(W1).unwrap().status(), WindowStatus::Open);
+        assert!(!e.view().window(W1).unwrap().spec().visible);
+        assert!(e.view().window(W2).unwrap().spec().visible);
+        assert_eq!(kinds(&e.drain()), [(1, "SetVisible".into())]);
+        e.apply(WindowOp::Cmd(WindowCmd::ShowAndFocus(W1)));
+        assert!(e.view().window(W1).unwrap().spec().visible);
+        assert_eq!(e.view().window(W1).unwrap().geometry().focused, focus);
+        assert!(matches!(e.drain().as_slice(), [
+            (W1, WindowCommand::SetVisible(true)),
+            (W1, WindowCommand::SetMinimized(false)),
+            (W1, WindowCommand::FocusWindow),
+            (W1, WindowCommand::RequestRedraw),
+        ]));
+        e.apply(WindowOp::Cmd(WindowCmd::Close(W1)));
+        e.apply(WindowOp::Cmd(WindowCmd::ShowAndFocus(W1)));
+        e.apply(WindowOp::Cmd(WindowCmd::ShowAndFocus(WindowId(99))));
+        assert_eq!(kinds(&e.drain()), [(1, "Close".into())]);
     }
 
     #[test]

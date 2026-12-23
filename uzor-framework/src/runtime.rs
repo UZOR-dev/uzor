@@ -402,6 +402,12 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         }
     }
 
+    /// Keep a tray flyout's built-in action in sync with the window engine.
+    #[cfg(feature = "native-core")]
+    pub(crate) fn show_and_focus(&mut self, win: WindowId) {
+        self.cmds.push(AppCommand::Window(WindowCmd::ShowAndFocus(win)));
+    }
+
     #[cfg(feature = "native-core")]
     pub(crate) fn request_window_frame(&mut self, win: WindowId) {
         self.cmds.push(AppCommand::Cadence(crate::CadenceCmd::Invalidate {
