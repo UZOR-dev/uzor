@@ -784,22 +784,6 @@ fn warn_backend_not_compiled(backend: RenderBackend) {
     }
 }
 
-/// Acquire swapchain texture, blit `target_view` → swapchain, present.
-///
-/// Returns `true` on an unrecoverable surface/device failure, `false`
-/// on success or recoverable errors (reconfigured inline).
-/// Crate-public alias of `blit_and_present` — used by `submit_urx::submit_urx_cpu`
-/// (CPU rasteriser → swapchain) to share the same blit + present path as
-/// the other CPU backends.
-#[cfg(feature = "gpu")]
-pub(crate) fn blit_and_present_urx(
-    surface: &mut crate::RenderSurface<'static>,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> bool {
-    blit_and_present(surface, device, queue)
-}
-
 /// Drop staging copies from `write_texture`. They sit in the queue until
 /// some submit, and a skipped present used to leave every frame there.
 #[cfg(feature = "gpu")]
@@ -811,29 +795,41 @@ fn reclaim_pending(device: &wgpu::Device, queue: &wgpu::Queue) {
     });
 }
 
+#[cfg(any(feature = "vello-gpu", feature = "vello-cpu", feature = "tiny-skia"))]
 #[cfg(feature = "gpu")]
 fn blit_and_present(
     surface: &mut crate::RenderSurface<'static>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> bool {
+    blit_and_present_urx(surface, device, queue).0
+}
+
+/// Blit the shared target to the swapchain and return (surface lost, presented).
+/// Occlusion and timeout satisfy neither.
+#[cfg(feature = "gpu")]
+pub(crate) fn blit_and_present_urx(
+    surface: &mut crate::RenderSurface<'static>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (bool, bool) {
     // wgpu 29: get_current_texture returns CurrentSurfaceTexture enum, not Result.
     let surface_texture = match surface.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
         wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
             reclaim_pending(device, queue);
-            return false;
+            return (false, false);
         }
         wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
             eprintln!("[render-hub] surface outdated/lost, reconfiguring");
             surface.surface.configure(device, &surface.config);
             reclaim_pending(device, queue);
-            return false;
+            return (false, false);
         }
         wgpu::CurrentSurfaceTexture::Validation => {
             eprintln!("[render-hub] surface validation error");
             reclaim_pending(device, queue);
-            return true;
+            return (true, false);
         }
     };
 
@@ -854,7 +850,7 @@ fn blit_and_present(
         submission_index: Some(submission),
         timeout: None,
     });
-    false
+    (false, true)
 }
 
 /// Convert MSAA count to vello's `AaConfig`.

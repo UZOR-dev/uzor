@@ -24,7 +24,7 @@ use peniko::{
 };
 
 use uzor_urx_core::scene::{
-    Dash as UrxDash, DrawCommand, FillRule, FontId, Glyph, ImageId, LineCap as UrxLineCap,
+    Dash as UrxDash, DrawCommand, FillRule, FontId, Glyph, ImageId, ImageLease, LineCap as UrxLineCap,
     LineBatchSegment, LineJoin as UrxLineJoin, Scene, Stroke as UrxStroke,
 };
 
@@ -203,6 +203,14 @@ enum ClipRec {
 }
 
 const IMAGE_INTERN_CAP: usize = 1024;
+// Reuse recent uploads only. A window-sized guest image can cost several MiB.
+const IMAGE_INTERN_BYTES: usize = 16 * 1024 * 1024;
+
+struct CachedImage {
+    lease: ImageLease,
+    bytes: usize,
+    last_used: u64,
+}
 
 fn ellipse_point(cx: f64, cy: f64, rx: f64, ry: f64, rot: f64, ang: f64) -> (f64, f64) {
     let lx = rx * ang.cos();
@@ -324,12 +332,9 @@ pub struct UrxRenderContext {
     /// pops `clip_pushes` of these, matching the `PopClip`s it emits.
     clip_stack: Vec<ClipRec>,
 
-    /// `(ptr, len)` of RGBA slices drawn this frame. Cleared in
-    /// `begin_frame` — a freed `Vec` can reuse an address next frame.
-    frame_ptrs: HashMap<(usize, usize), ImageId>,
-    /// Straight-byte hash → id, kept across frames. Capped at
-    /// [`IMAGE_INTERN_CAP`].
-    by_hash: HashMap<u64, ImageId>,
+    /// Content reuse for the current and preceding frame. Scene ownership is independent.
+    by_hash: HashMap<u64, CachedImage>,
+    intern_bytes: usize,
 
     state_stack: Vec<SavedState>,
 }
@@ -364,7 +369,7 @@ impl UrxRenderContext {
             shadow:        None,
             clip_pushes:   0,
             clip_stack:    Vec::new(),
-            frame_ptrs:    HashMap::new(),
+            intern_bytes:  0,
             by_hash:       HashMap::new(),
             state_stack:   Vec::new(),
         }
@@ -422,7 +427,12 @@ impl UrxRenderContext {
         self.shadow = None;
         self.clip_pushes = 0;
         self.clip_stack.clear();
-        self.frame_ptrs.clear();
+        let previous = self.revision.saturating_sub(1);
+        self.by_hash.retain(|_, entry| {
+            if entry.last_used >= previous { return true; }
+            self.intern_bytes -= entry.bytes;
+            false
+        });
         self.state_stack.clear();
     }
 
@@ -449,35 +459,38 @@ impl UrxRenderContext {
     pub fn size(&self) -> (u32, u32) { (self.width, self.height) }
 
     fn intern_rgba(&mut self, data: &[u8], w: u32, h: u32) -> Option<ImageId> {
-        if w == 0 || h == 0 || data.len() != (w as usize) * (h as usize) * 4 {
-            return None;
-        }
-        let key = (data.as_ptr() as usize, data.len());
-        if let Some(id) = self.frame_ptrs.get(&key).copied() {
-            return Some(id);
-        }
+        let bytes = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if bytes == 0 || bytes != data.len() { return None; }
+
+        // A guest may overwrite a staging buffer between two draws in one frame.
+        // Neither the address nor the length proves that its pixels are unchanged.
         let hash = hash_straight(data, w, h);
-        if let Some(id) = self.by_hash.get(&hash).copied() {
+        if let Some(entry) = self.by_hash.get_mut(&hash) {
+            let id = entry.lease.id();
             if let Some(existing) = uzor_urx_image::lookup_image(id) {
-                if existing.width == w
-                    && existing.height == h
+                if existing.width == w && existing.height == h
                     && stored_matches_straight(&existing.bytes, data)
                 {
-                    self.frame_ptrs.insert(key, id);
+                    entry.last_used = self.revision;
+                    self.scene.retain_image(&entry.lease);
                     return Some(id);
                 }
             }
         }
-        let grows = !self.by_hash.contains_key(&hash);
-        if grows && self.by_hash.len() >= IMAGE_INTERN_CAP {
-            // Drop the index only. Ids already in this scene stay registered.
-            self.by_hash.clear();
-            self.frame_ptrs.clear();
-        }
+
         let image = uzor_urx_image::ImageData::from_raw_straight(w, h, data.to_vec()).ok()?;
         let id = uzor_urx_image::register_image(image);
-        self.by_hash.insert(hash, id);
-        self.frame_ptrs.insert(key, id);
+        let lease = ImageLease::new(id, uzor_urx_image::unregister_image);
+        self.scene.retain_image(&lease);
+        if bytes <= IMAGE_INTERN_BYTES {
+            if self.by_hash.len() >= IMAGE_INTERN_CAP || self.intern_bytes + bytes > IMAGE_INTERN_BYTES {
+                self.by_hash.clear();
+                self.intern_bytes = 0;
+            }
+            let entry = CachedImage { lease, bytes, last_used: self.revision };
+            if let Some(old) = self.by_hash.insert(hash, entry) { self.intern_bytes -= old.bytes; }
+            self.intern_bytes += bytes;
+        }
         Some(id)
     }
 
@@ -2352,6 +2365,77 @@ mod tests {
 
         let p = ctx.transform * KPoint::new(5.0, 5.0);
         assert!((p.x - 20.0).abs() < 1e-9 && (p.y - 35.0).abs() < 1e-9, "got {p:?}");
+    }
+
+    #[test]
+    fn changing_rgba_frames_release_images_but_preserve_detached_scene_clones() {
+        let mut ctx=UrxRenderContext::new(1.0);
+        let mut ids=Vec::new();
+        let mut saved=Scene::new();
+        for n in 0..(2*IMAGE_INTERN_CAP+17) {
+            ctx.begin_frame(4,4);
+            let px=[(n&255) as u8,(n>>8) as u8,77,255];
+            ImagePainter::draw_image_rgba(&mut ctx,&px,1,1,0.,0.,4.,4.);
+            let DrawCommand::Image{src,..}=ctx.scene().commands[0] else {panic!("missing image")};
+            ids.push(src);
+            if n==0 {
+                let detached=ctx.take_scene();
+                saved=detached.clone();
+            }
+        }
+        let count=||ids.iter().filter(|&&id|uzor_urx_image::lookup_image(id).is_some()).count();
+        let live=count();
+        drop(ctx);
+        let detached=count();
+        let mut composed=Scene::new();
+        composed.append(saved);
+        let mut buffer=uzor_urx_cpu::Pixmap::new(4,4);
+        uzor_urx_cpu::CpuBackend::default().render(&composed,&mut buffer).unwrap();
+        assert_eq!(&buffer.pixels()[20..24],&[0,0,77,255]);
+        composed.reset();
+        let remaining=count();
+        eprintln!("frames={} live={live} detached={detached} after_reset={remaining}",ids.len());
+        assert!(live<=3,"only the last two frames and the retained scene may survive");
+        assert_eq!((detached,remaining),(1,0));
+    }
+
+    #[test]
+    fn changing_rgba_reused_address_and_same_frame_eviction_keep_correct_bytes() {
+        let mut ctx=UrxRenderContext::new(1.0);
+        ctx.begin_frame(4,4);
+        let mut px=[0,0,0,255];
+        let mut ids=Vec::new();
+        for n in 0..IMAGE_INTERN_CAP+5 {
+            px[0]=(n&255) as u8;
+            px[1]=(n>>8) as u8;
+            let id=ctx.intern_rgba(&px,1,1).unwrap();
+            assert_eq!(uzor_urx_image::lookup_image(id).unwrap().bytes,px);
+            ctx.emit_rgba_image(id,0.,0.,4.,4.);
+            ids.push(id);
+        }
+        let scene=ctx.take_scene();
+        drop(ctx);
+        assert!(ids.iter().all(|&id|uzor_urx_image::lookup_image(id).is_some()));
+        drop(scene);
+        assert!(ids.iter().all(|&id|uzor_urx_image::lookup_image(id).is_none()));
+    }
+
+    #[test]
+    fn changing_rgba_unchanged_frame_reuses_id_and_respects_the_byte_limit() {
+        let mut ctx=UrxRenderContext::new(1.0);
+        let mut data=vec![255u8; 1024*1024*4];
+        ctx.begin_frame(4,4);
+        let first=ctx.intern_rgba(&data,1024,1024).unwrap();
+        ctx.begin_frame(4,4);
+        assert_eq!(ctx.intern_rgba(&data,1024,1024),Some(first));
+        for n in 0..5 {
+            data[0]=n;
+            ctx.intern_rgba(&data,1024,1024).unwrap();
+            assert!(ctx.intern_bytes<=IMAGE_INTERN_BYTES);
+        }
+        assert!(uzor_urx_image::lookup_image(first).is_some());
+        ctx.recycle_scene();
+        assert!(uzor_urx_image::lookup_image(first).is_none());
     }
 
     #[test]

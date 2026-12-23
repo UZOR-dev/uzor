@@ -94,6 +94,32 @@ pub struct LineBatchSegment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageId(pub u64);
 
+/// Shared ownership for a registry entry created by a scene producer.
+/// Raw IDs remain copyable and manually registered images keep their existing lifetime.
+#[derive(Clone, Debug)]
+pub struct ImageLease(std::sync::Arc<ImageRegistration>);
+
+#[derive(Debug)]
+struct ImageRegistration {
+    id: ImageId,
+    release: fn(ImageId) -> bool,
+}
+
+impl Drop for ImageRegistration {
+    fn drop(&mut self) {
+        (self.release)(self.id);
+    }
+}
+
+impl ImageLease {
+    /// Transfer one fresh registration to the shared owner exactly once.
+    pub fn new(id: ImageId, release: fn(ImageId) -> bool) -> Self {
+        Self(std::sync::Arc::new(ImageRegistration { id, release }))
+    }
+
+    pub fn id(&self) -> ImageId { self.0.id }
+}
+
 /// One positioned glyph in a glyph run. Pre-shaped by cosmic-text on
 /// the consumer side; the backend just rasterises + composites.
 #[derive(Debug, Clone, Copy)]
@@ -264,6 +290,8 @@ pub enum DrawCommand {
 #[derive(Debug, Default, Clone)]
 pub struct Scene {
     pub commands: Vec<DrawCommand>,
+    // A detached frame or its clone may outlive the recording context.
+    images: Vec<ImageLease>,
 }
 
 impl Scene {
@@ -272,6 +300,20 @@ impl Scene {
     pub fn reset(&mut self) {
         // Keep Vec capacity — backend hot path reuses allocation.
         self.commands.clear();
+        self.images.clear();
+    }
+
+    /// Pin a registry entry until the last frame referencing it is reset or dropped.
+    pub fn retain_image(&mut self, lease: &ImageLease) {
+        if self.images.last().is_none_or(|old|old.id()!=lease.id()) {
+            self.images.push(lease.clone());
+        }
+    }
+
+    /// Compose two scenes without detaching image ownership from their commands.
+    pub fn append(&mut self, mut other: Scene) {
+        self.commands.append(&mut other.commands);
+        self.images.append(&mut other.images);
     }
 
     pub fn push(&mut self, cmd: DrawCommand) {

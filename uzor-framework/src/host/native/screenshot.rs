@@ -102,7 +102,7 @@ pub fn capture_screenshot_texture(
         },
     );
 
-    queue.submit(std::iter::once(encoder.finish()));
+    let copy = queue.submit(std::iter::once(encoder.finish()));
 
     let buffer_slice = staging_buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), wgpu::BufferAsyncError>>();
@@ -110,23 +110,18 @@ pub fn capture_screenshot_texture(
         let _ = tx.send(result);
     });
 
-    loop {
-        if let Err(e) = device.poll(wgpu::PollType::Poll) {
-            log::warn!("screenshot: device poll error: {e:?}");
-            return None;
-        }
-        match rx.try_recv() {
-            Ok(Ok(())) => break,
-            Ok(Err(e)) => {
-                log::warn!("screenshot: buffer map error: {e}");
-                return None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                log::warn!("screenshot: map channel disconnected");
-                return None;
-            }
-        }
+    // Wait for this copy on the presentation queue, including its preceding render
+    // and blit. A bounded wait avoids spinning forever on device loss.
+    let timeout = std::time::Duration::from_secs(10);
+    if let Err(e) = device.poll(wgpu::PollType::Wait {
+        submission_index: Some(copy), timeout: Some(timeout),
+    }) {
+        log::warn!("screenshot: GPU copy unavailable: {e:?}");
+        return None;
+    }
+    if !matches!(rx.recv_timeout(timeout), Ok(Ok(()))) {
+        log::warn!("screenshot: map failed or timed out");
+        return None;
     }
 
     let data = buffer_slice.get_mapped_range();

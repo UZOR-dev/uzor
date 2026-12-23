@@ -65,6 +65,8 @@ pub struct NativeHost<S: Spec, A: App<Spec = S>> {
     tray_menu: Option<TrayMenu>,
     /// Pending spawn specs that could not be created yet (before resumed).
     pending: Vec<(WindowId, WindowSpec)>,
+    // The command phase precedes painting. Read the resulting presentation afterwards.
+    screenshots: Vec<(WindowId, crate::types::ids::Ticket, u8)>,
     start: Instant,
     /// When true, the next about_to_wait should exit after draining.
     exit: bool,
@@ -323,7 +325,7 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
                     self.push(id, InputEvent::ClipboardImage(img));
                 }
             }
-            ExecutorFollowUp::Screenshot(ticket) => self.take_screenshot(id, ticket),
+            ExecutorFollowUp::Screenshot(ticket) => self.screenshots.push((id, ticket, 0)),
             ExecutorFollowUp::Spawn(spec) => {
                 // Unreachable: Spawn handled above. Keep for exhaustiveness.
                 let _ = spec;
@@ -365,24 +367,30 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
         }
     }
 
-    fn take_screenshot(&mut self, id: WindowId, ticket: crate::types::ids::Ticket) {
-        let Some(&wid) = self.by_id.get(&id) else {
-            return;
-        };
-        let Some(nw) = self.windows.get_mut(&wid) else {
-            return;
-        };
-        let Some((png, _, _)) = Self::window_png(nw) else {
-            log::warn!("screenshot: no frame for {id:?}");
-            return;
-        };
-        self.push(
-            id,
-            InputEvent::Host(HostEvent::Screenshot {
-                ticket,
-                png: Arc::<[u8]>::from(png),
-            }),
-        );
+    fn answer_screenshots(&mut self, attempted: &[WindowId]) -> bool {
+        if self.suspended { return false; }
+        let mut delivered = false;
+        for (id, ticket, attempts) in std::mem::take(&mut self.screenshots) {
+            let Some(nw) = self.by_id.get(&id).and_then(|wid| self.windows.get_mut(wid)) else {
+                continue;
+            };
+            // Layout and timer ticks without a paint do not spend a retry.
+            if attempts > 0 && !attempted.contains(&id) {
+                self.screenshots.push((id, ticket, attempts));
+                continue;
+            }
+            if let Some((png, _, _)) = Self::window_png(nw) {
+                delivered = true;
+                self.push(id, InputEvent::Host(HostEvent::Screenshot { ticket, png: Arc::from(png) }));
+            } else if attempts < 3 {
+                // Initial allocation, occlusion or resize can precede a usable drawable.
+                self.screenshots.push((id, ticket, attempts + 1));
+                self.runtime.request_window_frame(id);
+            } else {
+                log::warn!("screenshot: no presented frame for {id:?}");
+            }
+        }
+        delivered
     }
 
     /// Take queued automation jobs: input goes into this turn's tick, its
@@ -470,6 +478,9 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
 
     fn window_png(nw: &mut NativeWindow) -> Option<(Vec<u8>, u32, u32)> {
         let rs = nw.render_state.as_mut()?;
+        if !nw.presented || (rs.backend().is_urx() && !rs.urx_frame_presented()) {
+            return None;
+        }
         let (pixels, w, h) = if let Some((device, queue, surface)) = rs.gpu_handles() {
             capture_screenshot(device, queue, surface, None)?
         } else {
@@ -562,6 +573,12 @@ impl<S: Spec, A: App<Spec = S>> NativeHost<S, A> {
             };
             let t_paint = Instant::now();
             match paint_frame(&mut self.runtime, &mut self.hub, rs, &req) {
+                Ok(()) if rs.backend().is_urx() && !rs.urx_frame_presented() => {
+                    // A skipped drawable must not reveal a held window or certify a screenshot.
+                    if !nw.presented && nw.created.elapsed() < HOLD_MAX {
+                        self.runtime.request_window_frame(req.window);
+                    }
+                }
                 Ok(()) if !nw.presented => {
                     nw.presented = true;
                     let m = self.hub.metrics();
@@ -670,6 +687,9 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = &ev {
             let _ = nw.mapper.map(&ev);
             let (size, _, _) = geometry_echo(&nw.window);
+            if let Some(rs) = nw.render_state.as_mut() {
+                resize_render_surface(rs, size.width, size.height);
+            }
             self.push(
                 framework_id,
                 InputEvent::Window(WindowInput::Resized {
@@ -806,7 +826,11 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
         if std::env::var_os("UZOR_TRACE_PAINT").is_some() {
             eprintln!("[tick] frames {} wake {:?}", out.frames.len(), out.wake);
         }
+        let attempted = if self.screenshots.is_empty() { Vec::new() } else {
+            out.frames.iter().map(|req| req.window).collect()
+        };
         self.paint_due(out.frames);
+        let screenshot_delivered = self.answer_screenshots(&attempted);
         let mut held = false;
         if hold {
             let mut shown = Vec::new();
@@ -844,7 +868,7 @@ impl<S: Spec, A: App<Spec = S>> ApplicationHandler<HostWake> for NativeHost<S, A
 
         // A paint that asked for another frame (or declared commands) must not
         // park the loop on the pre-paint wake.
-        let wake = if self.runtime.take_paint_wants_tick() || auto_busy { Wake::Immediate } else { out.wake };
+        let wake = if self.runtime.take_paint_wants_tick() || auto_busy || screenshot_delivered { Wake::Immediate } else { out.wake };
         el.set_control_flow(match wake {
             Wake::Idle => ControlFlow::Wait,
             Wake::Immediate => ControlFlow::Poll,
@@ -1157,6 +1181,7 @@ where
         tray_widgets: native.tray_widget.clone().map(|handle| TrayWidgets::new(handle).with_dom(native.tray_dom)),
         tray_menu: native.tray_menu.clone().map(TrayMenu::new),
         pending: Vec::new(),
+        screenshots: Vec::new(),
         start: Instant::now(),
         exit: false,
         raw_delta: false,

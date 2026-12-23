@@ -344,29 +344,32 @@ impl SoftwarePresenter for WinitSoftbufferPresenter {
         }
     }
 
-    /// Convert `pixels` (premultiplied RGBA8) to `0xAARRGGBB` u32 and present.
-    ///
-    /// Silently skips the frame for zero dimensions or on surface errors.
     fn present(&mut self, pixels: &[u8], width: u32, height: u32) {
+        let _ = self.try_present(pixels, width, height);
+    }
+
+    /// Convert premultiplied RGBA8 to 0xAARRGGBB only for a complete window buffer.
+    fn try_present(&mut self, pixels: &[u8], width: u32, height: u32) -> bool {
         let (Some(w), Some(h)) = (
             std::num::NonZeroU32::new(width),
             std::num::NonZeroU32::new(height),
         ) else {
-            return;
+            return false;
         };
 
         if let Err(e) = self.surface.resize(w, h) {
             eprintln!("[uzor-window-desktop] softbuffer resize error: {e:?}");
-            return;
+            return false;
         }
 
         let Ok(mut buf) = self.surface.buffer_mut() else {
-            return;
+            return false;
         };
 
-        let n = (width as usize).saturating_mul(height as usize);
-        let available = pixels.len() / 4;
-        let count = n.min(available).min(buf.len());
+        let Some(count) = (width as usize).checked_mul(height as usize) else { return false; };
+        if buf.len() != count || count.checked_mul(4) != Some(pixels.len()) {
+            return false;
+        }
 
         for i in 0..count {
             let src = i * 4;
@@ -379,6 +382,6 @@ impl SoftwarePresenter for WinitSoftbufferPresenter {
             buf[i] = (a << 24) | (r << 16) | (g << 8) | b;
         }
 
-        let _ = buf.present();
+        buf.present().is_ok()
     }
 }

@@ -316,12 +316,16 @@ fn init_gpu_surface(
     // Match prewarming: select the preferred adapter first. A window on
     // another display may require a different device.
     let missing = || SurfaceError::InitFailed(format!("{backend:?}: no compatible device"));
-    let preferred = pollster::block_on(gpu_pool.device(None)).ok_or_else(missing)?;
-    let raw = window_surface(&gpu_pool, pair)?;
-    let dev_id = if gpu_pool.devices[preferred].adapter().is_surface_supported(&raw) {
-        preferred
-    } else {
-        pollster::block_on(gpu_pool.device(Some(&raw))).ok_or_else(missing)?
+    let preferred = pollster::block_on(gpu_pool.device(None));
+    let raw = match window_surface(&gpu_pool, pair) {
+        Ok(raw) => raw,
+        Err(_) if preferred.is_none() => return Err(missing()),
+        Err(err) => return Err(err),
+    };
+    // A headless selection failure does not rule out a window-compatible device.
+    let dev_id = match preferred {
+        Some(id) if gpu_pool.devices[id].adapter().is_surface_supported(&raw) => id,
+        _ => pollster::block_on(gpu_pool.device(Some(&raw))).ok_or_else(missing)?,
     };
     let surface = gpu_pool.bind(raw, dev_id, size.width, size.height, PresentMode::Fifo)?;
     Ok((gpu_pool, surface, dev_id))
@@ -355,6 +359,8 @@ fn gpu_device_missing(err: &SurfaceError) -> bool {
     match err {
         SurfaceError::InitFailed(msg) => {
             msg.contains("no compatible device") || msg.contains("no adapter")
+                || msg.contains("adapter does not support this window")
+                || msg.contains("no supported surface format")
         }
         _ => false,
     }
@@ -793,6 +799,20 @@ pub struct UrxSurfaceFactory;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "urx"))]
 impl UrxSurfaceFactory {
+    fn resolve(
+        gpu: Result<WindowRenderState, SurfaceError>,
+        size: SurfaceSize,
+        software: impl FnOnce(SurfaceError) -> Result<Box<dyn uzor::layout::window::SoftwarePresenter>, SurfaceError>,
+    ) -> Result<WindowRenderState, SurfaceError> {
+        match gpu {
+            Err(err) if gpu_device_missing(&err) => {
+                eprintln!("[render-hub] {err}, trying URX CPU software presentation");
+                Ok(WindowRenderState::new_urx_cpu(size.width, size.height, software(err)?))
+            }
+            result => result,
+        }
+    }
+
     /// Create a native URX surface factory.
     pub fn new() -> Self {
         Self
@@ -825,24 +845,15 @@ impl RenderSurfaceFactory for UrxSurfaceFactory {
         }
 
         let pair = extract_handle_pair(handle, backend)?;
-        let (gpu_pool, surface, dev_id) = match init_gpu_surface(pair, size, backend) {
-            Ok(ok) => ok,
-            Err(err) if gpu_device_missing(&err) => {
-                let Some(window) = pair.2.clone() else { return Err(err) };
-                let presenter = WinitSoftbufferPresenter::new(window)
-                    .map_err(|e| SurfaceError::InitFailed(format!("UrxCpu: software presenter: {e}")))?;
-                eprintln!("[render-hub] {backend:?}: {err}, using URX CPU software presentation");
-                return Ok(WindowRenderState::new_urx_cpu(size.width, size.height, Box::new(presenter)));
-            }
-            Err(err) => return Err(err),
-        };
-        Ok(WindowRenderState::new_gpu_no_vello(
-            gpu_pool,
-            surface,
-            dev_id,
-            backend,
-            1.0,
-        ))
+        let gpu = init_gpu_surface(pair, size, backend).map(|(pool, surface, id)| {
+            WindowRenderState::new_gpu_no_vello(pool, surface, id, backend, 1.0)
+        });
+        Self::resolve(gpu, size, |err| {
+            let window = pair.2.clone().ok_or(err)?;
+            let presenter = WinitSoftbufferPresenter::new(window)
+                .map_err(|e| SurfaceError::InitFailed(format!("UrxCpu: software presenter: {e}")))?;
+            Ok(Box::new(presenter))
+        })
     }
 
     fn supports(&self, handle: &RawHandle, backend: RenderBackend) -> bool {
@@ -1022,7 +1033,49 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "urx")]
+    fn urx_no_adapter_rejects_failed_present_then_recovers() {
+        struct FailOnce(bool);
+        impl uzor::layout::window::SoftwarePresenter for FailOnce {
+            fn resize(&mut self, _: u32, _: u32) {}
+            fn present(&mut self, _: &[u8], _: u32, _: u32) {
+                panic!("URX must use the checked path");
+            }
+            fn try_present(&mut self, _: &[u8], _: u32, _: u32) -> bool {
+                std::mem::replace(&mut self.0, true)
+            }
+        }
+        let size = SurfaceSize { width: 30, height: 24 };
+        let mut state = UrxSurfaceFactory::resolve(
+            Err(SurfaceError::InitFailed("UrxWgpu: no compatible device (no adapter)".into())),
+            size, |_| Ok(Box::new(FailOnce(false))),
+        ).unwrap();
+        assert_eq!(state.backend(), RenderBackend::UrxCpu);
+        assert!(state.gpu_handles().is_none());
+        for expected in [false, true] {
+            state.begin_frame();
+            state.with_render_context_at_dpr(3., |ctx| {
+                ctx.scale(3., 3.);
+                ctx.set_fill_color("#123456");
+                ctx.fill_rect(0., 0., 10., 8.);
+            }).unwrap();
+            assert!(!crate::submit_urx::submit_urx_cpu(&mut state, &mut Default::default()));
+            assert_eq!(state.urx_frame_presented(), expected);
+            let pixels = state.software_readback();
+            assert_eq!(pixels.is_some(), expected);
+            if let Some((bytes, w, h)) = pixels {
+                assert_eq!((w,h), (30,24));
+                assert_eq!(&bytes[bytes.len()-4..], &[18,52,86,255]);
+            }
+        }
+    }
+
+    #[test]
     fn missing_gpu_device_falls_through_other_init_failures_do_not() {
+        for reason in ["UrxWgpu: no compatible device (no adapter)",
+            "adapter does not support this window", "no supported surface format"] {
+            assert!(super::gpu_device_missing(&SurfaceError::InitFailed(reason.into())));
+        }
         assert!(super::gpu_device_missing(&SurfaceError::InitFailed(
             "TinySkia: no compatible device".into()
         )));

@@ -222,6 +222,8 @@ pub struct WindowRenderState {
     /// of backend happens at submit time (the `Scene` is universal).
     #[cfg(feature = "urx")]
     pub(crate) urx_ctx: Option<uzor_render_urx::UrxRenderContext>,
+    // Texture allocation alone does not mean a presentation occurred.
+    pub(crate) urx_presented: bool,
     /// URX CPU backend (own scanline rasteriser). Lazy-init on first submit.
     #[cfg(feature = "urx")]
     pub(crate) urx_cpu_backend: Option<uzor_urx_cpu::CpuBackend>,
@@ -517,6 +519,7 @@ impl WindowRenderState {
             tiny_skia_ctx: None,
             #[cfg(feature = "urx")]
             urx_ctx: None,
+            urx_presented: false,
             #[cfg(feature = "urx")]
             urx_cpu_backend: None,
             #[cfg(feature = "urx")]
@@ -795,6 +798,12 @@ impl WindowRenderState {
         self.active
     }
 
+    /// Whether the current URX frame reached the presentation call at this size.
+    /// This does not certify physical display scanout.
+    pub fn urx_frame_presented(&self) -> bool {
+        self.urx_presented
+    }
+
     /// Borrow the wgpu device + queue + render surface tuple, if this
     /// window is GPU-backed.  Returns `None` for software-presented
     /// windows (TinySkia / VelloCpu in headless GPU mode) and on web.
@@ -827,6 +836,7 @@ impl WindowRenderState {
         match self.active {
             #[cfg(feature = "urx")]
             RenderBackend::UrxCpu => {
+                if !self.urx_presented { return None; }
                 let frame = self.urx_cpu_pixmap.as_ref()?;
                 (frame.width() == width && frame.height() == height)
                     .then(|| (frame.pixels().to_vec(), width, height))
@@ -877,6 +887,7 @@ impl WindowRenderState {
     /// Calls [`ensure_backend_slot`] internally so the matching
     /// renderer / context is ready before the next frame.
     pub fn set_active(&mut self, backend: RenderBackend) {
+        self.urx_presented = false;
         self.active = backend;
         #[cfg(feature = "vello-gpu")]
         {
@@ -1361,6 +1372,9 @@ impl WindowRenderState {
         if width == 0 || height == 0 {
             return;
         }
+        if self.surface_config_size() != (width, height) {
+            self.urx_presented = false;
+        }
         match &mut self.surface {
             #[cfg(feature = "gpu")]
             SurfaceMode::Gpu { gpu_pool, surface, .. } => {
@@ -1403,6 +1417,7 @@ impl WindowRenderState {
 
     /// Reset per-frame artifacts.  Call at the top of each frame.
     pub fn begin_frame(&mut self) {
+        self.urx_presented = false;
         match self.active {
             #[cfg(feature = "vello-gpu")]
             RenderBackend::VelloGpu => self.scene.reset(),
@@ -1748,13 +1763,11 @@ impl WindowRenderState {
                     },
                     wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                 );
-                let _ = crate::submit::blit_and_present_urx(surface, device, queue);
-                true
+                crate::submit::blit_and_present_urx(surface, device, queue).1
             }
             #[cfg(not(target_arch = "wasm32"))]
             SurfaceMode::Software { presenter, .. } => {
-                presenter.present(&frame.pixels, width, height);
-                true
+                presenter.try_present(&frame.pixels, width, height)
             }
             #[cfg(target_arch = "wasm32")]
             SurfaceMode::Canvas2d { .. } => false,
