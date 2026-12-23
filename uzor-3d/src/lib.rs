@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod contact;
 pub mod motion;
+#[cfg(feature = "urx")]
+pub mod urx;
 
 /// Stable namespace assigned by the caller. Local IDs are never array indices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -200,6 +202,7 @@ pub enum Error {
     InconsistentLoop(MeshId),
     UnreachableLinkage(OccurrenceId),
     UnresolvedStep(u32),
+    InvalidProjection,
 }
 
 /// Validated current state. Only construction and an atomic edit can replace it.

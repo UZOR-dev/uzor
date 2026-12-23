@@ -4,10 +4,20 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Revisioned mechanical assemblies and pairwise nominal gear checks"
+description = "Revisioned mechanical assemblies, planar drives and tooth contact experiments"
+
+[features]
+default = []
+urx = ["dep:uzor-urx-3d", "dep:uzor-urx-physics"]
+gpu-proof = ["urx", "dep:wgpu", "dep:pollster", "dep:png"]
 
 [dependencies]
 serde.workspace = true
+uzor-urx-3d = { workspace = true, optional = true }
+uzor-urx-physics = { workspace = true, optional = true }
+wgpu = { version = "29", optional = true }
+pollster = { version = "0.4", optional = true }
+png = { version = "0.17", optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
