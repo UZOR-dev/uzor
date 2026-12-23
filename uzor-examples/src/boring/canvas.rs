@@ -23,6 +23,19 @@ options!(Dnd,Both,Inside,Outer,Off,EdgeTab);
 options!(Preview,Live,Guide);
 options!(Edge,Tab,Left,Right,Top,Bottom);
 options!(Side,First,Second);
+options!(ChipWidth,Equal,Content);
+
+/// Strip metrics belong to the dock. Activating a different tab must not move its neighbours.
+#[derive(Clone,Debug,PartialEq,Deserialize,Serialize)]
+#[serde(deny_unknown_fields,default)]
+pub(crate) struct Chips {
+    pub width:ChipWidth, pub height:u8, pub gap:u8, pub radius:u8, pub font:u8, pub marker:bool,
+    pub selected:String, pub accent:String, pub text:String,
+}
+impl Default for Chips {
+    fn default()->Self { Self{width:ChipWidth::Equal,height:31,gap:0,radius:0,font:13,marker:true,
+        selected:"#edf0fb".into(),accent:"#5146cb".into(),text:"#202638".into()} }
+}
 
 #[derive(Clone,Debug,PartialEq,Deserialize,Serialize)]
 #[serde(deny_unknown_fields,default)]
@@ -46,11 +59,11 @@ impl Default for Seam {
 #[serde(deny_unknown_fields,default)]
 pub(crate) struct Bar {
     pub feed:Feed, pub panel:Option<Id>, pub visibility:Visibility, pub collapsed:bool,
-    pub reactive:bool, pub interactive:bool, pub items:Vec<String>,
+    pub reactive:bool, pub interactive:bool, pub items:Vec<String>, pub height:u8,
 }
 impl Default for Bar {
     fn default()->Self { Self{feed:Feed::Focus,panel:None,visibility:Visibility::Pinned,
-        collapsed:false,reactive:true,interactive:true,items:vec![]} }
+        collapsed:false,reactive:true,interactive:true,items:vec![],height:40} }
 }
 #[derive(Clone,Debug,PartialEq,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -69,14 +82,14 @@ pub(crate) enum Tile {
 #[derive(Clone,Debug,PartialEq,Deserialize,Serialize)]
 #[serde(deny_unknown_fields,default)]
 pub(crate) struct Canvas {
-    pub shell:bool,
+    pub shell:bool, pub chips:Chips,
     pub root:Option<Tile>, pub drag:Dnd, pub background:String,
     pub frame:Frame, pub frames:BTreeMap<Id,Frame>, pub seam:Seam,
     pub bars:[Bar;2], pub ink:Vec<Stroke>, pub pen_color:String, pub pen_width:u8,
 }
 impl Default for Canvas{
     fn default()->Self{
-        Self{shell:true,root:None,drag:Dnd::Both,background:"#e9edf4".into(),frame:Frame::default(),
+        Self{shell:true,chips:Chips::default(),root:None,drag:Dnd::Both,background:"#e9edf4".into(),frame:Frame::default(),
             frames:BTreeMap::new(),seam:Seam::default(),bars:[Bar::default(),
                 Bar{feed:Feed::Static,visibility:Visibility::Toggle,
                     items:["pen","clear","layers"].map(String::from).to_vec(),..Bar::default()}],
@@ -182,8 +195,13 @@ impl Canvas {
             ||self.frames.values().chain([&self.frame]).any(|f|f.radius>36||f.border>8||!color(&f.color)){
             return Err("invalid canvas frame".into())
         }
+        let t=&self.chips;
+        if !(24..=56).contains(&t.height)||t.radius>t.height/2||t.gap>16||!(10..=20).contains(&t.font)
+            ||t.font+6>t.height||!color(&t.selected)||!color(&t.accent)||!color(&t.text){
+            return Err("invalid dock chips".into())
+        }
         for bar in &self.bars{
-            if (bar.feed==Feed::Fixed)!=bar.panel.is_some()||bar.panel.is_some_and(|id|!ids.contains(&id))
+            if !(28..=56).contains(&bar.height)||(bar.feed==Feed::Fixed)!=bar.panel.is_some()||bar.panel.is_some_and(|id|!ids.contains(&id))
                 ||bar.items.len()>10||bar.items.iter().any(|s|!TOOLS.contains(&s.as_str()))
                 ||(bar.feed!=Feed::Static&&!bar.items.is_empty())
                 ||(bar.visibility!=Visibility::Toggle&&bar.collapsed){
@@ -226,7 +244,7 @@ pub(crate) struct Target {pub id:Option<Id>,pub edge:Edge,pub rect:Rect}
 pub(crate) struct Geometry {
     pub hover:BTreeSet<u32>,
     pub groups:Vec<(Id,Rect)>, pub splits:BTreeMap<u32,(Rect,Axis,f64)>,
-    pub bars:Vec<Value>, pub rails:Vec<Value>,
+    pub bars:Vec<Value>, pub rails:Vec<Value>, pub chips:Vec<Value>,
 }
 #[derive(Default)]
 pub(crate) struct Session {
@@ -284,9 +302,16 @@ impl Workshop {
             }
         }
     }
-    pub fn bar_owner(&self,i:usize)->Option<Id>{
+    pub fn bar_binding(&self,i:usize)->Option<Id>{
         let bar=&self.doc.canvas.as_ref()?.bars[i];
         match bar.feed{Feed::Fixed=>bar.panel,Feed::Focus=>(self.focus!=0).then_some(self.focus),Feed::Static=>None}
+    }
+    pub fn bar_owner(&self,i:usize)->Option<Id>{
+        let id=self.bar_binding(i)?;
+        // Remember the selected tab while its parent is folded, but never direct a
+        // focus command to an invisible editor. Explicit fixed bindings are independent.
+        let fixed=self.doc.canvas.as_ref()?.bars[i].feed==Feed::Fixed;
+        (fixed||self.canvas.layout.borrow().groups.iter().any(|(active,_)|*active==id)).then_some(id)
     }
     pub fn bar_item(&self,i:usize,k:usize)->Option<(W,String)>{
         let bar=&self.doc.canvas.as_ref()?.bars[i];
@@ -370,7 +395,8 @@ pub(super) fn spec()->Value{
         "default":Canvas::default(),"edges":["tab","left","right","top","bottom"],"drag":["inside","outer","both","off","edge_tab"],
         "feeds":["static","fixed","focus"],"toolbar_items":TOOLS,"visibility":["pinned","toggle","hover","hidden"],
         "side":["first","second"],"mode":["pinned","collapsed","hover","peek","locked"],"header":["always","hover","none"],
-        "preview":["live","guide"],
+        "preview":["live","guide"],"chip_width":["equal","content"],"bar_height":[28,56],
+        "chip_limits":{"height":[24,56],"font":[10,20],"gap":[0,16],"radius":"0..height/2","min_height":"font+6"},
         "example":[{"op":"reset","name":"Layout"},{"op":"add","id":1,"kind":"note"},
             {"op":"add","id":2,"kind":"talk","edge":"right","target":1},
             {"op":"split","path":1,"patch":{"side":"second","percent":70,"seam":{"width":1,"gap":1,"hit":12}}}]})
@@ -383,7 +409,9 @@ impl Boring {
         json!({"format":"uzor.bs.canvas/1","revision":self.revision,"focus":s.focus,"editing":s.edit,
             "model":s.doc.canvas,"pen":s.canvas.pen,"viewport":rect_json(s.viewport.get()),"drop":target,
             "groups":g.groups.iter().map(|(id,r)|json!({"active":id,"rect":rect_json(*r)})).collect::<Vec<_>>(),
-            "splits":g.splits.iter().map(|(path,(r,axis,_))|json!({"path":path,"axis":axis,"parent":rect_json(*r)})).collect::<Vec<_>>(),
+            "chips":g.chips,
+            "splits":g.splits.iter().map(|(path,(r,axis,_))|json!({"path":path,"axis":axis,"parent":rect_json(*r),
+                "aim":self.split_aim(*path,*axis==Axis::X)})).collect::<Vec<_>>(),
             "toolbars":g.bars,"rails":g.rails,"resizing":s.canvas.resize,"cross":s.canvas.cross,"drawing":s.canvas.stroke.len()})
     }
     pub(super) fn edit_canvas(&mut self,c:&Value)->Result<Value,String>{

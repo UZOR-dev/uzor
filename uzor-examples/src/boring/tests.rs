@@ -331,6 +331,10 @@ fn canvas_agent_edits_are_atomic_in_play_and_keep_instances(){
         json!([{"op":"split","path":3,"patch":{"seam":{"color":"red"}}}]),
         json!([{"op":"bar","index":0,"patch":{"feed":"fixed","panel":404}}]),
         json!([{"op":"set","patch":{"bad_key":true}}]),
+        json!([{"op":"set","patch":{"chips":{"height":24,"font":19}}}]),
+        json!([{"op":"set","patch":{"chips":{"radius":20}}}]),
+        json!([{"op":"set","patch":{"chips":{"text":"bad"}}}]),
+        json!([{"op":"bar","index":0,"patch":{"height":13}}]),
         json!([{"op":"widget","id":11,"kind":"talk"}])
     ]{
         assert!(canvas_command(&mut b,edits).is_err());
@@ -473,6 +477,63 @@ fn canvas_header_leaves_widget_actions_available_and_the_active_tab_survives_rel
 }
 
 #[test]
+fn canvas_focus_toolbar_suspends_for_a_folded_branch_but_fixed_stays_bound(){
+    let mut b=split_canvas();
+    canvas_command(&mut b,json!([
+        {"op":"split","path":1,"patch":{"side":"second"}},
+        {"op":"focus","id":33},
+        {"op":"bar","index":1,"patch":{"feed":"fixed","panel":11,"items":[]}}
+    ])).unwrap();
+    let mut h=open(b);
+    let state=|h:&Host<Boring>|page(h).canvas_state();
+    let before=state(&h);
+    assert_eq!(before["toolbars"][0]["owner"],33);
+    assert!(before["splits"][1]["aim"].is_null());
+    work(&mut h,W::Rail(1));
+    let folded=state(&h);
+    assert_eq!(folded["focus"],33);
+    assert_eq!(folded["toolbars"][0]["owner"],Value::Null);
+    assert_eq!(folded["toolbars"][0]["items"],json!([]));
+    assert_eq!(folded["toolbars"][1]["owner"],11);
+    assert!(folded["splits"][0]["aim"].is_null());
+    assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::ToolAction(0,_)))));
+    work(&mut h,W::Rail(1));
+    assert_eq!(state(&h)["toolbars"],before["toolbars"]);
+    assert_eq!(state(&h)["chips"],before["chips"]);
+}
+
+#[test]
+fn canvas_chips_keep_measured_widths_on_hover_and_selection(){
+    use uzor_framework::PointerInput;
+    let mut b=split_canvas();
+    canvas_command(&mut b,json!([
+        {"op":"add","id":44,"name":"A","kind":"note","edge":"tab","target":11},
+        {"op":"set","patch":{"frame":{"hover_tools":true},"chips":{"width":"content","height":36,"radius":15,"gap":6}}},
+        {"op":"bar","index":0,"patch":{"height":30}}
+    ])).unwrap();
+    let project=b.project();
+    assert_eq!(Boring::open(Some(&project.to_string())).unwrap().project(),project);
+    let mut h=open(b);
+    let tab=|h:&Host<Boring>,id|rect(h,A::Work(W::Move(id)));
+    let left=tab(&h,11);
+    let right=tab(&h,44);
+    assert!(left.width>right.width);
+    assert!((right.x-left.right()-6.).abs()<0.1);
+    assert!((right.height-36.).abs()<0.1);
+    let pos=Point::new(left.center_x(),left.center_y());
+    send(&mut h,[InputEvent::Pointer(PointerInput::Moved{pos,mods:ModifierKeys::default()})]);
+    h.advance(0.02);h.advance(0.02);
+    assert_eq!(left,tab(&h,11));
+    assert!(rect(&h,A::Work(W::Hide(44))).x>right.right());
+    work(&mut h,W::Move(11));
+    assert_eq!(page(&h).work.bar_owner(0),Some(11));
+    assert_eq!(right,tab(&h,44));
+    let state=page(&h).canvas_state();
+    assert_eq!(state["toolbars"][0]["rect"][3],30.);
+    assert_eq!(state["chips"][1]["display"],"A");
+}
+
+#[test]
 fn canvas_four_way_join_resizes_three_splits_with_one_undo(){
     let mut b=Boring::open(None).unwrap();
     canvas_command(&mut b,json!([
@@ -488,6 +549,10 @@ fn canvas_four_way_join_resizes_three_splits_with_one_undo(){
     let initial=page(&h).project();
     let v=page(&h).work.viewport.get();
     let r=rect(&h,A::Work(W::Cross(1)));
+    let handle=rect(&h,A::Work(W::Split(1,false)));
+    assert_eq!(page(&h).over((handle.center_x(),handle.center_y())),Some(A::Work(W::Cross(1))));
+    let [x,y]=page(&h).split_aim(1,false).unwrap();
+    assert_eq!(page(&h).over((x,y)),Some(A::Work(W::Split(1,false))));
     drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(v.x+v.width*0.36,v.y+v.height*0.65));
     let tree=page(&h).project()["app"]["canvas"]["root"].clone();
     assert_eq!(tree["percent"],65);

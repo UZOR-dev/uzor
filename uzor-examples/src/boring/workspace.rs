@@ -399,7 +399,7 @@ impl Boring{
             return;
         }
         let direct=if let Some(c)=&s.doc.canvas{!c.frames.get(&id).unwrap_or(&c.frame).local&&
-            !(0..2).any(|i|s.bar_owner(i)==Some(id)&&c.bars[i].visibility!=canvas::Visibility::Hidden)}
+            !(0..2).any(|i|s.bar_binding(i)==Some(id)&&c.bars[i].visibility!=canvas::Visibility::Hidden)}
             else{s.policy(id)==0||s.policy(id)==3&&r.height<67.};
         if direct&&matches!(p.kind,0|1)&&r.height>=100.{
             let w=(r.width*0.49).min(107.);

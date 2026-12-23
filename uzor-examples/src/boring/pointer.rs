@@ -6,6 +6,29 @@ pub(crate) fn inside(r:Rect,p:(f64,f64))->bool{
     p.0>=r.x&&p.0<r.right()&&p.1>=r.y&&p.1<r.bottom()
 }
 impl Boring{
+    /// Longest exposed segment along the handle centreline, in DevControl coordinates.
+    /// A rail toggle or a cross handle painted later wins the same way it does in over().
+    pub(super) fn split_aim(&self,path:u32,vertical:bool)->Option<[f64;2]>{
+        let target=A::Work(W::Split(path,vertical));
+        let index=self.hits.iter().rposition(|(a,_)|*a==target)?;
+        let r=self.hits[index].1;
+        let axes=|r:Rect|if vertical{(r.x,r.right(),r.y,r.bottom())}else{(r.y,r.bottom(),r.x,r.right())};
+        let (lo,hi,start,end)=axes(r);
+        let mid=(lo+hi)*0.5;
+        let mut covered:Vec<_>=self.hits[index+1..].iter().filter_map(|(_,b)|{
+            let (l,h,a,z)=axes(*b);
+            (mid>=l&&mid<h&&z>start&&a<end).then_some((a.max(start),z.min(end)))
+        }).collect();
+        covered.sort_by(|a,b|a.0.total_cmp(&b.0));
+        let mut cursor=start;
+        let mut best=(0.,start);
+        for (a,z) in covered.into_iter().chain([(end,end)]){
+            if a-cursor>best.0{best=(a-cursor,(a+cursor)*0.5);}
+            cursor=cursor.max(z);
+        }
+        let (x,y)=if vertical{(mid,best.1)}else{(best.1,mid)};
+        (best.0>0.&&self.over((x,y))==Some(target)).then_some([x,y])
+    }
     pub(crate) fn over(&self,p:(f64,f64))->Option<A>{
         self.hits.iter().rev().find(|(_,r)|inside(*r,p)).map(|(a,_)|*a)
     }

@@ -1,6 +1,6 @@
 //! Same live widgets in every dock. Layout controls have their own hit targets.
 use super::*;
-use super::super::canvas::{Axis,Canvas,Dnd,Edge,Feed,Geometry,Header,Mode,Preview,Side,Tile,Visibility,rect_json};
+use super::super::canvas::{Axis,Canvas,ChipWidth,Dnd,Edge,Feed,Geometry,Header,Mode,Preview,Side,Tile,Visibility,rect_json};
 use uzor::docking::{GridSpec,PanelRect};
 
 fn global(d:&Draw<'_>,r:Rect)->Rect{
@@ -23,6 +23,48 @@ fn corners(d:&mut Draw<'_>,r:Rect,radius:f64,color:&str){
 fn contains(d:&Draw<'_>,r:Rect,p:Option<(f64,f64)>)->bool{
     p.is_some_and(|p|pointer::inside(global(d,r),p))
 }
+// The recording pass used for DevControl can have zero-width text. In that case
+// use the same shaper and sans face as URX so offscreen paint cannot move a hit.
+fn advance(d:&Draw<'_>,text:&str,size:u8)->f64{
+    let w=d.c.measure_text(text);
+    if w>0.||text.is_empty(){return w}
+    #[cfg(not(target_arch="wasm32"))]
+    {
+        uzor::shaper::measure_glyphs(text,&format!("{size}px Roboto")).last()
+            .map_or(0.,|g|g.x_offset+g.advance)
+    }
+    #[cfg(target_arch="wasm32")]
+    {let _=size;w}
+}
+fn fit_label(d:&mut Draw<'_>,text:&str,size:u8,max:f64)->String{
+    if max<advance(d,"…",size){return String::new()}
+    if d.c.measure_text("…")>0.{return uzor::ui::css_box::ellipsize(d.c,text,max)}
+    if advance(d,text,size)<=max{return text.to_owned()}
+    let mut end=text.len();
+    while let Some((i,_))=text[..end].char_indices().next_back(){
+        let shortened=format!("{}…",text[..i].trim_end());
+        if advance(d,&shortened,size)<=max{return shortened}
+        end=i;
+    }
+    String::new()
+}
+// Grant short titles their measured width before sharing the rest between long titles.
+fn chip_widths(d:&mut Draw<'_>,tabs:&[&Panel],c:&Canvas,available:f64)->Vec<f64>{
+    let t=&c.chips;
+    if t.width==ChipWidth::Equal{return vec![available/tabs.len() as f64;tabs.len()]}
+    let mut widths=vec![0.;tabs.len()];
+    let mut wanted:Vec<_>=tabs.iter().enumerate().map(|(i,p)|{
+        let w=advance(d,&p.name,t.font).ceil()+if t.marker{36.}else{22.};
+        (i,w.max(52.))
+    }).collect();
+    wanted.sort_by(|a,b|a.1.total_cmp(&b.1));
+    let mut remaining=available;
+    for (n,(i,w)) in wanted.into_iter().enumerate(){
+        widths[i]=w.min(remaining/(tabs.len()-n) as f64);
+        remaining-=widths[i];
+    }
+    widths
+}
 fn shown(s:&Workshop,t:&Tile)->bool{
     match t{
         Tile::Group{tabs,..}=>tabs.iter().any(|i|!s.hidden.contains(i)),
@@ -42,23 +84,30 @@ fn crop_hits(d:&mut Draw<'_>,start:usize,r:Rect){
 }
 
 impl Boring {
-    fn canvas_bar(&self,d:&mut Draw<'_>,b:Rect,index:usize,c:&Canvas,g:&mut Geometry)->f64{
+    fn reserve_bar(&self,d:&Draw<'_>,b:Rect,index:usize,c:&Canvas,g:&mut Geometry)->Option<(Rect,bool)>{
         let s=&self.work;
         let bar=&c.bars[index];
-        if bar.visibility==Visibility::Hidden||b.height<100.{return 0.}
+        if bar.visibility==Visibility::Hidden||b.height<100.{return None}
         let bottom=index==1;
         let strip=|h:f64|Rect::new(b.x,if bottom{b.bottom()-h}else{b.y},b.width,h);
         let token=u32::MAX-index as u32;
         let hovered=s.canvas.layout.borrow().hover.contains(&token);
         let expanded=match bar.visibility{
-            Visibility::Hover=>bar.interactive&&contains(d,strip(if hovered{40.}else{9.}),s.pointer),
+            Visibility::Hover=>bar.interactive&&contains(d,strip(if hovered{bar.height as f64}else{9.}),s.pointer),
             Visibility::Toggle=>!bar.collapsed,_=>true,
         };
-        let owner=s.bar_owner(index);
-        let height=if expanded{40.}else if bar.visibility==Visibility::Hover{9.}else{22.};
-        let r=strip(height);
-        let mut items=vec![];
+        let height=if expanded{bar.height as f64}else if bar.visibility==Visibility::Hover{9.}else{22.};
         if expanded{g.hover.insert(token);}
+        Some((strip(height),expanded))
+    }
+
+    fn canvas_bar(&self,d:&mut Draw<'_>,r:Rect,expanded:bool,index:usize,c:&Canvas)->Value{
+        let s=&self.work;
+        let bar=&c.bars[index];
+        let bottom=index==1;
+        let owner=s.bar_owner(index);
+        let height=r.height;
+        let mut items=vec![];
         d.rect("#fcfdff",r.x,r.y,r.width,height,0.);
         d.rect("#d4dbe8",r.x,if bottom{r.y}else{r.bottom()-1.},r.width,1.,0.);
         let toggle=bar.visibility==Visibility::Toggle;
@@ -77,10 +126,12 @@ impl Boring {
             let end=r.right()-if toggle{36.}else{4.};
             if bar.feed!=Feed::Static&&r.width>420.{
                 if let Some(p)=owner.and_then(|id|s.doc.get(id)){
-                    mark(d,p.kind,x,r.y+8.);
-                    d.label(&short(&p.name,135.,13.),x+32.,r.center_y(),13,INK);
+                    mark(d,p.kind,x,r.center_y()-11.5);
+                    d.c.set_font("13px Inter");
+                    let name=fit_label(d,&p.name,13,135.);
+                    d.label(&name,x+32.,r.center_y(),13,INK);
                     x+=174.;
-                    d.rect(LINE,x,r.y+9.,1.,22.,0.);
+                    d.rect(LINE,x,r.center_y()-11.,1.,22.,0.);
                     x+=10.;
                 }
             }
@@ -94,37 +145,53 @@ impl Boring {
                     W::Number(_,true)=>"+",W::Number(_,false)=>"−",W::Write(_)=>"Писать",
                     W::Breakdown=>"Разбор",W::Layers=>"Слои",_=>&name,
                 };
-                let width=(label.chars().count() as f64*7.7+24.).clamp(35.,160.);
+                d.c.set_font("13px Inter");
+                let width=(advance(d,label,13).ceil()+24.).clamp(35.,160.);
                 if x+width>end{break}
                 let a=W::ToolAction(index,k);
-                let hot=bar.interactive&&d.hit(A::Work(a),x,r.y+5.,width,30.)&&bar.reactive;
-                if active||hot{d.rect(if active{BLUE}else{"#e6e9fa"},x,r.y+5.,width,30.,6.);}
-                d.mid(&short(label,width-11.,13.),x+width/2.,r.center_y(),13,if !bar.interactive{DIM}else if active{PAPER}else{INK});
+                let h=(height-4.).min(30.);
+                let y=r.center_y()-h/2.;
+                let hot=bar.interactive&&d.hit(A::Work(a),x,y,width,h)&&bar.reactive;
+                if active||hot{d.rect(if active{BLUE}else{"#e6e9fa"},x,y,width,h,6.);}
+                let shown=fit_label(d,label,13,width-11.);
+                d.mid(&shown,x+width/2.,r.center_y(),13,if !bar.interactive{DIM}else if active{PAPER}else{INK});
                 items.push(json!({"id":format!("bs/{}",a.path()),"action":format!("bs/{}",op.path()),"label":label}));
                 x+=width+3.;
             }
         }
-        g.bars.push(json!({"index":index,"expanded":expanded,"interactive":bar.interactive,"owner":owner,"items":items,"rect":rect_json(global(d,r))}));
-        height
+        json!({"index":index,"expanded":expanded,"interactive":bar.interactive,"owner":owner,"items":items,"rect":rect_json(global(d,r))})
     }
     pub(super) fn canvas_view(&self,d:&mut Draw<'_>,mut b:Rect,c:&Canvas){
         let s=&self.work;
         let mut g=Geometry::default();
         d.rect(&c.background,b.x,b.y,b.width,b.height,0.);
+        let mut bars=Vec::new();
         for i in 0..2{
-            let n=self.canvas_bar(d,b,i,c,&mut g);
-            if i==0{b.y+=n;}
-            b.height-=n;
+            if let Some((r,expanded))=self.reserve_bar(d,b,i,c,&mut g){
+                if i==0{b.y+=r.height;}
+                b.height-=r.height;
+                bars.push((i,r,expanded));
+            }
         }
         let pad=if c.frame.radius==0&&c.frame.border==0{0.}else{8.};
         b=b.inset(pad);
         s.viewport.set(global(d,b));
-        if b.width<40.||b.height<32.{s.canvas.layout.replace(g);return}
+        if b.width>=40.&&b.height>=32.{
+            self.canvas_body(d,b,c,&mut g);
+        }
+        // Resolve focus commands against this paint, including nested hover and peek rails.
+        s.canvas.layout.replace(g);
+        let painted=bars.into_iter().map(|(i,r,expanded)|self.canvas_bar(d,r,expanded,i,c)).collect();
+        s.canvas.layout.borrow_mut().bars=painted;
+    }
+
+    fn canvas_body(&self,d:&mut Draw<'_>,b:Rect,c:&Canvas,g:&mut Geometry){
+        let s=&self.work;
         let start=d.hits.len();
         if let Some(id)=s.zoom{
-            self.canvas_group(d,b,c,&[id],id,&mut g);
+            self.canvas_group(d,b,c,&[id],id,g);
         }else if let Some(t)=&c.root{
-            self.canvas_tile(d,b,c,t,1,&mut g);
+            self.canvas_tile(d,b,c,t,1,g);
         }else{
             for i in 0..=(b.width/18.) as usize{
                 for j in 0..=(b.height/18.) as usize{d.dot("#c7cfdf",b.x+i as f64*18.,b.y+j as f64*18.,0.9);}
@@ -153,7 +220,6 @@ impl Boring {
             d.hit(A::Work(W::Ink),b.x,b.y,b.width,b.height);
         }
         d.c.restore();
-        s.canvas.layout.replace(g);
     }
 
     fn canvas_tile(&self,d:&mut Draw<'_>,b:Rect,c:&Canvas,t:&Tile,path:u32,g:&mut Geometry){
@@ -303,7 +369,8 @@ impl Boring {
         let header=tabs.len()>1||f.header==Header::Always;
         let show=header||f.header==Header::Hover&&hover;
         let mut body=r;
-        if header{body.y+=31.;body.height-=31.;}
+        let height=(c.chips.height as f64).min(r.height);
+        if header{body.y+=height;body.height-=height;}
         let start=d.hits.len();
         if body.height>=40.&&body.width>=80.{
             if f.local&&body.height>=115.{
@@ -331,24 +398,52 @@ impl Boring {
             d.rect(if hot{BLUE}else{"#c9d1e4"},u,r.y+3.,width,10.,5.);
             for i in -1..=1{d.dot(if hot{PAPER}else{DIM},u+width/2.+i as f64*6.,r.y+8.,1.35);}
         }else if show{
-            d.rect("#f8f9fd",r.x,r.y,r.width,31.,0.);
-            let tools=f.hover_tools&&!f.local&&hover&&r.width>178.&&tabs.len()==1;
-            let cell=(r.width-if tools{62.}else{0.})/tabs.len() as f64;
-            for (i,q) in tabs.iter().enumerate(){
-                let x=r.x+i as f64*cell;
+            let t=&c.chips;
+            d.rect("#f8f9fd",r.x,r.y,r.width,height,0.);
+            // A hover must never move a tab under a resting pointer.
+            let tools=f.hover_tools&&!f.local&&r.width>178.;
+            let available=r.width-if tools{62.}else{0.};
+            let count=tabs.len() as f64;
+            let gap=(t.gap as f64).min(available/(count*3.));
+            let space=available-gap*(count-1.);
+            d.c.set_font(&format!("{}px Inter",t.font));
+            let widths=chip_widths(d,&tabs,c,space);
+            let mut x=r.x;
+            for (q,cell) in tabs.iter().zip(widths){
                 let op=if s.zoom.is_none()&&c.drag!=Dnd::Off{W::Move(q.id)}else{W::Focus(q.id)};
-                let hot=d.hit(A::Work(op),x,r.y,cell,31.);
-                if hot||q.id==s.focus{d.rect(if hot{"#e6e9fb"}else{"#edf0fb"},x,r.y,cell,31.,0.);}
-                if q.id==p.id{
-                    d.rect(if q.id==s.focus{BLUE}else{"#9ba6bc"},x,r.y+29.,cell,2.,0.);
+                let hot=d.hit(A::Work(op),x,r.y,cell,height);
+                let active=q.id==p.id;
+                let focused=q.id==s.focus;
+                let inset=if t.radius>0{2_f64.min(cell*0.1)}else{0.};
+                let paint=Rect::new(x,r.y,cell,height).inset(inset);
+                let rad=(t.radius as f64).min(paint.width.min(paint.height)*0.5);
+                if hot||focused||active&&rad>0.{
+                    d.rect(if hot{"#e6e9fb"}else{&t.selected},paint.x,paint.y,paint.width,paint.height,rad);
                 }
-                if cell>60.{d.dot(HUES[q.kind],x+13.,r.y+15.,4.);}
-                let pad=if cell>60.{24.}else{5.};
-                d.label(&short(&q.name,cell-pad-5.,13.),x+pad,r.y+15.,13,INK);
+                if active{
+                    let trim=if rad>0.{(rad+2.).min(cell*0.32)}else{0.};
+                    d.rect(if focused{&t.accent}else{"#9ba6bc"},x+trim,paint.bottom()-2.,cell-2.*trim,2.,rad.min(1.));
+                }
+                let marker=t.marker&&cell>60.;
+                if marker{d.dot(HUES[q.kind],x+13.,paint.center_y(),4.);}
+                let pad=if marker{24.}else if cell>42.{11.}else{4.};
+                let max=cell-pad-if rad>0.{10.}else{6.};
+                let title=fit_label(d,&q.name,t.font,max);
+                if !title.is_empty(){
+                    d.c.save();
+                    d.c.clip_rect(x+pad,r.y,max,height);
+                    d.label(&title,x+pad,paint.center_y(),t.font as i32,&t.text);
+                    d.c.restore();
+                }
+                g.chips.push(json!({"panel":q.id,"active":active,"focused":focused,"title":q.name,"display":title,
+                    "rect":rect_json(global(d,Rect::new(x,r.y,cell,height))),"paint":rect_json(global(d,paint))}));
+                x+=cell+gap;
             }
-            if tools{
-                btn(d,W::Fit(p.id),Rect::new(r.right()-59.,r.y+2.,27.,26.),if s.zoom.is_some(){"−"}else{"↗"},SOFT,INK);
-                if s.visible().count()>1{btn(d,W::Hide(p.id),Rect::new(r.right()-29.,r.y+2.,27.,26.),"×",SOFT,INK);}
+            if tools&&hover{
+                let h=26_f64.min(height-2.);
+                let y=r.y+(height-h)/2.;
+                btn(d,W::Fit(p.id),Rect::new(r.right()-59.,y,27.,h),if s.zoom.is_some(){"−"}else{"↗"},SOFT,INK);
+                if s.visible().count()>1{btn(d,W::Hide(p.id),Rect::new(r.right()-29.,y,27.,h),"×",SOFT,INK);}
             }
         }else if !header{
             // Focusing a bare panel must not intercept its widget's controls.
