@@ -196,6 +196,32 @@ fn placement_reclamps_and_outside_click_blocks_scoped_content() {
 }
 
 #[test]
+fn embedded_click_owner_matches_the_surface_hit_even_over_a_scoped_button() {
+    use uzor::testing::TestHarness;
+    let mut host = Host::new();
+    let bounds = Rect::new(0., 0., 400., 300.);
+    host.viewport(WIN, bounds);
+    open(&mut host, WIN, "child", OverlayKind::ColorPicker, 80.);
+    let frame = |h: &mut TestHarness| h.frame(|c, _| {
+        c.push_scoped_region("area", bounds).register("background", bounds, Sense::CLICK);
+        host.compose(WIN, c, |entry, c, layer| {
+            let r = entry.rect();
+            c.register_on_layer("slider", Rect::new(r.x, r.y, 48., 48.), Sense::CLICK_AND_DRAG, layer);
+        });
+    }).1;
+    let mut h = TestHarness::new();
+    frame(&mut h);
+    // Empty surface, its active control, then the uncovered scoped widget.
+    for (x, y, expected) in [(235., 185., None), (175., 120., Some("slider")), (125., 100., Some("area:background"))] {
+        assert_eq!(h.coordinator.hit_test_now(x, y), expected.map(WidgetId::from));
+        h.events.tick(0.5).click(x, y);
+        let activated: Vec<_> = frame(&mut h).responses.into_iter()
+            .filter_map(|(id, r)| r.clicked.then_some(id)).collect();
+        assert_eq!(activated, expected.map(WidgetId::from).into_iter().collect::<Vec<_>>(), "at ({x}, {y})");
+    }
+}
+
+#[test]
 fn one_button_and_one_window_own_the_pending_dismissal() {
     let mut host = pair();
     let c = InputCoordinator::new();
