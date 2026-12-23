@@ -15,7 +15,7 @@ fn ground() -> Node {
     for iz in 0..=nz {
         let v = iz as f32/nz as f32;
         let (y,z,n) = if v < 0.6 {
-            (0.0, 3.2-v*8.0, Vec3::Y)
+            (0.0, 3.2-v*8.0+4.0*(1.0-v/0.6).powi(8), Vec3::Y)
         } else if v < 0.9 {
             let (s,c) = ((v-0.6)/0.3*std::f32::consts::FRAC_PI_2).sin_cos();
             (3.4*(1.0-c),-1.6-3.4*s, Vec3::new(0.0,c,s))
@@ -168,19 +168,50 @@ fn save(path: &Path, [width,height]: [u32;2], pixels: &[u8]) {
     writer.finish().unwrap();
 }
 
+fn mechanism_camera(i: usize) -> PerspectiveCamera {
+    let theta = 0.61 * (i as f32 * std::f32::consts::TAU / 800.0).cos();
+    let eye = Vec3::new(9.8*theta.sin(),4.95,9.8*theta.cos());
+    let mut c = PerspectiveCamera::new(eye,Vec3::new(-0.02,1.58,0.0),16.0/9.0);
+    c.fov_y = 0.436;
+    c
+}
+
+// Only visibility and inspection colours change. Keep the two wings and
+// the complete drivetrain so both rod ends remain visibly connected.
+fn opened(scene: &mut Scene3D, bindings: &[(usize, Option<Anchor>)], bores: bool) {
+    let mut index = 0;
+    scene.nodes.retain_mut(|node| {
+        let Some(&(id,_)) = bindings.get(index) else { return true; };
+        index += 1;
+        if bores {
+            if matches!(id,19..=24) {
+                node.color_tint = [0.23,0.6,0.57,1.0];
+            }
+            return matches!(id,19..=24);
+        }
+        !matches!(id,1..=18)
+    });
+}
+
 fn render(proof_only: bool) {
     let dir = std::path::PathBuf::from(std::env::var_os("UZOR_3D_EVIDENCE").unwrap());
     let asset = std::path::PathBuf::from(std::env::var_os("UZOR_3D_SOURCE_GLB").unwrap());
     let model = build(5,32.0);
-    let sketch = dir.join("flanks.glb");
+    let fitted = std::env::var_os("UZOR_3D_FITTED_GLB").map(std::path::PathBuf::from);
+    let sketch = fitted.clone().unwrap_or_else(|| dir.join("flanks.glb"));
     assert_ne!(asset,sketch);
     // Rigid coaxial joint. Circumscribe the 7.1 mm shaft instead of leaving
     // the original 7.0 mm bore inside it. Allow 1 micron for mesh rounding.
     let bore_mm = 7.1 / (std::f64::consts::PI/360.0).cos() + 0.001;
-    trial(&model,&asset,&sketch,bore_mm);
+    if fitted.is_none() { trial(&model,&asset,&sketch,bore_mm); }
     let bytes = std::fs::read(&sketch).unwrap();
     let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
     let mut doc: Value = serde_json::from_slice(&bytes[20..20+length]).unwrap();
+    if fitted.is_some() {
+        assert_eq!(doc["asset"]["extras"]["radial_clearance_mm"],0.1);
+        assert_eq!(doc["asset"]["extras"]["angular_width_fraction"],TRIAL_WIDTH);
+        assert_eq!(doc["animations"][0]["channels"].as_array().unwrap().len(),277);
+    }
     let bindings: Vec<_> = doc["nodes"][0]["children"].as_array().unwrap().iter().map(|n| {
         let id = n.as_u64().unwrap() as usize;
         let name = doc["nodes"][id]["name"].as_str().unwrap();
@@ -231,6 +262,7 @@ fn render(proof_only: bool) {
     let mut peak_pin = 0.0_f32;
     let mut peak_ndc = [0.0_f32;2];
     let mut peak_drive_ndc = 0.0_f32;
+    let mut peak_open_ndc = 0.0_f32;
     let stage = Stage { floor: ground(), marks: scale_marks() };
     for (i,sample) in take.frames.iter().enumerate() {
         translations.push(vec![(sample.x_mm*0.001) as f32,0.0,0.0]);
@@ -243,14 +275,20 @@ fn render(proof_only: bool) {
         peak_pin = peak_pin.max(endpoint.distance(expected)*50.0);
         let wide = camera(i,false).view_proj();
         let close = camera(i,true).view_proj();
+        let inside = mechanism_camera(i).view_proj();
         for (node,&(id,_)) in frame.iter().zip(&bindings) {
             let NodeMesh::Pbr(mesh,_) = &node.geometry else { panic!() };
             let mw = wide * node.model_matrix();
             let mc = close * node.model_matrix();
+            let mo = inside * node.model_matrix();
             for v in &mesh.vertices {
                 let p = mw.project_point3(Vec3::from(v.pos));
                 peak_ndc[0] = peak_ndc[0].max(p.x.abs());
                 peak_ndc[1] = peak_ndc[1].max(p.y.abs());
+                if matches!(id,19..=138) {
+                    let p = mo.project_point3(Vec3::from(v.pos));
+                    peak_open_ndc = peak_open_ndc.max(p.x.abs()).max(p.y.abs());
+                }
                 if (30..=113).contains(&id) {
                     let p = mc.project_point3(Vec3::from(v.pos));
                     peak_drive_ndc = peak_drive_ndc.max(p.x.abs()).max(p.y.abs());
@@ -263,8 +301,15 @@ fn render(proof_only: bool) {
     assert_eq!(frames.len(),801);
     assert!(peak_pin < 0.0001);
     let scene = |i: usize| stage.scene(&frames[i],take.frames[i].x_mm as f32*0.02);
+    println!("Open assembly peak NDC {peak_open_ndc}");
     if proof_only {
         let mut lens = Lens::new(d,q,[1280,720],3);
+        for i in [40,250,410] {
+            let mut view = scene(i);
+            opened(&mut view,&bindings,false);
+            let px = lens.expose(d,q,&mechanism_camera(i),&view);
+            save(&dir.join(format!("mechanism-{i}.png")),lens.size,&px);
+        }
         for (i,detail) in [(0,false),(105,false),(285,false),(400,false),(485,true),(670,true)] {
             let px = lens.expose(d,q,&camera(i,detail),&scene(i));
             save(&dir.join(format!("proof-{i}.png")),lens.size,&px);
@@ -274,19 +319,21 @@ fn render(proof_only: bool) {
     assert!(peak_ndc.into_iter().all(|v| v < 0.965) && peak_drive_ndc < 0.97);
     // Keep the author's takes in the source file. Make this stand-alone
     // export play the physical drive without selecting an animation.
-    doc["animations"] = json!([]);
-    doc["asset"]["extras"] = json!({
-        "angular_width_fraction":TRIAL_WIDTH,
-        "bore_mm":bore_mm,"joint":"rigid coaxial coupling",
-        "limits":"Planar floating carriage. Rigid shafts. No axial fit, strength or print validation.",
-    });
-    let out = dir.join("Paperwing-rolling.glb");
-    assert_ne!(asset,out);
-    append_clip(doc,bytes[28+length..].to_vec(),&bindings,&frames,&times,&out,json!({
-        "name":"Ground traction - forward and reverse",
-        "extras":{"source":"roll-25.json","solver":take.solver,"scope":take.scope}
-    }),Some(&translations));
-    assert_eq!(load_gltf(d,q,&out).unwrap().len(),138);
+    if fitted.is_none() {
+        doc["animations"] = json!([]);
+        doc["asset"]["extras"] = json!({
+            "angular_width_fraction":TRIAL_WIDTH,
+            "bore_mm":bore_mm,"joint":"rigid coaxial coupling",
+            "limits":"Planar floating carriage. Rigid shafts. No axial fit, strength or print validation.",
+        });
+        let out = dir.join("Paperwing-rolling.glb");
+        assert_ne!(asset,out);
+        append_clip(doc,bytes[28+length..].to_vec(),&bindings,&frames,&times,&out,json!({
+            "name":"Ground traction - forward and reverse",
+            "extras":{"source":"roll-25.json","solver":take.solver,"scope":take.scope}
+        }),Some(&translations));
+        assert_eq!(load_gltf(d,q,&out).unwrap().len(),138);
+    }
     let hd = [1920,1080];
     let hero = 105;
     {
@@ -300,10 +347,24 @@ fn render(proof_only: bool) {
         save(&dir.join("Paperwing-4K.png"),lens.size,&px);
     }
     let mut lens = Lens::new(d,q,hd,3);
-    for (name,detail) in [("Paperwing",false),("Gears",true)] {
+    let mut shots = vec!["Paperwing","Gears"];
+    if fitted.is_some() {
+        assert!(peak_open_ndc<0.97);
+        shots.push("Mechanism");
+        let mut view = scene(hero);
+        opened(&mut view,&bindings,true);
+        let px = lens.expose(d,q,&camera(hero,true),&view);
+        save(&dir.join("Journals.png"),hd,&px);
+    }
+    for &name in &shots {
         let mut movie = BufWriter::new(std::fs::File::create(dir.join(format!("{name}.rgba"))).unwrap());
         for i in (0..800).step_by(2) {
-            let px = lens.expose(d,q,&camera(i,detail),&scene(i));
+            let mut view = scene(i);
+            let cam = if name=="Mechanism" {
+                opened(&mut view,&bindings,false);
+                mechanism_camera(i)
+            } else { camera(i,name=="Gears") };
+            let px = lens.expose(d,q,&cam,&view);
             movie.write_all(&px).unwrap();
             if i == 106 || i == 510 {
                 save(&dir.join(format!("{name}-{i}.png")),hd,&px);
@@ -317,7 +378,8 @@ fn render(proof_only: bool) {
         "adapter":adapter.get_info().name,"renderer":"uzor-urx-3d",
         "asset_nodes":bindings.len(),"bound":bindings.len(),"peak_pin_error_mm":peak_pin,
         "clip_samples":frames.len(),"wide_max_ndc":peak_ndc,"gears_max_ndc":peak_drive_ndc,
-        "fps":50,"duration_s":8,"frames_per_view":400,"shots":["Paperwing","Gears"],
+        "fps":50,"duration_s":8,"frames_per_view":400,"shots":shots,
+        "machined":fitted.is_some(),"open_max_ndc":peak_open_ndc,
         "rgba_size":hd,"raster_size":[5760,3240],"resolve":"linear light 3x3 with one sample border",
         "solver":take.solver,"tooth_contact":true,"floor_contact":true
     }));
@@ -328,5 +390,5 @@ fn render(proof_only: bool) {
 fn rolling_camera_proof() { render(true); }
 
 #[test]
-#[ignore = "local GLB, GPU and output directory with 7 GB free"]
+#[ignore = "local GLB, GPU and output directory with 11 GB free"]
 fn rolling_film() { render(false); }

@@ -204,9 +204,10 @@ def main(folder, source):
 
 if __name__ == "__main__":
     directory, asset = Path(sys.argv[1]), Path(sys.argv[2])
-    if sys.argv[3:] == ["--rolling"]:
+    if sys.argv[3:] in (["--rolling"],["--fitted"]):
         take = json.loads((directory/"roll-25.json").read_text(encoding="utf-8"))
-        result = inspect(directory/"Paperwing-rolling.glb",read(asset),take)
+        name = "Paperwing-fit.glb" if sys.argv[3]=="--fitted" else "Paperwing-rolling.glb"
+        result = inspect(directory/name,read(asset),take)
         (directory/"rolling-solids.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
         clip = result["clips"][0]
         print({k:v for k,v in result.items() if k not in ("clips","surface_gaps_mm")})
