@@ -4,6 +4,12 @@ mod launch;
 use uzor_examples::boring::Boring;
 
 fn main()->Result<(),String>{
+    #[cfg(feature="boring-inspection")]
+    match uzor_examples::boring::inspection::launch(){
+        Ok(Some(page))=>return launch::run(page,"uzor-boring","Uzor Boring","UZOR_BORING_DEV"),
+        Ok(None)=>{},
+        Err(e)=>{eprintln!("{e}");std::process::exit(2)}
+    }
     let help="uzor-boring [--project PROJECT.json | --example] [--play] [--frames NEW_DIR] [--dev | --headless]";
     let Some(options)=launch::Options::parse(None,include_str!("../boring/boring.html"),help)? else{return Ok(());};
     let mut page=Boring::open(options.source.as_deref())?;

@@ -9,6 +9,8 @@ pub(crate) mod workshop;
 mod workspace;
 mod console;
 mod scatter;
+#[cfg(feature="boring-inspection")]
+pub mod inspection;
 #[cfg(test)]
 mod tests;
 
@@ -34,6 +36,8 @@ pub(crate) struct Presentation{
 }
 
 pub struct Boring{
+    #[cfg(feature="boring-inspection")]
+    desk:Option<Box<inspection::Desk>>,
     pub(crate) work:Workshop,
     pub(crate) jobs:Vec<Job>,
     pub(crate) document:Value,
@@ -82,7 +86,10 @@ impl Boring{
         }else{Recipe::parse(None)?};
         work.active=true;
         work.standalone=true;
-        Ok((Self{work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
+        Ok((Self{
+            #[cfg(feature="boring-inspection")]
+            desk:None,
+            work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
             events:vec![],paused:false,channel:0,console:false,revision:0,hits:vec![],hot:None,
             pressed:None,down:false,area:Rect::new(0.,0.,0.,0.),trackers:vec![],block_click:false},recipe,study_only))
     }
@@ -136,6 +143,8 @@ impl Boring{
     }
     fn record(&mut self,a:A){self.log(a,a.id(self),2,String::new());}
     fn state(&self)->Value{
+        #[cfg(feature="boring-inspection")]
+        if let Some(desk)=&self.desk{return json!({"app":"boring","revision":self.revision,"inspection":desk.summary()})}
         json!({"app":"boring","revision":self.revision,"work":self.work.state(&self.jobs),
             "capture":self.take.info(),"console":self.console,"paused":self.paused,"logCount":self.events.len(),
             "last":self.events.last().map(|e|&e.id)})
@@ -186,6 +195,8 @@ impl Scene for Boring{
     fn activate(&mut self,a:A){
         self.cancel_drag();
         match a{
+            #[cfg(feature="boring-inspection")]
+            A::Work(W::Audit(i))=>self.inspect_action(i),
             A::Work(W::Terminal)=>{self.apply_work(W::Terminal);self.console=true;}
             A::Work(op)=>self.apply_work(op),
             A::Console=>self.console=!self.console,
@@ -199,6 +210,12 @@ impl Scene for Boring{
     fn draw(&self,c:&mut dyn RenderContext,b:Rect)->Vec<(A,Rect)>{
         c.save();c.clip_rect(b.x,b.y,b.width,b.height);c.translate(b.x,b.y);
         let mut d:Draw=Surface{c,x:b.x,y:b.y,scale:1.,hot:self.hot,hits:vec![],geometry:None};
+        #[cfg(feature="boring-inspection")]
+        if let Some(desk)=&self.desk{
+            desk.draw(&mut d,b.width,b.height);
+            d.c.restore();
+            return d.hits
+        }
         if self.console{self.terminal(&mut d,b.width,b.height,0.,"Boring",None);}
         else{self.work_view(&mut d,b.width,b.height,0.,false);}
         d.c.restore();
@@ -211,10 +228,13 @@ impl Page for Boring{
     fn show_chrome(&self)->bool{false}
     fn size(&self)->(u32,u32){(1360,860)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
-    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision"]}
+    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
+        #[cfg(feature="boring-inspection")] "bs-inspection"]}
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
     fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
         match name{
+            #[cfg(feature="boring-inspection")]
+            "bs-inspection"=>Some(self.desk.as_ref().map(|d|d.state()).ok_or("inspection closed".into())),
             "bs-project"=>Some(Ok(self.project())),
             "bs-recipe"=>Some(Ok(self.document.clone())),
             "bs-controls"=>Some(Ok(self.controls())),
@@ -239,6 +259,11 @@ impl Page for Boring{
     }
     fn on_key(&mut self,key:&KeyInput)->bool{
         if key.state!=KeyState::Down{return false;}
+        #[cfg(feature="boring-inspection")]
+        if self.desk.is_some(){
+            let i=match key.code{KeyCode::Escape=>0,KeyCode::F9=>5,_=>return false};
+            self.activate(A::Work(W::Audit(i)));return true
+        }
         if key.code==KeyCode::F9{self.activate(A::Work(W::Track));return true;}
         if key.code==KeyCode::F10{self.activate(A::Work(W::Snapshot));return true;}
         if key.code==KeyCode::F12{self.activate(A::Console);return true;}
@@ -253,7 +278,14 @@ impl Page for Boring{
         }
         false
     }
-    fn paint(&mut self,cx:&mut PanelCx<'_,PageSpec>,now:u64){self.frame(cx,now);}
+    fn paint(&mut self,cx:&mut PanelCx<'_,PageSpec>,now:u64){
+        #[cfg(feature="boring-inspection")]
+        if let Some(desk)=&mut self.desk{
+            desk.update();
+            if desk.busy(){cx.out.request_frame();}
+        }
+        self.frame(cx,now);
+    }
 }
 
 impl Boring{
