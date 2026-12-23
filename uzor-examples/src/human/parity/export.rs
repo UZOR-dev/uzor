@@ -73,6 +73,15 @@ impl Bundle<'_> {
         let mut f=json!({"step_id":step_id,"seq":self.seq,"t_ms":time,"focus":s.focus(),
             "session_id":s.id,"status":r["status"],"identity":r["identity"],
             "hits_changed":r["hits"]["changed"],"pixels_changed":r["pixels"]["changed"]});
+        let changed=r["hits"]["changed"].as_u64().unwrap_or(0)>0;
+        if changed {
+            let hits=&r["hits"];
+            let point=hits["examples"].get(0).ok_or("missing first hit difference")?;
+            if !hits["sampled"].is_u64() || app.frame("hits").is_none(){
+                return Err("missing changed hit map or sample count".into());
+            }
+            f["hit_summary"]=json!({"changed":hits["changed"],"sampled":hits["sampled"],"examples":[point]});
+        }
         if r.get("cells_a").is_some() || r.get("cells_b").is_some() {
             for key in ["cells_a","cells_b"] { f[key]=cells(&r[key])?.clone(); }
             self.remaining=self.remaining.checked_sub(f.to_string().len()).ok_or("frame budget exceeded")?;
@@ -83,7 +92,7 @@ impl Bundle<'_> {
                     if matches!(layer,"a"|"b") { return Err(format!("missing guest plane {layer}")); }
                     continue;
                 };
-                if i!=s.total() && matches!(layer,"hits"|"pixels") {continue;}
+                if i!=s.total() && (layer=="pixels" || (layer=="hits" && !changed)) {continue;}
                 let name=if i==s.total() {format!("{layer}.png")} else {format!("{i:03}-{layer}.png")};
                 self.write(&fw::offscreen::encode_rgba_png(bytes,s.size.0,s.size.1)?,&name)?;
                 f[layer]=name.into();
