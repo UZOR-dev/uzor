@@ -61,6 +61,8 @@ pub use factory::{BackendContext, Submit3DError, WindowRenderState};
 pub use gpu::{GpuDevicePool, RenderSurface};
 #[cfg(feature = "gpu")]
 pub use wgpu;
+#[cfg(feature = "urx")]
+pub use uzor_urx_wgpu::{NativeUrxRenderer, Viewport as UrxViewport};
 #[cfg(feature = "urx-3d")]
 pub use factory::UrxCapture3D;
 pub use retained::RetainedCache;

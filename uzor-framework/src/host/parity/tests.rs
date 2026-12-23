@@ -147,3 +147,45 @@ fn incomplete_recordings_and_unsupported_replay_do_not_pass() {
     assert_eq!(r["status"],"incomplete");
     assert_ne!(r["missing"],json!([]));
 }
+
+#[test]
+fn inspection_requires_exact_permissions_and_preserves_a_live_drag() {
+    let mut lab=Lab::default();
+    let mut c=builtin("dialog_capture_reset").unwrap();
+    c["inspection"]=json!({"version":1,"frames":false,"required":["routes","nodes","actions"]});
+    let start=lab.command(json!({"version":1,"op":"load","case":c}));
+    assert_eq!(start["missing"],json!([]));
+    let denied=lab.command(json!({"version":1,"op":"action","selector":"save","method":"click","params":{"live":true}}));
+    assert!(denied["missing"][0].as_str().unwrap().starts_with("denied"));
+    assert_eq!(lab.command(json!({"version":1,"op":"inspect"})),start);
+    let r=lab.command(json!({"version":1,"op":"run","until":"outside"}));
+    assert_eq!(r["events"][1]["b"]["route"]["capture"],"drag");
+    let probe=lab.command(json!({"version":1,"op":"probe","points":[{"kind":"click","x":60,"y":70}]}));
+    assert_eq!(probe["probes"][0]["b"]["target"],"drag");
+    assert_eq!(lab.command(json!({"version":1,"op":"inspect"})),r);
+    let reset=lab.command(json!({"version":1,"op":"reset"}));
+    assert_eq!(reset["a"]["nodes"],start["a"]["nodes"]);
+    assert_ne!(reset["inspection"]["session_id"],start["inspection"]["session_id"]);
+}
+
+#[test]
+fn inspection_records_transient_pixels_even_after_recovery() {
+    let mut lab=Lab::default();
+    let mut c=builtin("dialog_double_effect").unwrap();
+    c["inspection"]=json!(true);
+    c["b"]["defect"]=json!("miss_transition");
+    c["fixture"]["motion"]=json!(true);
+    c["steps"]=json!([
+        {"id":"save","method":"click","mode":"semantic","params":{"target":"save"},"dt_ms":0},
+        {"id":"settle","method":"advance","mode":"semantic","params":{"tick_ms":16},"dt_ms":48}
+    ]);
+    lab.command(json!({"version":1,"op":"load","case":c}));
+    let r=lab.command(json!({"version":1,"op":"run"}));
+    assert_eq!(r["status"],"fail");
+    assert_eq!(r["first"]["seq"],4);
+    assert_eq!(r["first"]["cause_seq"],3);
+    assert_eq!(r["events"][2]["first_change"],json!({"a":4,"b":5}));
+    assert_eq!(r["frames"][4]["changed"],json!({"a":true,"b":false}));
+    assert_eq!(r["pixels"]["changed"],0);
+    assert_eq!(lab.inspection_files().count(),14);
+}

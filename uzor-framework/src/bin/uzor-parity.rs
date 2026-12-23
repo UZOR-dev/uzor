@@ -72,11 +72,12 @@ fn artifacts(_: &Path, _: &Lab, _: &mut Value) -> Result<(),String> {
     Err("use the in-process frame API on web".into())
 }
 
-fn run(name: &str, lab: &mut Lab) -> Result<Value,String> {
+fn run(name: &str, lab: &mut Lab, source: &mut Value) -> Result<Value,String> {
     let case = match builtin(name) {
         Some(case) => case,
         None => serde_json::from_slice(&std::fs::read(name).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
     };
+    *source = case.clone();
     let loaded = lab.command(json!({"version":1,"op":"load","case":case}));
     if loaded["missing"] != json!([]) { return Ok(loaded); }
     let mut report = lab.command(json!({"version":1,"op":"run"}));
@@ -101,14 +102,21 @@ fn main() -> ExitCode {
         }
     }
     let mut lab = Lab::default();
+    let mut source = Value::Null;
     let mut report = match name {
-        Some(name) if !bad && dir.is_some() => run(&name, &mut lab).unwrap_or_else(incomplete),
+        Some(name) if !bad && dir.is_some() => run(&name, &mut lab, &mut source).unwrap_or_else(incomplete),
         _ => incomplete("usage: uzor-parity --case NAME_OR_PATH --out DIR [--artifacts] | --stdio"),
     };
     if let Some(dir) = dir {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             failure(&mut report,e);
         } else {
+            if source["inspection"].is_object() || source["inspection"]==true {
+                if let Err(e) = std::fs::write(dir.join("case.json"),source.to_string()) { failure(&mut report,e); }
+            }
+            for (file,png) in lab.inspection_files() {
+                if let Err(e) = std::fs::write(dir.join(file),png) { failure(&mut report,e); }
+            }
             if (save || report["status"] == "fail") && lab.rgba("a").is_some() {
                 if let Err(e) = artifacts(&dir, &lab, &mut report) { failure(&mut report,e); }
             }

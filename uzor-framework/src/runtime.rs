@@ -91,6 +91,10 @@ pub struct Runtime<S: Spec, A: App<Spec = S>> {
     last_pass_changed: bool,
     /// A paint asked for another tick (see [`Runtime::take_paint_wants_tick`]).
     paint_wants_tick: bool,
+    #[cfg(feature = "parity")]
+    session: String,
+    #[cfg(feature = "parity")]
+    painted: std::collections::HashMap<WindowId,u64>,
     #[cfg(feature = "automation")]
     cursors: std::collections::HashMap<WindowId, crate::automation::cursor::CursorState>,
 }
@@ -133,6 +137,10 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
             now: Seconds::ZERO,
             last_pass_changed: false,
             paint_wants_tick: false,
+            #[cfg(feature = "parity")]
+            session: crate::parity::live::session_id(),
+            #[cfg(feature = "parity")]
+            painted: Default::default(),
             #[cfg(feature = "automation")]
             cursors: Default::default(),
         };
@@ -210,12 +218,45 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         let out = self
             .kernel
             .compose(self.now, req.window, &mut self.app, ctx);
+        #[cfg(feature = "parity")]
+        { *self.painted.entry(req.window).or_default() += 1; }
         self.paint_wants_tick |= out.wants_frame || !out.commands.is_empty();
         self.cmds.extend(out.commands);
         #[cfg(feature = "automation")]
         if let Some(frame) = self.cursors.get(&req.window).and_then(|state| state.frame) {
             frame.draw(ctx);
         }
+    }
+
+    /// Read the composed window, flat input registry and ordered diagnostic history.
+    #[cfg(feature = "parity")]
+    pub fn inspection(&self, win:WindowId, dpr:f64, params:&serde_json::Value) -> Result<serde_json::Value,String> {
+        crate::parity::live::snapshot(self,win,dpr,params)
+    }
+
+    #[cfg(feature = "parity")]
+    pub(crate) fn inspection_widget(&self,win:WindowId,w:&uzor::input::core::WidgetInfo) -> serde_json::Value {
+        self.kernel.widget_metadata(win,w)
+    }
+
+    #[cfg(feature = "parity")]
+    pub(crate) fn inspection_history(&self,win:WindowId) -> serde_json::Value {
+        let mut v = self.kernel.inspection_history(win);
+        v["session_id"] = serde_json::json!(self.session);
+        v["window_id"] = serde_json::json!(win.get());
+        v["frame_id"] = serde_json::json!(self.painted.get(&win).copied().unwrap_or_default());
+        v["t_ms"] = serde_json::json!((self.now.get()*1000.).round() as u64);
+        v
+    }
+
+    #[cfg(feature = "parity")]
+    pub(crate) fn inspection_probe(&self,win:WindowId,x:f64,y:f64,kind:&str) -> serde_json::Value {
+        self.kernel.probe_details(win,x,y,kind)
+    }
+
+    #[cfg(feature = "parity")]
+    pub(crate) fn scroll_hit(&self,win:WindowId,x:f64,y:f64) -> Option<String> {
+        self.kernel.scroll_hit(win,x,y)
     }
 
     /// Start recording kernel routes or drain the current ordered batch and start the next.
