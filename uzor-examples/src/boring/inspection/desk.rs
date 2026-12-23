@@ -201,7 +201,7 @@ impl Desk {
         let report=bundle::read(&dir.join("report.json"))?;
         if report["version"]!=1 {return Err("not a v1 evidence bundle".into())}
         let case=normalize(bundle::read(&dir.join("case.json"))?)?;
-        let index=array(&report["frames"]).iter().position(|f| f["step_id"]==report["first"]["step_id"])
+        let index=array(&report["frames"]).iter().position(|f|bundle::matches_first(f,&report["first"]))
             .unwrap_or_else(||array(&report["frames"]).len().saturating_sub(1));
         if self.imported.is_none(){self.live=Some(self.case.clone());}
         self.case=case;
@@ -321,10 +321,12 @@ impl Desk {
                     "step"=>n+1,
                     _=>{
                         if let Some((_,r,_))=frame{
-                            array(&r["frames"]).iter().position(|f|f["step_id"]==r["first"]["step_id"]).ok_or("no divergence")?
+                            array(&r["frames"]).iter().position(|f|bundle::matches_first(f,&r["first"])).ok_or("no divergence")?
                         }else{
                             self.seek(self.steps().len())?;
-                            1+self.steps().iter().position(|s|s["id"]==self.report["first"]["step_id"]).ok_or("no divergence")?
+                            if self.report["first"]["seq"]==0{0}else{
+                                1+self.steps().iter().position(|s|s["id"]==self.report["first"]["step_id"]).ok_or("no divergence")?
+                            }
                         }
                     }
                 };

@@ -13,12 +13,17 @@ fn signature(r:&Value)->Value {
     json!({"a":extract("a"),"b":extract("b")})
 }
 
+fn target<'a>(f:&'a Value,input:&'a Value)->&'a Value {
+    if f["selector"].is_string(){&f["selector"]}
+    else if input["target"].is_string(){&input["target"]}
+    else{&f["input"]["target"]}
+}
 fn identity(r:&Value)->Value {
     let f=&r["first"];
     if f.is_null(){return Value::Null}
     let event=array(&r["events"]).iter().find(|e|e["seq"]==f["seq"]).unwrap_or(&Value::Null);
     let input=&event["input"];
-    json!({"field":f["field"],"target":input["target"],"method":input["method"],
+    json!({"field":f["field"],"target":target(f,input),"method":input["method"],
         "phase":input["a"]["phase"],"recipient":[event["a"]["route"]["target"],event["b"]["route"]["target"]],
         "expected":f["expected"],"a":f["a"],"b":f["b"]})
 }
@@ -279,15 +284,36 @@ impl Graph{
                     ids.insert(key,dest);
                     queue.push_back((dest,after.clone(),steps.clone()));
                 }
+                let stop=known.map(|node|{
+                    if path.starts_with(array(&self.nodes[node]["prefix"])){"cycle"}else{"previously reached"}
+                });
                 self.edges.push(json!({"from":parent,"to":dest,"precondition":parent,"prefix":path,
                     "action":a,"step":steps.last(),"seq":array(&after["events"]).last().map(|v|&v["seq"]),
-                    "status":after["status"],"first":after["first"],"stop":known.map(|_|"cycle or previously reached state")}));
+                    "status":after["status"],"first":after["first"],"stop":stop}));
                 self.example(&trial,&after);
             }
         }
         if self.edges.is_empty(){return Err("no permitted reachable action".into())}
         Ok(())
     }
+}
+
+fn finding(report:&Value,key:&str)->Value{
+    let first=&report["first"];
+    let event=array(&report["events"]).iter().find(|e|e["seq"]==first["seq"]);
+    let input=event.map_or(&first["input"],|e|&e["input"]);
+    let selector=target(first,input);
+    let mut node=None;
+    for source in event.into_iter().chain([report]) {
+        node=["a","b"].into_iter().find_map(|side|{
+            array(&source[side]["nodes"]).iter().find(|n|selector.is_string() && n["selector"]==*selector)
+        });
+        if node.is_some(){break}
+    }
+    let frame=array(&report["frames"]).iter().find(|p|bundle::matches_first(p,first));
+    json!({"first":first,"selector":selector,"event":event,"node":node,
+        "at":if first["seq"]==0{"load"}else{"input"},"crop":node.map(|n|&n["visible"]),
+        "frame":frame,"bundle":key,"case":format!("cases/{key}.json")})
 }
 
 pub(super) fn execute(config:&Options,c:&Value,dir:&Path)->Result<Value,String>{
@@ -311,22 +337,58 @@ pub(super) fn execute(config:&Options,c:&Value,dir:&Path)->Result<Value,String>{
         bundles.push(json!({"key":key,"status":report["status"],"case":format!("cases/{key}.json"),
             "report":format!("verified/{key}.json"),"bundle":key,"reduction":reduction}));
         if report["status"]=="fail" {
-            let first=&report["first"];
-            let event=array(&report["events"]).iter().find(|e|e["seq"]==first["seq"]);
-            let node=array(&report["a"]["nodes"]).iter().find(|n|n["selector"]==first["input"]["target"]);
-            let frame=array(&report["frames"]).iter().find(|p|p["step_id"]==first["step_id"]);
-            findings.push(json!({"first":first,"event":event,"node":node,"crop":node.map(|n|&n["visible"]),
-                "frame":frame,"bundle":key,"case":format!("cases/{key}.json")}));
+            findings.push(finding(&report,&key));
         }
     }
     let all=g.available.values().collect::<BTreeSet<_>>();
     let unvisited=g.available.keys().filter(|id|!g.instances.contains(*id)).collect::<Vec<_>>();
-    let cycles=g.edges.iter().filter(|e|e["stop"].is_string()).count();
+    let revisits=g.edges.iter().filter(|e|e["stop"].is_string()).count();
+    let cycles=g.edges.iter().filter(|e|e["stop"]=="cycle").count();
     let status=if !g.missing.is_empty(){"incomplete"}else if findings.is_empty(){"pass"}else{"fail"};
     Ok(json!({"version":1,"status":status,"first":findings.first().map(|f|&f["first"]),"case_id":c["id"],"scenario":c,"capabilities":caps,
         "bounds":{"depth":config.depth,"edges":config.budget},"nodes":g.nodes,"edges":g.edges,
         "coverage":{"families":{"visited":g.families.len(),"total":all.len(),"keys":g.families},
         "instances":{"visited":g.instances.len(),"total":g.available.len(),"keys":g.instances},
-        "roles":g.roles,"revisits":cycles},"blocked":g.blocked,"unvisited":unvisited,"skipped":g.skipped,
+        "roles":g.roles,"revisits":revisits,"cycles":cycles},"blocked":g.blocked,"unvisited":unvisited,"skipped":g.skipped,
         "missing":g.missing,"examples":bundles,"findings":findings}))
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+
+    #[test]
+    fn initial_defect_uses_the_named_node_and_load_frame(){
+        let mut r=json!({"first":{"field":"inspection.dead_region","selector":"row.2","seq":0,
+            "step_id":"__initial__","a":true,"b":false},"events":[],
+            "frames":[{"step_id":"__load__","seq":0,"a":"000-a.png"},{"seq":3,"step_id":"save"}],
+            "a":{"nodes":[{"selector":"row.2","visible":[24,150,220,22]}]}});
+        let f=finding(&r,"trial-00");
+        assert_eq!(f["node"]["selector"],"row.2");
+        assert_eq!(f["crop"],json!([24,150,220,22]));
+        assert_eq!(f["frame"]["a"],"000-a.png");
+        assert!(f["event"].is_null());
+        let id=identity(&r);
+        r["first"]["selector"]=json!("row.3");
+        assert_ne!(id,identity(&r));
+    }
+
+    #[test]
+    fn row_alias_still_requires_two_matching_permissions(){
+        let a=json!({"selector":"channel","family":"row","instance":3,"method":"click",
+            "params":{},"allowed":true,"effect":null,"synthetic":true});
+        let side=json!({"nodes":[{"selector":"channel","family":"row","instance":3,
+            "enabled":true,"registered":false,"visible":[2,2,20,20]}],"actions":[a]});
+        let mut r=json!({"a":side,"b":side});
+        assert!(allowed(&r,&a).is_ok());
+        for (field,v) in [("effect",json!("network")),("synthetic",json!(false)),
+                          ("allowed",json!(false)),("instance",json!(4))]{
+            r["b"]=side.clone();
+            r["b"]["actions"][0][field]=v;
+            assert!(allowed(&r,&a).is_err());
+        }
+        r["b"]=side.clone();
+        r["b"]["actions"]=json!([a,a]);
+        assert!(allowed(&r,&a).is_err());
+    }
 }
