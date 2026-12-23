@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Караван · Uzor Simulation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#241628;font:16px 'Segoe UI',sans-serif;color:#fff4d9;user-select:none;--gold:#ffce76;--teal:#86e9db}
+[hidden]{display:none!important}.world,#veil{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#veil{background:linear-gradient(90deg,transparent 28%,#22122d15 43%,#201128bd 80%,#150e27cd),linear-gradient(0deg,#28112067,transparent 36%);pointer-events:none}
+#panel{position:absolute;right:5.8%;width:min(36vw,530px);top:49%;max-height:94vh;transform:translateY(-50%);overflow:auto;text-align:center;scrollbar-width:thin}
+#sigil{width:100%;height:clamp(54px,13vh,116px);color:var(--gold)}
+h1{font:normal clamp(46px,6.35vw,92px)/1.01 Georgia,serif;letter-spacing:-.032em;margin:.07em 0 .23em;text-shadow:0 6px 12px #1e0f2338}
+h2{font:normal 37px/1.1 Georgia,serif;margin:0 0 17px}
+p{margin:0;line-height:1.55}.kicker{color:var(--gold);font-size:clamp(10px,1vw,14px);letter-spacing:.33em;text-transform:uppercase;font-weight:650}
+#launch{margin:clamp(22px,6.2vh,63px) 0 0;display:grid;justify-items:center;gap:12px}
+button{color:inherit;font:inherit;cursor:pointer;background:transparent;border:0;padding:11px 16px}
+button:focus-visible{outline:2px solid var(--teal);outline-offset:-3px}
+button:hover{color:var(--teal)}
+button.start{font-weight:700;width:min(78%,284px);padding:16px 27px;background:var(--gold);color:#28162a;clip-path:polygon(0 50%,6% 0,94% 0,100% 50%,94% 100%,6% 100%);transition:background .15s}
+button.start:hover{background:#ffebb4}.start::before,.start::after{content:"◆";color:#924e27;font-size:10px;vertical-align:middle}.start::before{float:left;margin-top:3px}.start::after{float:right;margin-top:3px}
+#play:disabled{opacity:.6;cursor:progress}#prefs{background:#20192bec;border:1px solid #e8ad656e;padding:clamp(16px,4vmin,34px);text-align:left}
+label{display:block;color:var(--gold);font-size:13px;font-weight:bold;margin:15px 0 8px;letter-spacing:.08em}
+.options{display:flex;gap:5px}.options button{flex:1;background:#ffffff0d;font-size:14px;padding:12px 3px;border-bottom:2px solid #fff1}
+.options .on{background:#ffce7622;color:var(--gold);border-color:var(--gold)}
+#prefs p{font-size:14px;margin:17px 0;color:#e3cfc5}#foot{display:flex;align-items:center;justify-content:space-between;margin-top:14px}
+#note{color:var(--teal);font-size:13px;margin-top:10px}
+#hint{position:absolute;left:4%;bottom:4%;text-shadow:0 2px 6px #211226;font-size:12px;letter-spacing:.14em;font-weight:600}
+#hud{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:15px;align-items:center;padding:8px 22px;background:#1a1025ad;border:1px solid #ffe2a948;color:#ffe5b1;font-size:13px;white-space:nowrap;pointer-events:none}
+#hud b{color:var(--teal);letter-spacing:.18em}#guide{position:absolute;top:14px;left:50%;transform:translateX(-50%);color:var(--teal);font:20px/1 sans-serif;text-shadow:0 1px 5px #342638;pointer-events:none}
+#touch{position:absolute;inset:auto 0 0 0;justify-content:space-between;align-items:end;display:none;padding:15px;pointer-events:none}#touch button{pointer-events:all;color:white;background:#21112a9a;border:1px solid #ffdc8755;width:52px;height:53px;margin:2px;touch-action:none}#touch div{display:grid;grid-template-columns:repeat(2,1fr)}
+@media(pointer:coarse){#touch{display:flex}#hud{top:12px;left:12px;bottom:auto;transform:none}#hud span{display:none}}
+@media(max-aspect-ratio:6/5){#panel{width:94%;right:3%;top:auto;bottom:2.5%;transform:none}#veil{background:linear-gradient(0deg,#150c22f4,transparent 55%)}#hint,#sigil{display:none}#launch{margin:12px 0 0;gap:2px}h1{font-size:40px}#panel:has(#prefs:not([hidden])){bottom:auto;top:50%;transform:translateY(-50%)}}
+@media(max-height:460px){#sigil{display:none}h1{font-size:40px}#launch{margin:16px 0 0;gap:1px}}
+</style>
+<body><canvas class="world" id="view"></canvas>
+<div id="veil"></div>
+<div id="panel">
+<section id="title">
+<svg id="sigil" viewBox="0 0 360 98" fill="none" stroke="currentColor">
+<path d="M5 51H112l9-5 9 5-9 5-9-5M355 51H248l-9-5-9 5 9 5 9-5M139 51l41-42 41 42-41 41zM148 51l32-33 32 33-32 31z" opacity=".8"/>
+<path d="M180 3v17m-3-11h6M180 84v12m-5-8h10M94 51l6-3 6 3-6 3zM266 51l-6-3-6 3 6 3z"/>
+<path fill="currentColor" stroke="none" d="M182 29a22 22 0 1 0 19 29 19 19 0 0 1-19-29M190 32l2.4 8.6 8.6 2.4-8.6 2.4L190 54l-2.4-8.6L179 43l8.6-2.4z"/>
+</svg>
+<h1>Караван</h1><p class="kicker" id="chapter">Оазис шести звёзд</p>
+<div id="launch"><button class="start" data-id="play" id="play" disabled>Собираем мир…</button>
+<button data-id="options">Настройки</button></div>
+</section>
+<section id="prefs" hidden><h2>Настройки</h2>
+<label>Стиль и свет</label><div class="options" id="styles"></div>
+<label>Текстуры и детализация</label><div class="options" id="levels"></div>
+<label>Управление</label>
+<p>WASD или стрелки — движение, Shift — ускорение. Перетаскивай мышью для обзора, колесом меняй расстояние. C — смена камеры, 1–4 — стиль, Q — детализация. H — скрыть интерфейс, P — сохранить кадр, Esc — пауза.</p>
+<div id="note"></div>
+<div id="foot"><button class="start" data-id="back">Назад</button><button data-id="reset">Сначала</button></div></section>
+</div>
+<div id="hint">UZOR &nbsp; ◆ &nbsp; SIMULATION ENGINE</div>
+<div id="hud" hidden><b id="stars"></b><span id="helper"></span></div><div id="guide" hidden>✦</div>
+<div id="touch" hidden><div><button data-key="KeyW">▲</button><button data-key="KeyS">▼</button><button data-key="KeyA">◀</button><button data-key="KeyD">▶</button></div><div><button data-id="pause">Ⅱ</button><button data-id="cam">C</button><button data-id="quality">Q</button><button data-key="ShiftLeft">»</button></div></div>
+<script>
+__PRESENTATION__
+__DEV_POINTER__
+__SHADER__
+const $=id=>document.getElementById(id);
+const target=$('view'),params=new URLSearchParams(location.search),dev=params.has('uzor-dev');
+const virtual=createUzorPointer(),held=new Set();
+let core,port,style=3,detail=2,mode=0,playing=false,started=false,settings=false,clean=false,drag=null;
+let yaw=.063,pitch=.034,distance=6.26,p,timer=0,prev=0,paused=dev,warning='';
+const themes=['Охра','Гравюра','Луна','Гуашь'],levels=['Пиксели','Стандарт','Высокая'];
+if(!dev)try{const [a,b]=JSON.parse(localStorage.getItem('uzor.oasis.paint.v1'));if(themes[a]&&levels[b]){style=+a;detail=+b}}catch{}
+function options(){
+ for(const [name,list,index] of [['styles',themes,style],['levels',levels,detail]]){
+   $(name).innerHTML=list.map((t,i)=>'<button data-id="'+name+i+'" class="'+(index===i?'on':'')+'">'+t+'</button>').join('');
+ }
+ if(!dev)try{localStorage.setItem('uzor.oasis.paint.v1',JSON.stringify([style,detail]))}catch{}
+ if(core)core.palette(style)
+}
+function menus(){
+ $('panel').hidden=$('veil').hidden=$('hint').hidden=playing;
+ $('title').hidden=settings;$('prefs').hidden=!settings;
+ $('play').textContent=started?'Продолжить':'Играть';$('chapter').textContent=started?'Привал':'Оазис шести звёзд';
+ $('touch').hidden=$('hud').hidden=$('guide').hidden=!playing||clean;
+ held.clear();drag=null;
+}
+function changeCam(){
+ mode=(mode+1)%3;distance=6.26;yaw=mode===0?.063:mode===1?.23:0;pitch=mode===0?.034:mode===1?.09:0;timer=0
+}
+function act(id){
+ if(!core)return;
+ if(id==='play'){if(!started)mode=0;started=true;playing=true;settings=false;timer=0}
+ if(id==='pause'){playing=false;settings=false}
+ if(id==='options')settings=true;
+ if(id==='back')settings=false;
+ if(id==='cam')changeCam();
+ if(id==='quality')detail=(detail+1)%3;
+ if(id.startsWith('styles'))style=+id.at(-1);
+ if(id.startsWith('levels'))detail=+id.at(-1);
+ if(id==='reset'){core.home();playing=started=settings=clean=false;mode=0;distance=6.26;yaw=.063;pitch=.034}
+ options();menus();draw(0)
+}
+const moves={KeyW:1,ArrowUp:1,KeyS:2,ArrowDown:2,KeyA:4,ArrowLeft:4,KeyD:8,ArrowRight:8,ShiftLeft:16,ShiftRight:16};
+const valid=e=>dev?virtual.isInjected(e):e.isTrusted;
+window.addEventListener('keydown',e=>{
+ if(!valid(e)||!core||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return;
+ const key=e.code;
+ if(key==='Escape'&&(started||settings)||key==='Enter'&&!playing){
+   e.preventDefault();act(settings?'back':playing?'pause':'play');return
+ }
+ if(key in moves&&playing){held.add(key);e.preventDefault();return}
+ if(/^Digit[1234]$/.test(key)){style=+key.at(-1)-1;options();timer=0}
+ if(key==='KeyQ'){detail=(detail+1)%3;options();timer=0}
+ if(key==='KeyC'&&playing)changeCam();
+ if(key==='KeyH'&&playing){clean=!clean;menus()}
+ if(key==='KeyP'&&!dev){
+    const link=document.createElement('a');link.download='Caravan-'+Math.round(p[53]*1000)+'.png';link.href=port.output().toDataURL();link.click()
+ }
+ draw(0)
+});
+window.addEventListener('keyup',e=>{if(valid(e))held.delete(e.code)});
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(b&&valid(e)){b.blur();act(b.dataset.id)}});
+document.addEventListener('pointerdown',e=>{
+ if(!valid(e))return;
+ if(e.target.dataset.key){held.add(e.target.dataset.key);if(!dev&&e.pointerType==='touch')e.target.setPointerCapture?.(e.pointerId);return}
+ if(playing&&e.target===target)drag=[e.clientX,e.clientY,e.pointerId]
+});
+window.addEventListener('pointermove',e=>{
+ if(valid(e)&&drag&&drag[2]===e.pointerId){
+   yaw-=(e.clientX-drag[0])*.008;pitch=Math.max(-.134,Math.min(.66,pitch+(e.clientY-drag[1])*.004));
+   drag=[e.clientX,e.clientY,e.pointerId];if(paused)draw(0)
+ }
+});
+for(const event of ['pointerup','pointercancel'])window.addEventListener(event,e=>{
+ if(!valid(e))return;
+ if(drag&&drag[2]===e.pointerId)drag=null;held.delete(e.target.dataset?.key)
+});
+window.addEventListener('wheel',e=>{
+ if(!playing||!valid(e)||e.ctrlKey)return;e.preventDefault();
+ distance=Math.max(2.94,Math.min(11.,distance+Math.sign(e.deltaY)*.45));if(paused)draw(0)
+},{passive:false});
+window.addEventListener('blur',()=>{held.clear();if(!dev&&playing)act('pause')});
+function draw(dt){
+ if(!port)return;
+ const cpu=port.select();
+ const limit=(cpu?[416,568,768]:[536,1040,1920])[detail];
+ const [w,h]=UzorPresentation.dimensions(innerWidth,innerHeight,limit*port.stats.scale,cpu,true);
+ UzorPresentation.sizeCanvas(target,w,h);target.style.imageRendering=detail?'auto':'pixelated';
+ let mask=0;for(const key of held)mask|=moves[key];
+ const ptr=core.step((playing?mask:0)|(clean||!started?32:0),started&&!playing?0:dt,!started?3:mode,yaw,pitch,distance,w/h);
+ p=new Float32Array(core.memory.buffer,ptr,64).slice();
+ port.present({w,h,p,mode:detail,detail:true,smooth:!!detail,idle:!playing,minScale:.68,fixedSize:dev},()=>{});
+ if(playing){
+    const count=p[55].toString(2).split('1').length-1;
+    timer+=dt;
+    $('stars').textContent='✦ '+count+' / 6';
+    $('helper').textContent=count===6?'Все звёзды собраны':timer<4?'WASD · ехать     C · камера     H · скрыть':themes[style]+'  ·  '+levels[detail];
+    const markers=[[6,0],[14,-6],[11,-16],[1,-19],[-11,-11],[-7,-1.6]];
+    let dx,dz,min=Infinity;
+    markers.forEach(([x,z],i)=>{if((p[55]>>i)&1)return;const d=Math.hypot(x-p[47],z-p[49]);if(d<min){min=d;dx=x-p[47];dz=z-p[49]}});
+    $('guide').hidden=clean||count===6;
+    if(count!==6){
+      const offset=Math.atan2(dx*p[38]+dz*p[40],dx*p[35]+dz*p[37]);
+      $('guide').style.left=(50+Math.max(-45,Math.min(45,offset*51)))+'%';
+    }
+ }
+ if(settings)$('note').textContent=(cpu?'CPU · Rust':port.stats.backend.toUpperCase())+'   /   '+port.stats.width+' × '+port.stats.height+'   /   '+[32,128,512][detail]+' px';
+}
+function tick(t){
+ const dt=prev?Math.min(.12,(t-prev)/1000):0;prev=t;
+ if(!paused&&!document.hidden)draw(dt);
+ requestAnimationFrame(tick)
+}
+addEventListener('resize',()=>draw(0));
+function observe(){
+ return {playing,settings,style,detail,mode,clean,backend:port.stats.backend,reason:port.stats.reason,speed:p[54],x:p[47],z:p[49],collected:p[55],contacts:p[56],yaw,elapsed:p[53],warning,
+    render:port.stats,vertices:core.vertex_count(1),triangles:core.index_count(1)/3,wasm:core.memory.buffer.byteLength,
+    targets:[...document.querySelectorAll('button[data-id]')].filter(e=>e.offsetWidth).map(b=>{const r=b.getBoundingClientRect();return[b.dataset.id,r.left+r.width/2,r.top+r.height/2]})}
+}
+(async()=>{
+ if(dev){const report=console.warn;console.warn=(...v)=>{warning=v.join(' ');report(...v)}}
+ const data=Uint8Array.from(atob('__CORE__'),c=>c.charCodeAt(0));
+ core=(await WebAssembly.instantiate(data,{})).instance.exports;
+ port=UzorPresentation.create(target,core,renderer,()=>params.get('renderer')||'webgl2');
+ options();menus();draw(0);$('play').disabled=false;
+ if(dev)window.uzorDev={observe,dump:observe,
+    input:m=>{if(m.op==='cursor')return virtual.input(m);if(!virtual.input({op:'cursor'}).visible)throw Error('Enable the virtual cursor');if(m.op==='reveal')return true;return virtual.input(m)},
+    control:m=>{
+       if(m.op==='pause')paused=true;if(m.op==='resume')paused=false;
+       if(m.op==='step'){let n=Math.max(0,Math.min(m.ticks,1440));while(n>0){const t=Math.min(12,n);if(n>12){let mask=0;for(const key of held)mask|=moves[key];core.step(playing?mask:0,started&&!playing?0:t/120,mode,yaw,pitch,distance,innerWidth/innerHeight)}else draw(t/120);n-=t}}
+       return observe()
+    }
+ };
+ requestAnimationFrame(tick);
+})().catch(err=>{$('play').textContent=String(err);console.error(err)});
+</script></body></html>

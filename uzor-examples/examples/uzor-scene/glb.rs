@@ -15,6 +15,7 @@ pub struct Scene {
     access: Vec<Value>,
     bytes: Vec<u8>,
     animations: Vec<Value>,
+    skins: Vec<Value>,
 }
 
 impl Scene {
@@ -49,7 +50,8 @@ impl Scene {
             }
         }
         let count = (self.bytes.len()-start)/(4*N);
-        let mut a = json!({"bufferView":self.view(start),"componentType":5126,"count":count,"type":if N==1 {"SCALAR".to_owned()} else {format!("VEC{N}")}});
+        let kind=match N {1=>"SCALAR".to_owned(),16=>"MAT4".to_owned(),_=>format!("VEC{N}")};
+        let mut a = json!({"bufferView":self.view(start),"componentType":5126,"count":count,"type":kind});
         if bounds { a["min"]=json!(&lo[..]); a["max"]=json!(&hi[..]); }
         self.access.push(a);
         self.access.len()-1
@@ -86,6 +88,53 @@ impl Scene {
         self.node(name,p,Quat::IDENTITY,None,batch);
     }
 
+    /// Translation-only rest pose in the Y-up coordinate system of the mesh.
+    pub fn skeleton(&mut self, nodes: &[usize], bind: &[Vec3]) -> usize {
+        assert_eq!(nodes.len(),bind.len());
+        let inverse=self.attribute(bind.iter().map(|p|[
+            1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., -p.x,-p.y,-p.z,1.
+        ]),false);
+        self.skins.push(json!({"joints":nodes,"skeleton":nodes[0],"inverseBindMatrices":inverse}));
+        self.skins.len()-1
+    }
+
+    /// Share a vertex stream across material groups and optional two-bone skin.
+    pub fn indexed(&mut self, name:&str, mesh:&Mesh, paint:&[&str], skin:Option<(usize,&[[u16;2]],&[f32])>) {
+        let node=self.node(name,Vec3::ZERO,Quat::IDENTITY,None,Solid::default());
+        let mut attrs=json!({
+            "POSITION":self.attribute(mesh.vertices.iter().map(|v|v.position.to_array()),true),
+            "NORMAL":self.attribute(mesh.vertices.iter().map(|v|v.normal.to_array()),false),
+            "TEXCOORD_0":self.attribute(mesh.vertices.iter().map(|v|v.uv),false)
+        });
+        if let Some((id,joints,mix))=skin {
+            assert_eq!(joints.len(),mesh.vertices.len());
+            assert_eq!(mix.len(),joints.len());
+            self.nodes[node]["skin"]=json!(id);
+            let start=self.bytes.len();
+            for &[a,b] in joints {
+                for j in [a,if a==b{0}else{b},0,0]{self.bytes.extend(j.to_le_bytes())}
+            }
+            let view=self.view(start);
+            attrs["JOINTS_0"]=json!(self.access.len());
+            self.access.push(json!({"bufferView":view,"componentType":5123,"count":joints.len(),"type":"VEC4"}));
+            attrs["WEIGHTS_0"]=json!(self.attribute(mix.iter().map(|&s|[1.-s,s,0.,0.]),false));
+        }
+        let mut batches=BTreeMap::<usize,Vec<u32>>::new();
+        for t in mesh.indices.chunks_exact(3){
+            batches.entry(self.slots[paint[t[0] as usize]]).or_default().extend_from_slice(t);
+        }
+        let mut parts=Vec::new();
+        for (mat,indices) in batches{
+            let start=self.bytes.len();
+            for index in &indices{self.bytes.extend(index.to_le_bytes())}
+            let view=self.view(start);
+            parts.push(json!({"material":mat,"indices":self.access.len(),"attributes":attrs}));
+            self.access.push(json!({"bufferView":view,"componentType":5125,"count":indices.len(),"type":"SCALAR"}));
+        }
+        self.nodes[node]["mesh"]=json!(self.meshes.len());
+        self.meshes.push(json!({"name":name,"primitives":parts}));
+    }
+
     pub fn encode(mut self, atlas: &[u8]) -> Result<Vec<u8>> {
         let image = if atlas.is_empty() { None } else {
             let start = self.bytes.len();
@@ -101,6 +150,7 @@ impl Scene {
             "buffers":[{"byteLength":self.bytes.len()}],"bufferViews":self.views,"accessors":self.access
         });
         if !self.animations.is_empty() { doc["animations"] = json!(self.animations); }
+        if !self.skins.is_empty() { doc["skins"] = json!(self.skins); }
         if let Some(view) = image {
             doc["textures"]=json!([{"source":0}]);
             doc["images"]=json!([{"name":"UzorAtlas","mimeType":"image/png","bufferView":view}]);

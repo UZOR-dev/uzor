@@ -15,6 +15,7 @@ mod studio;
 #[allow(dead_code)] // Animation channels are also compiled by the Relay client.
 mod glb;
 mod lagoon;
+mod oasis;
 mod unreal;
 #[cfg(test)]
 mod tests;
@@ -25,7 +26,8 @@ use uzor_framework::production::RATE;
 use uzor_simulation::{game::{Game,Span},take::{Clock,Take}};
 
 type Result<T> = std::result::Result<T,String>;
-const USAGE: &str = "uzor-scene pack NEW_DIR [--blender EXE] [--godot EXE] [--level FILE --edits FILE | --blend FILE] [--route FILE] [--fps N]
+const USAGE: &str = "uzor-scene oasis NEW_DIR --wasm FILE
+uzor-scene pack NEW_DIR [--blender EXE] [--godot EXE] [--level FILE --edits FILE | --blend FILE] [--route FILE] [--fps N]
 uzor-scene workshop OUTPUT --saves DIR --godot EXE [--blender EXE] [--open]
 uzor-scene record NEW_DIR [--level FILE] [--edits FILE] [--route FILE] [--fps N]
 uzor-scene cut PACKAGE NEW_DIR --blender EXE --studio EXE [--route FILE] [--fps N]
@@ -262,6 +264,9 @@ fn workshop(out: &Path, mut opts: Options, open: bool) -> Result<()> {
 
 fn cli(args: &[String]) -> Result<()> {
     match args {
+        [cmd,dest,opt,wasm] if cmd=="oasis" && opt=="--wasm" => {
+            oasis::export(Path::new(dest),Path::new(wasm))
+        }
         [cmd,dest,rest @ ..] if cmd=="workshop" => {
             let open=rest.last().is_some_and(|s|s=="--open");
             let options=Options::parse(&rest[..rest.len()-open as usize],&["--godot","--saves","--blender"])?;

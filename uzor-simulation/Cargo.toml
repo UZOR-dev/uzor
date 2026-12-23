@@ -25,3 +25,8 @@ crate-type = ["cdylib"]
 name = "room_core"
 path = "examples/room/main.rs"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "oasis_core"
+path = "examples/oasis/main.rs"
+crate-type = ["cdylib"]
