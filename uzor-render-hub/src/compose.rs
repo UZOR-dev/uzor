@@ -924,7 +924,7 @@ fn scene_with_opaque_background(
         )),
         transform: uzor_urx_core::Affine::IDENTITY,
     });
-    scene.commands.extend(scene_opt.map(|s| s.commands).unwrap_or_default());
+    if let Some(content) = scene_opt { scene.append(content); }
     scene
 }
 
