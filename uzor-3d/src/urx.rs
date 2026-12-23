@@ -6,7 +6,7 @@ use crate::motion::{Pose, Take};
 use crate::{Assembly, Error, OccurrenceId, Revision};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use uzor_urx_3d::{MeshLit, Node, PerspectiveCamera, Quat, Scene3D, Vec3};
+use uzor_urx_3d::{MeshLit, MeshPbr, Node, PerspectiveCamera, Quat, Scene3D, Vec3, VertexPbr};
 use uzor_urx_physics::{Body, Collider, PhysicsWorld};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,4 +169,89 @@ impl Viewport {
         }
         Ok(scene)
     }
+}
+
+/// Extrude a repeated tooth section about +Z. This display mesh joins adjacent
+/// roots by chords and uses a radial chamfer. The polygonal bore and bevel
+/// must not be used as evidence for analytic fit or tooth clearance.
+pub fn gear_mesh(
+    gear: &crate::SpurGear, profile: &Profile, bore_mm: f64, thickness_mm: f64,
+    chamfer_mm: f64, bore_sides: u32,
+) -> Result<MeshPbr, Error> {
+    use std::f64::consts::TAU;
+    let invalid = Error::InvalidProfile(gear.id);
+    let tooth = profile.tooth(gear)?;
+    let bore = bore_mm * 0.5;
+    let half = thickness_mm * 0.5;
+    if !bore.is_normal() || bore <= 0.0 || !half.is_normal() || half <= chamfer_mm
+        || !chamfer_mm.is_finite() || chamfer_mm < 0.0 || !(8..=4096).contains(&bore_sides) {
+        return Err(invalid);
+    }
+    let point = |theta: f64, r: f64, z: f64| {
+        Vec3::new((r*theta.cos()) as f32, (r*theta.sin()) as f32, z as f32)
+    };
+    let pitch = TAU / f64::from(gear.teeth);
+    let start = -pitch * 0.5;
+    // The bore has its own angular grid. Flank edits cannot distort it.
+    let mut inner = Vec::new();
+    for i in 0..bore_sides {
+        let t = start + TAU * f64::from(i) / f64::from(bore_sides);
+        inner.push((t,[point(t,bore,-half),point(t,bore,half)]));
+    }
+    let mut outer = Vec::new();
+    for i in 0..gear.teeth {
+        for (&[x,y], sample) in tooth.iter().zip(&profile.flank) {
+            let r = x.hypot(y);
+            if r <= bore + chamfer_mm { return Err(invalid); }
+            let t = pitch * (f64::from(i) + sample[0]);
+            outer.push((t,[
+                point(t,r-chamfer_mm,-half),point(t,r,-half+chamfer_mm),
+                point(t,r,half-chamfer_mm),point(t,r-chamfer_mm,half),
+            ]));
+        }
+    }
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut face = |p: &[Vec3]| -> Result<(), Error> {
+        let edge = p[1] - p[0];
+        let normal = edge.cross(p[2] - p[0]).normalize();
+        let tangent = edge.normalize().extend(1.0).to_array();
+        if !normal.is_finite() { return Err(Error::InvalidProfile(gear.id)); }
+        let n = vertices.len() as u32;
+        for (&v,uv) in p.iter().zip([[0.,0.],[1.,0.],[1.,1.],[0.,1.]]) {
+            vertices.push(VertexPbr::new(v,normal,tangent,uv));
+        }
+        indices.extend([n,n+1,n+2]);
+        if p.len() == 4 { indices.extend([n,n+2,n+3]); }
+        Ok(())
+    };
+    // Merge the two angular sequences, closing the annular caps one
+    // triangle at a time. Reject folded caps on excessively thin stock.
+    let (mut i,mut j) = (0,0);
+    while i < outer.len() || j < inner.len() {
+        let a = outer[i % outer.len()].1;
+        let b = inner[j % inner.len()].1;
+        let oi = (i+1) % outer.len();
+        let ij = (j+1) % inner.len();
+        let next_a = outer[oi].0 + if oi == 0 { TAU } else { 0.0 };
+        let next_b = inner[ij].0 + if ij == 0 { TAU } else { 0.0 };
+        let (top, bottom) = if i < outer.len() && (j == inner.len() || next_a <= next_b) {
+            let c = outer[oi].1;
+            for k in 0..3 {
+                if k != 1 && chamfer_mm == 0.0 { continue; }
+                face(&[a[k],c[k],c[k+1],a[k+1]])?;
+            }
+            i += 1;
+            (c[3], c[0])
+        } else {
+            let c = inner[ij].1;
+            face(&[c[0],b[0],b[1],c[1]])?;
+            j += 1;
+            (c[1], c[0])
+        };
+        if (a[3]-b[1]).cross(top-b[1]).z <= 0.0 { return Err(invalid); }
+        face(&[b[1],a[3],top])?;
+        face(&[b[0],bottom,a[0]])?;
+    }
+    Ok(MeshPbr::new(vertices,indices))
 }

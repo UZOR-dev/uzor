@@ -9,6 +9,7 @@ use uzor_3d::*;
 pub const ID: AssemblyId = AssemblyId(21);
 pub const SHAFTS: [u32; 5] = [70, 75, 90, 94, 109];
 pub const PHASE: f64 = PI / 20.0;
+pub const TRIAL_WIDTH: f64 = 0.91;
 pub const MODE: CheckMode = CheckMode::NominalGeometryAndIdealKinematics;
 
 pub fn build(count: usize, spacing: f64) -> Assembly {
@@ -64,4 +65,10 @@ pub fn export(name: &str, data: &impl serde::Serialize) {
         let path = std::path::PathBuf::from(dir).join(name);
         std::fs::write(path, serde_json::to_vec_pretty(data).unwrap()).unwrap();
     }
+}
+
+pub fn narrowed(part: PartId, fraction: f64) -> Profile {
+    let mut profile = profile(part);
+    for v in &mut profile.flank { v[0] *= fraction; }
+    profile
 }

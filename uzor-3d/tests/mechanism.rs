@@ -3,7 +3,7 @@ mod support;
 use serde_json::json;
 use std::f64::consts::TAU;
 use support::*;
-use uzor_3d::contact::{FreeDrive, Pair, Sweep};
+use uzor_3d::contact::{FreeDrive, Pair, Response, Sweep};
 use uzor_3d::motion::Train;
 use uzor_3d::*;
 
@@ -162,8 +162,10 @@ fn tooth_impulses_alone_drive_the_follower() {
                 let [a,b] = response.final_delta_rad;
                 if torque == 0.0 {
                     assert_eq!(response.peak_abs_rad, [0.0; 2]);
+                    assert_eq!(response.response, Response::NoInput);
                 } else if spacing == 37.0 {
                     assert_eq!(response.impulse_steps, 0);
+                    assert_eq!(response.response, Response::NoImpulseObserved);
                     assert!(a.abs() > 18.0 && b == 0.0);
                 } else {
                     assert!(response.first_binding.is_some());
@@ -174,6 +176,7 @@ fn tooth_impulses_alone_drive_the_follower() {
                         assert!(response.peak_abs_rad[0] > 0.01 && response.peak_abs_rad[0] < 0.05);
                     }
                     if spacing == 32.0 {
+                        assert_eq!(response.response, Response::InitiallyOverlapping);
                         assert!(response.worst_overlap.as_ref().unwrap().depth_mm > 0.08);
                         assert!(response.peak_abs_rad[0] < 0.01, "{response:?}");
                     }
@@ -246,4 +249,70 @@ fn odd_external_loop_is_locked_even_with_three_nominal_spacings() {
     let mut setup = rig();
     setup.phases_rad.truncate(3);
     assert!(matches!(Train::new(&model, setup), Err(Error::InconsistentLoop(_))));
+}
+
+#[test]
+fn compare_tooth_widths_at_fixed_spacing() {
+    let model = build(2, 32.0);
+    let mut widths = Vec::new();
+    let mut chosen = None;
+    for percent in (70..=100).rev() {
+        let factor = f64::from(percent) / 100.0;
+        let profiles = [narrowed(ID.part(12),factor),narrowed(ID.part(20),factor)];
+        let probe = Pair::new(&model,ID.mesh(70),profiles.clone()).unwrap();
+        let mut counts = Vec::new();
+        for offset in [-0.1_f64,0.0,0.1] {
+            let trial = probe.sweep(Sweep {
+                start_rad:[0.0, PHASE + offset.to_radians()], driver_travel_rad:TAU/12.0,
+                intervals:600, threshold_mm2:1e-6,
+            }).unwrap();
+            counts.push(trial.above_threshold);
+        }
+        widths.push(json!({"factor":factor,"intersections":counts}));
+        if chosen.is_none() && counts == [0,0,0] { chosen = Some((factor,profiles)); }
+    }
+    let (factor,profiles) = chosen.unwrap();
+    assert_eq!(factor,TRIAL_WIDTH);
+    let pair = Pair::new(&model,ID.mesh(70),profiles.clone()).unwrap();
+    let mut responses = Vec::new();
+    for us in [200,100,50,25] {
+        for torque in [-0.003,0.003,0.0] {
+            let mut pulse = loads(us).pulse;
+            pulse.steps = 250000/us;
+            pulse.torque_nm = torque;
+            let response = pair.free_response(FreeDrive {
+                start_rad:[0.0,PHASE], inertia_kg_m2:[1.44e-6,4e-6],
+                damping_nm_s:[1e-5;2], pulse,
+            }).unwrap();
+            if torque != 0.0 {
+                let [a,b] = response.final_delta_rad;
+                assert!(a*torque > 0.0 && b*torque < 0.0 && b.abs() > 4.0, "{factor} {a} {b}");
+                assert_eq!(response.response,Response::ImpulsesObserved);
+            } else {
+                assert_eq!(response.peak_abs_rad,[0.0;2]);
+            }
+            responses.push(response);
+        }
+    }
+    let assembly = build(5,32.0);
+    let train = Train::new(&assembly,rig()).unwrap();
+    let mut checked = 0;
+    for i in 0..4 {
+        let p = if i % 2 == 0 { profiles.clone() } else { [profiles[1].clone(),profiles[0].clone()] };
+        let pair = Pair::new(&assembly,ID.mesh(SHAFTS[i]),p).unwrap();
+        for frame in 144..=258 {
+            let t = ((frame as f64 - 161.0) / 95.0).clamp(0.0, 1.0);
+            let pose = train.prescribed(frame,-14.0*t*t*(3.0-2.0*t)).unwrap();
+            let angles = [pose.angles_rad[i].1,pose.angles_rad[i+1].1];
+            assert!(pair.section(frame,angles).unwrap().area_mm2 <= 1e-6);
+            checked += 1;
+        }
+    }
+    export("widths.json",&json!({
+        "method":"widest sampled angular width with no section above threshold at all three phases",
+        "scope":"convex flanks only, prescribed path, no strength or manufacturing checks",
+        "threshold_mm2":1e-6,"samples_per_pitch":601,"phase_offsets_deg":[-0.1,0.0,0.1],
+        "widths":widths,"factor":factor,"profiles":profiles,"clear_roll_samples":checked,
+        "free_pair":responses
+    }));
 }

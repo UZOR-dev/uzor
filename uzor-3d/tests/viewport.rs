@@ -68,3 +68,27 @@ fn random_seeking_places_a_rod_tip_back_on_the_rocker() {
     edited.apply(model.revision(), &[Edit::SetTeeth {part: ID.part(12), teeth: 14}]).unwrap();
     assert!(matches!(Playback::new(&edited, &take, 0.02), Err(Error::StaleRevision)));
 }
+
+#[test]
+fn bore_sampling_is_independent_of_flank_width() {
+    let model = build(2,32.0);
+    for gear in &model.revision().design.parts {
+        let vertices = |factor| {
+            let profile = narrowed(gear.id,factor);
+            let mesh = uzor_3d::urx::gear_mesh(gear,&profile,7.0,7.95,0.45,360).unwrap();
+            let mut bore = Vec::new();
+            for v in mesh.vertices {
+                if v.pos[0].hypot(v.pos[1]) < 4.0 {
+                    assert!((v.pos[0].hypot(v.pos[1]) - 3.5).abs() < 1e-6);
+                    bore.push(v.pos.map(f32::to_bits));
+                }
+            }
+            bore.sort_unstable();
+            bore.dedup();
+            assert_eq!(bore.len(),720);
+            bore
+        };
+        assert_eq!(vertices(1.0),vertices(TRIAL_WIDTH));
+        assert!(uzor_3d::urx::gear_mesh(gear,&profile(gear.id),42.0,7.95,0.0,64).is_err());
+    }
+}

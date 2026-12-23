@@ -84,14 +84,76 @@ fn append_clip(
         "extras":{"source":"take.json","scope":"ideal_meshes_without_surface_contact"}
     }));
     doc["buffers"][0]["byteLength"] = json!(bin.len());
+    save_glb(doc, &bin, path);
+}
+
+fn save_glb(doc: Value, bin: &[u8], path: &Path) {
     let mut header = serde_json::to_vec(&doc).unwrap();
     while header.len() % 4 != 0 { header.push(b' '); }
     let mut out = b"glTF".to_vec();
     out.extend(2u32.to_le_bytes());
     out.extend(((28 + header.len() + bin.len()) as u32).to_le_bytes());
     chunk(&mut out, b"JSON", &header);
-    chunk(&mut out, b"BIN\0", &bin);
+    chunk(&mut out, b"BIN\0", bin);
     std::fs::write(path, out).unwrap();
+}
+
+// Keep the accepted geometry and takes intact in the source. In the trial,
+// reuse a single generated resource for every occurrence of each gear.
+fn trial(model: &uzor_3d::Assembly, src: &Path, dst: &Path) {
+    let data = std::fs::read(src).unwrap();
+    let length = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+    let mut doc: Value = serde_json::from_slice(&data[20..20+length]).unwrap();
+    let mut bin = data[28+length..].to_vec();
+    for gear in &model.revision().design.parts {
+        let profile = narrowed(gear.id, TRIAL_WIDTH);
+        let mesh = uzor_3d::urx::gear_mesh(gear,&profile,7.0,7.95,0.45,360).unwrap();
+        let positions: Vec<_> = mesh.vertices.iter().map(|v| v.pos.map(|x| x*0.02).to_vec()).collect();
+        let normals: Vec<_> = mesh.vertices.iter().map(|v| v.normal.to_vec()).collect();
+        let p = accessor(&mut doc,&mut bin,"VEC3",&positions);
+        let n = accessor(&mut doc,&mut bin,"VEC3",&normals);
+        let mut min = [f32::INFINITY;3];
+        let mut max = [f32::NEG_INFINITY;3];
+        for pos in &positions {
+            for i in 0..3 {
+                min[i] = min[i].min(pos[i]);
+                max[i] = max[i].max(pos[i]);
+            }
+        }
+        doc["accessors"][p]["min"] = json!(min);
+        doc["accessors"][p]["max"] = json!(max);
+        let view = doc["bufferViews"].as_array().unwrap().len();
+        doc["bufferViews"].as_array_mut().unwrap().push(json!({
+            "buffer":0, "byteOffset":bin.len(), "byteLength":mesh.indices.len()*4,
+        }));
+        for index in &mesh.indices { bin.extend(index.to_le_bytes()); }
+        let indices = doc["accessors"].as_array().unwrap().len();
+        doc["accessors"].as_array_mut().unwrap().push(json!({
+            "bufferView":view,"componentType":5125,"type":"SCALAR","count":mesh.indices.len()
+        }));
+        let mut shared = None;
+        for axis in model.revision().design.occurrences.iter().filter(|o| o.part == gear.id) {
+            let name = format!("Gear {:03}",axis.id.occurrence);
+            let node = doc["nodes"].as_array().unwrap().iter().position(|v| v["name"]==name).unwrap();
+            let old = doc["nodes"][node]["mesh"].as_u64().unwrap() as usize;
+            let material = doc["meshes"][old]["primitives"][0]["material"].clone();
+            let id = *shared.get_or_insert_with(|| {
+                let meshes = doc["meshes"].as_array_mut().unwrap();
+                meshes.push(json!({"name":"Trial flank","primitives":[{
+                    "attributes":{"POSITION":p,"NORMAL":n},"indices":indices,"material":material
+                }],"extras":{"profile":profile,"scope":"display_only"}}));
+                meshes.len()-1
+            });
+            assert_eq!(doc["meshes"][id]["primitives"][0]["material"],material);
+            doc["nodes"][node]["mesh"] = json!(id);
+        }
+    }
+    doc["buffers"][0]["byteLength"] = json!(bin.len());
+    doc["asset"]["extras"] = json!({
+        "angular_width_fraction":TRIAL_WIDTH,
+        "limits":"Experimental mesh. No rolling, axial fit, strength or print validation.",
+    });
+    save_glb(doc,&bin,dst);
 }
 
 const WIDTH: u32 = 1280;
@@ -186,6 +248,9 @@ fn bind_edition_and_render_ideal_drive() {
     assert_ne!(asset, glb);
     append_clip(doc, bytes[28 + length..].to_vec(), &bindings, &frames, &times, &glb);
     assert_eq!(load_gltf(&device, &queue, &glb).unwrap().len(), 138);
+    let candidate = dir.join("Paperwing-trial.glb");
+    trial(&model,&glb,&candidate);
+    assert_eq!(load_gltf(&device,&queue,&candidate).unwrap().len(),138);
 
     let size = (WIDTH, HEIGHT);
     let mut engine = Renderer3D::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, size, 1024);

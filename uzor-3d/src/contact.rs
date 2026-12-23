@@ -32,6 +32,7 @@ impl Profile {
     pub fn tooth(&self, gear: &SpurGear) -> Result<Vec<Point>, Error> {
         let invalid = Error::InvalidProfile(self.part);
         if gear.id != self.part || !(3..=4096).contains(&gear.teeth)
+            || !gear.module_mm.is_finite() || gear.module_mm <= 0.0
             || !(3..=64).contains(&self.flank.len()) {
             return Err(invalid);
         }
@@ -44,7 +45,9 @@ impl Profile {
             }
             previous = fraction;
             let (s, c) = (TAU * fraction / f64::from(gear.teeth)).sin_cos();
-            points.push([r * c, r * s]);
+            let p = [r * c, r * s];
+            if points.contains(&p) { return Err(invalid); }
+            points.push(p);
         }
         for (a, b) in edges(&points) {
             for &p in &points {
@@ -177,9 +180,9 @@ impl<'a> Pair<'a> {
         }
         let slope = self.model.mesh(self.mesh)?.1.ideal_driven_rad_per_driver_rad;
         let mut worst = self.section(0, input.start_rad)?;
-        let mut above_threshold = 0;
-        let mut first = None;
-        for i in 0..=input.intervals {
+        let mut first = (worst.area_mm2 > input.threshold_mm2).then(|| worst.clone());
+        let mut above_threshold = u32::from(first.is_some());
+        for i in 1..=input.intervals {
             let delta = input.driver_travel_rad * (f64::from(i) / f64::from(input.intervals));
             let sample = self.section(i, [input.start_rad[0] + delta, input.start_rad[1] + slope * delta])?;
             if sample.area_mm2 > input.threshold_mm2 {
@@ -251,6 +254,18 @@ pub struct FreeResponse {
     pub first_binding: Option<ContactEvent>,
     pub worst_overlap: Option<ContactEvent>,
     pub max_unresolved_speed_m_s: f64,
+    /// A finite step can still leave geometric overlap after velocity
+    /// projection. Expose both observations independently.
+    pub response: Response,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Response {
+    NoInput,
+    InitiallyOverlapping,
+    NoImpulseObserved,
+    ImpulsesObserved,
 }
 
 struct Constraint {
@@ -301,6 +316,7 @@ impl Pair<'_> {
             scope: "discrete_frictionless_convex_teeth_only_no_root_or_axial_contact",
             final_delta_rad: [0.0; 2], peak_abs_rad: [0.0; 2], impulse_steps: 0,
             first_binding: None, worst_overlap: None, max_unresolved_speed_m_s: 0.0,
+            response: Response::NoInput,
         };
         let dt = drive.pulse.dt_s;
         let centers = [self.rotors[0].center, self.rotors[1].center];
@@ -319,6 +335,11 @@ impl Pair<'_> {
                 }
             }
             if step == drive.pulse.steps { break; }
+            if step == 0 && drive.pulse.active_steps > 0 && drive.pulse.torque_nm != 0.0 {
+                result.response = if result.worst_overlap.is_some() {
+                    Response::InitiallyOverlapping
+                } else { Response::NoImpulseObserved };
+            }
             let torque = [drive.pulse.load(step), 0.0];
             let inv = std::array::from_fn::<_, 2, _>(|i| {
                 1.0 / (drive.inertia_kg_m2[i] + drive.damping_nm_s[i] * dt)
@@ -331,6 +352,9 @@ impl Pair<'_> {
             let closing = |c: &Constraint, v| -dot(c.jacobian_m, v) - c.gap_mm.max(0.0) * 0.001 / dt;
             if let Some(c) = constraints.iter().find(|c| closing(c, velocity) > 0.0) {
                 velocity = project(&constraints, velocity, inv, dt);
+                if result.response == Response::NoImpulseObserved {
+                    result.response = Response::ImpulsesObserved;
+                }
                 result.impulse_steps += 1;
                 result.first_binding.get_or_insert(ContactEvent {
                     step, teeth: c.teeth, angles_rad: angles, depth_mm: (-c.gap_mm).max(0.0),

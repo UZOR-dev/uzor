@@ -114,8 +114,8 @@ pub struct Take {
 }
 
 impl Take {
-    /// Validate against the stored source, even after the active design changed.
-    /// For use as current evidence also compare against the live revision.
+    /// Validate the stored samples using a trusted assembly at this revision.
+    /// Passing a newer active assembly rejects the historical take as stale.
     pub fn replay(&self, active: &Assembly) -> Result<(), Error> {
         if active.revision() != &self.revision { return Err(Error::StaleRevision); }
         let fresh = Train::new(active, self.rig.clone())?.simulate(self.loads)?;
