@@ -52,6 +52,8 @@ impl Source {
 struct Session {
     id: String,
     device: device::Device,
+    // Frozen once per mount. The current report and its IDs change on input.
+    load_failure: Value,
     earliest: Value,
     guest: Box<dyn Guest>,
     source: Value,
@@ -87,7 +89,7 @@ impl Session {
         }
         let viewport = device.size();
         let mut session = Self {
-            id:device::identity(), device, earliest:Value::Null,
+            id:device::identity(), device, load_failure:Value::Null, earliest:Value::Null,
             guest:open()?,source,case, viewport, report:Value::Null, size:(0,0),
             manual:0, next_delta_ms:0, ids_only, blurred:None,
         };
@@ -96,7 +98,14 @@ impl Session {
         if session.position()!=0 || !session.report["a"].is_object() || !session.report["b"].is_object() {
             return Err(format!("cannot mount pair: {}",session.report["missing"]));
         }
+        session.load_failure=session.failure_at("load");
         Ok(session)
+    }
+
+    fn failure_at(&self,phase:&str)->Value {
+        if !self.earliest.is_object() {return Value::Null;}
+        json!({"phase":phase,"position":self.position(),"first":self.earliest,
+            "frame_ids":self.report["pixels"]["frame_ids"]})
     }
 
     fn execute(&mut self, mut cmd: Value) -> Result<(),String> {
