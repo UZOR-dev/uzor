@@ -226,7 +226,7 @@ impl Human {
                 ("HTML · прототип".to_string(),short(&peer["document"],36),"#ffd284")
             }else if peer["ready"]==true{
                 (format!("{} · {} · {}",short(&id["kind"],10),short(&id["product"],16),short(&id["renderer"],12)),
-                    format!("rev {}   dirty {}   build {}",short(&id["revision"],8),short(&id["dirty_fingerprint"],7),
+                    format!("pin OK   rev {}   dirty {}   build {}",short(&id["revision"],8),short(&id["dirty_fingerprint"],7),
                         short(&id["build_id"],10)),"#96edce")
             }else{
                 ("Ожидание гостя".into(),format!("{} мс · часы остановлены",peer["waiting_ms"].as_u64().unwrap_or(0)),"#b8daff")

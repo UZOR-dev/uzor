@@ -39,7 +39,7 @@ pub(super) struct Pointer {
     pressed: Option<Action>,
     // A pointer pressed in an empty gutter must not become a fresh guest
     // press or a host button click when it crosses a boundary.
-    down: bool,
+    pub(super) down: bool,
 }
 
 fn inside(r: Rect, pos: Point) -> bool {

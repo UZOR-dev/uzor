@@ -268,13 +268,21 @@ impl Viewer {
             d.label(&format!("#{}    {}   /   {}",first["seq"],show(&first["step_id"],16),show(&first["field"],25)),244.,y+62.,14,DIFF);
             let expectation = if first["has_expectation"]==true {
                 format!("Ожидалось    {}",show(&first["expected"],14))
+            } else if first["at"].is_string() {
+                if first["point"].is_object(){
+                    format!("({},{})",first["point"]["x"],first["point"]["y"])
+                }else{String::new()}
             } else if let Some(expected)=s.step_expectation() {
                 format!("Ожидание шага    {}",show(expected,14))
             } else { String::new() };
             d.label(&format!("A   {}       B   {}       {}",show(&first["a"],12),
                 show(&first["b"],12),expectation),690.,y+62.,13,INK);
-            if first["seq"]==0 {
-                button(d,A::Seek(0),w-179.,y+12.,158.,"К началу",true);
+            let checkpoint=if first["seq"]==0 {Some(0)}
+                else if first["at"]=="checkpoint" && first["seq"]!=s.report["first"]["seq"] {
+                    s.case["steps"].as_array().unwrap().iter().position(|v|v["id"]==first["step_id"]).map(|i|i+1)
+                }else{None};
+            if let Some(at)=checkpoint {
+                button(d,A::Seek(at),w-179.,y+12.,158.,if at==0{"К началу"}else{"К расхождению"},true);
                 if s.report["first"].is_object() {
                     button(d,A::First,w-179.,y+47.,158.,"К событию",false);
                 }

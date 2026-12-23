@@ -38,7 +38,7 @@ pub fn selected()->Result<Option<Adapter>,String>{
     }
     let pin=Pin{port,slot:slot.into(),side:side.into(),identity:id.clone(),case:cfg["case"].clone()};
     Ok(Some(Adapter{pin,session:None,image:None,data:Value::Null,problem:None,
-        point:None,held:false,focused:true,serial:0,generation:0}))
+        point:None,held:false,blocked:false,focused:true,serial:0,generation:0}))
 }
 
 struct Snapshot{image:RgbaImage,data:Value}
@@ -89,7 +89,10 @@ fn worker(mut pin:Pin,size:(u32,u32),commands:Receiver<Value>,frames:&SyncSender
         }
         let side=pin.side.as_str();
         let obs=&r[side];
-        if !obs["interaction"]["bounds"].is_array() || !obs["state"].is_object() || obs["truncated"]==true
+        let index=usize::from(side=="b");
+        if !r["events"].is_array() || !r["position"].is_u64() || !r["clocks"][index].is_u64()
+            || r["pixels"]["frame_ids"][index].is_null() || obs["window"].is_null()
+            || !obs["interaction"]["bounds"].is_array() || !obs["state"].is_object() || obs["truncated"]==true
             || obs["missing"].as_array().is_some_and(|v|!v.is_empty()) {
             return Err("guest did not expose a complete observation".into());
         }
@@ -100,7 +103,6 @@ fn worker(mut pin:Pin,size:(u32,u32),commands:Receiver<Value>,frames:&SyncSender
             || r["width"]!=image.width || r["height"]!=image.height {
             return Err("guest image disagrees with device".into());
         }
-        let index=usize::from(side=="b");
         let data=json!({"process_id":pid,"window":obs["window"],"observation":obs,
             "seq":r["events"].as_array().map(Vec::len),"position":r["position"],"first":r["first"],
             "t_ms":r["clocks"][index],"frame_id":r["pixels"]["frame_ids"][index],
@@ -122,7 +124,7 @@ fn worker(mut pin:Pin,size:(u32,u32),commands:Receiver<Value>,frames:&SyncSender
 
 pub struct Adapter{
     pin:Pin,session:Option<Link>,image:Option<preview::Frame>,data:Value,problem:Option<String>,
-    point:Option<(f64,f64)>,held:bool,focused:bool,serial:u64,generation:u64,
+    point:Option<(f64,f64)>,held:bool,blocked:bool,focused:bool,serial:u64,generation:u64,
 }
 
 impl Adapter{
@@ -169,7 +171,11 @@ impl Adapter{
     }
 
     fn pointer(&mut self,i:WorkspaceInput)->Result<(),String>{
-        if self.image.is_none(){self.point=i.point;return Ok(());}
+        // A press that began before the first verified frame never becomes
+        // a click on a widget that appeared underneath the pointer.
+        if self.image.is_none() || self.blocked{
+            self.blocked=i.down;self.point=i.point;return Ok(());
+        }
         if i.overlay || (self.held && i.point.is_none()){
             if self.focused {
                 self.input("blur",json!({}),0)?;
@@ -190,6 +196,10 @@ impl Adapter{
 }
 
 impl Workspace for Adapter{
+    fn project(&self,c:&mut dyn RenderContext,view:Rect)->bool{
+        if let Some(frame)=&self.image{frame.paint(c,view);}
+        true
+    }
     fn paint(&mut self,c:&mut dyn RenderContext,i:WorkspaceInput)->WorkspaceOutput{
         let mut out=WorkspaceOutput::default();
         if self.pin.slot!=i.product.id(){return out;}
@@ -250,7 +260,7 @@ impl Workspace for Adapter{
 
     fn suspend(&mut self){
         self.session=None;self.image=None;self.data=Value::Null;self.problem=None;
-        self.point=None;self.held=false;self.focused=true;
+        self.point=None;self.held=false;self.blocked=false;self.focused=true;
     }
     fn key(&mut self,k:&uzor_framework::KeyInput,flyout:bool){
         if flyout||!self.focused||self.image.is_none()||k.state!=uzor_framework::KeyState::Down{return;}

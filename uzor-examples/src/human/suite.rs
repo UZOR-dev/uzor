@@ -53,6 +53,8 @@ pub struct WorkspaceOutput{
 }
 pub trait Workspace{
     fn control(&mut self,_:&Value)->Result<(),String>{Err("guest has no scripted controls".into())}
+    /// Return true when the last guest frame was projected without new input.
+    fn project(&self,_:&mut dyn RenderContext,_:Rect)->bool{false}
     fn paint(&mut self,c:&mut dyn RenderContext,input:WorkspaceInput)->WorkspaceOutput;
     fn flyout(&mut self,c:&mut dyn RenderContext,input:WorkspaceInput)->Vec<WorkspaceTarget>;
     fn activate(&mut self,id:&str)->bool;
@@ -73,6 +75,7 @@ pub(super) struct Guest{
     pub cover:Cell<Option<Rect>>,
     pub popup:bool,
     pub input:WorkspaceInput,
+    pub live:bool,
     pub drag:Option<(f64,f64)>,
     pub failed:bool,
     serial:Cell<u64>,
@@ -87,7 +90,12 @@ impl Guest{
         if self.view.get().is_none() || self.popup || self.cover.get().is_some(){
             return Err("guest is not active".into());
         }
-        self.native.as_mut().ok_or("no mounted guest")?.get_mut().control(cmd)
+        self.native.as_mut().ok_or("no mounted guest")?.get_mut().control(cmd)?;
+        if cmd["action"]=="reconnect"{
+            self.view.set(None);
+            *self.output.get_mut()=Default::default();
+        }
+        Ok(())
     }
 
     pub fn peer(&self)->Value{
@@ -198,6 +206,17 @@ impl Guest{
         }
         v
     }
+    pub fn tag(&self)->Value{
+        let mut v=self.status();
+        if let Some(peer)=v["peer"].as_object_mut(){
+            if let Some(frame)=peer.get_mut("frame").and_then(Value::as_object_mut){
+                frame.remove("observation");
+                frame.remove("capabilities");
+                frame.remove("first");
+            }
+        }
+        v
+    }
     pub fn status(&self)->Value{
         let r=self.view.get().map(|(r,k)|[r.x,r.y,r.width,r.height,k]);
         let size=self.view.get().map(|(r,k)|[(r.width/k).round() as u32,(r.height/k).round() as u32]);
@@ -211,6 +230,7 @@ impl Guest{
             "windows":if self.product==Product::Multi{self.behind.len()+1}else{1},"renderer":renderer,"host_renderer":outer,"widget":self.popup})
     }
     pub fn paint(&self,c:&mut dyn RenderContext,view:Rect,k:f64,active:bool){
+        if !self.live && self.native.as_ref().is_some_and(|n|n.borrow().project(c,logical(view,k))){return;}
         if active{self.view.set(Some((view,k)));}
         let Some(n)=&self.native else{return;};
         let mut input=self.input;

@@ -77,7 +77,8 @@ impl Bundle<'_> {
         if changed {
             let hits=&r["hits"];
             let point=hits["examples"].get(0).ok_or("missing first hit difference")?;
-            if !hits["sampled"].is_u64() || app.frame("hits").is_none(){
+            if !hits["sampled"].is_u64() || !point["x"].is_number() || !point["y"].is_number()
+                || point.get("a").is_none() || point.get("b").is_none() || app.frame("hits").is_none(){
                 return Err("missing changed hit map or sample count".into());
             }
             f["hit_summary"]=json!({"changed":hits["changed"],"sampled":hits["sampled"],"examples":[point]});
@@ -86,7 +87,7 @@ impl Bundle<'_> {
             for key in ["cells_a","cells_b"] { f[key]=cells(&r[key])?.clone(); }
             self.remaining=self.remaining.checked_sub(f.to_string().len()).ok_or("frame budget exceeded")?;
         }
-        if app.frame("a").is_some() || app.frame("b").is_some() || !f["cells_a"].is_array() {
+        if app.frame("a").is_some() || app.frame("b").is_some() || !f["cells_a"].is_array() || changed {
             for layer in guest::LAYERS {
                 let Some(bytes)=app.frame(layer) else {
                     if matches!(layer,"a"|"b") { return Err(format!("missing guest plane {layer}")); }
