@@ -16,6 +16,71 @@ html,body,#boring{width:100%;height:100%;margin:0;display:block;overflow:hidden;
 // Transport only. All application state, drawing and event routing live in Rust.
 const template='<!doctype html>\n'+document.documentElement.outerHTML;
 const canvas=document.getElementById('boring');
+// Passive page and local video transports. The layout and controls belong to Uzor.
+let site;
+window.uzorThreadSite=(url,x,y,w,h)=>{
+    if(!url){
+        if(site){site.remove();site=null;}
+        return;
+    }
+    if(!site){
+        const src=new URL(url);
+        if(src.protocol!=='https:'||src.username||src.password)return;
+        site=document.createElement('iframe');
+        site.title='Просмотр ссылки';
+        site.setAttribute('sandbox','');
+        site.setAttribute('credentialless','');
+        site.referrerPolicy='no-referrer';
+        site.src=src.href;
+        document.body.appendChild(site);
+    }
+    Object.assign(site.style,{position:'fixed',border:'0',background:'white',left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+};
+let clip, buffer, lastFrame, waitingForFile=false;
+function releaseClip(){
+    if(clip){clip.pause();URL.revokeObjectURL(clip.src);}
+    clip=buffer=lastFrame=undefined;
+    waitingForFile=false;
+}
+window.uzorThreadClock=duration=>{
+    if(waitingForFile)return -2;
+    if(!clip)return -1;
+    const value=duration?clip.duration:clip.currentTime;
+    return Number.isFinite(value)?value*1000:0;
+};
+window.uzorThreadFile=()=>{
+    const input=document.createElement('input');
+    input.type='file';input.accept='video/*';
+    input.oncancel=()=>{waitingForFile=false;};
+    input.onchange=()=>{
+        if(!input.files.length){waitingForFile=false;return;}
+        releaseClip();
+        const v=clip=document.createElement('video');
+        v.muted=true;v.playsInline=true;v.loop=true;
+        v.src=URL.createObjectURL(input.files[0]);
+        v.onerror=()=>{if(v===clip)releaseClip();};
+        const c=document.createElement('canvas');c.width=480;c.height=270;
+        buffer=c.getContext('2d',{willReadFrequently:true});
+        v.play().catch(()=>{});
+    };
+    waitingForFile=true;
+    input.click();
+};
+window.uzorThreadPlay=(play,ms)=>{
+    if(ms===-2){releaseClip();return;}
+    if(!clip)return;
+    if(ms>=0)clip.currentTime=ms/1000;
+    if(play)clip.play().catch(()=>{});else clip.pause();
+};
+window.uzorThreadFrame=()=>{
+    if(!clip||clip.readyState<2)return lastFrame||new Uint8Array();
+    const scale=Math.min(480/clip.videoWidth,270/clip.videoHeight);
+    const w=clip.videoWidth*scale,h=clip.videoHeight*scale;
+    buffer.fillStyle='#10141e';buffer.fillRect(0,0,480,270);
+    buffer.drawImage(clip,(480-w)/2,(270-h)/2,w,h);
+    lastFrame=new Uint8Array(buffer.getImageData(0,0,480,270).data.buffer);
+    return lastFrame;
+};
 function save(blob,name){
     const link=document.createElement('a');
     link.download=name; link.href=URL.createObjectURL(blob); link.click();

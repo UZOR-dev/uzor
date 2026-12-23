@@ -20,6 +20,75 @@ fn work(h:&mut Host<Boring>,op:W){
     if page(h).work.transition.is_some(){h.advance(0.21);h.advance(0.02);}
 }
 #[test]
+fn live_message_keeps_one_model_across_reparenting(){
+    use story::{Act,Place};
+    let mut app=Boring::open(None).unwrap();app.browse("thread").unwrap();
+    let mut h=open(app);
+    for a in [Act::Period,Act::Metric,Act::Row(2)]{work(&mut h,W::Story(a));}
+    for target in [Place::Side,Place::Dock,Place::Text]{
+        let r=rect(&h,A::Work(W::Story(Act::Grip)));
+        let dest=page(&h).story.regions.borrow().iter().rev().find(|(p,_)|*p==target).unwrap().1;
+        drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(dest.center_x(),dest.center_y()));
+        let t=page(&h).work.thread().unwrap();
+        assert_eq!((t.place,t.widget,t.period,t.metric,t.row),(target,3,1,1,2));
+        assert_eq!(page(&h).hits.iter().filter(|(a,_)|*a==A::Work(W::Story(Act::Grip))).count(),1);
+        let reopened=Boring::open(Some(&page(&h).project().to_string())).unwrap();
+        assert_eq!(reopened.work.thread(),Some(t));
+    }
+    work(&mut h,W::Story(Act::Reader(0)));
+    work(&mut h,W::Story(Act::Reader(3)));
+    work(&mut h,W::Story(Act::Row(1)));
+    work(&mut h,W::Story(Act::Dismiss));
+    assert_eq!(page(&h).work.thread().unwrap().row,1);
+    let mut broken=page(&h).project();
+    broken["app"]["canvas"]["thread"]["row"]=json!(9);
+    assert!(Boring::open(Some(&broken.to_string())).is_err());
+}
+#[test]
+fn message_wraps_a_link_and_opens_it_only_on_request(){
+    let mut app=Boring::open(None).unwrap();app.browse("thread").unwrap();
+    let mut h=open(app);
+    work(&mut h,W::Compose(1));
+    assert!(matches!(page(&h).work.typing,Some((W::Compose(1),_))));
+    for (code,text) in [(KeyCode::A,Some("Тест **ссылки** [источник](https://example.invalid/page) в сообщении".to_owned())),(KeyCode::Enter,None)]{
+        send(&mut h,[InputEvent::Key(KeyInput{code,text,mods:ModifierKeys::default(),state:KeyState::Down})]);
+        h.advance(0.02);
+    }
+    h.advance(0.06);
+    let chat=&page(&h).work.live[&1];
+    assert_eq!(chat.messages.len(),1,"draft {:?}",chat.draft);
+    assert!(chat.messages[0].1.contains("https://"),"{:?}",chat.messages);
+    assert!(page(&h).thread_state()["reader"].is_null());
+    assert!(page(&h).hits.iter().any(|(a,_)|*a==A::Work(W::Story(story::Act::Reader(10)))),"{}",page(&h).thread_state());
+    work(&mut h,W::Story(story::Act::Reader(10)));
+    assert_eq!(page(&h).thread_state()["reader"],10);
+    work(&mut h,W::Story(story::Act::Dismiss));
+    assert!(page(&h).thread_state()["reader"].is_null());
+}
+#[test]
+fn style_editor_updates_all_split_levels_and_the_next_split(){
+    let mut app=Boring::open(None).unwrap();app.browse("thin").unwrap();
+    let mut h=open(app);
+    for a in [W::Run,W::Style,W::LayoutStyle,W::Fitting(0,0),W::Fitting(1,2),W::Fitting(2,0),W::Outside(1)]{work(&mut h,a);}
+    let c=page(&h).work.doc.canvas.as_ref().unwrap();
+    let Some(canvas::Tile::Split{seam,second,..})=&c.root else{panic!()};
+    let canvas::Tile::Split{seam:inner,..}=second.as_ref()else{panic!()};
+    for s in [&c.seam,seam,inner]{assert_eq!((s.width,s.gap,s.hit,s.fold_on_drag),(0,0,20,true));}
+    assert!(page(&h).review()["round_trip"].as_bool().unwrap());
+}
+#[test]
+fn settings_backdrop_dismisses_without_changing_the_project(){
+    let mut h=open(Boring::open(None).unwrap());
+    work(&mut h,W::Example);
+    let before=page(&h).project();
+    work(&mut h,W::Style);
+    assert_eq!(page(&h).work.overlay,Overlay::Style);
+    work(&mut h,W::Outside(2));
+    assert_eq!(page(&h).work.overlay,Overlay::None);
+    assert_eq!(page(&h).project(),before);
+}
+
+#[test]
 fn widget_input_and_project_round_trip(){
     use uzor_office::calculator::Key;
     let mut h=open(Boring::open(None).unwrap());

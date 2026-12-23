@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;8]=[
+pub(super) const SAMPLES:[Sample;13]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -17,6 +17,11 @@ pub(super) const SAMPLES:[Sample;8]=[
     Sample{key:"inbox",name:"Переписка",pattern:Some(0),hint:"Смени канал, напиши сообщение. Сравни переписку и общую заметку."},
     Sample{key:"terminal",name:"Терминал",pattern:Some(1),hint:"Выбери график и смени интервал. Проверь, куда направлена общая команда."},
     Sample{key:"network",name:"Карта сети",pattern:Some(2),hint:"Смени узел на карте и переключи соединение. Все действия локальные."},
+    Sample{key:"thread",name:"График в чате",pattern:None,hint:"Потяни график за шесть точек. Внизу появятся места для вставки. Нажми + для добавления видео или ссылки."},
+    Sample{key:"thin",name:"Линия 1 px",pattern:None,hint:"Тяни стык до края, чтобы свернуть боковую панель. Верни её движением от края."},
+    Sample{key:"flush",name:"Без зазора",pattern:None,hint:"Подведи курсор к границе панелей. Перетащи её к краю или обратно."},
+    Sample{key:"thread-phone",name:"Чат · сбоку",pattern:None,hint:"Открой материалы справа. Нажми слева от панели для возврата."},
+    Sample{key:"thread-sheet",name:"Чат · снизу",pattern:None,hint:"Открой материалы снизу. Перетащи график из сообщения в шторку и обратно."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -53,6 +58,8 @@ impl Boring{
             })?;
         let panel=|kind|s.doc.panels.iter().find(|p|p.kind==kind).map(|p|p.id);
         Some(match SAMPLES[index].key{
+            "thread"|"thread-phone"|"thread-sheet"=>("Перенеси график в материалы",s.thread()?.place==story::Place::Side),
+            "thin"|"flush"=>("Сверни левую панель за край",matches!(s.doc.canvas.as_ref()?.root,Some(canvas::Tile::Split{mode:canvas::Mode::Collapsed,..}))),
             "field-pair"=>{
                 let (a,b)=(panel(14)?,panel(18)?);
                 ("Найди расхождение в датах",s.route(a)==1&&s.route(b)==1)
@@ -87,11 +94,11 @@ impl Boring{
     pub fn browse(&mut self,key:&str)->Result<(),String>{
         let index=if key.is_empty(){0}else{sample(key).ok_or("unknown template")?};
         let item=&SAMPLES[index];
-        let op=if let Some(k)=item.pattern{W::Pattern(k)}else{
-            W::Case(atlas::CASES.iter().position(|c|c.key==item.key).ok_or("missing study")?)
-        };
         let mut preview=Workshop{active:true,standalone:true,welcome:false,..Workshop::default()};
-        preview.apply(op,&self.jobs);
+        if let Some(k)=item.pattern{preview.apply(W::Pattern(k),&self.jobs);}
+        else if let Some(i)=atlas::CASES.iter().position(|c|c.key==item.key){preview.apply(W::Case(i),&self.jobs);}
+        else{story::sample(&mut preview,item.key);}
+        self.reset_thread();
         preview.past.clear();
         let mut original=std::mem::replace(&mut self.work,preview);
         if let Some(b)=&mut self.browsing{b.index=index;}

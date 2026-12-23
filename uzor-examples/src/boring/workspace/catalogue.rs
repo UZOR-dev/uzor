@@ -14,6 +14,21 @@ fn ribbon(d:&mut Draw<'_>,x:f64,y:f64){
 }
 
 fn thumb(d:&mut Draw<'_>,k:usize,r:Rect){
+    if k>=8{
+        let (x,y,w,h)=(r.x,r.y,r.width,r.height);
+        d.rect(if k==9||k==10{"#d3d8e6"}else{"#101216"},x,y,w,h,4.);
+        if k==9||k==10{
+            for j in 0..3{
+                d.rect(if j==1{PAPER}else{"#d3d8e6"},x+[0.,0.21,0.70][j]*w,y,[0.21,0.49,0.30][j]*w,h,1.);
+            }
+            if k==9{for u in [0.21,0.7]{d.rect("#6c7594",x+u*w,y,1.,h,0.);}}
+        }else{
+            for j in 0..4{d.rect(if j<2{"#4983ed"}else{"#ffae61"},x+4.,y+h*(0.14+j as f64*0.19),w*[0.15,0.34,0.48,0.53][j],h*0.11,1.);}
+            if k==12{d.rect("#424558",x,y+h*0.52,w,h*0.48,2.);}
+            else{d.rect("#424558",x+w*0.68,y,w*0.32,h,2.);}
+        }
+        return
+    }
     if k>=4{
         super::patterns::miniature(d,[7,0,1,2][k-4],r);
         return;
@@ -63,26 +78,27 @@ impl Boring{
             ribbon(d,20.,24.);
             d.label("Uzor Boring",55.,33.,21,PAPER);
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
-            let line=((h-217.)/8.).clamp(31.,64.);
-            let mut y=114.;
-            for (i,item) in SAMPLES.iter().enumerate(){
-                if i%4==0{
-                    d.label(if i==0{"ИЗ ИССЛЕДОВАНИЯ"}else{"ПРИЛОЖЕНИЯ"},21.,y+14.,11,MUTED);
-                    y+=28.;
+            let line=((h-228.)/SAMPLES.len() as f64).clamp(18.,48.);
+            let mut y=111.;
+            for i in [8,9,10,11,12,4,5,6,7,0,1,2,3]{
+                let item=&SAMPLES[i];
+                let heading=match i{8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
+                if !heading.is_empty(){
+                    d.label(heading,21.,y+10.,11,MUTED);y+=18.;
                 }
                 let hot=d.hit(A::Work(W::Pick(i)),9.,y,side-18.,line-1.);
                 if index==i||hot{
                     d.rect(if index==i{"#38394e"}else{"#292c3b"},9.,y,side-18.,line-2.,7.);
-                    if index==i{d.rect(ACCENT,9.,y+8.,3.,line-18.,1.);}
+                    if index==i{d.rect(ACCENT,9.,y+4.,3.,line-10.,1.);}
                 }
-                let hh=(line-10.).min(34.);
+                let hh=(line-6.).min(34.);
                 thumb(d,i,Rect::new(20.,y+(line-hh)/2.-1.,47.,hh));
                 d.label(item.name,79.,y+line/2.-1.,14,if i==index||hot{PAPER}else{"#d6d9e8"});
                 y+=line;
             }
             d.rect("#393b4a",16.,h-44.,side-32.,1.,0.);
             if d.hit(A::Work(W::Atlas),10.,h-42.,side-20.,41.){d.rect("#393b4a",10.,h-42.,side-20.,41.,6.);}
-            d.label("Архив разборов",21.,h-22.,14,PAPER);
+            d.label("Все эскизы",21.,h-22.,14,PAPER);
             d.end(&atlas::CASES.len().to_string(),side-21.,h-22.,14,ACCENT);
             d.label(sample.name,side+pad,25.,21,INK);
             if let Some((goal,met))=self.check_sample(){
@@ -98,7 +114,7 @@ impl Boring{
             if w>340.{ribbon(d,12.,14.);}
             let start=if w>340.{45.}else{3.};
             let cell=(w-start-38.)/4.;
-            for (i,(cmd,name)) in [(W::New,"С нуля"),(W::Atlas,"Архив"),(W::Breakdown,"Разбор"),(W::Run,"Правка")].into_iter().enumerate(){
+            for (i,(cmd,name)) in [(W::New,"С нуля"),(W::Atlas,"Эскизы"),(W::Breakdown,"Разбор"),(W::Run,"Правка")].into_iter().enumerate(){
                 btn(d,cmd,Rect::new(start+cell*i as f64,6.,cell-2.,35.),name,if i==3{BLUE}else{RAIL},PAPER);
             }
             btn(d,W::Close,Rect::new(w-37.,6.,34.,35.),"×",RAIL,PAPER);
@@ -119,7 +135,7 @@ impl Boring{
             let y=h-foot;
             let tx=x+if wide{0.}else{11.};
             if small{
-                let hint=["Выбери поле и разверни документ.","Перемести сделку между стадиями.","Веди по графику, открой операции.","Тяни точку вверх и вниз.","Поставь передачу на паузу.","Смени канал в списке панелей.","Смени период на графике.","Смени узел на карте."][index];
+                let hint=sample.hint;
                 d.label(&short(hint,w-18.,13.),tx,y+17.,13,INK);
                 if let Some((goal,met))=self.check_sample(){
                     d.label(if met{"Проверка пройдена"}else{goal},tx,y+39.,12,if met{JADE}else{BLUE});
@@ -144,6 +160,7 @@ impl Boring{
         let top=y+(h-y-hh)*0.45;
         let end=x+ww;
         let bottom=top+hh;
+        dismiss_area(d,w,h,y,Rect::new(x,top,ww,hh));
         d.rect(PAPER,x,top,ww,hh,12.);
         d.label("Разбор проекта",x+17.,top+24.,18,INK);
         text(d,W::Close,end-51.,top+8.,39.,"×",false);

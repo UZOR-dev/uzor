@@ -26,6 +26,7 @@ pub(super) type Id=u32;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Command{
+    Fitting(usize,usize),LayoutStyle,Outside(u8),Story(super::story::Act),
     Split(u32,bool),Cross(u32),Rail(u32),Band(usize),ToolAction(usize,usize),Ink,Pen,Erase,Canvas,
     #[cfg(feature="boring-inspection")]
     Audit(usize),
@@ -48,6 +49,10 @@ use Command as W;
 impl Command{
     pub fn path(self)->String{
         let key=match self{
+            W::Fitting(i,v)=>format!("canvas/style/{}/{v}",canvas::STYLE_ROWS[i].0),
+            W::LayoutStyle=>"canvas/style".into(),
+            W::Outside(i)=>format!("dismiss/{i}"),
+            W::Story(a)=>format!("panel/thread/{}",a.path()),
             W::Split(path,_)=>format!("canvas/split/{path}"),
             W::Cross(path)=>format!("canvas/cross/{path}"),
             W::Rail(path)=>format!("canvas/rail/{path}"),
@@ -113,11 +118,15 @@ impl Command{
         };
         format!("work/{key}")
     }
-    pub fn drag(self)->bool{matches!(self,W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
+    pub fn drag(self)->bool{matches!(self,W::Story(a) if a.drag())||matches!(self,W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
     pub fn label(self,w:&Workshop)->String{
         #[cfg(feature="boring-inspection")]
         if let W::Audit(i)=self{return super::inspection::label(i).to_owned()}
         match self{
+            W::Fitting(i,v)=>canvas::STYLE_ROWS[i].2[v].into(),
+            W::LayoutStyle=>"Стыки и панели".into(),
+            W::Outside(_)=>"Закрыть по фону".into(),
+            W::Story(a)=>a.label().into(),
             W::Split(path,_)=>format!("Изменить пропорцию · {path}"),
             W::Cross(path)=>format!("Изменить обе оси · {path}"),
             W::Rail(_)=>"Свернуть или раскрыть сайдбар".into(),
@@ -520,6 +529,10 @@ impl Workshop{
             }
             W::Gallery=>self.overlay=Overlay::Gallery,
             W::Style=>self.overlay=Overlay::Style,
+            W::LayoutStyle|W::Fitting(..)=>{
+                if let (W::Fitting(k,v),Some(c))=(a,self.doc.canvas.as_mut()){c.style_set(k,v);}
+                self.overlay=Overlay::Style;self.overlay_page=1;
+            }
             W::StyleSet(k,v)=>{if k==3{self.doc.seams=[None;3];}self.doc.style[k]=v;self.overlay=Overlay::Style;}
             W::Pattern(k)=>self.pattern(k),
             W::Hide(id)=>if self.visible().count()>1{

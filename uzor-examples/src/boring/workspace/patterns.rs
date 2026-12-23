@@ -112,26 +112,46 @@ impl Boring{
     pub(super) fn style_editor(&self,d:&mut Draw<'_>,r:Rect){
         let s=&self.work;
         let (x,y,w,h)=(r.x,r.y,r.width,r.height);
-        d.rect(PAPER,x,y,w,h,14.);
-        d.label("Устройство окна",x+16.,y+23.,18,INK);
-        text(d,W::Close,r.right()-86.,y+7.,74.,"Готово",true);
-        let step=((h-87.)/5.).min(73.);
-        text(d,W::Chrome,x+9.,r.bottom()-40.,w-18.,"Кнопки, захват и стыки",true);
-        let left=if w>478.{125.}else{9.};
-        for (k,name) in ["Заголовок","Инструменты","Панели","Разделитель","Прокрутка"].iter().enumerate(){
-            let a=STYLE_TEXT[k];
-            let cell=(w-left-9.)/a.len() as f64;
-            let v=y+48.+k as f64*step;
-            let row=if left<20.&&step>44.{19.}else{0.};
-            let bh=(step-row-5.).min(39.);
-            if row>0.||left>20.{d.label(name,x+13.,v+if row>0.{8.}else{bh/2.},13,DIM);}
-            for (j,label) in a.iter().enumerate(){
-                let active=s.doc.style[k]==j;
-                let label=if cell<101.&&k==0{["ОС","Общий","Стекло","Фон"][j]}else{*label};
-                btn(d,W::StyleSet(k,j),Rect::new(x+left+j as f64*cell,v+row,cell-4.,bh),label,
-                    if active{BLUE}else{SOFT},if active{PAPER}else{INK});
+        let narrow=w<475.;
+        let small=h<278.;
+        let head=if small{34.}else{54.};
+        let foot=if small{29.}else{49.};
+        let step=(h-head-foot)/5.;
+        d.rect("#16253922",x-3.,y+3.,w+6.,h+4.,15.);
+        d.rect(PAPER,x,y,w,h,12.);
+        let layout=s.doc.canvas.as_ref().filter(|_|s.overlay_page==1);
+        d.label(if layout.is_some(){"Панели"}else if narrow{"Окно"}else{"Настройки окна"},x+16.,y+head/2.,17,INK);
+        if s.doc.canvas.is_some(){
+            let (action,label)=if layout.is_some(){(W::Style,"Окно")}else{(W::LayoutStyle,"Стыки")};
+            text(d,action,r.right()-164.,y+(head-32.)/2.,73.,label,false);
+        }
+        text(d,W::Close,r.right()-84.,y+(head-32.)/2.,70.,"Готово",false);
+        for (k,name) in ["Заголовок","Инструменты","Панели","Стыки","Прокрутка"].iter().enumerate(){
+            let (_,row,values)=canvas::STYLE_ROWS[k];
+            let (name,labels)=if layout.is_some(){(row,values)}else{(*name,STYLE_TEXT[k])};
+            let top=y+head+k as f64*step;
+            let wrap=narrow&&step>42.;
+            let label=if wrap{17.}else{0.};
+            let left=if narrow{12.}else{142.};
+            let area=Rect::new(x+left,top+label+2.,w-left-14.,(step-label-4.).clamp(12.,35.));
+            if wrap||!narrow{d.label(name,x+16.,if wrap{top+8.}else{area.center_y()},13,DIM);}
+            d.rect("#eff1f5",area.x,area.y,area.width,area.height,7.);
+            let cell=(area.width-4.)/labels.len() as f64;
+            for (j,caption) in labels.iter().enumerate(){
+                let u=area.x+2.+j as f64*cell;
+                let (active,cmd)=if let Some(c)=layout{(c.style_index(k)==Some(j),W::Fitting(k,j))}
+                    else{(s.doc.style[k]==j,W::StyleSet(k,j))};
+                let hot=d.hit(A::Work(cmd),u,area.y,cell,area.height);
+                if active||hot{d.rect(if active{PAPER}else{"#e0e5f0"},u,area.y+2.,cell,area.height-4.,5.);}
+                let t=if layout.is_none()&&cell<96.&&k==0{["ОС","Общий","Стекло","Фон"][j]}else{*caption};
+                d.mid(t,u+cell/2.,area.center_y(),if small{11}else{13},if active{BLUE}else{INK});
             }
         }
+        let v=r.bottom()-foot;
+        d.rect(LINE,x+1.,v,w-2.,1.,0.);
+        let hot=d.hit(A::Work(W::Chrome),x+4.,v+2.,w-8.,foot-5.);
+        d.label("Кнопки и области захвата",x+16.,v+foot/2.,14,if hot{BLUE}else{INK});
+        d.end("›",r.right()-19.,v+foot/2.,22,DIM);
     }
 
     pub(super) fn gallery(&self,d:&mut Draw<'_>,r:Rect,popup:bool){

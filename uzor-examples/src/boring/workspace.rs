@@ -23,6 +23,13 @@ const NIGHT:&str="#20233a";
 const MINT:&str="#8ef1d4";
 const HUES:[&str;21]=[BLUE,JADE,"#cb6634","#864abc","#2380b7","#a9761f","#3d7661","#20628c","#4e60d4","#113042","#007c75","#346e9c","#4180bf","#207a79","#247c9b","#6b66bc","#415672","#397eb8","#bf6a36","#1a7f75","#4c53bd"];
 
+fn dismiss_area(d:&mut Draw<'_>,w:f64,h:f64,y:f64,r:Rect){
+    let edges=[(0.,y,w,r.y-y),(0.,r.bottom(),w,h-r.bottom()),
+        (0.,r.y,r.x,r.height),(r.right(),r.y,w-r.right(),r.height)];
+    for (i,(x,y,width,height)) in edges.into_iter().enumerate(){
+        if width>0.&&height>0.{d.hit(A::Work(W::Outside(i as u8)),x,y,width,height);}
+    }
+}
 fn short(s:&str,px:f64,size:f64)->String{
     let n=(px.max(0.)/(size*0.62)) as usize;
     if s.chars().count()<=n{s.into()}else if n<2{String::new()}else{format!("{}…",s.chars().take(n-1).collect::<String>())}
@@ -378,6 +385,7 @@ impl Boring{
     }
 
     fn work_widget(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
+        if self.thread_widget(d,p,r){return;}
         let s=&self.work;
         let Some(live)=s.live.get(&p.id)else{return;};
         let id=p.id;
@@ -542,13 +550,14 @@ impl Boring{
     fn work_popup(&self,d:&mut Draw<'_>,w:f64,h:f64,y:f64){
         let s=&self.work;
         d.hits.retain(|(a,_)|matches!(a,A::Tab(_)|A::Back|A::Forward|A::Refresh|A::ExitWeb|A::Home));
-        d.rect("#161d3a6e",0.,y,w,h-y,0.);
+        d.rect("#12172458",0.,y,w,h-y,0.);
         if let Overlay::Sheet(i)=s.overlay{
             let Some(p)=s.doc.get(i)else{return;};
             let width=(w-10.).min(480.);
             let height=(h-y-12.).min(620.);
             let x=w-width-5.;
             let v=h-height-6.;
+            dismiss_area(d,w,h,y,Rect::new(x,v,width,height));
             d.rect(PAPER,x,v,width,height,12.);
             mark(d,p.kind,x+12.,v+10.);
             d.label(&short(&p.name,width-115.,16.),x+44.,v+22.,16,INK);
@@ -560,16 +569,26 @@ impl Boring{
             self.panel_body(d,p,Rect::new(x+6.,top,width-12.,v+height-top-7.));
             return;
         }
-        if s.overlay==Overlay::Chrome{self.chrome_editor(d,Rect::new(6.,y+6.,w-12.,h-y-12.));return;}
         if s.overlay==Overlay::Breakdown{self.review_view(d,w,h,y);return;}
-        if s.overlay==Overlay::Atlas{self.atlas_view(d,Rect::new(6.,y+6.,w-12.,h-y-12.));return;}
-        if s.overlay==Overlay::Style{
-            let width=(w-16.).min(562.);
-            self.style_editor(d,Rect::new((w-width)/2.,y+8.,width,(h-y-16.).min(425.)));return;
-        }
-        if s.overlay==Overlay::Gallery&&h-y>=215.{
-            let width=(w-12.).min(870.);
-            self.gallery(d,Rect::new((w-width)/2.,y+6.,width,(h-y-12.).min(548.)),true);return;
+        let (width,height)=match s.overlay{
+            Overlay::Style=>(578.,if w<495.{388.}else{342.}),
+            Overlay::Chrome=>(916.,448.),
+            Overlay::Atlas=>(980.,580.),
+            Overlay::Gallery if h-y>=215.=>(870.,548.),
+            _=>(0.,0.),
+        };
+        if width>0.{
+            let width=(w-16.).min(width);
+            let height=(h-y-16.).min(height);
+            let area=Rect::new((w-width)/2.,(h+y-height)/2.,width,height);
+            dismiss_area(d,w,h,y,area);
+            match s.overlay{
+                Overlay::Style=>self.style_editor(d,area),
+                Overlay::Chrome=>self.chrome_editor(d,area),
+                Overlay::Atlas=>self.atlas_view(d,area),
+                _=>self.gallery(d,area,true),
+            }
+            return;
         }
         let width=(w-18.).min(480.);
         let x=(w-width)/2.;
@@ -578,6 +597,7 @@ impl Boring{
         let mut items:Vec<(W,String,bool)>=vec![];
         let selected=s.doc.get(s.focus);
         let title=if let Some((a,t))=s.typing.as_ref().filter(|(a,_)|!matches!(a,W::Write(_)|W::Compose(_))){
+            dismiss_area(d,w,h,y,Rect::new(x,top,width,height.min(169.)));
             d.rect(PAPER,x,top,width,height.min(169.),12.);
             d.label(if *a==W::Name{"Имя проекта"}else{"Имя панели"},x+18.,top+24.,17,INK);
             d.label(&format!("{}│",short(t,width-54.,16.)),x+18.,top+65.,16,BLUE);
@@ -647,6 +667,7 @@ impl Boring{
             Overlay::Detail(id)|Overlay::Source(id)=>{
                 let deep=matches!(s.overlay,Overlay::Source(_));
                 let hh=height.min(238.);
+                dismiss_area(d,w,h,y,Rect::new(x,top,width,hh));
                 d.rect(PAPER,x,top,width,hh,12.);
                 let Some(i)=s.selected(id,&self.jobs)else{text(d,W::Back,x+12.,top+12.,78.,"Назад",true);return;};
                 let j=&self.jobs[i];
@@ -704,6 +725,7 @@ impl Boring{
         let n=(items.len()-start).min(count).div_ceil(cols).max(1);
         let step=((space-if paging{34.}else{0.})/n as f64).min(48.);
         let hh=56.+step*n as f64+if paging{34.}else{0.};
+        dismiss_area(d,w,h,y,Rect::new(x,top,width,hh));
         d.rect(PAPER,x,top,width,hh,12.);
         d.label(title,x+15.,top+24.,16,INK);
         text(d,W::Close,x+width-49.,top+8.,39.,"×",false);

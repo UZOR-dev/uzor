@@ -67,7 +67,7 @@ fn chip_widths(d:&mut Draw<'_>,tabs:&[&Panel],c:&Canvas,available:f64)->Vec<f64>
 }
 fn shown(s:&Workshop,t:&Tile)->bool{
     match t{
-        Tile::Group{tabs,..}=>tabs.iter().any(|i|!s.hidden.contains(i)),
+        Tile::Group{tabs,..}=>tabs.iter().any(|i|!s.hidden.contains(i)&&s.thread_visible(*i)),
         Tile::Split{first,second,..}=>shown(s,first)||shown(s,second),
     }
 }
@@ -175,11 +175,19 @@ impl Boring {
         }
         let pad=if c.frame.radius==0&&c.frame.border==0{0.}else{8.};
         b=b.inset(pad);
+        if c.thread.as_ref().is_some_and(|t|t.mobile)&&b.width>414.{
+            d.rect("#353641",b.x,b.y,b.width,b.height,0.);
+            b.x=b.center_x()-207.;b.width=414.;
+        }
+        let first=d.hits.len();
         s.viewport.set(global(d,b));
         if b.width>=40.&&b.height>=32.{
-            self.canvas_body(d,b,c,&mut g);
+            if let Some(t)=c.thread.as_ref().filter(|t|t.mobile||b.width<700.){
+                self.thread_mobile(d,b,&mut g,t);
+            }else{self.canvas_body(d,b,c,&mut g);}
         }
         // Resolve focus commands against this paint, including nested hover and peek rails.
+        if c.thread.is_some(){self.thread_overlay(d,b,&mut g,first);}
         s.canvas.layout.replace(g);
         let painted=bars.into_iter().map(|(i,r,expanded)|self.canvas_bar(d,r,expanded,i,c)).collect();
         s.canvas.layout.borrow_mut().bars=painted;
@@ -235,11 +243,12 @@ impl Boring {
                 let gap=(seam.gap as f64).min(size*0.25);
                 let near=*side==Some(Side::First);
                 let rail=side.is_some()&&*mode!=Mode::Locked;
+                let edge_drag=rail&&seam.draggable&&seam.fold_on_drag;
                 let pending=s.canvas.preview(path);
                 let active=if seam.preview==Preview::Live{pending.unwrap_or(*percent)}else{*percent};
                 let mut pct=active as f64/100.;
                 let mut open=true;
-                if rail&&matches!(mode,Mode::Collapsed|Mode::Hover|Mode::Peek){
+                if rail&&matches!(mode,Mode::Collapsed|Mode::Hover|Mode::Peek)&&!(edge_drag&&pending.is_some()){
                     let was=s.canvas.layout.borrow().hover.contains(&path);
                     let width=if was{(size-gap)*(if near{pct}else{1.-pct})+gap+10.}else{24.}.min(size);
                     let area=if x{Rect::new(if near{b.x}else{b.right()-width},b.y,width,b.height)}
@@ -247,7 +256,7 @@ impl Boring {
                     open=matches!(mode,Mode::Hover|Mode::Peek)&&contains(d,area,s.pointer);
                     if open{g.hover.insert(path);}
                     else{
-                        let f=(24./(size-gap)).min(0.45);
+                        let f=((if edge_drag{2.}else{24.})/(size-gap)).min(0.45);
                         pct=if near{f}else{1.-f};
                     }
                 }
@@ -278,7 +287,7 @@ impl Boring {
                 let parent=global(d,b);
                 g.splits.insert(path,(parent,*axis,gap*d.scale));
                 let mut hot=false;
-                if open&&seam.draggable{
+                if (open||edge_drag)&&seam.draggable{
                     let r=line((seam.hit as f64).min(size*0.75));
                     let start=d.hits.len();
                     hot=d.hit(A::Work(W::Split(path,x)),r.x,r.y,r.width,r.height);
@@ -286,7 +295,8 @@ impl Boring {
                 }
                 let live=hot||pending.is_some();
                 if live||seam.width>0{
-                    let r=line(if live{(seam.width as f64).max(3.)}else{seam.width as f64});
+                    let mut r=line(if live{(seam.width as f64).max(3.)}else{seam.width as f64});
+                    if x{r.x=r.x.round();}else{r.y=r.y.round();}
                     d.rect(if live{BLUE}else{&seam.color},r.x,r.y,r.width,r.height,0.);
                 }
                 if seam.preview==Preview::Guide{
@@ -316,7 +326,10 @@ impl Boring {
                         }
                     }
                 }
-                if rail{
+                if edge_drag{
+                    let r=line((seam.hit as f64).min(size*0.75));
+                    g.rails.push(json!({"path":path,"expanded":open,"fold":"drag","rect":rect_json(global(d,r))}));
+                }else if rail{
                     let parent=if near{a}else{z};
                     let clip=d.hits.len();
                     let r=if !open{parent}else if x{Rect::new(middle-9.,b.y+b.height*0.33-16.,18.,32.)}
@@ -348,7 +361,7 @@ impl Boring {
 
     fn canvas_group(&self,d:&mut Draw<'_>,r:Rect,c:&Canvas,tabs:&[Id],active:Id,g:&mut Geometry){
         let s=&self.work;
-        let tabs:Vec<_>=tabs.iter().filter(|id|!s.hidden.contains(id)).filter_map(|id|s.doc.get(*id)).collect();
+        let tabs:Vec<_>=tabs.iter().filter(|id|!s.hidden.contains(id)&&s.thread_visible(**id)).filter_map(|id|s.doc.get(*id)).collect();
         let Some(p)=tabs.iter().find(|p|p.id==active).or(tabs.first())else{return};
         let f=c.frames.get(&p.id).unwrap_or(&c.frame);
         let border=(f.border as f64).min(r.width.min(r.height)*0.2);

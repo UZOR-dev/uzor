@@ -1,6 +1,7 @@
 //! Portable application constructor and player. This page can also be projected
 //! into another Uzor scene. It never starts another program or owns a device.
 mod chrome;
+pub(crate) mod story;
 mod collection;
 mod canvas;
 pub(crate) mod atlas;
@@ -38,6 +39,7 @@ pub(crate) struct Presentation{
 }
 
 pub struct Boring{
+    story:story::Session,
     browsing:Option<collection::Browse>,
     #[cfg(feature="boring-inspection")]
     desk:Option<Box<inspection::Desk>>,
@@ -92,7 +94,7 @@ impl Boring{
         Ok((Self{
             #[cfg(feature="boring-inspection")]
             desk:None,
-            browsing:None,work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
+            story:story::Session::default(),browsing:None,work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
             events:vec![],paused:false,channel:0,console:false,revision:0,hits:vec![],hot:None,
             pressed:None,down:false,area:Rect::new(0.,0.,0.,0.),trackers:vec![],block_click:false},recipe,study_only))
     }
@@ -117,6 +119,11 @@ impl Boring{
     }
 
     pub(crate) fn apply_work(&mut self,op:W){
+        let op=if matches!(op,W::Outside(_)){W::Close}else{op};
+        if let W::Story(act)=op{self.story_action(act);return}
+        if matches!(op,W::New|W::Case(_)|W::Example|W::Pick(_)|W::Gallery|W::Pattern(_)){
+            self.reset_thread();
+        }
         if self.collection_action(op){self.notice_at=self.clock;return;}
         let s=&mut self.work;
         let old=s.focus;
@@ -191,6 +198,7 @@ impl Scene for Boring{
     fn icon(&self,a:A,pressed:bool)->uzor::CursorIcon{self.app_icon(a,pressed)}
     fn pointer_snapshot(&self)->Value{self.app_pointer()}
     fn cancel_drag(&mut self){
+        self.story.drag=None;self.story.target=None;
         self.work.canvas.reset_gesture();
         self.pressed=None;self.work.floating=None;self.work.preview=None;self.work.pull=None;
         self.work.drag=None;
@@ -222,7 +230,8 @@ impl Scene for Boring{
             d.c.restore();
             return d.hits
         }
-        if self.console{self.terminal(&mut d,b.width,b.height,0.,"Boring",None);}
+        if self.story.in_child{self.thread_child(&mut d,b.width,b.height);}
+        else if self.console{self.terminal(&mut d,b.width,b.height,0.,"Boring",None);}
         else if let Some(browse)=&self.browsing{self.collection_view(&mut d,b.width,b.height,browse.index);}
         else{self.work_view(&mut d,b.width,b.height,0.,false);}
         d.c.restore();
@@ -235,13 +244,14 @@ impl Page for Boring{
     fn show_chrome(&self)->bool{false}
     fn size(&self)->(u32,u32){(1360,860)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
-    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
+    fn queries(&self)->&'static [&'static str]{&["bs-thread","bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
         #[cfg(feature="boring-inspection")] "bs-inspection"]}
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
     fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
         match name{
             #[cfg(feature="boring-inspection")]
             "bs-inspection"=>Some(self.desk.as_ref().map(|d|d.state()).ok_or("inspection closed".into())),
+            "bs-thread"=>Some(Ok(self.thread_state())),
             "bs-project"=>Some(Ok(self.project())),
             "bs-review"=>Some(Ok(self.review())),
             "bs-canvas"=>Some(Ok(self.canvas_state())),
@@ -273,7 +283,7 @@ impl Page for Boring{
                 return Ok(self.review())
             }
             let (a,_)=self.hits.iter().copied().find(|(a,_)|c["id"]==a.id(self)).ok_or("unavailable target")?;
-            if matches!(a,A::Work(W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
+            if matches!(a,A::Work(W::Story(op)) if op.drag())||matches!(a,A::Work(W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
             self.activate(a);
             self.hits.clear();
             Ok(self.state())
@@ -296,6 +306,12 @@ impl Page for Boring{
             if key.code==KeyCode::Escape{self.activate(A::Console);return true;}
             return false;
         }
+        if self.work.thread().is_some()&&self.work.overlay==Overlay::None&&self.work.typing.is_none(){
+            if key.code==KeyCode::Escape&&self.story_escape(){return true}
+            if matches!(key.code,KeyCode::PageUp|KeyCode::PageDown){
+                self.story_action(if key.code==KeyCode::PageUp{story::Act::Up}else{story::Act::Down});return true;
+            }
+        }
         if self.work_key(key){return true;}
         if key.code==KeyCode::Escape&&self.browsing.is_some()&&!self.down{self.activate(A::Work(W::Close));return true;}
         if key.code==KeyCode::Escape{
@@ -310,7 +326,7 @@ impl Page for Boring{
             desk.update();
             if desk.busy(){cx.out.request_frame();}
         }
-        self.frame(cx,now);
+        self.thread_frame(cx,now);
     }
 }
 
@@ -410,6 +426,7 @@ impl Boring{
         self.record(a);
     }
     pub(crate) fn work_drag(&mut self,a:A,r:Rect,ev:Drag){
+        if let A::Work(W::Story(act))=a{self.story_drag(act,r,ev);return;}
         if a==A::Work(W::Ink){
             if let Drag::Start{origin,..}=ev{self.work_pointer(a,r,origin,false);return}
         }
@@ -433,7 +450,10 @@ impl Boring{
         if let A::Work(_)=a{
             match ev{
                 Drag::Move{pos,..}=>self.work_pointer(a,r,pos,false),
-                Drag::End{pos,..}=>{self.block_click=true;self.work_pointer(a,r,pos,true);}
+                Drag::End{pos,..}=>{
+                    let at=if !self.story.touch&&matches!(a,A::Work(W::Split(..)|W::Cross(_))){self.work.pointer.unwrap_or(pos)}else{pos};
+                    self.block_click=true;self.work_pointer(a,r,at,true);
+                }
                 _=>{}
             }
             return;

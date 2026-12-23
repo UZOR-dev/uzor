@@ -49,11 +49,11 @@ impl Default for Frame {
 #[derive(Clone,Debug,PartialEq,Deserialize,Serialize)]
 #[serde(deny_unknown_fields,default)]
 pub(crate) struct Seam {
-    pub preview:Preview, pub join:bool,
+    pub preview:Preview, pub join:bool, pub fold_on_drag:bool,
     pub width:u8, pub gap:u8, pub hit:u8, pub draggable:bool, pub color:String,
 }
 impl Default for Seam {
-    fn default()->Self { Self{preview:Preview::Live,join:false,width:2,gap:12,hit:12,draggable:true,color:"#a6b0c1".into()} }
+    fn default()->Self { Self{preview:Preview::Live,join:false,fold_on_drag:false,width:2,gap:12,hit:12,draggable:true,color:"#a6b0c1".into()} }
 }
 #[derive(Clone,Debug,PartialEq,Deserialize,Serialize)]
 #[serde(deny_unknown_fields,default)]
@@ -83,13 +83,15 @@ pub(crate) enum Tile {
 #[serde(deny_unknown_fields,default)]
 pub(crate) struct Canvas {
     pub shell:bool, pub chips:Chips,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub thread:Option<story::Thread>,
     pub root:Option<Tile>, pub drag:Dnd, pub background:String,
     pub frame:Frame, pub frames:BTreeMap<Id,Frame>, pub seam:Seam,
     pub bars:[Bar;2], pub ink:Vec<Stroke>, pub pen_color:String, pub pen_width:u8,
 }
 impl Default for Canvas{
     fn default()->Self{
-        Self{shell:true,chips:Chips::default(),root:None,drag:Dnd::Both,background:"#e9edf4".into(),frame:Frame::default(),
+        Self{shell:true,thread:None,chips:Chips::default(),root:None,drag:Dnd::Both,background:"#e9edf4".into(),frame:Frame::default(),
             frames:BTreeMap::new(),seam:Seam::default(),bars:[Bar::default(),
                 Bar{feed:Feed::Static,visibility:Visibility::Toggle,
                     items:["pen","clear","layers"].map(String::from).to_vec(),..Bar::default()}],
@@ -181,7 +183,43 @@ impl Tile {
             first:Box::new(first),second:Box::new(second)};
     }
 }
+pub(super) const STYLE_ROWS:[(&str,&str,&[&str]);5]=[
+    ("seam","Стыки",&["Встык","1 px","3 px","Острова"]),
+    ("hit","Захват",&["6 px","12 px","20 px","Выкл."]),
+    ("fold","Сворачивание",&["За край","Кнопкой"]),
+    ("corners","Углы панелей",&["Прямые","6 px","14 px"]),
+    ("titles","Заголовки",&["Всегда","При наведении","Нет"]),
+];
 impl Canvas {
+    pub fn style_index(&self,k:usize)->Option<usize>{
+        match k{
+            0=>[(0,0),(1,1),(3,3),(0,12)].iter().position(|v|*v==(self.seam.width,self.seam.gap)),
+            1 if !self.seam.draggable=>Some(3),
+            1=>[6,12,20].iter().position(|v|*v==self.seam.hit),
+            2=>Some(usize::from(!self.seam.fold_on_drag)),
+            3=>[0,6,14].iter().position(|v|*v==self.frame.radius),
+            _=>[Header::Always,Header::Hover,Header::None].iter().position(|v|*v==self.frame.header)
+        }
+    }
+    pub fn style_set(&mut self,k:usize,v:usize){
+        let patch=|s:&mut Seam|match k{
+            0=>(s.width,s.gap)=[(0,0),(1,1),(3,3),(0,12)][v],
+            1=>{s.draggable=v!=3;if s.draggable{s.hit=[6,12,20][v];}else{s.fold_on_drag=false;}}
+            2=>{s.fold_on_drag=v==0;if s.fold_on_drag{s.draggable=true;s.hit=s.hit.max(6);}}
+            _=>{}
+        };
+        fn walk(tile:&mut Tile,apply:&impl Fn(&mut Seam)){
+            if let Tile::Split{first,second,seam,..}=tile{
+                apply(seam);walk(first,apply);walk(second,apply);
+            }
+        }
+        patch(&mut self.seam);
+        if let Some(t)=&mut self.root{walk(t,&patch);}
+        for f in self.frames.values_mut().chain([&mut self.frame]){
+            if k==3{f.radius=[0,6,14][v];}
+            if k==4{f.header=[Header::Always,Header::Hover,Header::None][v];}
+        }
+    }
     pub fn selected_tab(&self,id:Id)->Option<Id>{
         let Tile::Group{active,..}=find_group(self.root.as_ref()?,id)? else{return None};
         Some(*active)
@@ -208,6 +246,7 @@ impl Canvas {
                 return Err("invalid toolbar binding".into())
             }
         }
+        if let Some(thread)=&self.thread{thread.validate(doc)?;}
         if self.ink.len()>MAX_STROKES||self.ink.iter().map(|s|s.points.len()).sum::<usize>()>MAX_POINTS
             ||!color(&self.pen_color)||!(1..=24).contains(&self.pen_width)
             ||self.ink.iter().any(|s|!color(&s.color)||!(1..=24).contains(&s.width)||s.points.len()<2
@@ -220,6 +259,7 @@ impl Canvas {
     pub fn forget(&mut self,id:Id){
         self.root=self.root.take().and_then(|r|r.without(id));
         self.frames.remove(&id);
+        if self.thread.as_ref().is_some_and(|t|t.owns(id)){self.thread=None;}
         for b in &mut self.bars{if b.panel==Some(id){b.panel=None;b.feed=Feed::Focus;}}
     }
     fn dock(&mut self,id:Id,target:Option<Id>,edge:Edge)->Result<(),String>{
@@ -396,7 +436,7 @@ pub(super) fn spec()->Value{
         "feeds":["static","fixed","focus"],"toolbar_items":TOOLS,"visibility":["pinned","toggle","hover","hidden"],
         "side":["first","second"],"mode":["pinned","collapsed","hover","peek","locked"],"header":["always","hover","none"],
         "preview":["live","guide"],"chip_width":["equal","content"],"bar_height":[28,56],
-        "chip_limits":{"height":[24,56],"font":[10,20],"gap":[0,16],"radius":"0..height/2","min_height":"font+6"},
+        "thread":story::Thread::default(),"chip_limits":{"height":[24,56],"font":[10,20],"gap":[0,16],"radius":"0..height/2","min_height":"font+6"},
         "example":[{"op":"reset","name":"Layout"},{"op":"add","id":1,"kind":"note"},
             {"op":"add","id":2,"kind":"talk","edge":"right","target":1},
             {"op":"split","path":1,"patch":{"side":"second","percent":70,"seam":{"width":1,"gap":1,"hit":12}}}]})
@@ -549,8 +589,14 @@ impl Boring {
                 let root=s.doc.canvas.as_mut().and_then(|c|c.root.as_mut());
                 if let Some(root)=root{
                     for (id,n) in [(path,Some(pct)),(path*2,child),(path*2+1,child)]{
-                        if let (Some(n),Some(Tile::Split{percent,seam,..}))=(n,root.at_mut(id)){
-                            if seam.draggable{*percent=n;}
+                        if let (Some(n),Some(Tile::Split{percent,seam,side,mode,..}))=(n,root.at_mut(id)){
+                            if !seam.draggable{continue}
+                            if seam.fold_on_drag&&side.is_some()&&*mode!=Mode::Locked&&child.is_none(){
+                                let extent=if *side==Some(Side::First){n}else{100-n};
+                                if extent<=7{*mode=Mode::Collapsed;continue}
+                                *mode=Mode::Pinned;
+                            }
+                            *percent=n;
                         }
                     }
                 }

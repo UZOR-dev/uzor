@@ -18,7 +18,7 @@ impl Boring{
         let wide=w>=610.;
         d.rect("#edf1f7",x,y,width,h,13.);
         d.label(if wide{"Архив разборов"}else{"Архив · 67"},x+14.,y+23.,18,DARK);
-        if wide{d.label("67 эскизов   /   У каждого отмечено, что ещё не реализовано",x+230.,y+23.,13,DIM);}
+        if wide{d.label("63 эскиза  ·  4 частичных реализации",x+230.,y+23.,13,DIM);}
         text(d,W::Close,x+width-59.,y+7.,47.,"×",false);
         let side=if wide{151.}else{0.};
         let top=y+48.;

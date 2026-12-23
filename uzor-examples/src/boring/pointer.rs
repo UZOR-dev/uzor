@@ -35,6 +35,7 @@ impl Boring{
     pub(crate) fn app_layer(&self,a:A)->&'static str{
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
+            A::Work(W::Story(_))=>"message",
             A::Work(W::Ink)=>"ink",
             A::Work(W::Split(..)|W::Cross(_)|W::Rail(_)|W::Move(_))=>"dock",
             A::Work(W::Band(_)|W::ToolAction(..))=>"toolbar",
