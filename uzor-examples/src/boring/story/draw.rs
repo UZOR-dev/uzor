@@ -63,13 +63,22 @@ fn paragraph(d:&mut Draw<'_>,t:&str,x:f64,mut y:f64,w:f64,color:&str)->f64{
 }
 // Lay out the first hyperlink, emphasis, code and list items in one flow.
 // A link gets exactly one hit target even if the caption has several words.
-fn rich(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64)->f64{
+fn rich(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,y:f64,w:f64)->f64{
+    rich_around(d,msg,id,x,y,w,None)
+}
+// Re-evaluate the available measure on every baseline, including mid-paragraph.
+fn rich_around(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64,omit:Option<Rect>)->f64{
+    let bounds=|row:f64|match omit{
+        Some(a) if row<a.bottom()+6.&&a.x<=x+1.=>(a.right()+24.,x+w),
+        Some(a) if row<a.bottom()+6.=>(x,a.x-24.),
+        _=>(x,x+w),
+    };
     let mut linked=false;
     for line in msg.lines(){
         let bullet=line.starts_with("- ");
         let indent=if bullet{16.}else{0.};
-        if bullet{d.dot(MUTED,x+5.,y+10.,2.3);}
-        let start=x+indent;
+        if bullet{d.dot(MUTED,bounds(y).0+5.,y+10.,2.3);}
+        let mut start=bounds(y).0+indent;
         let mut u=start;
         let line=line.strip_prefix("- ").unwrap_or(line);
         let (lead,name,_,tail)=if linked{(line,"","","")}else{link_parts(line).unwrap_or((line,"","",""))};
@@ -88,10 +97,13 @@ fn rich(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64)->f64{
                 let font=if code{"13px Inter"}else if bold{"bold 15px Inter"}else{"15px Inter"};
                 d.c.set_font(font);
                 let mut text=word.to_owned();
-                if d.c.measure_text(&text)>w-indent-9.{text=uzor::ui::css_box::ellipsize(d.c,&text,(w-indent-9.).max(4.));}
+                let raw=d.c.measure_text(&text);
+                let span=if raw>0.{raw}else{text.chars().count() as f64*7.5}+if code{9.}else{0.};
+                if u>start&&u+span>bounds(y).1{y+=22.;start=bounds(y).0+indent;u=start;}
+                let available=bounds(y).1-start;
+                if raw>available-9.{text=uzor::ui::css_box::ellipsize(d.c,&text,(available-9.).max(4.));}
                 let measured=d.c.measure_text(&text);
                 let width=if measured>0.{measured}else{text.chars().count() as f64*7.5}+if code{9.}else{0.};
-                if u>start&&u+width>x+w{u=start;y+=22.;}
                 let mut color=TEXT;
                 if link{
                     let hot=hit(d,Act::Reader(id),Rect::new(u,y,width,22.));
@@ -207,6 +219,7 @@ impl Boring{
         }
         else if p.id==t.side&&!t.blocks.is_empty(){self.block_side(d,b,t,false);}
         else if p.id==t.side{self.sources(d,b,t,false);}
+        else if !t.blocks.is_empty(){self.block_detail(d,b,t,false);}
         else if t.place==Place::Dock{
             let width=(b.width-32.).min(780.);
             chart(d,t,Rect::new(b.center_x()-width/2.,b.y+9.,width,b.height-15.),self.clock,self.story.drag.is_some(),false);
@@ -290,7 +303,8 @@ impl Boring{
         s.max.set(max);
         if max>0.{
             let h=(scroll.height*scroll.height/(scroll.height+max)).max(18.);
-            let a=Rect::new(scroll.right()-12.,scroll.y,12.,scroll.height);
+            // Leave the host's outer edge and the splitter's half grip to their owners.
+            let a=Rect::new(scroll.right()-17.,scroll.y,12.,scroll.height);
             let hot=hit(d,Act::Scroll,a);
             d.rect(if hot{TEXT}else{"#65656d"},a.x+5.,scroll.y+(scroll.height-h)*(s.scroll/max).min(1.),4.,h,2.);
         }
@@ -446,7 +460,7 @@ impl Boring{
     }
 
     pub(in crate::boring) fn thread_mobile(&self,d:&mut Draw<'_>,b:Rect,g:&mut Geometry,t:&Thread){
-        let dock=t.place==Place::Dock;
+        let dock=t.place==Place::Dock||self.story.blocks.at(Place::Dock);
         let mut r=b;
         if dock{r.height=(b.height*0.55).max(b.height-292.);}
         for (id,area) in [(t.chat,r),(t.widget,Rect::new(b.x,r.bottom()+1.,b.width,(b.height-r.height-1.).max(0.)))]{
@@ -463,7 +477,7 @@ impl Boring{
         let s=&self.story;
         let mobile=b.width<700.||t.mobile||t.attachment.is_some();
         if !t.blocks.is_empty()&&s.reader.is_none(){
-            self.block_overlay(d,b,t,first,mobile);
+            self.block_overlay(d,b,t,first,mobile,g);
             return
         }
         if let Some(kind)=t.attachment.filter(|_|s.preview){
@@ -529,6 +543,10 @@ impl Boring{
     }
     pub(in crate::boring) fn thread_child(&self,d:&mut Draw<'_>,w:f64,h:f64){
         let Some(t)=self.work.thread()else{return};
+        if !t.blocks.is_empty(){
+            self.block_detail(d,Rect::new(0.,0.,w,h),t,true);
+            return
+        }
         d.rect(RAIL,0.,0.,w,h,0.);
         chart(d,t,Rect::new(17.,15.,w-34.,(h-80.).max(160.)),self.clock,self.story.drag.is_some(),false);
         self.projection(d,t,Rect::new(0.,0.,w,h),true);

@@ -65,10 +65,10 @@ fn chip_widths(d:&mut Draw<'_>,tabs:&[&Panel],c:&Canvas,available:f64)->Vec<f64>
     }
     widths
 }
-fn shown(s:&Workshop,t:&Tile)->bool{
+fn shown(app:&Boring,t:&Tile)->bool{
     match t{
-        Tile::Group{tabs,..}=>tabs.iter().any(|i|!s.hidden.contains(i)&&s.thread_visible(*i)),
-        Tile::Split{first,second,..}=>shown(s,first)||shown(s,second),
+        Tile::Group{tabs,..}=>tabs.iter().any(|i|!app.work.hidden.contains(i)&&app.thread_visible(*i)),
+        Tile::Split{first,second,..}=>shown(app,first)||shown(app,second),
     }
 }
 fn crop_hits(d:&mut Draw<'_>,start:usize,r:Rect){
@@ -236,8 +236,8 @@ impl Boring {
         match t{
             Tile::Group{tabs,active}=>self.canvas_group(d,b,c,tabs,*active,g),
             Tile::Split{axis,percent,first,second,seam,side,mode}=>{
-                if !shown(s,first){self.canvas_tile(d,b,c,second,path*2+1,g);return}
-                if !shown(s,second){self.canvas_tile(d,b,c,first,path*2,g);return}
+                if !shown(self,first){self.canvas_tile(d,b,c,second,path*2+1,g);return}
+                if !shown(self,second){self.canvas_tile(d,b,c,first,path*2,g);return}
                 let x=*axis==Axis::X;
                 let size=if x{b.width}else{b.height};
                 let gap=(seam.gap as f64).min(size*0.25);
@@ -388,7 +388,7 @@ impl Boring {
 
     fn canvas_group(&self,d:&mut Draw<'_>,r:Rect,c:&Canvas,tabs:&[Id],active:Id,g:&mut Geometry){
         let s=&self.work;
-        let tabs:Vec<_>=tabs.iter().filter(|id|!s.hidden.contains(id)&&s.thread_visible(**id)).filter_map(|id|s.doc.get(*id)).collect();
+        let tabs:Vec<_>=tabs.iter().filter(|id|!s.hidden.contains(id)&&self.thread_visible(**id)).filter_map(|id|s.doc.get(*id)).collect();
         let Some(p)=tabs.iter().find(|p|p.id==active).or(tabs.first())else{return};
         let f=c.frames.get(&p.id).unwrap_or(&c.frame);
         let border=(f.border as f64).min(r.width.min(r.height)*0.2);

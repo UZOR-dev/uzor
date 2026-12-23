@@ -59,6 +59,110 @@ fn ade_reorder_is_atomic_and_keeps_instances_by_id(){
     }
 }
 #[test]
+fn ade_panel_body_preserves_its_commands_without_a_second_dock_or_frame(){
+    let mut recipe=json!({"format":"uzor.bs.ade/1","heading":"In flow",
+        "panels":[{"id":11,"name":"Series","kind":"candles"}],
+        "blocks":[{"id":7,"flow":"left","content":{"kind":"panel","title":"Series","panel":11,"height":210}},
+            {"id":8,"content":{"kind":"text","body":"A paragraph beside the live series."}}]});
+    let app=Boring::open(Some(&recipe.to_string())).unwrap();
+    let saved=app.project();
+    assert_eq!(Boring::open(Some(&saved.to_string())).unwrap().project(),saved);
+    let mut h=open(app);
+    work(&mut h,W::Period(11,2));
+    assert_eq!(page(&h).work.live[&11].route,2);
+    assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Move(11)))));
+    assert!(!page(&h).work.canvas.layout.borrow().groups.iter().any(|(id,_)|*id==11));
+    let mut items=recipe["blocks"].clone();
+    items[0]["flow"]=json!("right");
+    h.runtime_mut().app_mut().page.edit_blocks(&json!({"blocks":items})).unwrap();
+    h.advance(0.02);
+    assert_eq!(page(&h).work.live[&11].route,2);
+    let duplicate=recipe["blocks"][0]["content"].clone();
+    recipe["blocks"][1]["content"]=duplicate;
+    assert!(Boring::open(Some(&recipe.to_string())).is_err());
+    for bad in [1,2,3,111]{
+        recipe["blocks"][1]["content"]["panel"]=json!(bad);
+        assert!(Boring::open(Some(&recipe.to_string())).is_err());
+    }
+}
+#[test]
+fn ade_escape_aborts_projection_before_a_late_release(){
+    use uzor_framework::PointerInput;
+    use uzor::input::MouseButton;
+    use story::{Act,blocks::Op};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut h=open(app);
+    work(&mut h,W::Story(Act::Block(5,Op::Pace)));
+    let r=rect(&h,A::Work(W::Story(Act::Block(5,Op::Lift))));
+    let pos=Point::new(r.center_x(),r.center_y());
+    let mods=ModifierKeys::default();
+    let button=MouseButton::Left;
+    let v=page(&h).work.viewport.get();
+    let dst=Point::new(v.right()-62.,v.center_y());
+    send(&mut h,[PointerInput::Moved{pos,mods},PointerInput::Down{pos,mods,button},
+        PointerInput::Moved{pos:dst,mods}].map(InputEvent::Pointer));
+    h.advance(0.02);
+    assert!(page(&h).thread_state()["blocks"]["phantom"].is_array());
+    send(&mut h,[InputEvent::Key(KeyInput{code:KeyCode::Escape,text:None,mods,state:KeyState::Down})]);
+    let next=Point::new(dst.x-20.,dst.y-22.);
+    send(&mut h,[PointerInput::Moved{pos:next,mods},PointerInput::Up{pos:next,mods,button}].map(InputEvent::Pointer));
+    h.advance(0.02);
+    let t=page(&h).thread_state();
+    assert!(t["blocks"]["phantom"].is_null()&&t["blocks"]["detail"].is_null());
+    assert_eq!(t["blocks"]["items"][5]["guest"]["arrival"],"08:54");
+}
+#[test]
+fn ade_native_views_edit_one_itinerary_and_return_to_the_same_flow(){
+    use story::{Act,blocks::Op};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut h=open(app);
+    let cmd=|op|W::Story(Act::Block(5,op));
+    let state=|h:&Host<Boring>|page(h).thread_state()["blocks"]["items"][5]["guest"]["arrival"].clone();
+    work(&mut h,cmd(Op::Pace));assert_eq!(state(&h),"08:54");
+    work(&mut h,cmd(Op::Expand));work(&mut h,cmd(Op::Rest));assert_eq!(state(&h),"09:14");
+    work(&mut h,cmd(Op::Pace));assert_eq!(state(&h),"10:50");
+    work(&mut h,cmd(Op::PaceDetail));assert_eq!(state(&h),"09:50");
+    work(&mut h,cmd(Op::Back));assert_eq!(state(&h),"09:50");
+}
+#[test]
+fn ade_chart_scrubs_independently_of_caption_drags_and_remains_inline(){
+    use story::{Act,Place,blocks::Op};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut h=open(app);
+    let action=|op|A::Work(W::Story(Act::Block(2,op)));
+    let inline=rect(&h,action(Op::Scrub));
+    for (from,to) in [(Op::Lift,Place::Side),(Op::Shift,Place::Dock),(Op::Shift,Place::Text)]{
+        let r=rect(&h,action(from));
+        let dest=page(&h).story.regions.borrow().iter().find(|(p,_)|*p==to).unwrap().1;
+        drag(&mut h,Point::new(r.x+18.,r.center_y()),Point::new(dest.center_x(),dest.center_y()));
+        assert_eq!(rect(&h,action(Op::Scrub)),inline);
+        assert_eq!(page(&h).story.blocks.spot,to);
+        assert_eq!(page(&h).story.blocks.lifting,None);
+        if to==Place::Side{
+            let r=rect(&h,action(Op::Trace));
+            drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.right()-1.,r.center_y()));
+        }
+        assert_eq!(page(&h).thread_state()["blocks"]["items"][1]["selected"],24);
+    }
+    assert!(page(&h).thread_state()["blocks"]["detail"].is_null());
+}
+#[test]
+fn ade_layout_changes_do_not_reset_the_plot(){
+    use story::{Act,blocks::Op};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let mut h=open(app);
+    let r=rect(&h,A::Work(W::Story(Act::Block(2,Op::Scrub))));
+    click_at(&mut h,r.x+1.,r.center_y());
+    let mut items=page(&h).work.thread().unwrap().blocks.clone();
+    items[1].flow=story::blocks::Flow::Left;
+    let app=&mut h.runtime_mut().app_mut().page;
+    app.edit_blocks(&json!({"blocks":items})).unwrap();
+    assert_eq!(app.thread_state()["blocks"]["items"][1]["selected"],0);
+    items[1].content=story::blocks::Content::Text{body:"Replaced".into()};
+    app.edit_blocks(&json!({"blocks":items})).unwrap();
+    assert!(app.thread_state()["blocks"]["items"][1]["selected"].is_null());
+}
+#[test]
 fn ade_virtual_pointer_works_across_overlay_and_side(){
     use story::{Act,blocks::Op};
     let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();

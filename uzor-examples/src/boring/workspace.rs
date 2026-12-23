@@ -394,7 +394,7 @@ impl Boring{
         d.c.restore();
     }
 
-    fn work_widget(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
+    pub(super) fn work_widget(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
         self.meter.panel(d,&self.work.doc,p,r);
         if self.thread_widget(d,p,r){return;}
         let s=&self.work;

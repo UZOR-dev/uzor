@@ -33,9 +33,15 @@ impl Boring{
         self.hits.iter().rev().find(|(_,r)|inside(*r,p)).map(|(a,_)|*a)
     }
     pub(crate) fn app_layer(&self,a:A)->&'static str{
+        use story::{blocks::Op,Place};
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
-            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest)))=>"web",
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Detail)))=>"web",
+            A::Work(W::Story(story::Act::Block(_,Op::PaceDetail|Op::Rest|Op::Trace|Op::Point(_)|Op::Shift|Op::FloatBody)))=>{
+                match self.story.blocks.spot{
+                    Place::Window=>"window",Place::Side=>"sidebar",Place::Dock=>"dock",Place::Text=>"inline",
+                }
+            }
             A::Work(W::Story(story::Act::Block(..)))=>"inline",
             A::Work(W::Story(_))=>"message",
             A::Work(W::Ink)=>"ink",
@@ -51,7 +57,7 @@ impl Boring{
             A::Work(W::Cross(_))=>Icon::Move,
             A::Work(W::Split(_,false))=>Icon::ResizeVertical,
             A::Work(W::Ink)=>Icon::Crosshair,
-            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Scrub)))=>Icon::Crosshair,
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Scrub|story::blocks::Op::Trace)))=>Icon::Crosshair,
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Zoom)))=>Icon::ZoomIn,
             A::Work(W::Adjust(_)|W::Ratio(3)|W::Scroll(_))=>Icon::ResizeVertical,
             A::Work(W::Ratio(_)|W::Slide(_))=>Icon::ResizeHorizontal,

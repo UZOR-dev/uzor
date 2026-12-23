@@ -209,6 +209,7 @@ impl Scene for Boring{
     fn pointer_snapshot(&self)->Value{self.app_pointer()}
     fn cancel_drag(&mut self){
         self.story.drag=None;self.story.target=None;
+        self.story.blocks.lifting=None;
         self.work.canvas.reset_gesture();
         self.pressed=None;self.work.floating=None;self.work.preview=None;self.work.pull=None;
         self.work.drag=None;

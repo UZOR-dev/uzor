@@ -1,7 +1,7 @@
 //! One layout pass owns the message, its clip and every embedded viewport.
 //! Surface hosts receive the full rectangle and a separate visible intersection.
 use super::*;
-use super::super::blocks::{Content,Block,Op,Runtime};
+use super::super::blocks::{Content,Block,Flow,Op,Runtime};
 
 const PAPER:&str="#191819";
 const RULE:&str="#323134";
@@ -16,7 +16,7 @@ fn cross(d:&mut Draw<'_>,id:u16,op:Op,r:Rect){
     for k in [-1.,1.]{d.path(TEXT,&[(x-5.,y-5.*k),(x+5.,y+5.*k)],1.5);}
 }
 fn icon(d:&mut Draw<'_>,kind:&str,x:f64,y:f64,c:&str){
-    if kind=="plot"{
+    if kind=="plot"||kind=="panel"{
         d.path(c,&[(x,y-6.),(x,y+6.),(x+14.,y+6.)],1.2);
         d.path(c,&[(x+2.,y+2.),(x+6.,y-3.),(x+9.,y-1.),(x+14.,y-7.)],1.4);
     }else if kind=="web"{
@@ -93,19 +93,72 @@ fn picture(d:&mut Draw<'_>,rt:&Runtime,id:u16,area:Rect)->Rect{
     }else{ridge(d,r,0.);}
     r
 }
-fn chart_area(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect){
-    let Content::Plot{title:name,values,x,unit,initial}=&b.content else{return};
+#[derive(Clone,Copy,PartialEq)]
+enum View { Inline, Detail, Phantom }
+
+// Use the existing caption as the handle. The body retains its own gestures.
+fn caption(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
+    let detail=view==View::Detail;
+    let plain=view==View::Phantom;
+    let end=if plain{0.}else{32.};
+    let width=(r.width-end).max(1.);
+    let hot=!plain&&hit(d,action(b.id,if detail{Op::Shift}else{Op::Lift}),Rect::new(r.x,r.y,width,30.));
+    let h=r.y+15.;
+    let text_w=if matches!(b.content,Content::Plot{..})&&r.width>=380.{r.width*0.52-34.}else{width-4.};
+    title(d,b.content.title(),r.x,h,text_w,if detail{16}else{14});
+    if plain{return}
+    let arrow=Rect::new(r.right()-30.,r.y,30.,30.);
+    if detail{cross(d,0,Op::Close,arrow);return}
+    let active=rt.side==Some(b.id);
+    let hover=hit(d,action(b.id,if active{Op::Back}else{Op::Expand}),arrow);
+    let color=if hover||hot||active{MINT}else{QUIET};
+    let (x,k)=(arrow.center_x(),if active{-1.}else{1.});
+    d.path(color,&[(x-5.*k,h+5.*k),(x+5.*k,h-5.*k)],1.5);
+    d.path(color,&[(x-3.*k,h-5.*k),(x+5.*k,h-5.*k),(x+5.*k,h+3.*k)],1.5);
+}
+fn chart_area(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
+    let Content::Plot{values,x,unit,initial,..}=&b.content else{return};
     let i=rt.controls.get(&b.id).and_then(|c|c.selected).unwrap_or(*initial);
+    // A tall inspector has room for observations, not an elongated plot.
+    let mut r=r;
+    if view==View::Detail&&r.height>r.width*0.68+220.{
+        let height=(r.width*0.65+60.).min(r.height-148.);
+        let slots=(((r.height-height-54.)/34.) as usize).min(x.len());
+        let start=i.saturating_sub(slots/2).min(x.len()-slots);
+        d.rect(RULE,r.x,r.y+height+14.,r.width,1.,0.);
+        d.label("Точки профиля",r.x,r.y+height+39.,13,QUIET);
+        for n in start..start+slots{
+            let y=r.y+height+70.+34.*(n-start) as f64;
+            let hot=hit(d,action(b.id,Op::Point(n)),Rect::new(r.x,y-16.,r.width,32.));
+            let color=if i==n{MINT}else if hot{TEXT}else{"#c4c0c6"};
+            let left=fit(d,&x[n],r.width*0.46,13);
+            let value=fit(d,&format!("{} {}",values[n],unit),r.width*0.46,13);
+            if i==n{d.dot(MINT,r.x+3.,y,2.5);}
+            d.label(&left,r.x+12.,y,13,color);d.end(&value,r.right(),y,13,color);
+        }
+        r.height=height;
+    }
     let hi=*values.iter().max().unwrap() as f64;
     let lo=*values.iter().min().unwrap() as f64;
     let center=r.width<380.;
     let right=format!("{}   ·   {} {}",x[i],values[i],unit);
-    let label=fit(d,&right,r.width*0.54,14);
-    title(d,name,r.x,r.y+12.,r.width*0.45,if center{14}else{16});
-    d.end(&label,r.right(),r.y+12.,14,MINT);
-    let chart=Rect::new(r.x+1.,r.y+36.,r.width-2.,r.height-60.);
-    rt.tracks.borrow_mut().insert(b.id,global(d,chart));
-    let hot=hit(d,action(b.id,Op::Scrub),chart);
+    let row=if center{22.}else{0.};
+    let label=fit(d,&right,if center{r.width}else{r.width*0.46},14);
+    if center{d.label(&label,r.x,r.y+36.,14,MINT);}
+    else{d.end(&label,r.right()-34.,r.y+15.,14,MINT);}
+    caption(d,rt,b,Rect::new(r.x,r.y,r.width,30.),view);
+    let chart=Rect::new(r.x+1.,r.y+36.+row,r.width-2.,(r.height-60.-row).max(16.));
+    let hot=match view{
+        View::Inline=>{
+            rt.tracks.borrow_mut().insert(b.id,global(d,chart));
+            hit(d,action(b.id,Op::Scrub),chart)
+        }
+        View::Detail=>{
+            rt.detail_track.set(Some(global(d,chart)));
+            hit(d,action(b.id,Op::Trace),chart)
+        }
+        View::Phantom=>false,
+    };
     let pts:Vec<_>=values.iter().enumerate().map(|(n,v)|(
         chart.x+n as f64*chart.width/(x.len()-1) as f64,
         chart.bottom()-6.-(*v as f64-lo)/(hi-lo).max(1.)*(chart.height-14.))).collect();
@@ -136,32 +189,86 @@ fn place(d:&mut Draw<'_>,rt:&Runtime,id:u16,r:Rect,clip:Rect,side:bool,web:bool)
     let w=r.right().min(clip.right())-x;let h=r.bottom().min(clip.bottom())-y;
     if w<1.||h<1.{return}
     let visible=Rect::new(x,y,w,h);
-    if web{hit(d,action(id,Op::Guest),visible);}
+    if web{hit(d,action(id,if side{Op::Detail}else{Op::Guest}),visible);}
     rt.placements.borrow_mut().push(json!({"id":id,"side":side,"rect":rect_json(global(d,r)),"clip":rect_json(global(d,visible))}));
 }
-fn web(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,side:bool){
+// A native equivalent of the bundled document only. Unrecognised HTML stays inert.
+fn itinerary(d:&mut Draw<'_>,rt:&Runtime,id:u16,r:Rect,view:View){
+    let Some(c)=rt.controls.get(&id)else{return};
+    let wide=r.width>=535.&&r.height>=175.;
+    let w=if wide{r.width*0.38}else{r.width};
+    let x=r.x;
+    let y=r.y;
+    let pace=c.guest["pace"].as_u64().unwrap_or(1)+3;
+    let rest=c.guest["rest"]==true;
+    d.label(&c.arrival(12000),x,y+21.,24,TEXT);
+    if w>=226.{d.label("у озера",x+72.,y+24.,12,QUIET);}
+    let op=if view==View::Detail{Op::PaceDetail}else{Op::Pace};
+    let hot=view!=View::Phantom&&hit(d,action(id,op),Rect::new(x+w-76.,y+2.,76.,36.));
+    d.end(&format!("{pace} км/ч  ↻"),x+w-2.,y+21.,14,if hot{TEXT}else{MINT});
+    let path=[35.,30.,28.,21.,17.,12.,4.,11.,19.,21.,27.,29.,29.];
+    let pts:Vec<_>=path.iter().enumerate().map(|(i,v)|(x+4.+(w-8.)*i as f64/12.,y+47.+v)).collect();
+    let mut area=pts.clone();area.extend([(x+w-4.,y+85.),(x+4.,y+85.)]);
+    d.path("#23352f",&area,0.);d.path(MINT,&pts,1.75);
+    for i in [0,6,12]{d.dot(MINT,pts[i].0,pts[i].1,3.8);d.dot(PAPER,pts[i].0,pts[i].1,2.4);}
+    let t=(rt.clock%60000*pace%60000) as f64/5000.;
+    let i=t as usize;
+    let (a,b)=(pts[i],pts[i+1]);
+    let u=t-i as f64;
+    let (mx,my)=(a.0+u*(b.0-a.0),a.1+u*(b.1-a.1));
+    d.dot("#a9efd139",mx,my,8.);
+    d.dot(TEXT,mx,my,4.);
+    let note=if rest{"06:30 · 12 км · остановка 20 мин"}else{"06:30 · 12 км · без остановок"};
+    let note=fit(d,note,w,13);
+    d.label(&note,x,y+105.,13,"#c5c3c6");
+    if view!=View::Detail||r.height<174.{return}
+    let x=if wide{x+r.width*0.45}else{x};
+    let w=r.right()-x;
+    let offset=if wide{10.}else if r.height>=445.{172.}else{133.};
+    let rows=if wide||r.height>=333.{5}else{0};
+    if !wide&&r.height>=445.{title(d,"План перехода",x,y+141.,w,14);}
+    let h=((r.height-offset-39.)/5.).min(if wide{44.}else{76.});
+    let stops=["Начало тропы","Лесная поляна","Перевал","Верхний ручей","Берег озера"];
+    for j in 0..rows{
+        let v=y+offset+j as f64*h+8.;
+        let km=[0,3000,6500,9000,12000][j];
+        if j<4{d.rect("#4d625b",x+4.,v,1.,h,0.);}
+        d.dot(MINT,x+4.5,v,4.);if j<4{d.dot(PAPER,x+4.5,v,3.);}
+        let label=fit(d,stops[j],w-72.,13);
+        d.label(&label,x+18.,v,13,TEXT);
+        d.end(&c.arrival(km),r.right(),v,13,MINT);
+        let detail=["0 км · 620 м","3 км · 1 002 м","6,5 км · 1 784 м","9 км · 1 325 м","12 км · 990 м"][j];
+        if h>=46.{d.label(detail,x+18.,v+20.,12,QUIET);}
+        else if w>314.{d.end(detail,r.right()-58.,v,12,QUIET);}
+    }
+    let v=y+offset+rows as f64*h+16.;
+    let hot=hit(d,action(id,Op::Rest),Rect::new(x,v-16.,w,32.));
+    d.rect(if rest{MINT}else{QUIET},x,v-7.,14.,14.,2.);
+    if rest{d.path(PAPER,&[(x+3.,v),(x+6.,v+3.),(x+11.,v-4.)],1.7);}
+    else{d.rect(PAPER,x+1.,v-6.,12.,12.,1.);}
+    let label=fit(d,"20 минут отдыха на перевале",w-22.,13);
+    d.label(&label,x+22.,v,13,if hot{TEXT}else{"#ceced0"});
+}
+fn web(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,view:View){
     let Content::Web{html,scripts,url,fallback,..}=&b.content else{return};
-    let inline=rt.side==Some(b.id)&&!side;
+    let side=view==View::Detail;
+    let paired=rt.controls.get(&b.id).is_some_and(|c|c.paired);
+    let elsewhere=rt.side==Some(b.id)&&!side&&!paired;
     let ready=rt.controls.get(&b.id).is_some_and(|c|c.active);
     let host=cfg!(target_arch="wasm32");
-    if !side{
-        let op=if inline{Op::Back}else{Op::Expand};
-        let hot=hit(d,action(b.id,op),Rect::new(r.right()-122.,r.y,122.,32.));
-        let color=if hot{TEXT}else{BLUE_LINK};
-        d.end(if inline{"Вернуть в ленту"}else{"В панель  ↗"},r.right(),r.y+16.,13,color);
-    }
-    icon(d,"web",r.x,r.y+16.,QUIET);
-    title(d,b.content.title(),r.x+23.,r.y+16.,r.width-if side{24.}else{145.},14);
+    caption(d,rt,b,r,view);
     let frame=Rect::new(r.x,r.y+36.,r.width,(r.height-36.).max(1.));
-    if inline{
-        d.label("Страница открыта сбоку",r.x,r.y+53.,13,MUTED);return
-    }
     d.c.save();d.c.clip_rect(frame.x,frame.y,frame.width,frame.height);
-    if host&&ready{
+    if rt.controls.get(&b.id).is_some_and(|c|c.status=="uzor"){
+        itinerary(d,rt,b.id,frame,view);
+    }else if view==View::Phantom&&paired{
+        let rect=rect_json(global(d,frame));
+        rt.placements.borrow_mut().push(json!({"id":b.id,"ghost":true,"side":false,"rect":rect,"clip":rect}));
+    }else if host&&ready&&!elsewhere&&view!=View::Phantom{
         place(d,rt,b.id,frame,clip,side,true);
     }else{
         let bottom=paragraph(d,fallback,frame.x,frame.y+2.,frame.width,MUTED);
-        if host{
+        if host&&!elsewhere&&view!=View::Phantom{
             let by=(bottom+10.).min(frame.bottom()-36.);
             let button=Rect::new(frame.x,by,frame.width.min(202.),32.);
             d.rect(PAPER,r.x,by-2.,r.width,38.,0.);
@@ -171,9 +278,8 @@ fn web(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,side:bool){
             if html.is_empty()&&r.width>310.{
                 let domain=fit(d,url,r.width-216.,12);d.label(&domain,r.x+214.,button.center_y(),12,QUIET);
             }
-        }else{
-            let y=(bottom+16.).min(frame.bottom()-11.);
-            d.label("Текстовая версия · без веб-хоста",frame.x,y,12,QUIET);
+        }else if !host&&view!=View::Phantom&&bottom+26.<frame.bottom(){
+            d.label("Текстовая версия · без веб-хоста",frame.x,bottom+16.,12,QUIET);
         }
     }
     d.c.restore();
@@ -225,15 +331,42 @@ impl Boring{
         let start=d.hits.len();
         d.c.save();d.c.clip_rect(scroll.x,scroll.y,scroll.width,scroll.height);
         let mut y=top+11.-self.story.scroll;
-        for block in &t.blocks{
+        let (left,measure)=(x,w);
+        let mut around=None;
+        for (index,block) in t.blocks.iter().enumerate(){
             self.meter.scope.set(block.content.kind());
             let base=y;
             let id=block.id;
+            let flow=block.flow!=Flow::Full&&measure>=555.&&!matches!(block.content,Content::Text{..})
+                &&t.blocks.get(index+1).is_some_and(|next|matches!(next.content,Content::Text{..}));
+            let w=if !flow{measure}else{match block.content{
+                Content::Image{..}=>measure.min(242.),
+                Content::Video{..}=>measure*0.49,
+                _=>(measure*0.46).min(321.),
+            }};
+            let x=if flow&&block.flow==Flow::Right{left+measure-w}else{left};
             match &block.content{
-                Content::Text{body}=>y=rich(d,body,100000+id as usize,x,y,w),
+                Content::Panel{panel,height,..}=>{
+                    // This is the existing live body. The text flow owns the surrounding space.
+                    let r=Rect::new(x,y,w,*height as f64);
+                    if let Some(p)=self.work.doc.get(*panel){
+                        let first=d.hits.len();
+                        d.c.save();d.c.clip_rect(r.x,r.y,r.width,r.height);
+                        if !matches!(p.kind,6|9|10){d.rect("#ffffff",x,y,w,r.height,0.);}
+                        self.work_widget(d,p,r);
+                        crop(d,first,r);
+                        d.c.restore();
+                    }
+                    y=r.bottom();
+                }
+                Content::Text{body}=>{
+                    let exclusion=around.take();
+                    y=rich_around(d,body,100000+id as usize,x,y,w,exclusion);
+                    if let Some(a)=exclusion{y=y.max(a.bottom());}
+                }
                 Content::Plot{..}=>{
                     let h=if narrow{146.}else{178.};
-                    chart_area(d,rt,block,Rect::new(x,y,w,h));y+=h;
+                    chart_area(d,rt,block,Rect::new(x,y,w,h),View::Inline);y+=h;
                 }
                 Content::Image{title,src}=>{
                     let ratio=rt.images.borrow().get(&id).map_or(16./9.,|v|v.w as f64/v.h as f64);
@@ -259,11 +392,13 @@ impl Boring{
                 }
                 Content::Web{height,..}=>{
                     let measured=rt.controls.get(&id).and_then(|c|c.intrinsic).unwrap_or(*height);
-                    let h=if rt.side==Some(id){73.}else{36.+measured as f64};
-                    web(d,rt,block,Rect::new(x,y,w,h),scroll,false);y+=h;
+                    let h=36.+measured as f64;
+                    web(d,rt,block,Rect::new(x,y,w,h),scroll,View::Inline);y+=h;
                 }
             }
-            rt.boxes.borrow_mut().insert(id,global(d,Rect::new(x,base,w,y-base)));
+            let bounds=Rect::new(x,base,w,y-base);
+            rt.boxes.borrow_mut().insert(id,global(d,bounds));
+            if flow{around=Some(bounds);y=base;continue}
             y+=if narrow{15.}else{18.};
         }
         self.meter.scope.set("app");
@@ -274,14 +409,10 @@ impl Boring{
         let rt=&self.story.blocks;
         d.rect(PAPER,r.x,r.y,r.width,r.height,0.);
         let x=r.x+19.;let w=(r.width-38.).max(1.);
-        let selected=rt.side.and_then(|id|t.blocks.iter().find(|b|b.id==id));
-        title(d,if selected.is_some(){"Браузер"}else{"Сводка"},x,r.y+23.,w-43.,14);
-        if selected.is_some()||popup{cross(d,0,Op::Close,Rect::new(r.right()-46.,r.y+6.,34.,34.));}
+        if rt.at(Place::Side){self.block_detail(d,r,t,false);return}
+        title(d,"Сводка",x,r.y+23.,w-43.,14);
+        if popup{cross(d,0,Op::Close,Rect::new(r.right()-46.,r.y+6.,34.,34.));}
         if w<82.{return}
-        if let Some(block)=selected{
-            web(d,rt,block,Rect::new(x,r.y+54.,w,(r.height-70.).max(39.)),r,true);
-            return
-        }
         let mut y=r.y+71.;
         d.label("В сообщении",x,y,13,QUIET);y+=27.;
         for b in t.blocks.iter().filter(|v|!matches!(v.content,Content::Text{..})){
@@ -305,8 +436,84 @@ impl Boring{
             }
         }
     }
-    pub(super) fn block_overlay(&self,d:&mut Draw<'_>,b:Rect,t:&Thread,first:usize,mobile:bool){
+    fn block_zones(&self,d:&Draw<'_>,b:Rect,t:&Thread,g:&Geometry){
+        let all=global(d,b);
+        let region=|id|g.groups.iter().find(|(k,_)|*k==id).map(|(_,r)|*r);
+        let chat=region(t.chat).unwrap_or(all);
+        let rail=region(t.side).unwrap_or_else(||{
+            let w=(all.width*0.16).min(98.);
+            Rect::new(all.right()-w,all.y,w,all.height)
+        });
+        let h=(chat.height*0.20).min(92.);
+        let dock=region(t.widget).unwrap_or(Rect::new(chat.x,chat.bottom()-h,chat.width,h));
+        let bar=Rect::new(chat.x,chat.y,chat.width,(46.*d.scale).min(chat.height/4.));
+        let mut zones=self.story.regions.borrow_mut();
+        zones.clear();
+        zones.extend([(Place::Text,chat),(Place::Dock,dock),(Place::Side,rail),(Place::Window,bar)]);
+    }
+    fn block_phantom(&self,d:&mut Draw<'_>,b:Rect,t:&Thread){
+        let s=&self.story;
+        let rt=&s.blocks;
+        let (Some((px,py)),Some(id))=(s.drag,rt.lifting)else{return};
+        let Some(block)=t.blocks.iter().find(|b|b.id==id)else{return};
+        let (u,v)=((px-d.x)/d.scale,(py-d.y)/d.scale);
+        if let Some(place)=s.target{
+            let zone=if place==Place::Text{
+                rt.boxes.borrow().get(&id).copied()
+            }else{s.regions.borrow().iter().find(|(p,_)|*p==place).map(|(_,r)|*r)};
+            if let Some(r)=zone{
+                let (x,y,w,h)=((r.x-d.x)/d.scale,(r.y-d.y)/d.scale,r.width/d.scale,r.height/d.scale);
+                d.rect("#6ee4ca10",x,y,w,h,0.);
+                match place{
+                    Place::Side=>d.rect(MINT,x,y,2.,h,0.),
+                    Place::Dock=>d.rect(MINT,x,y,w,2.,0.),
+                    Place::Window=>d.rect(MINT,x,y+h-2.,w,2.,0.),
+                    Place::Text=>d.rect(MINT,x-7.,y,2.,h,0.),
+                }
+            }
+        }
+        let w=(b.width-28.).min(323.);
+        let h=(b.height-24.).min(186.);
+        let x=(u-0.31*w).clamp(b.x+9.,b.right()-w-9.);
+        let y=(if v+h+21.<b.bottom(){v+13.}else{v-h-12.}).clamp(b.y+9.,b.bottom()-h-9.);
+        let r=Rect::new(x,y,w,h);
+        rt.phantom.set(Some(global(d,r)));
+        for i in [8.,4.,2.]{d.rect("#00000024",x-i,y-i+3.,w+2.*i,h+2.*i,i+7.);}
+        d.rect("#525956",x-1.,y-1.,w+2.,h+2.,10.);
+        d.rect(PAPER,x,y,w,h,9.);
+        let inner=r.inset(12.);
+        match block.content{
+            Content::Web{..}=>web(d,rt,block,inner,b,View::Phantom),
+            Content::Plot{..}=>chart_area(d,rt,block,inner,View::Phantom),
+            _=>{}
+        }
+    }
+    pub(super) fn block_detail(&self,d:&mut Draw<'_>,r:Rect,t:&Thread,child:bool){
         let rt=&self.story.blocks;
+        d.rect(PAPER,r.x,r.y,r.width,r.height,0.);
+        let Some(block)=t.blocks.iter().find(|b|Some(b.id)==rt.side)else{return};
+        rt.detail_rect.set(Some(global(d,r)));
+        let w=(r.width-32.).min(820.);
+        if w<70.||r.height<86.{cross(d,0,Op::Close,Rect::new(r.right()-32.,r.y+1.,30.,30.));return}
+        let inner=Rect::new(r.center_x()-w/2.,r.y+8.,w,r.height-21.);
+        let start=d.hits.len();
+        match block.content{
+            Content::Web{..}=>web(d,rt,block,inner,r,View::Detail),
+            Content::Plot{..}=>chart_area(d,rt,block,inner,View::Detail),
+            _=>{}
+        }
+        if child{
+            // Native window coordinates are independent of the desktop canvas.
+            for (a,_) in &mut d.hits[start..]{
+                if *a==A::Work(W::Story(action(block.id,Op::Shift))){
+                    *a=A::Work(W::Story(action(block.id,Op::Back)));
+                }
+            }
+        }
+    }
+    pub(super) fn block_overlay(&self,d:&mut Draw<'_>,b:Rect,t:&Thread,first:usize,mobile:bool,g:&Geometry){
+        let rt=&self.story.blocks;
+        self.block_zones(d,b,t,g);
         if let Some(id)=rt.lightbox{
             d.hits.truncate(first);
             d.rect("#000000d8",b.x,b.y,b.width,b.height,0.);
@@ -319,7 +526,7 @@ impl Boring{
             // Keep the entire image inert. Only the backdrop and close control dismiss it.
             hit(d,action(id,Op::Zoom),r);
             cross(d,id,Op::Close,Rect::new(b.right()-48.,b.y+6.,36.,36.));
-        }else if mobile&&(rt.drawer||rt.side.is_some()){
+        }else if mobile&&(rt.drawer||rt.at(Place::Side)){
             d.hits.truncate(first);
             d.rect("#00000078",b.x,b.y,b.width,b.height,0.);
             let w=(b.width-28.).min(440.);
@@ -328,6 +535,17 @@ impl Boring{
             d.c.save();d.c.clip_rect(panel.x,panel.y,w,b.height);
             self.block_side(d,panel,t,true);
             d.c.restore();crop(d,first,b);
+        }else if rt.at(Place::Window)&&!self.story.detached{
+            let w=(b.width-20.).min(420.);
+            let h=(b.height-24.).min(584.);
+            let (dx,dy)=self.story.offset.unwrap_or((b.width-w-12.,18.));
+            let r=Rect::new(b.x+dx.clamp(9.,b.width-w-9.),b.y+dy.clamp(9.,b.height-h-9.),w,h);
+            self.story.floating.set(Some(global(d,r)));
+            d.rect("#00000044",r.x-4.,r.y-2.,w+8.,h+10.,9.);
+            d.rect("#555558",r.x-1.,r.y-1.,w+2.,h+2.,4.);
+            hit(d,action(0,Op::FloatBody),r);
+            self.block_detail(d,r,t,false);
         }
+        if rt.lightbox.is_none(){self.block_phantom(d,b,t);}
     }
 }

@@ -47,6 +47,9 @@ impl Default for Thread{
 }
 impl Thread{
     pub fn owns(&self,id:Id)->bool{[self.chat,self.side,self.widget].contains(&id)}
+    pub fn embeds(&self,id:Id)->bool{
+        self.blocks.iter().any(|b|matches!(b.content,blocks::Content::Panel{panel,..} if panel==id))
+    }
     pub fn validate(&self,doc:&Document)->Result<(),String>{
         for (id,kind) in [(self.chat,8),(self.side,5),(self.widget,1)]{
             if doc.get(id).map(|p|p.kind)!=Some(kind){return Err("invalid message slot".into())}
@@ -56,6 +59,14 @@ impl Thread{
                 return Err("blocks require the inline slot".into())
             }
             blocks::validate(&self.blocks)?;
+            let mut used=std::collections::BTreeSet::new();
+            for block in &self.blocks{
+                if let blocks::Content::Panel{panel,..}=block.content{
+                    if self.owns(panel)||doc.get(panel).is_none()||!used.insert(panel){
+                        return Err("unknown, recursive or duplicate inline panel".into())
+                    }
+                }
+            }
         }
         if let Some(record)=&self.feed{
             if self.attachment.is_some()||self.place!=Place::Text{return Err("feed requires an inline slot".into())}
@@ -85,9 +96,11 @@ pub(crate) enum Act{
     Preview,Section(usize),Fit,Clip,Play,Seek,Panel,Link,Scroll,Dismiss,Up,Down,Slot,Target(Place),File,Wide,Video,
 }
 impl Act{
-    pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|Self::Block(_,blocks::Op::Scrub))}
+    pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|
+        Self::Block(_,blocks::Op::Scrub|blocks::Op::Trace|blocks::Op::Lift|blocks::Op::Shift))}
     pub fn path(self)->String{
         match self{
+            Self::Block(id,blocks::Op::Point(n))=>format!("block/{id}/point/{n}"),
             Self::Block(id,op)=>format!("block/{id}/{}",op.key()),
             Self::Section(i)=>format!("section/{i}"),
             Self::Row(i)=>format!("row/{i}"),Self::Reader(i)=>format!("link/{i}"),
@@ -131,9 +144,6 @@ pub(super) struct Session{
 }
 impl Workshop{
     pub fn thread(&self)->Option<&Thread>{self.doc.canvas.as_ref()?.thread.as_ref()}
-    pub fn thread_visible(&self,id:Id)->bool{
-        self.thread().is_none_or(|t|t.widget!=id||t.place==Place::Dock)
-    }
 }
 impl Session{
     fn swap(&mut self,app:&mut Boring){
@@ -158,6 +168,10 @@ impl Session{
     }
 }
 impl Boring{
+    pub(super) fn thread_visible(&self,id:Id)->bool{
+        self.work.thread().is_none_or(|t|!t.embeds(id)&&(t.widget!=id||t.place==Place::Dock||
+            !t.blocks.is_empty()&&self.story.blocks.at(Place::Dock)))
+    }
     pub(super) fn reset_thread(&mut self){
         self.story.blocks.clear();
         Self::discard_video();
@@ -192,6 +206,7 @@ impl Boring{
             }
         }
         self.story.touch=cx.view.coarse_pointer();
+        self.story.blocks.clock=now;
         if !child{
             if self.story.picking||self.story.video_length.is_some(){self.video_clock();}
             if let Some(t)=self.work.thread(){
@@ -209,10 +224,23 @@ impl Boring{
         if !child{
             let rt=&mut self.story.blocks;
             rt.reconcile(self.work.thread().map(|t|t.blocks.as_slice()).unwrap_or_default());
-            if rt.side.is_some(){rt.drawer=self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile);}
+            if rt.side.is_some(){rt.drawer=rt.at(Place::Side)&&(self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile));}
             rt.begin();
         }
+        let anchor=if child{None}else{self.story.blocks.reveal_origin.take()};
         self.frame(cx,now);
+        if !child&&!self.down{self.story.blocks.cancelled_lift=false;}
+        if let Some(id)=anchor{
+            let rt=&self.story.blocks;
+            if let (Some(b),Some(v))=(rt.boxes.borrow().get(&id),rt.view.get()){
+                let dy=if b.y<v.y||b.height>=v.height-24.{b.y-v.y-12.}
+                    else{(b.bottom()-v.bottom()+12.).max(0.)};
+                if dy.abs()>0.5{
+                    self.story.scroll=(self.story.scroll+dy).clamp(0.,self.story.max.get());
+                    cx.out.request_frame();
+                }
+            }
+        }
         if !child&&self.sync_blocks(){cx.out.request_frame();}
         if !child&&self.story.player.running(){cx.out.request_frame();}
         if !child&&self.story.web{
@@ -225,12 +253,12 @@ impl Boring{
         }
         if self.story.drag.is_some()||self.story.picking||self.story.playing&&self.work.thread().is_some(){cx.out.request_frame();}
         if child{self.swap_child();}
-        let detached=self.work.thread().is_some_and(|t|t.place==Place::Window)&&self.story.detached;
+        let detached=self.work.thread().is_some_and(|t|t.place==Place::Window||self.story.blocks.at(Place::Window))&&self.story.detached;
         // DevControl finishes a pointer batch with a settling tick on the same window.
         // Leave the returning surface addressable through that tick.
         if detached{self.story.closing_at=None;}
         if detached&&self.story.child.is_none()&&!self.story.pending{
-            let mut spec=WindowSpec::new("thread-widget","Uzor · График",SizePx::new(560,396));
+            let mut spec=WindowSpec::new("thread-widget","Uzor · Виджет",SizePx::new(560,396));
             spec.min_inner_size=Some(SizePx::new(320,300));
             self.story.pending=true;
             cx.out.command(AppCommand::Window(WindowCmd::Open(spec)));
@@ -270,7 +298,7 @@ impl Boring{
             "drag":s.drag,"target":s.target,"scroll":s.scroll,"max_scroll":s.max.get(),"reader":s.reader,"playing":s.playing,"time_ms":s.playhead(self.clock),"video_duration_ms":s.video_length,
             "child":s.child.map(|w|w.0),"main":s.main.map(|w|w.0),"detached":s.detached,
             "child_controls":s.child_input.hits.iter().map(|(a,r)|json!({"id":a.id(self),"rect":rect_json(*r)})).collect::<Vec<_>>(),
-            "targets":s.regions.borrow().iter().rev().enumerate().map(|(i,(p,r))|json!({"place":p,"rect":rect_json(*r),"shortcut":i<4})).collect::<Vec<_>>()})
+            "targets":s.regions.borrow().iter().rev().enumerate().map(|(i,(p,r))|json!({"place":p,"rect":rect_json(*r),"shortcut":i<4&&t.is_some_and(|t|t.blocks.is_empty())})).collect::<Vec<_>>()})
     }
     fn move_thread(&mut self,place:Place){
         let old=self.work.doc.clone();
@@ -341,9 +369,36 @@ impl Boring{
             Drag::Move{pos,..}=>(pos,false),
             Drag::End{pos,..}=>(if self.story.touch{pos}else{self.work.pointer.unwrap_or(pos)},true),
         };
-        if let Act::Block(id,blocks::Op::Scrub)=act{
-            self.block_seek(id,p.0);
+        if let Act::Block(id,op @ (blocks::Op::Scrub|blocks::Op::Trace))=act{
+            self.block_seek(id,p.0,op==blocks::Op::Trace);
             if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
+            return
+        }
+        if let Act::Block(id,op @ (blocks::Op::Lift|blocks::Op::Shift))=act{
+            let s=&mut self.story;
+            if s.blocks.cancelled_lift{return}
+            let v=self.work.viewport.get();
+            let floating=op==blocks::Op::Shift&&s.blocks.at(Place::Window);
+            if matches!(ev,Drag::Start{..}){
+                s.origin=Some((p.0-r.x,p.1-r.y));
+            }
+            s.blocks.lifting=Some(id);
+            s.drag=Some(p);
+            let over=s.region(p);
+            let target=if !pointer::inside(v,p){Some(Place::Window)}
+                else if floating&&over==Some(Place::Text)&&!s.blocks.boxes.borrow().get(&id).is_some_and(|r|pointer::inside(*r,p)){
+                    Some(Place::Window)
+                }else{over};
+            s.target=target;
+            if end{
+                if target==Some(Place::Window){
+                    let (dx,dy)=s.origin.unwrap_or((30.,14.));
+                    s.offset=Some((p.0-v.x-dx.min(300.)-15.,p.1-v.y-dy-7.));
+                }
+                s.drag=None;s.target=None;s.blocks.lifting=None;
+                if let Some(place)=target{self.locate_block(id,place);}
+                self.block_click=true;self.record(A::Work(W::Story(act)));
+            }
             return
         }
         let s=&mut self.story;
@@ -442,8 +497,9 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
             doc.name="Профиль маршрута".into();
             t.heading="Маршрут через перевал".into();
             t.blocks=blocks::sample();
-            if let Some(Tile::Split{percent,seam,..})=&mut c.root{
+            if let Some(Tile::Split{percent,seam,first,..})=&mut c.root{
                 *percent=78;seam.color="#303032".into();
+                if let Tile::Split{percent,..}=first.as_mut(){*percent=69;}
             }
         }
         c.thread=Some(t);

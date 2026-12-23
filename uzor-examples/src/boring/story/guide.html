@@ -1,33 +1,49 @@
 <style>
-* { box-sizing:border-box }
-body { margin:0; font:14px/1.45 system-ui,sans-serif; color:#f0f3f5; background:#191819 }
-main { padding:13px 0; display:grid; grid-template-columns:1fr auto; align-items:center; gap:5px; border-block:1px solid #363737 }
-small { color:#b4bec5; font-size:12px }
-strong { font-size:21px; font-weight:550; letter-spacing:-.4px }
-button { border:1px solid #52575b; border-radius:20px; background:transparent; color:inherit; font:inherit; cursor:pointer; padding:6px 12px }
-button:hover { background:#394344 }
-header { color:#81d6b1; font-size:11px; font-weight:650; letter-spacing:1.2px; grid-column:1/-1 }
-p { margin:0; grid-column:1/-1; color:#c0c6ca; font-size:13px }
-@media(max-width:355px){main{padding:10px 12px}strong{font-size:17px}small{display:block}button{font-size:12px}}
-section{display:none}
-@media(min-height:280px){
-  main{padding-inline:0}
-  section{display:block;margin-top:22px}
-  h2{font-size:14px;font-weight:600;margin:0 0 15px}
-  ol{list-style:none;padding:0;margin:0 0 12px}
-  li{position:relative;padding-left:22px;display:grid;grid-template-columns:1fr 52px;align-items:baseline;line-height:20px;gap:0 8px;min-height:60px}
-  li:before{content:'';position:absolute;left:4px;top:11px;width:1px;height:60px;background:#54645d}
-  li:last-child:before{display:none}
-  li:after{content:'';position:absolute;top:7px;left:0;width:7px;height:7px;border-radius:50%;background:#191819;border:1px solid #81d6b1}
-  li:last-child:after{background:#81d6b1}
-  time{text-align:right;font-variant-numeric:tabular-nums;color:#81d6b1}
-  li small{grid-column:1/-1;align-self:start;margin-top:-14px}
-  label{display:flex;align-items:center;gap:8px;color:#ceced0;font-size:13px;border-top:1px solid #363737;padding-top:14px}
-  input{accent-color:#81d6b1}
+body { margin:0; color:#f2eff0; font:14px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { display:grid; grid-template-columns:1fr auto; align-items:center; gap:5px 8px; padding:5px 0 3px }
+strong { font-size:26px; font-weight:550; letter-spacing:-.7px }
+small { color:#b6b5b9; font-size:12px }
+button { border:0; padding:7px 0 7px 7px; color:#88e3c2; background:none; cursor:pointer }
+button:hover { color:#e4ffef; text-decoration:underline; text-underline-offset:4px }
+button::after { content:' ↻'; font-size:16px }
+p { margin:0; color:#c6c3c6; font-size:13px }
+p,figure { grid-column:1/-1 }
+figure { margin:0; position:relative }
+svg { display:block; width:100%; height:43px; overflow:visible }
+#marker { position:absolute; width:8px; height:8px; background:#fff; border-radius:50%; box-shadow:0 0 0 4px #9cedcb40;
+    offset-path:path('M4 35 L29 30 L43 28 L64 21 L90 18 L100 14 L121 11 L143 4 L156 9 L176 12 L186 19 L205 18 L213 23 L236 27 L256 29 L286 29');
+    animation:walk 14s linear infinite }
+@keyframes walk { to { offset-distance:100% } }
+@media(prefers-reduced-motion:reduce){ #marker{ animation:none;offset-distance:50% } }
+section { display:none }
+h2 { font-size:14px; font-weight:600; margin:0 0 16px }
+ol { list-style:none; padding:0; margin:0 }
+li { position:relative; padding-left:22px; display:grid; grid-template-columns:1fr 48px; align-items:baseline; gap:0 6px; min-height:clamp(54px,9vh,76px) }
+li:before { content:''; position:absolute; left:4px; top:11px; width:1px; height:100%; background:#4d625b }
+li:last-child:before { display:none }
+li:after { content:''; position:absolute; top:7px; left:0; width:7px; height:7px; border-radius:50%; background:#191819; border:1px solid #81d6b1 }
+li:last-child:after { background:#81d6b1 }
+time { text-align:right; color:#88e3c2 }
+li small { display:block; grid-column:1/-1; align-self:start; margin-top:-1.3em }
+label { display:flex; align-items:center; gap:8px; color:#d5d4d7; font-size:13px; padding:10px 0; cursor:pointer }
+input { accent-color:#88e3c2; margin:0 }
+@media(max-width:226px){strong{font-size:20px}main small{display:block}button{font-size:12px}}
+@media(min-height:200px){section{display:block;margin-top:24px}}
+@media(min-width:535px) and (min-height:180px){
+  body{display:grid;grid-template-columns:38% 1fr;gap:7%;align-items:start}
+  section{display:block;margin-top:6px} h2{display:none}
+  li{min-height:38px;grid-template-columns:1fr 110px 48px}li small{grid-column:2;grid-row:1;margin:0;align-self:baseline;text-align:right}
 }
 </style>
-<main><header>СЕВЕРНАЯ ТРОПА</header><div><strong id="arrival"></strong> <small>у озера</small></div>
-<button id="pace"></button><p id="walk"></p></main>
+<main><div><strong id="arrival"></strong> <small>у озера</small></div>
+<button id="pace" aria-label="Изменить скорость" title="Изменить скорость"></button>
+<figure><div id="marker"></div><svg viewBox="0 0 290 43" preserveAspectRatio="none" aria-label="Профиль пути">
+<defs><linearGradient id="wash" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#57d2a4" stop-opacity=".29"/><stop offset="1" stop-color="#57d2a4" stop-opacity="0"/></linearGradient></defs>
+<path id="trail" d="M4 35 L29 30 L43 28 L64 21 L90 18 L100 14 L121 11 L143 4 L156 9 L176 12 L186 19 L205 18 L213 23 L236 27 L256 29 L286 29" fill="none" stroke="#75cfad" stroke-width="1.7" stroke-linejoin="round"/>
+<path id="area" fill="url(#wash)"/>
+<g fill="#191819" stroke="#86d8bc" stroke-width="1.5"><circle cx="4" cy="35" r="3"/><circle cx="143" cy="4" r="3"/><circle cx="286" cy="29" r="3"/></g>
+</svg></figure>
+<p id="walk"></p></main>
 <section><h2>План перехода</h2>
 <ol>
   <li>Начало тропы<time></time><small>0 км · 620 м</small></li>
@@ -39,10 +55,18 @@ section{display:none}
 <label><input id="stop" type="checkbox"> 20 минут отдыха на перевале</label>
 </section>
 <script>
-const speeds=[3,4,5], stopAtPass=document.getElementById('stop')
-let i=window.openai.widgetState?.pace??1
-stopAtPass.checked=window.openai.widgetState?.rest??false
-function update(){
+const speeds=[3,4,5], stopAtPass=document.getElementById('stop'),pace=document.getElementById('pace')
+const line=document.getElementById('trail').getAttribute('d')
+document.getElementById('area').setAttribute('d',line+' V43 H4 Z')
+const marker=document.getElementById('marker')
+function measure(){
+  if(!document.querySelector('figure').offsetWidth)return
+  for(const a of marker.getAnimations())a.currentTime=Date.now()%(60000/speeds[i])
+  marker.style.offsetPath='path("'+line.replace(/([0-9]+) ([0-9]+)/g,(_,x,y)=>x*document.querySelector('figure').offsetWidth/290+' '+y)+'")'
+  window.openai.notifyIntrinsicHeight(document.querySelector('main').offsetHeight+4)
+}
+let i=1
+function render(publish){
   const rest=stopAtPass.checked
   const at=km=>{
     const minutes=390+Math.round(km*60/speeds[i])+(rest&&km>6.5?20:0)
@@ -50,12 +74,20 @@ function update(){
   }
   document.querySelectorAll('time').forEach((el,j)=>el.textContent=at([0,3,6.5,9,12][j]))
   document.getElementById('arrival').textContent=at(12)
-  document.getElementById('walk').textContent='Старт в 06:30 · 12 км · '+(rest?'остановка 20 мин':'без остановок')
-  document.getElementById('pace').textContent=speeds[i]+' км/ч'
-  window.openai.setWidgetState({pace:i,rest,arrival:at(12)})
-  window.openai.notifyIntrinsicHeight(document.querySelector('main').offsetHeight+4)
+  document.getElementById('walk').textContent='06:30 · 12 км · '+(rest?'остановка 20 мин':'без остановок')
+  pace.textContent=speeds[i]+' км/ч'
+  marker.style.animationDuration=60/speeds[i]+'s'
+  measure()
+  if(publish)window.openai.setWidgetState({pace:i,rest,arrival:at(12)})
 }
-stopAtPass.onchange=update
-document.getElementById('pace').onclick=()=>{i=(i+1)%3;update()}
-update()
+window.openai.subscribeWidgetState(value=>{
+  if(!value)return
+  i=value.pace
+  stopAtPass.checked=value.rest
+  render(false)
+})
+stopAtPass.onchange=()=>render(true)
+pace.onclick=()=>{i=(i+1)%3;render(true)}
+addEventListener('resize',measure)
+render(window.openai.view==='inline')
 </script>

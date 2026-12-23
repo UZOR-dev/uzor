@@ -87,10 +87,17 @@ impl Boring{
                 }
             }
             9=>{
-                let bg="#121925";
-                d.rect(bg,x,y,w,h,0.);
+                let inline=s.thread().is_some_and(|t|t.embeds(id));
+                if !inline{d.rect("#121925",x,y,w,h,0.);}
                 d.label(&short(&p.name,w-133.,14.),x+12.,y+20.,14,"#dbe6f8");
                 for (j,period) in PERIODS.iter().enumerate(){
+                    if inline{
+                        let u=r.right()-116.+38.*j as f64;
+                        let hot=d.hit(A::Work(W::Period(id,j)),u,y+4.,35.,31.);
+                        d.mid(period,u+17.,y+20.,13,if hot||index==j{MINT}else{"#a7a5ab"});
+                        if index==j{d.rect(MINT,u+6.,y+34.,22.,1.,0.);}
+                        continue
+                    }
                     btn(d,W::Period(id,j),Rect::new(r.right()-119.+38.*j as f64,y+5.,35.,29.),period,
                         if index==j{"#315fff"}else{"#222c3e"},PAPER);
                 }

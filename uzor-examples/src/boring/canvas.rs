@@ -269,7 +269,7 @@ impl Canvas {
         if self.thread.as_ref().is_some_and(|t|t.owns(id)){self.thread=None;}
         for b in &mut self.bars{if b.panel==Some(id){b.panel=None;b.feed=Feed::Focus;}}
     }
-    fn dock(&mut self,id:Id,target:Option<Id>,edge:Edge)->Result<(),String>{
+    pub(super) fn dock(&mut self,id:Id,target:Option<Id>,edge:Edge)->Result<(),String>{
         if let Some(t)=target{
             if t==id||!self.root.as_ref().is_some_and(|r|r.contains(t)){return Err("invalid dock target".into())}
         }else if edge==Edge::Tab&&self.root.is_some(){return Err("a tab needs a target".into())}
