@@ -49,6 +49,7 @@ members = [
     # consumer emit (no converter).
     "uzor-render-urx",
     # Utils
+    "uzor-3d",
     "uzor-render-hub",
     # Icon utilities
     "uzor-icon",

@@ -1,0 +1,13 @@
+[package]
+name = "uzor-3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Revisioned mechanical assemblies and pairwise nominal gear checks"
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
