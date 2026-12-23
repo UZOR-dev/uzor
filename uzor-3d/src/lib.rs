@@ -20,6 +20,7 @@ pub mod contact;
 pub mod controls;
 pub mod editor;
 pub mod motion;
+pub mod plate;
 #[cfg(feature = "urx")]
 pub mod urx;
 
