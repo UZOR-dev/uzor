@@ -10,6 +10,7 @@ mod draw;
 mod media;
 mod feed;
 pub(crate) mod blocks;
+pub(crate) mod data;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -90,6 +91,7 @@ impl Thread{
 
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub(crate) enum Act{
+    Data(u16,bool,data::Command),
     Block(u16,blocks::Op),
     Grip, Move, Period, Metric, Row(usize),Return,Reader(usize),Close,Insert,Browse,
     Previous,Playback,Next,Timeline,Info,
@@ -97,10 +99,12 @@ pub(crate) enum Act{
 }
 impl Act{
     pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|
+        Self::Data(_,_,data::Command::Range|data::Command::Left|data::Command::Right)|
         Self::Block(_,blocks::Op::Scrub|blocks::Op::Trace|blocks::Op::Lift|blocks::Op::Shift))}
     pub fn path(self)->String{
         match self{
             Self::Block(id,blocks::Op::Point(n))=>format!("block/{id}/point/{n}"),
+            Self::Data(id,detail,cmd)=>format!("block/{id}/{}{}",if detail{"detail/"}else{""},cmd.path()),
             Self::Block(id,op)=>format!("block/{id}/{}",op.key()),
             Self::Section(i)=>format!("section/{i}"),
             Self::Row(i)=>format!("row/{i}"),Self::Reader(i)=>format!("link/{i}"),
@@ -111,6 +115,7 @@ impl Act{
     pub fn label(self)->&'static str{
         match self{
             Self::Block(_,op)=>op.label(),
+            Self::Data(_,_,cmd)=>cmd.label(),
             Self::Playback=>"Пуск или пауза",Self::Previous=>"Предыдущий шаг",Self::Next=>"Следующий шаг",
             Self::Timeline=>"Позиция в записи",Self::Info=>"Сведения о записи",
             Self::Section(_)=>"Увеличить фрагмент",Self::Preview=>"Открыть иллюстрацию",Self::Fit=>"Весь лист",
@@ -198,14 +203,19 @@ impl Boring{
             self.story.child=Some(cx.window);self.story.pending=false;
             self.swap_child();
         }
-        if !child&&self.work.thread().is_some()&&self.work.overlay==Overlay::None{
+        self.story.touch=cx.view.coarse_pointer();
+        if !self.down&&cx.view.button_down(){
+            self.story.blocks.search=None;
+        }
+        if self.work.thread().is_some()&&self.work.overlay==Overlay::None{
             let dy=cx.view.scroll().1;
-            let s=&mut self.story;
-            if s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none()&&!s.blocks.shielded(){
-                if dy!=0.{s.scroll=(s.scroll-dy).clamp(0.,s.max.get());}
+            let s=&self.story;
+            if dy!=0.&&s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none(){
+                if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.story.blocks.shielded(){
+                    self.story.scroll=(self.story.scroll-dy).clamp(0.,self.story.max.get());
+                }
             }
         }
-        self.story.touch=cx.view.coarse_pointer();
         self.story.blocks.clock=now;
         if !child{
             if self.story.picking||self.story.video_length.is_some(){self.video_clock();}
@@ -314,6 +324,7 @@ impl Boring{
         self.work.select(id);self.work.remember(old);
     }
     pub(super) fn story_action(&mut self,op:Act){
+        if let Act::Data(id,detail,action)=op{self.data_action(id,detail,action);return}
         if let Act::Block(id,action)=op{self.block_action(id,action);return}
         use Act::*;
         let s=&mut self.story;
@@ -364,11 +375,17 @@ impl Boring{
         }
     }
     pub(super) fn story_drag(&mut self,act:Act,r:Rect,ev:Drag){
+        let start=matches!(ev,Drag::Start{..});
         let (p,end)=match ev{
             Drag::Start{origin,..}=>{self.story.origin=None;(origin,false)}
             Drag::Move{pos,..}=>(pos,false),
             Drag::End{pos,..}=>(if self.story.touch{pos}else{self.work.pointer.unwrap_or(pos)},true),
         };
+        if let Act::Data(id,detail,cmd)=act{
+            self.data_drag(id,detail,cmd,p.0,start,end);
+            if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
+            return
+        }
         if let Act::Block(id,op @ (blocks::Op::Scrub|blocks::Op::Trace))=act{
             self.block_seek(id,p.0,op==blocks::Op::Trace);
             if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
@@ -454,7 +471,7 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
     let mut c=Canvas::default();c.shell=false;
     for bar in &mut c.bars{bar.visibility=Visibility::Hidden;}
     let attachment=match key{"thread-report"=>Some(Attachment::Report),"thread-board"=>Some(Attachment::Board),_=>None};
-    let live=key=="thread-ade"||key=="thread-feed"||attachment.is_some()||matches!(key,"thread"|"thread-phone"|"thread-sheet");
+    let live=key=="thread-ade"||key=="thread-trace"||key=="thread-feed"||attachment.is_some()||matches!(key,"thread"|"thread-phone"|"thread-sheet");
     let mobile=matches!(key,"thread-phone"|"thread-sheet");
     let mut doc=Document{name:if live{"Разговор"}else{"Монтаж"}.into(),menu:false,dock:false,..Document::default()};
     let items=if live{[(1,8,"Чат"),(2,5,"Материалы"),(3,1,"Диаграмма")]}
@@ -493,10 +510,16 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
             t.details="Состояние можно проверить на любом шаге. Перемотка сохраняет исходные данные.".into();
             doc.name="Ход обработки".into();
         }
-        if key=="thread-ade"{
-            doc.name="Профиль маршрута".into();
-            t.heading="Маршрут через перевал".into();
-            t.blocks=blocks::sample();
+        if matches!(key,"thread-ade"|"thread-trace"){
+            if key=="thread-trace"{
+                doc.name="Временная диаграмма".into();
+                t.heading="Разбор выполнения".into();
+                t.blocks=data::sample();
+            }else{
+                doc.name="Профиль маршрута".into();
+                t.heading="Маршрут через перевал".into();
+                t.blocks=blocks::sample();
+            }
             if let Some(Tile::Split{percent,seam,first,..})=&mut c.root{
                 *percent=78;seam.color="#303032".into();
                 if let Tile::Split{percent,..}=first.as_mut(){*percent=69;}

@@ -5,6 +5,101 @@ use uzor::input::ModifierKeys;
 use std::collections::BTreeSet;
 
 fn page(h:&Host<Boring>)->&Boring {&h.runtime().app().page}
+fn data_packet()->Value{
+    json!({"format":"uzor.bs.ade/1","heading":"Data","blocks":story::data::sample()})
+}
+#[test]
+fn ade_data_rejects_bad_times_lanes_and_ragged_tables(){
+    let msg=data_packet();
+    let app=Boring::open(Some(&msg.to_string())).unwrap();
+    assert_eq!(app.project(),Boring::open(Some(&app.project().to_string())).unwrap().project());
+    for (path,value) in [
+        ("/blocks/1/content/spans/0/start_ms",json!(u32::MAX)),
+        ("/blocks/1/content/spans/0/duration_ms",json!(0)),
+        ("/blocks/1/content/spans/1/lane",json!(9)),
+        ("/blocks/2/content/columns/0/values",json!([1])),
+        ("/blocks/6/content/rows",json!([])),
+    ]{
+        let mut bad=msg.clone();
+        *bad.pointer_mut(path).unwrap()=value;
+        assert!(Boring::open(Some(&bad.to_string())).is_err(),"accepted {path}");
+    }
+}
+#[test]
+fn ade_trace_drag_filter_search_and_shared_sidebar(){
+    use story::{Act,data::Command::*,blocks::Op};
+    let mut h=open(Boring::open(Some(&data_packet().to_string())).unwrap());
+    let cmd=|op|W::Story(Act::Data(2,false,op));
+    let item=|h:&Host<Boring>|page(h).thread_state()["blocks"]["items"][1].clone();
+    let a=rect(&h,A::Work(cmd(Range)));
+    let at=|u|Point::new(a.x+a.width*u,a.center_y());
+    drag(&mut h,at(0.20),at(0.70));
+    let range=item(&h)["trace"]["range_ms"].clone();
+    assert!(range[0].as_u64().unwrap().abs_diff(2220)<70&&range[1].as_u64().unwrap().abs_diff(7770)<70,"{range}");
+    drag(&mut h,at(0.48),at(0.58));
+    assert!(item(&h)["trace"]["range_ms"][0].as_u64().unwrap()>3100);
+    work(&mut h,cmd(Reset));
+    work(&mut h,cmd(Alerts));
+    assert_eq!(item(&h)["trace"]["visible"],json!([0,2,3]));
+    work(&mut h,cmd(Row(2)));
+    work(&mut h,cmd(Search));
+    send(&mut h,[InputEvent::Key(KeyInput{code:KeyCode::A,text:Some("отмена".into()),mods:ModifierKeys::default(),state:KeyState::Down})]);
+    h.advance(0.03);
+    assert_eq!(item(&h)["trace"]["visible"],json!([0,2]));
+    work(&mut h,cmd(Clear));
+    work(&mut h,W::Story(Act::Block(2,Op::Expand)));
+    work(&mut h,W::Story(Act::Data(2,true,In)));
+    assert_eq!(page(&h).thread_state()["cursor"]["surface"],"sidebar");
+    work(&mut h,W::Story(Act::Block(2,Op::Back)));
+    assert_eq!(item(&h)["trace"]["range_ms"],json!([2775,8325]));
+    assert_eq!(item(&h)["selected"],2);
+    work(&mut h,cmd(Fold));
+    assert_eq!(item(&h)["trace"]["visible"],json!([0]));
+}
+#[test]
+fn ade_float_runs_across_paragraph_ids_and_clears_before_the_next_figure(){
+    use story::{Act,data::Command::Cell};
+    let mut packet=data_packet();
+    packet["blocks"].as_array_mut().unwrap().drain(..2);
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    let items=page(&h).thread_state()["blocks"]["items"].clone();
+    let num=|v:&Value|v.as_f64().unwrap();
+    let bar=&items[0]["rect"];
+    let heat=&items[4]["rect"];
+    let full=num(&items[1]["rect"][2]);
+    assert!(num(&bar[2])<full);
+    for index in [1,2,3]{
+        let lines=items[index]["lines"].as_array().unwrap();
+        let row=&lines[0];
+        assert!(num(&row[0])+num(&row[2])<num(&bar[0]));
+    }
+    assert!(num(&heat[1])>=num(&bar[1])+num(&bar[3]));
+    assert!(num(&items[6]["lines"][0][0])>=num(&heat[0])+num(&heat[2]));
+    for i in [3,7]{
+        assert!(!packet["blocks"][i]["content"]["body"].as_str().unwrap().contains('\n'));
+        let lines=items[i]["lines"].as_array().unwrap();
+        let last=lines.last().unwrap();
+        assert_eq!(num(&last[2]),full,"paragraph {i} must regain its measure, saw {lines:?}");
+        assert!(num(&last[1])>=num(&items[i-3]["rect"][1])+num(&items[i-3]["rect"][3]));
+    }
+    work(&mut h,W::Story(Act::Data(3,false,Cell(1))));
+    work(&mut h,W::Story(Act::Data(7,false,Cell(8))));
+    let after=page(&h).thread_state()["blocks"]["items"].clone();
+    assert_eq!(after[0]["selected"],1);
+    assert_eq!(after[4]["selected"],8);
+}
+#[test]
+fn ade_trace_categories_do_not_hide_overlapping_spans(){
+    let blocks=story::data::sample();
+    let story::blocks::Content::Trace{spans,..}=&blocks[1].content else{panic!()};
+    let (indices,lines)=story::data::tracks(spans);
+    assert_eq!(lines,5);
+    for (i,s) in spans.iter().enumerate(){
+        for (j,t) in spans.iter().enumerate().skip(i+1){
+            if t.start_ms<s.end()&&s.start_ms<t.end(){assert_ne!(indices[i],indices[j]);}
+        }
+    }
+}
 #[test]
 fn ade_packet_accepts_inline_png_and_rejects_bad_sources(){
     use base64::{Engine,engine::general_purpose::STANDARD};

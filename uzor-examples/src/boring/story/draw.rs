@@ -64,10 +64,10 @@ fn paragraph(d:&mut Draw<'_>,t:&str,x:f64,mut y:f64,w:f64,color:&str)->f64{
 // Lay out the first hyperlink, emphasis, code and list items in one flow.
 // A link gets exactly one hit target even if the caption has several words.
 fn rich(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,y:f64,w:f64)->f64{
-    rich_around(d,msg,id,x,y,w,None)
+    rich_around(d,msg,id,x,y,w,None,|_|{})
 }
 // Re-evaluate the available measure on every baseline, including mid-paragraph.
-fn rich_around(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64,omit:Option<Rect>)->f64{
+fn rich_around(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64,omit:Option<Rect>,mut line_box:impl FnMut(Rect))->f64{
     let bounds=|row:f64|match omit{
         Some(a) if row<a.bottom()+6.&&a.x<=x+1.=>(a.right()+24.,x+w),
         Some(a) if row<a.bottom()+6.=>(x,a.x-24.),
@@ -99,7 +99,10 @@ fn rich_around(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64,omit:Opti
                 let mut text=word.to_owned();
                 let raw=d.c.measure_text(&text);
                 let span=if raw>0.{raw}else{text.chars().count() as f64*7.5}+if code{9.}else{0.};
-                if u>start&&u+span>bounds(y).1{y+=22.;start=bounds(y).0+indent;u=start;}
+                if u>start&&u+span>bounds(y).1{
+                    line_box(Rect::new(start,y,bounds(y).1-start,22.));
+                    y+=22.;start=bounds(y).0+indent;u=start;
+                }
                 let available=bounds(y).1-start;
                 if raw>available-9.{text=uzor::ui::css_box::ellipsize(d.c,&text,(available-9.).max(4.));}
                 let measured=d.c.measure_text(&text);
@@ -118,6 +121,7 @@ fn rich_around(d:&mut Draw<'_>,msg:&str,id:usize,x:f64,mut y:f64,w:f64,omit:Opti
                 if end_bold{bold=false;}
             }
         }
+        line_box(Rect::new(start,y,bounds(y).1-start,22.));
         y+=if bullet{28.}else{22.};
     }
     y

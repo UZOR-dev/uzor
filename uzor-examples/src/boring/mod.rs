@@ -328,6 +328,7 @@ impl Page for Boring{
             return false;
         }
         if self.work.thread().is_some()&&self.work.overlay==Overlay::None&&self.work.typing.is_none(){
+            if self.data_key(key){return true}
             if key.code==KeyCode::Escape&&self.story_escape(){return true}
             if matches!(key.code,KeyCode::PageUp|KeyCode::PageDown){
                 self.story_action(if key.code==KeyCode::PageUp{story::Act::Up}else{story::Act::Down});return true;

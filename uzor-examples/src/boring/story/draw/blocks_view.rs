@@ -2,6 +2,7 @@
 //! Surface hosts receive the full rectangle and a separate visible intersection.
 use super::*;
 use super::super::blocks::{Content,Block,Flow,Op,Runtime};
+mod data_view;
 
 const PAPER:&str="#191819";
 const RULE:&str="#323134";
@@ -16,7 +17,11 @@ fn cross(d:&mut Draw<'_>,id:u16,op:Op,r:Rect){
     for k in [-1.,1.]{d.path(TEXT,&[(x-5.,y-5.*k),(x+5.,y+5.*k)],1.5);}
 }
 fn icon(d:&mut Draw<'_>,kind:&str,x:f64,y:f64,c:&str){
-    if kind=="plot"||kind=="panel"{
+    if kind=="trace"||kind=="series"{
+        for (i,length) in [14.,8.,11.].into_iter().enumerate(){
+            d.rect(c,x,y-5.+4.*i as f64,length,2.,0.6);
+        }
+    }else if kind=="plot"||kind=="panel"{
         d.path(c,&[(x,y-6.),(x,y+6.),(x+14.,y+6.)],1.2);
         d.path(c,&[(x+2.,y+2.),(x+6.,y-3.),(x+9.,y-1.),(x+14.,y-7.)],1.4);
     }else if kind=="web"{
@@ -104,7 +109,11 @@ fn caption(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let width=(r.width-end).max(1.);
     let hot=!plain&&hit(d,action(b.id,if detail{Op::Shift}else{Op::Lift}),Rect::new(r.x,r.y,width,30.));
     let h=r.y+15.;
-    let text_w=if matches!(b.content,Content::Plot{..})&&r.width>=380.{r.width*0.52-34.}else{width-4.};
+    let text_w=match b.content{
+        Content::Plot{..} if r.width>=380.=>r.width*0.52-34.,
+        Content::Trace{..} if r.width>=460.=>width-155.,
+        _=>width-4.,
+    };
     title(d,b.content.title(),r.x,h,text_w,if detail{16}else{14});
     if plain{return}
     let arrow=Rect::new(r.right()-30.,r.y,30.,30.);
@@ -332,9 +341,15 @@ impl Boring{
         d.c.save();d.c.clip_rect(scroll.x,scroll.y,scroll.width,scroll.height);
         let mut y=top+11.-self.story.scroll;
         let (left,measure)=(x,w);
-        let mut around=None;
+        let mut around:Option<Rect>=None;
+        let gap=if narrow{15.}else{18.};
         for (index,block) in t.blocks.iter().enumerate(){
             self.meter.scope.set(block.content.kind());
+            // A float occupies every baseline down to its bottom, even across
+            // paragraph IDs. Only the next non-text block clears it.
+            if !matches!(block.content,Content::Text{..}){
+                if let Some(a)=around.take(){y=y.max(a.bottom()+gap);}
+            }
             let base=y;
             let id=block.id;
             let flow=block.flow!=Flow::Full&&measure>=555.&&!matches!(block.content,Content::Text{..})
@@ -360,9 +375,14 @@ impl Boring{
                     y=r.bottom();
                 }
                 Content::Text{body}=>{
-                    let exclusion=around.take();
-                    y=rich_around(d,body,100000+id as usize,x,y,w,exclusion);
-                    if let Some(a)=exclusion{y=y.max(a.bottom());}
+                    let mut lines=vec![];
+                    y=rich_around(d,body,100000+id as usize,x,y,w,around,|r|lines.push(r));
+                    rt.lines.borrow_mut().insert(id,lines.into_iter().map(|r|rect_json(global(d,r))).collect());
+                }
+                Content::Trace{..}|Content::Series{..}=>{
+                    let h=data_view::height(rt,block);
+                    data_view::figure(d,rt,block,Rect::new(x,y,w,h),View::Inline);
+                    y+=h;
                 }
                 Content::Plot{..}=>{
                     let h=if narrow{146.}else{178.};
@@ -399,8 +419,9 @@ impl Boring{
             let bounds=Rect::new(x,base,w,y-base);
             rt.boxes.borrow_mut().insert(id,global(d,bounds));
             if flow{around=Some(bounds);y=base;continue}
-            y+=if narrow{15.}else{18.};
+            y+=gap;
         }
+        if let Some(a)=around{y=y.max(a.bottom()+gap);}
         self.meter.scope.set("app");
         self.message_tail(d,b,t,scroll,start,x,y+12.,w,foot);
     }
@@ -485,6 +506,7 @@ impl Boring{
         match block.content{
             Content::Web{..}=>web(d,rt,block,inner,b,View::Phantom),
             Content::Plot{..}=>chart_area(d,rt,block,inner,View::Phantom),
+            Content::Trace{..}|Content::Series{..}=>data_view::figure(d,rt,block,inner,View::Phantom),
             _=>{}
         }
     }
@@ -500,6 +522,7 @@ impl Boring{
         match block.content{
             Content::Web{..}=>web(d,rt,block,inner,r,View::Detail),
             Content::Plot{..}=>chart_area(d,rt,block,inner,View::Detail),
+            Content::Trace{..}|Content::Series{..}=>data_view::figure(d,rt,block,inner,View::Detail),
             _=>{}
         }
         if child{

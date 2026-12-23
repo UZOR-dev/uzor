@@ -37,12 +37,14 @@ impl Boring{
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Detail)))=>"web",
-            A::Work(W::Story(story::Act::Block(_,Op::PaceDetail|Op::Rest|Op::Trace|Op::Point(_)|Op::Shift|Op::FloatBody)))=>{
+            A::Work(W::Story(story::Act::Data(_,true,_)|
+                story::Act::Block(_,Op::PaceDetail|Op::Rest|Op::Trace|Op::Point(_)|Op::Shift|Op::FloatBody)))=>{
                 match self.story.blocks.spot{
                     Place::Window=>"window",Place::Side=>"sidebar",Place::Dock=>"dock",Place::Text=>"inline",
                 }
             }
             A::Work(W::Story(story::Act::Block(..)))=>"inline",
+            A::Work(W::Story(story::Act::Data(_,false,_)))=>"inline",
             A::Work(W::Story(_))=>"message",
             A::Work(W::Ink)=>"ink",
             A::Work(W::Split(..)|W::Cross(_)|W::Rail(_)|W::Move(_))=>"dock",
@@ -53,10 +55,13 @@ impl Boring{
     }
     pub(crate) fn app_icon(&self,a:A,pressed:bool)->Icon{
         match a{
+            A::Work(W::Activate(id)) if self.work.thread().is_some_and(|t|t.owns(id))=>Icon::Default,
             A::Work(W::Split(_,true))=>Icon::ResizeHorizontal,
             A::Work(W::Cross(_))=>Icon::Move,
             A::Work(W::Split(_,false))=>Icon::ResizeVertical,
             A::Work(W::Ink)=>Icon::Crosshair,
+            A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Search)))=>Icon::Text,
+            A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Left|story::data::Command::Right)))=>Icon::ResizeHorizontal,
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Scrub|story::blocks::Op::Trace)))=>Icon::Crosshair,
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Zoom)))=>Icon::ZoomIn,
             A::Work(W::Adjust(_)|W::Ratio(3)|W::Scroll(_))=>Icon::ResizeVertical,

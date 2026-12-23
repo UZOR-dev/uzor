@@ -52,6 +52,8 @@ pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String
 pub(crate) enum Content {
     Text { body:String },
     Panel { title:String,panel:Id,height:u16 },
+    Trace { title:String,subtitle:String,lanes:Vec<String>,spans:Vec<data::Span> },
+    Series { title:String,unit:String,display:data::Display,rows:Vec<String>,columns:Vec<data::Series> },
     Plot { title:String, unit:String, values:Vec<i32>, x:Vec<String>, initial:usize },
     Image { title:String, src:String },
     Video { title:String, src:String },
@@ -66,6 +68,7 @@ impl Content {
     pub fn title(&self)->&str {
         match self {
             Self::Text{..}=>"Текст",
+            Self::Trace{title,..}|Self::Series{title,..}=>title,
             Self::Panel{title,..}|Self::Plot{title,..}|Self::Image{title,..}|Self::Video{title,..}|Self::Web{title,..}=>title,
         }
     }
@@ -73,6 +76,7 @@ impl Content {
         match self {
             Self::Panel{..}=>"panel",Self::Text{..}=>"text",Self::Plot{..}=>"plot",Self::Image{..}=>"image",
             Self::Video{..}=>"video",Self::Web{..}=>"web",
+            Self::Trace{..}=>"trace",Self::Series{..}=>"series",
         }
     }
 }
@@ -124,6 +128,7 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
         if b.id==0||!ids.insert(b.id)||!plain(b.content.title(),150){return Err("invalid or duplicate block ID or title".into())}
         let ok=match &b.content{
             Text{body}=>plain(body,4096),
+            Trace{..}|Series{..}=>data::valid(&b.content),
             Panel{height,..}=>(100..=768).contains(height),
             Plot{unit,x,values,initial,..}=>plain(unit,32)&&(2..=256).contains(&x.len())&&x.len()==values.len()
                 &&*initial<x.len()&&x.iter().all(|v|plain(v,48)),
@@ -168,6 +173,7 @@ impl Op{
 
 #[derive(Default)]
 pub(super) struct Control{
+    pub data:data::State,
     pub selected:Option<usize>,pub active:bool,pub started:Option<u64>,pub offset:u64,
     pub duration:u64,pub status:String,pub guest:Value,pub intrinsic:Option<u16>,pub paired:bool,
 }
@@ -188,6 +194,8 @@ impl Control{
 }
 #[derive(Default)]
 pub(crate) struct Runtime{
+    pub(super) search:Option<(u16,bool)>,
+    pub(super) lines:RefCell<BTreeMap<u16,Vec<Value>>>,
     pub side:Option<u16>,pub(super) lightbox:Option<u16>,pub(super) drawer:bool,
     pub spot:Place,pub lifting:Option<u16>,
     pub(super) cancelled_lift:bool,
@@ -219,7 +227,7 @@ fn port(_action:&str,_data:Value)->String{
 }
 impl Runtime{
     pub fn at(&self,p:Place)->bool{self.side.is_some()&&self.spot==p}
-    pub fn dismiss(&mut self){self.side=None;self.spot=Place::Text;self.drawer=false;self.reveal_origin=None;}
+    pub fn dismiss(&mut self){self.search=None;self.side=None;self.spot=Place::Text;self.drawer=false;self.reveal_origin=None;}
     pub fn shielded(&self)->bool{self.lightbox.is_some()||self.drawer}
     pub fn clear(&mut self){
         if !self.model.is_empty(){port("clear",Value::Null);}
@@ -233,6 +241,7 @@ impl Runtime{
         self.phantom.set(None);
         self.placements.borrow_mut().clear();
         self.boxes.borrow_mut().clear();
+        self.lines.borrow_mut().clear();
         self.tracks.borrow_mut().clear();
         self.view.set(None);
     }
@@ -241,6 +250,7 @@ impl Runtime{
         if self.model==items{return}
         let same=|id:u16|items.iter().any(|b|b.id==id&&self.model.iter().any(|old|old.id==id&&old.content==b.content));
         self.controls.retain(|id,_|same(*id));
+        if self.search.is_some_and(|(id,_)|!same(id)){self.search=None;}
         self.images.get_mut().retain(|id,_|same(*id));
         let dismiss=self.side.is_some_and(|id|!same(id));
         if self.lightbox.is_some_and(|id|!same(id)){self.lightbox=None;}
@@ -275,7 +285,12 @@ impl Runtime{
         let items=thread.map(|t|t.blocks.as_slice()).unwrap_or_default();
         let rows:Vec<_>=items.iter().map(|b|{
             let state=self.controls.get(&b.id);
+            let trace=match (&b.content,state){
+                (Content::Trace{spans,..},Some(c))=>Some(c.data.snapshot(spans,self.search.filter(|s|s.0==b.id).map(|s|s.1))),
+                _=>None,
+            };
             json!({"id":b.id,"kind":b.content.kind(),"rect":self.boxes.borrow().get(&b.id).copied().map(rect_json),
+                "trace":trace,"lines":self.lines.borrow().get(&b.id),
                 "track":self.tracks.borrow().get(&b.id).copied().map(rect_json),
                 "selected":state.and_then(|c|c.selected),"active":state.is_some_and(|c|c.active),
                 "time_ms":state.map(|c|c.time(now)),"playing":state.is_some_and(|c|c.started.is_some()),
@@ -334,7 +349,7 @@ impl Boring{
         let mobile=self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile);
         let rt=&mut self.story.blocks;
         let Some(block)=rt.model.iter().find(|b|b.id==id)else{return};
-        if !matches!(block.content,Content::Plot{..}|Content::Web{..}){return}
+        if !matches!(block.content,Content::Plot{..}|Content::Web{..}|Content::Trace{..}|Content::Series{..}){return}
         let child=place==Place::Window&&cfg!(not(target_arch="wasm32"))&&self.mount.is_none();
         if place==Place::Text{
             rt.dismiss();

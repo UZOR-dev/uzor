@@ -17,7 +17,11 @@ fn thumb(d:&mut Draw<'_>,k:usize,r:Rect){
     if k>=8{
         let (x,y,w,h)=(r.x,r.y,r.width,r.height);
         d.rect(if k==9||k==10{"#d3d8e6"}else{"#101216"},x,y,w,h,4.);
-        if k==15{
+        if k==17{
+            for (i,(color,len)) in [("#4981d9",1.),("#df9050",0.9),("#63bf78",0.38),("#db82ac",0.66)].into_iter().enumerate(){
+                d.rect(color,x+4.,y+3.+i as f64*(h-5.)/4.,(w-8.)*len,(h-5.)/5.,1.);
+            }
+        }else if k==15{
             d.rect(PAPER,x+4.,y+h*0.15,10.,4.,2.);
             d.rect("#777985",x+5.,y+h*0.44,w-10.,1.,0.);d.dot(PAPER,x+w*0.45,y+h*0.44,2.);
             d.rect("#444651",x+4.,y+h*0.62,w-8.,h*0.27,2.);
@@ -90,7 +94,7 @@ impl Boring{
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
             let line=((h-228.)/SAMPLES.len() as f64).clamp(18.,48.);
             let mut y=111.;
-            for i in [8,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
+            for i in [8,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
                 let item=&SAMPLES[i];
                 let heading=match i{8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
                 if !heading.is_empty(){
