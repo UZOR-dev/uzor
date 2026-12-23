@@ -47,7 +47,10 @@ def main():
     def bundle(name, frames):
         dest = args.out / name
         dest.mkdir()
-        (dest / "report.json").write_text(json.dumps({"case_id": "rows", "frames": frames}), encoding="utf-8")
+        evidence = {"case_id": "rows", "frames": frames}
+        if name == "ref":
+            evidence["status"] = "pass"
+        (dest / "report.json").write_text(json.dumps(evidence), encoding="utf-8")
         return dest
 
     def frame(i, a, b):
@@ -60,6 +63,8 @@ def main():
     assert check("matched", 0, "--input", ref)["cell_pairs"] == 3
     assert check("lost", 1, "--input", loss)["first"]["step_id"] == "s1"
     assert check("shared", 1, "--input", both, "--baseline", ref)["first"]["field"] == "baseline.cells_a"
+    unknown = bundle("unknown", [init, frame(1, "busy", "busy"), done])
+    assert "Baseline lacks a passing verdict" in check("unverified", 2, "--input", both, "--baseline", unknown)["missing"]
     check("required", 2, "--input", ref, "--require-gpu")
     check("unavailable", 2, "--input", bundle("empty", []))
     check("invalid", 2, "--input", bundle("unsafe", [{"a": "../ref/report.json", "b": "missing.png"}]))
