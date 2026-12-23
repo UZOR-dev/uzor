@@ -300,6 +300,59 @@ fn batch_keeps_checkpoints_replayed_planes_and_atomic_identity(){
 }
 
 #[test]
+fn batch_reuses_only_the_original_load_failure_and_its_frame_ids(){
+    struct Probe {lab:fw::parity::Lab, fault:&'static str}
+    impl guest::Guest for Probe {
+        fn request(&mut self,cmd:serde_json::Value)->Result<serde_json::Value,String>{
+            let inject=cmd["op"]==self.fault;
+            let mut r=self.lab.command(cmd);
+            if inject {
+                if self.fault=="load" {
+                    r["status"]=json!("fail");
+                    r["a"]["state"]["probe"]=1.into();
+                    r["b"]["state"]["probe"]=2.into();
+                    r["first"]=json!({"seq":0,"step_id":"__load__","field":"state.probe","a":1,"b":2});
+                    r["pixels"]["frame_ids"]=json!(["load-only","load-only"]);
+                }else{
+                    r["pixels"]["changed"]=1.into();
+                }
+                self.fault="";
+            }
+            Ok(r)
+        }
+        fn rgba(&self,layer:&str)->Option<&[u8]>{self.lab.rgba(layer)}
+    }
+    let mut h=open();
+    let cmd=json!({"id":"hus-run-case","index":6,"case_id":"dialog_reload","images":true});
+    h.runtime_mut().app_mut().open=Box::new(||Ok(Box::new(Probe{lab:Default::default(),fault:"load"})));
+    tap(&mut h,Action::Select(6));
+    let load=&h.runtime().app().session.report;
+    let expected=json!({"phase":"load","position":0,"first":load["first"],"frame_ids":load["pixels"]["frame_ids"]});
+    assert_eq!(expected["first"]["field"],"state.probe");
+    tap(&mut h,Action::Step);
+    assert_ne!(h.runtime().app().session.report["pixels"]["frame_ids"],expected["frame_ids"]);
+    let run=batch_cmd(&mut h,cmd.clone()).unwrap();
+    assert_eq!(run["reused_mount"],true);
+    assert_eq!(run["complete"],true,"{}",run["error"]);
+    assert_eq!(run["first_failure"],expected);
+    assert!(run["checkpoints"].as_array().unwrap().iter().all(|c|c["first"].is_null()));
+    assert_eq!(run["final"]["status"],"pass");
+    assert_eq!(run["replay"]["matched"],true);
+    assert_eq!(h.runtime().app().session.earliest,expected["first"]);
+
+    // Same case, fresh clean mount. A past step must not seed another run.
+    h.runtime_mut().app_mut().open=Box::new(||Ok(Box::new(Probe{lab:Default::default(),fault:"step"})));
+    tap(&mut h,Action::Select(6));
+    tap(&mut h,Action::Step);
+    assert_eq!(h.runtime().app().session.earliest["field"],"pixels");
+    let clean=batch_cmd(&mut h,cmd).unwrap();
+    assert_eq!(clean["reused_mount"],true);
+    assert_eq!(clean["complete"],true,"{}",clean["error"]);
+    assert!(clean["first_failure"].is_null());
+    assert!(clean["final"]==run["final"]);
+}
+
+#[test]
 fn batch_continuation_is_scoped_and_never_implicitly_restarts(){
     let mut h=open();
     let name="dialog_capture_reset";
