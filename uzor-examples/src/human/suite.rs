@@ -94,6 +94,10 @@ impl Guest{
         let frame=self.output.borrow();
         if let Some(peer)=frame.state.get("peer"){return peer.clone();}
         if self.product.peer(){
+            if self.view.get().is_none(){
+                return json!({"kind":"parked","ready":false,"failed":false,"pending":0,
+                    "retained_tiles":0,"retained_frames":0});
+            }
             return json!({"kind":"unavailable","failed":true,"ready":false,
                 "reason":"No isolated build selected. HTML requires explicit prototype mode."});
         }

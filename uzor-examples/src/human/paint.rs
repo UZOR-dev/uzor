@@ -216,6 +216,39 @@ impl Human {
             d.hits.extend(inside);
         }
         if self.sys.menu&&!mobile {self.menu(&mut d,w,h);}
+        let peer=self.guest.peer();
+        if self.screen==HQ && peer.is_object(){
+            let id=&peer["identity"];
+            let short=|v:&Value,n|v.as_str().unwrap_or("—").chars().take(n).collect::<String>();
+            let (line,detail,ink)=if peer["failed"]==true{
+                ("Гость недоступен".to_string(),short(&peer["reason"],62),"#ffae85")
+            }else if peer["kind"]=="html-prototype"{
+                ("HTML · прототип".to_string(),short(&peer["document"],36),"#ffd284")
+            }else if peer["ready"]==true{
+                (format!("{} · {} · {}",short(&id["kind"],10),short(&id["product"],16),short(&id["renderer"],12)),
+                    format!("rev {}   dirty {}   build {}",short(&id["revision"],8),short(&id["dirty_fingerprint"],7),
+                        short(&id["build_id"],10)),"#96edce")
+            }else{
+                ("Ожидание гостя".into(),format!("{} мс · часы остановлены",peer["waiting_ms"].as_u64().unwrap_or(0)),"#b8daff")
+            };
+            if let Some((r,_))=self.guest.view.get(){
+                // Keep identity outside the app whenever the simulator has a
+                // gutter. Guest observations and images never include it.
+                let side=b.right()-r.right();
+                let width=if side>=340. {side.min(400.)-22.} else {r.width.min(404.)-12.};
+                if r.y-b.y>=31. && r.width>=610.{
+                    d.rect("#111c2c",r.x,r.y-29.,610.,25.,5.);
+                    d.label(&line,r.x+10.,r.y-16.,12,ink);
+                    d.label(&detail,r.x+268.,r.y-16.,12,PAPER);
+                }else{
+                    let y=if side>=340.{r.y+12.}else{r.bottom()-47.};
+                    let x=if side>=340.{r.right()+12.}else{r.right()-width-6.};
+                    d.rect("#111c2c",x,y,width,40.,5.);
+                    d.label(&line,x+8.,y+11.,12,ink);
+                    d.label(&detail,x+8.,y+29.,11,PAPER);
+                }
+            }
+        }
         if let Some(panel)=self.sys.panel.filter(|_|!mobile){self.system_panel(&mut d,b,panel);}
         if self.guest.popup&&!mobile{self.guest.flyout(&mut d,b);}
         if let Some((a,r))=self.probe{
@@ -346,25 +379,6 @@ impl Human {
         d.c.save();d.c.translate(0.,y);d.c.clip_rect(0.,0.,w,h-y);
         self.guest.paint(d.c,view,d.scale,active);
         d.c.restore();
-        let peer=self.guest.peer();
-        if peer.is_object(){
-            let id=&peer["identity"];
-            let short=|v:&Value,n|v.as_str().unwrap_or("—").chars().take(n).collect::<String>();
-            let (line,detail,ink)=if peer["failed"]==true{
-                ("Гость недоступен".to_string(),short(&peer["reason"],62),"#ffae85")
-            }else if peer["kind"]=="html-prototype"{
-                ("HTML · прототип".to_string(),short(&peer["document"],36),"#ffd284")
-            }else if peer["ready"]==true{
-                (format!("{} · {} · {}",short(&id["kind"],10),short(&id["product"],16),short(&id["renderer"],12)),
-                    format!("rev {}   dirty {}   build {}",short(&id["revision"],8),short(&id["dirty_fingerprint"],7),
-                        short(&id["build_id"],10)),"#96edce")
-            }else{
-                ("Ожидание гостя".into(),format!("{} мс · часы остановлены",peer["waiting_ms"].as_u64().unwrap_or(0)),"#b8daff")
-            };
-            d.rect("#111c2c",6.,y+5.,(w-12.).min(386.),40.,5.);
-            d.label(&line,14.,y+16.,12,ink);
-            d.label(&detail,14.,y+34.,11,PAPER);
-        }
     }
 
     fn browser(&self,d:&mut Draw<'_>,w:f64,height:f64){

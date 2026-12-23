@@ -41,15 +41,57 @@ static PRESENTED:AtomicUsize=AtomicUsize::new(0);
 
 pub fn used()->usize { PRESENTED.load(Ordering::Relaxed) }
 
-pub fn replace(current:&mut Option<RgbaImage>,image:RgbaImage)->Result<(),String>{
-    if current.as_ref().is_some_and(|p|p.width==image.width&&p.height==image.height&&p.rgba==image.rgba){
-        return Ok(());
+// URX interns a complete image even if a single character changed. Keep
+// disjoint, stable allocations until the end of the paint and submit only
+// small independent planes. The app still has one full-resolution snapshot.
+const TILE:usize=96;
+
+struct Tile{x:usize,y:usize,w:usize,h:usize,bytes:Vec<u8>}
+pub struct Frame{width:usize,height:usize,tiles:Vec<Tile>}
+
+impl Frame{
+    pub fn replace(slot:&mut Option<Self>,image:RgbaImage)->Result<(),String>{
+        let (width,height)=(image.width as usize,image.height as usize);
+        if slot.as_ref().is_none_or(|f|f.width!=width || f.height!=height){
+            let mut tiles=vec![];
+            for y in (0..height).step_by(TILE){
+                for x in (0..width).step_by(TILE){
+                    tiles.push(Tile{x,y,w:(width-x).min(TILE),h:(height-y).min(TILE),bytes:Vec::new()});
+                }
+            }
+            *slot=Some(Self{width,height,tiles});
+        }
+        let frame=slot.as_mut().unwrap();
+        let mut changed=0;
+        for t in &mut frame.tiles{
+            let stride=t.w*4;
+            let line=|row| {
+                let i=((t.y+row)*width+t.x)*4;
+                &image.rgba[i..i+stride]
+            };
+            if !t.bytes.is_empty() && t.bytes.chunks_exact(stride).enumerate().all(|(y,row)|row==line(y)){
+                continue;
+            }
+            changed+=stride*t.h;
+            t.bytes.clear();
+            for y in 0..t.h{t.bytes.extend_from_slice(line(y));}
+        }
+        PRESENTED.try_update(Ordering::Relaxed,Ordering::Relaxed,|n|{
+            n.checked_add(changed).filter(|v|*v<=BUDGET)
+        }).map_err(|_|"presentation budget exhausted, restart the isolated host")?;
+        Ok(())
     }
-    PRESENTED.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|{
-        n.checked_add(image.rgba.len()).filter(|v|*v<=BUDGET)
-    }).map_err(|_|"presentation budget exhausted, restart the isolated host")?;
-    *current=Some(image);
-    Ok(())
+
+    pub fn count(&self)->usize {self.tiles.len()}
+
+    pub fn paint(&self,c:&mut dyn uzor::render::RenderContext,b:uzor::Rect){
+        let Some(p)=c.image_painter() else{return};
+        let (kx,ky)=(b.width/self.width as f64,b.height/self.height as f64);
+        for t in &self.tiles{
+            p.draw_image_rgba(&t.bytes,t.w as u32,t.h as u32,b.x+t.x as f64*kx,b.y+t.y as f64*ky,
+                t.w as f64*kx,t.h as f64*ky);
+        }
+    }
 }
 
 struct Owner(HWND);
