@@ -333,6 +333,10 @@ struct PerWindowInput {
     armed: Option<Seconds>,
     ime_area: Option<Rect>,
     ime_allowed: bool,
+    /// The inset used to register the current hit targets. Blurring a field
+    /// on press may dismiss the keyboard before the release is evaluated.
+    layout_keyboard: f64,
+    hold_keyboard_inset: bool,
     /// An engine-minted paste read in flight: the field it was for, or
     /// `None` (no text field: the answer goes to the app as pasted text).
     pending_paste: Option<(Ticket, Option<WidgetId>)>,
@@ -395,6 +399,8 @@ impl PerWindowInput {
             armed: None,
             ime_area: None,
             ime_allowed: false,
+            layout_keyboard: 0.0,
+            hold_keyboard_inset: false,
             pending_paste: None,
             offer: None,
             selectables: HashMap::new(),
@@ -668,6 +674,7 @@ impl PerWindowInput {
                 self.pointer.mods = mods;
                 // A second button during a held press does not restart it.
                 if self.cook.press_origin.is_none() {
+                    self.hold_keyboard_inset = false;
                     self.cook.press(pos.x, pos.y, button, t);
                 }
             }
@@ -688,6 +695,7 @@ impl PerWindowInput {
                     self.coord.text_fields_mut().on_drag_end();
                 }
                 self.cook.press_origin = None;
+                self.hold_keyboard_inset = false;
                 self.cook.drag_armed = false;
                 self.pointer.button_down = None;
                 changed = self.set_capture(None);
@@ -773,6 +781,9 @@ impl PerWindowInput {
                     self.coord.text_fields_mut().on_drag_end();
                 }
                 let blurred = self.blur_text_on_outside_press(target.as_ref());
+                if button == MouseButton::Left && blurred && self.layout_keyboard > 0.0 {
+                    self.hold_keyboard_inset = true;
+                }
                 (changed | sel_changed | blurred, target)
             }
             PointerInput::Up { pos, button, .. } => {
@@ -1198,6 +1209,10 @@ impl PerWindowInput {
     }
 
     fn end_frame(&mut self, win: WindowId, fx: &mut InputEffects) -> bool {
+        // The release frame must still register widgets with the press inset.
+        if self.cook.press_origin.is_none() {
+            self.hold_keyboard_inset = false;
+        }
         let mut hover = None;
         let mut clicked = SmallVec::new();
         for (id, r) in self.coord.end_frame() {
@@ -1845,6 +1860,17 @@ impl InputEngine {
     #[allow(dead_code)]
     pub fn states_mut(&mut self, win: WindowId) -> Option<&mut uzor::app_context::StateRegistry> {
         self.windows.get_mut(&win).map(|w| &mut w.states)
+    }
+
+    /// Keep a dismissing keyboard from moving a target between down and up.
+    /// Only layout is delayed. Focus, IME commands and host geometry stay live.
+    pub(crate) fn layout_keyboard(&mut self, win: WindowId, keyboard: f64) -> f64 {
+        let Some(w) = self.windows.get_mut(&win) else { return keyboard };
+        if w.hold_keyboard_inset && keyboard < w.layout_keyboard {
+            return w.layout_keyboard;
+        }
+        w.layout_keyboard = keyboard;
+        keyboard
     }
 
     /// The compose-phase `Widgets` pair, borrow-split: a hook holds both
