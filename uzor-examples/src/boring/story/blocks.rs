@@ -53,7 +53,8 @@ pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String
 pub(crate) enum Content {
     Text { body:String },
     Panel { title:String,panel:Id,height:u16 },
-    Trace { title:String,subtitle:String,lanes:Vec<String>,spans:Vec<data::Span> },
+    Trace { title:String,subtitle:String,lanes:Vec<String>,spans:Vec<data::Span>,
+        #[serde(default,skip_serializing_if="Option::is_none")] study:Option<layout::Style> },
     Series { title:String,unit:String,display:data::Display,rows:Vec<String>,columns:Vec<data::Series> },
     Plot { title:String, unit:String, values:Vec<i32>, x:Vec<String>, initial:usize },
     Image { title:String, src:String },
@@ -120,6 +121,7 @@ fn decode(src:&str)->Option<Bitmap>{
     (pixels.len()==(w*h*4) as usize).then_some(Bitmap{w,h,pixels})
 }
 pub(super) fn validate(items:&[Block])->Result<(),String>{
+    if items.iter().filter(|b|layout::style(b).is_some()).count()>1{return Err("only one panel study per thread".into())}
     let mut ids=BTreeSet::new();
     if !(1..=48).contains(&items.len()){return Err("expected 1..48 blocks".into())}
     let plain=|s:&str,n:usize|!s.trim().is_empty()&&s.len()<=n&&!s.chars().any(|c|c.is_control()&&c!='\n');
@@ -184,6 +186,7 @@ impl Op{
 
 #[derive(Default)]
 pub(super) struct Control{
+    pub layout:layout::State,
     pub data:data::State,
     pub selected:Option<usize>,pub active:bool,pub started:Option<u64>,pub offset:u64,
     pub duration:u64,pub status:String,pub guest:Value,pub intrinsic:Option<u16>,pub paired:bool,
@@ -205,6 +208,7 @@ impl Control{
 }
 #[derive(Default)]
 pub(crate) struct Runtime{
+    pub(super) layout_menu:Option<u16>,
     pub(in crate::boring) full:Option<u16>,
     pub(super) summary:bool,
     pub(super) full_rect:Cell<Option<Rect>>,
@@ -276,6 +280,7 @@ impl Runtime{
         if self.model==items{return}
         let same=|id:u16|items.iter().any(|b|b.id==id&&self.model.iter().any(|old|old.id==id&&old.content==b.content));
         self.controls.retain(|id,_|same(*id));
+        if self.layout_menu.is_some_and(|id|!same(id)){self.layout_menu=None;}
         if self.search.is_some_and(|(id,_)|!same(id)){self.search=None;}
         self.images.get_mut().retain(|id,_|same(*id));
         let dismiss=self.side.is_some_and(|id|!same(id));
@@ -285,6 +290,7 @@ impl Runtime{
         for block in items{
             if same(block.id){continue}
             let control=self.controls.entry(block.id).or_default();
+            if let Some(style)=layout::style(block){control.layout.style=style;}
             match &block.content{
                 Content::Plot{initial,..}=>control.selected=Some(*initial),
                 Content::Image{src,..}=>if let Some(im)=decode(src){self.images.get_mut().insert(block.id,im);},
@@ -319,6 +325,7 @@ impl Runtime{
             };
             json!({"id":b.id,"kind":b.content.kind(),"rect":self.boxes.borrow().get(&b.id).copied().map(rect_json),
                 "trace":trace,"lines":self.lines.borrow().get(&b.id),
+                "layout":layout::style(b).and(state).map(|c|c.layout.snapshot(self.layout_menu==Some(b.id))),
                 "views":b.supports_views(work).then_some(["inline","companion","full"]),
                 "candles":if let Content::Panel{panel,..}=b.content{
                     work.live.get(&panel).filter(|_|b.supports_views(work)).map(|l|

@@ -42,7 +42,7 @@ fn collection_plan()->Value{
             "thin"|"flush"=>"canvas/split/1",
             "thread-feed"=>"panel/thread/playback",
             "thread-ade"=>"panel/thread/block/2/scrub",
-            "thread-trace"=>"panel/thread/block/2/row/2",
+            "thread-trace"|"thread-layout"=>"panel/thread/block/2/row/2",
             "thread-board"|"thread-report"=>"panel/thread/preview",
             "thread"|"thread-phone"|"thread-sheet"=>"panel/thread/grip",
             _=>"unassigned",

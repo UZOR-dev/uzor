@@ -202,6 +202,7 @@ pub(in crate::boring) fn sample()->Vec<Block>{
     vec![
         text(1,"**Параллельное управление**\nПока A ждал разрешения, задача D вернула результат. Он стал новым входом для C. Первую версию C отбросили, а B отменили."),
         Block{id:2,flow:Flow::Full,content:Content::Trace{
+            study:None,
             title:"Четыре задачи одного агента".into(),subtitle:"Учебная запись от запуска до сбора результатов".into(),
             lanes:names(&["Управление","Результат","Отмена","Замена"]),
             spans:vec![

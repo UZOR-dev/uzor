@@ -26,6 +26,97 @@ fn ade_data_rejects_bad_times_lanes_and_ragged_tables(){
     }
 }
 #[test]
+fn trace_study_switches_furniture_without_replacing_the_figure(){
+    use story::{Act,data::Command,layout::{ALL,Action,Style}};
+    let mut packet=data_packet();
+    packet["blocks"].as_array_mut().unwrap().truncate(2);
+    packet["blocks"][1]["content"]["study"]=json!("bare");
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    let cmd=|op|W::Story(Act::Data(2,false,op));
+    let ui=|op|W::Story(Act::Layout(2,op));
+    let current=|h:&Host<Boring>|page(h).thread_state()["blocks"]["items"][1].clone();
+    work(&mut h,cmd(Command::Row(2)));
+    work(&mut h,ui(Action::Next));
+    work(&mut h,cmd(Command::In));
+    let time=current(&h)["trace"]["range_ms"].clone();
+    assert_eq!(time,json!([2775,8325]));
+    for style in ALL{
+        work(&mut h,ui(Action::Menu));
+        assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(cmd(Command::Row(2)))));
+        work(&mut h,ui(Action::Pick(style)));
+        let now=current(&h);
+        assert_eq!(now["layout"]["style"],json!(style));
+        assert_eq!(now["selected"],2);
+        assert_eq!(now["trace"]["range_ms"],time);
+        if style==Style::Tabs{
+            work(&mut h,ui(Action::List));
+            assert_eq!(current(&h)["layout"]["list"],true);
+            work(&mut h,ui(Action::Timeline));
+        }
+        if matches!(style,Style::Chip|Style::Child){
+            work(&mut h,ui(Action::Collapse));
+            assert_eq!(current(&h)["layout"]["collapsed"],true);
+            assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(cmd(Command::Range))));
+            work(&mut h,ui(Action::Collapse));
+        }
+    }
+    work(&mut h,ui(Action::Menu));
+    work(&mut h,ui(Action::Pick(Style::Child)));
+    let r=rect(&h,A::Work(ui(Action::Move)));
+    let before=current(&h)["layout"]["window"].clone();
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(r.center_x()-95.,r.center_y()+40.));
+    assert_ne!(current(&h)["layout"]["window"],before);
+    work(&mut h,ui(Action::Maximize));
+    assert_eq!(current(&h)["layout"]["maximized"],true);
+    work(&mut h,ui(Action::Close));
+    assert_eq!(current(&h)["layout"]["style"],"bare");
+    assert_eq!(current(&h)["trace"]["range_ms"],time);
+}
+#[test]
+fn trace_chip_drag_does_not_collapse_or_create_a_second_model(){
+    use story::{Act,data::Command,layout::Action,Place};
+    let mut packet=data_packet();
+    packet["blocks"][1]["content"]["study"]=json!("chip");
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    work(&mut h,W::Story(Act::Data(2,false,Command::Row(2))));
+    let grip=rect(&h,A::Work(W::Story(Act::Layout(2,Action::ChipGrip))));
+    let zone=page(&h).story.regions.borrow().iter().find(|(p,_)|*p==Place::Side).unwrap().1;
+    drag(&mut h,Point::new(grip.center_x(),grip.center_y()),Point::new(zone.center_x(),zone.center_y()));
+    assert_eq!(page(&h).story.blocks.side,Some(2));
+    let state=page(&h).thread_state();
+    assert_eq!(state["blocks"]["items"][1]["layout"]["collapsed"],false);
+    assert_eq!(state["blocks"]["items"][1]["selected"],2);
+    work(&mut h,W::Story(Act::Data(2,true,Command::Row(3))));
+    assert_eq!(page(&h).thread_state()["blocks"]["items"][1]["selected"],3);
+}
+#[test]
+fn trace_dock_keeps_the_final_event_clickable(){
+    use story::{Act,data::Command,layout::Action,Place};
+    let mut packet=data_packet();
+    packet["blocks"][1]["content"]["study"]=json!("fused");
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    let grip=rect(&h,A::Work(W::Story(Act::Layout(2,Action::ChipGrip))));
+    let zone=page(&h).story.regions.borrow().iter().find(|(p,_)|*p==Place::Dock).unwrap().1;
+    drag(&mut h,Point::new(grip.center_x(),grip.center_y()),Point::new(zone.center_x(),zone.center_y()));
+    let final_row=W::Story(Act::Data(2,true,Command::Row(5)));
+    assert!(rect(&h,A::Work(final_row)).height>=16.);
+    work(&mut h,final_row);
+    assert_eq!(page(&h).thread_state()["blocks"]["items"][1]["selected"],5);
+}
+#[test]
+fn trace_study_is_opt_in_and_has_a_single_shared_selector(){
+    let mut packet=data_packet();
+    let mut block=packet["blocks"][1].clone();
+    assert!(block["content"].get("study").is_none());
+    packet["blocks"][1]["content"]["study"]=json!("unknown");
+    assert!(Boring::open(Some(&packet.to_string())).is_err());
+    packet["blocks"][1]["content"]["study"]=json!("tabs");
+    block["content"]["study"]=json!("rail");
+    block["id"]=json!(48);
+    packet["blocks"].as_array_mut().unwrap().push(block);
+    assert!(Boring::open(Some(&packet.to_string())).is_err());
+}
+#[test]
 fn ade_trace_drag_filter_search_and_shared_sidebar(){
     use story::{Act,data::Command::*,blocks::Op};
     let mut h=open(Boring::open(Some(&data_packet().to_string())).unwrap());

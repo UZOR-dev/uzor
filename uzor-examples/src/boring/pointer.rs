@@ -45,6 +45,8 @@ impl Boring{
                 }
             }
             A::Work(W::Story(story::Act::Block(..)))=>"inline",
+            A::Work(W::Story(story::Act::Layout(_,story::layout::Action::Move)))=>"window",
+            A::Work(W::Story(story::Act::Layout(..)))=>"inline",
             A::Work(W::Story(story::Act::Data(_,false,_)))=>"inline",
             A::Work(W::Story(_))=>"message",
             A::Work(W::Ink)=>"ink",
@@ -62,6 +64,8 @@ impl Boring{
             A::Work(W::Split(_,false))=>Icon::ResizeVertical,
             A::Work(W::Ink)=>Icon::Crosshair,
             A::Work(W::Story(story::Act::Block(_,story::blocks::Op::FloatBody|story::blocks::Op::Shield)))=>Icon::Default,
+            A::Work(W::Story(story::Act::Layout(_,story::layout::Action::Move)))=>Icon::Move,
+            A::Work(W::Story(story::Act::Layout(_,story::layout::Action::Dismiss|story::layout::Action::Surface)))=>Icon::Default,
             A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Cell(_)|story::data::Command::Row(_))))=>
                 if pressed&&self.story.blocks.full.is_none(){Icon::Grabbing}else{Icon::PointingHand},
             A::Work(W::Story(story::Act::Data(_,_,story::data::Command::Search)))=>Icon::Text,

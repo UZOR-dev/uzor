@@ -3,6 +3,7 @@
 use super::*;
 use super::super::blocks::{Content,Block,Flow,Op,Runtime};
 mod data_view;
+use data_view::study;
 mod focus;
 
 const PAPER:&str="#191819";
@@ -339,11 +340,16 @@ impl Boring{
         let narrow=b.width<540.;
         let w=(b.width-if narrow{34.}else{58.}).min(706.);
         let x=(b.center_x()-w/2.).round();
-        let top=b.y+46.;
+        let subject=t.blocks.iter().find(|block|layout::style(block).is_some());
+        let top=b.y+subject.map_or(46.,|s|study::header_height(b.width,rt,s));
         let foot=if narrow{64.}else{77.};
         d.rect(PAPER,b.x,b.y,b.width,b.height,0.);
-        title(d,&t.heading,b.x+19.,b.y+22.,b.width-134.,14);
-        key(d,action(0,Op::Panel),Rect::new(b.right()-112.,b.y+6.,99.,32.),"Материалы",rt.drawer||rt.summary);
+        if let Some(subject)=subject{
+            study::header(d,rt,subject,b,&t.heading);
+        }else{
+            title(d,&t.heading,b.x+19.,b.y+22.,b.width-134.,14);
+            key(d,action(0,Op::Panel),Rect::new(b.right()-112.,b.y+6.,99.,32.),"Материалы",rt.drawer||rt.summary);
+        }
         let scroll=Rect::new(b.x,top,b.width,b.bottom()-foot-top);
         rt.view.set(Some(global(d,scroll)));
         let start=d.hits.len();
@@ -361,14 +367,15 @@ impl Boring{
             }
             let base=y;
             let id=block.id;
-            let flow=block.flow!=Flow::Full&&measure>=555.&&!matches!(block.content,Content::Text{..})
+            let placement=if rt.controls.get(&id).is_some_and(|c|c.layout.style==layout::Style::Wrap){Flow::Right}else{block.flow};
+            let flow=placement!=Flow::Full&&measure>=555.&&!matches!(block.content,Content::Text{..})
                 &&t.blocks.get(index+1).is_some_and(|next|matches!(next.content,Content::Text{..}));
             let w=if !flow{measure}else{match block.content{
                 Content::Image{..}=>measure.min(242.),
                 Content::Video{..}=>measure*0.49,
                 _=>(measure*0.46).min(321.),
             }};
-            let x=if flow&&block.flow==Flow::Right{left+measure-w}else{left};
+            let x=if flow&&placement==Flow::Right{left+measure-w}else{left};
             match &block.content{
                 Content::Panel{panel,height,..}=>{
                     // This is the existing live body. The text flow owns the surrounding space.
@@ -394,7 +401,12 @@ impl Boring{
                 }
                 Content::Trace{..}|Content::Series{..}=>{
                     let h=data_view::height(rt,block);
-                    data_view::figure(d,rt,block,Rect::new(x,y,w,h),View::Inline);
+                    let h=if layout::style(block).is_some(){
+                        study::inline(d,rt,block,x,y,w,h)
+                    }else{
+                        data_view::figure(d,rt,block,Rect::new(x,y,w,h),View::Inline);
+                        h
+                    };
                     y+=h;
                 }
                 Content::Plot{..}=>{
@@ -551,6 +563,10 @@ impl Boring{
     }
     pub(super) fn block_overlay(&self,d:&mut Draw<'_>,b:Rect,t:&Thread,first:usize,mobile:bool,g:&Geometry){
         let rt=&self.story.blocks;
+        if let Some(block)=t.blocks.iter().find(|b|layout::style(b).is_some()){
+            study::child(d,rt,block);
+            if rt.layout_menu==Some(block.id){study::menu(d,rt,block,b,first);return}
+        }
         self.block_zones(d,b,t,g);
         if let Some(id)=rt.lightbox{
             d.hits.truncate(first);

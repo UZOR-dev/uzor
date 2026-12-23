@@ -1,6 +1,7 @@
 //! Frameless figures inside the text measure. No toolbar or tiles around a
 //! figure. The overview, table, legend and selection are part of its content.
 use super::*;
+pub(super) mod study;
 use super::super::super::data::{Command,Display,Span,State,tracks};
 
 const COLORS:[&str;4]=["#407dde","#ed984c","#69c481","#df87b3"];
@@ -76,9 +77,15 @@ fn tools(d:&mut Draw<'_>,rt:&Runtime,id:u16,detail:bool,r:Rect,state:&State){
     }
     for (i,cmd) in [Command::Alerts,Command::Out,Command::In,Command::Reset].into_iter().enumerate(){
         let x=r.right()-(3.5-i as f64)*step;
-        let hot=hit(d,target(cmd),Rect::new(x-step/2.,r.y,step,r.height));
+        tool(d,target(cmd),cmd,Rect::new(x-step/2.,r.y,step,r.height),state.alerts);
+        if i==0{d.rect(RULE_LIGHT,x+step/2.,y-8.,1.,16.,0.);}
+    }
+}
+fn tool(d:&mut Draw<'_>,a:Act,cmd:Command,r:Rect,alerts:bool){
+        let (x,y)=(r.center_x(),r.center_y());
+        let hot=hit(d,a,r);
         let color=if hot{TEXT}else{QUIET};
-        if hot||i==0&&state.alerts{d.rect(if hot{"#353437"}else{"#4b3220"},x-13.,y-13.,26.,26.,6.);}
+        if hot||cmd==Command::Alerts&&alerts{d.rect(if hot{"#353437"}else{"#4b3220"},x-13.,y-13.,26.,26.,6.);}
         match cmd{
             Command::Alerts=>alert(d,x,y,if hot{TEXT}else{COLORS[1]}),
             Command::In|Command::Out=>{
@@ -93,8 +100,6 @@ fn tools(d:&mut Draw<'_>,rt:&Runtime,id:u16,detail:bool,r:Rect,state:&State){
                 }
             }
         }
-        if i==0{d.rect(RULE_LIGHT,x+step/2.,y-8.,1.,16.,0.);}
-    }
 }
 
 fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
@@ -106,15 +111,24 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let end=spans.iter().map(Span::end).max().unwrap_or(1);
     let stamp=|u:f64|ms((u*end as f64).round() as u32);
     let full=view==View::Full;
+    let style=(view==View::Inline&&layout::style(b).is_some()).then_some(c.layout.style);
+    let embedded=style==Some(layout::Style::Embedded);
+    let list=style==Some(layout::Style::Tabs)&&c.layout.list;
     let detail=matches!(view,View::Detail|View::Full);
     let target=|cmd|Act::Data(b.id,detail,cmd);
-    let micro=r.height<222.||view==View::Phantom;
+    // Budget all hit strips before drawing the table. A short dock first
+    // sacrifices the subtitle and legend, then falls back to the overview.
+    let child=style==Some(layout::Style::Child);
+    let row_count=rows(spans,st).count();
+    let short=(view==View::Detail||child)&&r.height<215.+row_count as f64*20.;
+    let micro=r.height<222.||view==View::Phantom||short&&r.height<142.+row_count as f64*16.;
     let narrow=w<460.;
     if !narrow&&view!=View::Phantom{
         d.end(&format!("{}  ·  {} событий",ms(end),spans.len()),r.right()-if view==View::Detail{41.}else{1.},y+15.,12,QUIET);
     }
-    let sub=fit(d,subtitle,w,12);d.label(&sub,x,y+39.,12,QUIET);
-    let area=Rect::new(x,y+54.,w,if micro{(r.height-88.).clamp(20.,69.)}else{68.});
+    if !short{let sub=fit(d,subtitle,w,12);d.label(&sub,x,y+39.,12,QUIET);}
+    let area=if short{Rect::new(x,y+34.,w,if micro{(r.height-65.).clamp(12.,69.)}else{34.})}
+        else{Rect::new(x,y+54.,w,if micro{(r.height-88.).clamp(20.,69.)}else{68.})};
     let track=area.inset(2.);
     let tx=|u:f64|track.x+u*track.width;
     let (a,z)=(tx(lo),tx(hi));
@@ -149,25 +163,29 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     else if detail{rt.detail_track.set(Some(global(d,track)));}
     let v=area.bottom()+13.;
     if micro{
-        d.label(&format!("{} — {}",stamp(lo),stamp(hi)),x,v,12,MINT);
+        let note=if let Some(span)=c.selected.and_then(|i|spans.get(i)).filter(|_|short){
+            format!("{}  ·  {}",span.name,ms(span.duration_ms))
+        }else{format!("{} — {}",stamp(lo),stamp(hi))};
+        let text=fit(d,&note,w,12);
+        d.label(&text,x,v,12,MINT);
         return
     }
     let mut px=x;
     let per=w/lanes.len() as f64;
-    for (i,lane) in lanes.iter().enumerate(){
+    for (i,lane) in lanes.iter().enumerate().filter(|_|!short){
         d.rect(COLORS[i],px,v-4.,8.,8.,1.5);
         let name=fit(d,lane,per-17.,11);
         d.label(&name,px+13.,v,11,QUIET);
         px+=(d.c.measure_text(&name)+29.).min(per);
     }
-    if full{
+    if full||embedded{
         d.rect(RULE,x,y+149.,w,1.,0.);
         tools(d,rt,b.id,detail,Rect::new(x,y+158.,w,30.),st);
     }
-    let base=if full{261.}else{215.};
+    let base=if full||embedded{261.}else if short{142.}else{215.};
     if r.height<base{return}
-    let count=rows(spans,st).count();
-    let row_h=((r.height-base)/count as f64).clamp(16.,if full{36.}else{28.});
+    let count=row_count;
+    let row_h=((r.height-base)/count as f64).clamp(16.,if full||child{36.}else{28.});
     let compact=w<390.&&row_h>=24.;
     let name_w=(w*0.35).min(251.);
     let x0=if compact{x+9.}else{x+name_w};
@@ -179,6 +197,10 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     if w<235.&&!compact{return}
     d.rect(RULE_LIGHT,x,top,w,bottom-top+1.,10.);
     d.rect(PAPER,x+1.,top+1.,w-2.,bottom-top-1.,9.);
+    if list{
+        study::event_list(d,b,spans,c,Rect::new(x,top,w,bottom-top),row_h);
+        return
+    }
     if !compact{
         title(d,"Событие",x+if narrow{9.}else{26.},top+16.,name_w-10.,12);
         d.end("Итого",r.right()-10.,top+16.,11,TEXT);
@@ -236,6 +258,10 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
         d.end(&total,r.right()-7.,cy,11,TEXT);
     }
     let footer=bottom+19.;
+    if style==Some(layout::Style::Context)&&selected.is_some(){
+        study::context(d,b,c,Rect::new(x,footer-14.,w,30.));
+        return
+    }
     let info=if let Some(s)=selected.or(hover_span){
         format!("{}   ·   {} — {}",s.name,ms(s.start_ms),ms(s.end()))
     }else if count==1&&!st.folded&&spans.len()>1{
@@ -250,7 +276,7 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     }
     // The second view has room to explain what the brush includes. Sum the
     // intersections per category, including overlaps between parallel events.
-    if view==View::Detail&&r.bottom()>footer+82.+lanes.len() as f64*28.{
+    if (view==View::Detail||child)&&r.bottom()>footer+82.+lanes.len() as f64*28.{
         let start=(lo*end as f64).round() as u32;
         let finish=(hi*end as f64).round() as u32;
         d.rect(RULE,x,footer+23.,w,1.,0.);

@@ -11,6 +11,7 @@ mod media;
 mod feed;
 pub(crate) mod blocks;
 pub(crate) mod data;
+pub(crate) mod layout;
 mod views;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
@@ -94,6 +95,7 @@ impl Thread{
 
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub(crate) enum Act{
+    Layout(u16,layout::Action),
     Data(u16,bool,data::Command),
     Block(u16,blocks::Op),
     Grip, Move, Period, Metric, Row(usize),Return,Reader(usize),Close,Insert,Browse,
@@ -102,12 +104,14 @@ pub(crate) enum Act{
 }
 impl Act{
     pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|
+        Self::Layout(_,layout::Action::Move|layout::Action::ChipGrip)|
         Self::Block(_,blocks::Op::Body|blocks::Op::Companion)|
         Self::Data(_,_,data::Command::Cell(_)|data::Command::Row(_))|
         Self::Data(_,_,data::Command::Range|data::Command::Left|data::Command::Right)|
         Self::Block(_,blocks::Op::Scrub|blocks::Op::Trace|blocks::Op::Lift|blocks::Op::Shift))}
     pub fn path(self)->String{
         match self{
+            Self::Layout(id,cmd)=>format!("block/{id}/layout/{}",cmd.path()),
             Self::Block(id,blocks::Op::Point(n))=>format!("block/{id}/point/{n}"),
             Self::Block(id,blocks::Op::Candle(n))=>format!("block/{id}/detail/candle/{n}"),
             Self::Data(id,detail,cmd)=>format!("block/{id}/{}{}",if detail{"detail/"}else{""},cmd.path()),
@@ -120,6 +124,7 @@ impl Act{
     }
     pub fn label(self)->&'static str{
         match self{
+            Self::Layout(_,cmd)=>cmd.label(),
             Self::Block(_,op)=>op.label(),
             Self::Data(_,_,cmd)=>cmd.label(),
             Self::Playback=>"Пуск или пауза",Self::Previous=>"Предыдущий шаг",Self::Next=>"Следующий шаг",
@@ -194,6 +199,7 @@ impl Boring{
         self.story=Session{main:self.story.main,child:self.story.child,..Session::default()};
     }
     pub(super) fn story_escape(&mut self)->bool{
+        if self.story.blocks.layout_menu.take().is_some(){return true}
         if self.close_block(){return true}
         if self.story.drag.take().is_some(){
             self.story.target=None;self.trackers.clear();self.block_click=true;
@@ -340,6 +346,7 @@ impl Boring{
         self.work.select(id);self.work.remember(old);
     }
     pub(super) fn story_action(&mut self,op:Act){
+        if let Act::Layout(id,action)=op{self.layout_action(id,action);return}
         if let Act::Data(id,detail,action)=op{self.data_action(id,detail,action);return}
         if let Act::Block(id,action)=op{self.block_action(id,action);return}
         use Act::*;
@@ -398,7 +405,7 @@ impl Boring{
                 if self.story.blocks.full.is_some(){return}
                 Act::Block(id,if detail{Op::Shift}else{Op::Lift})
             }
-            Act::Block(id,Op::Body)=>Act::Block(id,Op::Lift),
+            Act::Block(id,Op::Body)|Act::Layout(id,layout::Action::ChipGrip)=>Act::Block(id,Op::Lift),
             Act::Block(id,Op::Companion)=>Act::Block(id,Op::Shift),
             _=>act,
         };
@@ -408,6 +415,11 @@ impl Boring{
             Drag::Move{pos,..}=>(pos,false),
             Drag::End{pos,..}=>(if self.story.touch{pos}else{self.work.pointer.unwrap_or(pos)},true),
         };
+        if let Act::Layout(id,layout::Action::Move)=act{
+            if let Some(c)=self.story.blocks.controls.get_mut(&id){c.layout.slide(p,start,end);}
+            if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
+            return
+        }
         if let Act::Data(id,detail,cmd)=act{
             self.data_drag(id,detail,cmd,p.0,start,end);
             if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
@@ -498,7 +510,7 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
     let mut c=Canvas::default();c.shell=false;
     for bar in &mut c.bars{bar.visibility=Visibility::Hidden;}
     let attachment=match key{"thread-report"=>Some(Attachment::Report),"thread-board"=>Some(Attachment::Board),_=>None};
-    let live=key=="thread-ade"||key=="thread-trace"||key=="thread-feed"||attachment.is_some()||matches!(key,"thread"|"thread-phone"|"thread-sheet");
+    let live=matches!(key,"thread-ade"|"thread-trace"|"thread-layout"|"thread-feed"|"thread"|"thread-phone"|"thread-sheet")||attachment.is_some();
     let mobile=matches!(key,"thread-phone"|"thread-sheet");
     let mut doc=Document{name:if live{"Разговор"}else{"Монтаж"}.into(),menu:false,dock:false,..Document::default()};
     let items=if live{[(1,8,"Чат"),(2,5,"Материалы"),(3,1,"Диаграмма")]}
@@ -537,12 +549,17 @@ pub(super) fn sample(w:&mut Workshop,key:&str){
             t.details="Состояние можно проверить на любом шаге. Перемотка сохраняет исходные данные.".into();
             doc.name="Ход обработки".into();
         }
-        if matches!(key,"thread-ade"|"thread-trace"){
-            if key=="thread-trace"{
+        if matches!(key,"thread-ade"|"thread-trace"|"thread-layout"){
+            if key!="thread-ade"{
                 t.auto_side=true;
                 doc.name="Временная диаграмма".into();
                 t.heading="Разбор выполнения".into();
                 t.blocks=data::sample();
+                if key=="thread-layout"{
+                    doc.name="Атлас панелей".into();
+                    t.heading="Параллельное управление".into();
+                    t.blocks=layout::sample(t.blocks);
+                }
             }else{
                 doc.name="Профиль маршрута".into();
                 t.heading="Маршрут через перевал".into();

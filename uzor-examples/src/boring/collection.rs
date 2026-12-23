@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;18]=[
+pub(super) const SAMPLES:[Sample;19]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -27,6 +27,7 @@ pub(super) const SAMPLES:[Sample;18]=[
     Sample{key:"thread-feed",name:"Лента событий",pattern:None,hint:"Нажми «Сначала», останови запись и потяни ползунок. На одиннадцатом шаге ответ занимает три строки."},
     Sample{key:"thread-ade",name:"Лента ADE",pattern:None,hint:"Потяни точку на профиле. Увеличь рисунок или открой страницу справа."},
     Sample{key:"thread-trace",name:"Время и нагрузка",pattern:None,hint:"Выбери событие. Двойной щелчок откроет инструменты. Потяни заголовок вправо, чтобы закрепить."},
+    Sample{key:"thread-layout",name:"Атлас панелей",pattern:None,hint:"Выбери событие и меняй оформление стрелками над сообщением. Щелчок по названию откроет весь список."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -39,6 +40,7 @@ pub(super) fn catalogue()->Value{
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
         "canvas":canvas::spec(),
         "blocks":{"id":"bs/work/blocks","template":"thread-ade","requires":["revision","blocks"],
+            "panel_study":story::layout::catalogue(),
             "presentations":{"template":"thread-trace","kinds":["plot","trace","series","panel:candles"],
                 "click":"select","double_tap":"full","drag":"companion","state":"blocks.full",
                 "close":["escape","backdrop","block/0/close"],"auto_side":true},
@@ -70,7 +72,7 @@ impl Boring{
         Some(match SAMPLES[index].key{
             "thread-feed"=>("Останови запись на 11-м шаге",self.feed_stopped_at(11)),
             "thread-ade"=>("Открой страницу в боковой панели",self.story.blocks.side.is_some()),
-            "thread-trace"=>("Выбери задачу B",self.thread_state()["blocks"]["items"][1]["selected"]==2),
+            "thread-trace"|"thread-layout"=>("Выбери задачу B",self.thread_state()["blocks"]["items"][1]["selected"]==2),
             "thread-report"|"thread-board"=>("Открой лист из сообщения",self.story.preview),
             "thread"|"thread-phone"|"thread-sheet"=>("Перенеси график в материалы",s.thread()?.place==story::Place::Side),
             "thin"|"flush"=>("Сверни левую панель за край",matches!(s.doc.canvas.as_ref()?.root,Some(canvas::Tile::Split{mode:canvas::Mode::Collapsed,..}))),

@@ -94,7 +94,7 @@ impl Boring{
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
             let line=((h-228.)/SAMPLES.len() as f64).clamp(18.,48.);
             let mut y=111.;
-            for i in [8,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
+            for i in [8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
                 let item=&SAMPLES[i];
                 let heading=match i{8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
                 if !heading.is_empty(){
