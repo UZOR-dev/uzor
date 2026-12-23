@@ -78,7 +78,11 @@ const TOKEN: [u8; 32] = [7; 32];
 
 /// Serve a headless app on this thread while `body` runs on another.
 fn with_app(body: impl FnOnce(u16) + Send + 'static) {
-    let (mut host, handle) = HeadlessHost::new(Form::default(), RuntimeConfig::default());
+    serve_form(Form::default(), body);
+}
+
+fn serve_form<A: App<Spec = TS>>(form: A, body: impl FnOnce(u16) + Send + 'static) -> HeadlessHost<TS, A> {
+    let (mut host, handle) = HeadlessHost::new(form, RuntimeConfig::default());
     let win = host.open_window(SizePx::new(400, 300), 1.0);
     handle.dispatch(AppCommand::Layout(LayoutCmd::OpenPanel { win, panel: P, at: DockTarget::Root })).unwrap();
     host.advance(0.017);
@@ -92,6 +96,7 @@ fn with_app(body: impl FnOnce(u16) + Send + 'static) {
         std::thread::sleep(Duration::from_millis(1));
     }
     t.join().unwrap();
+    host
 }
 
 fn hex() -> String {
@@ -201,6 +206,169 @@ fn keyboard_dismissal_preserves_a_tap_but_not_cancel_or_release_elsewhere() {
             }
         }, expected);
     }
+}
+
+/// A successful RPC reports delivery. Count activations in the app.
+#[derive(Default)]
+struct PressForm {
+    replaced: bool,
+    covered: bool,
+    touch_replaced: bool,
+    clicks: Vec<(String, u8)>,
+    edge: f64,
+    captured_outside: bool,
+    dragging: bool,
+    captured: bool,
+}
+
+impl App for PressForm {
+    type Spec = TS;
+    fn overlay_model(&self, _w: WindowId, id: Ov) -> OverlayModel { match id {} }
+    fn overlay_body(&mut self, _cx: &mut OverlayCx<'_, TS>) {}
+    fn intent(&mut self, _i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {}
+    fn panel(&mut self, cx: &mut PanelCx<'_, TS>) {
+        use uzor::input::{LayerId, Sense};
+        use uzor_framework::widgets::{kit, lm};
+        self.replaced |= cx.view.pressed().is_some_and(|id| id.as_str() == "old");
+        let name = if self.replaced { "new" } else { "old" };
+        lm::button("first", Rect::new(20., 20., 100., 32.)).build(cx);
+        lm::button("next", Rect::new(220., 20., 100., 32.)).build(cx);
+        lm::button(name, Rect::new(20., 70., 100., 32.)).build(cx);
+        let area = Rect::new(220., 70., 100., 32.);
+        lm::button("under", area).build(cx);
+        self.covered |= cx.view.pressed().is_some_and(|id| id.as_str() == "under");
+        if self.covered {
+            let layer = LayerId::new("popup");
+            cx.widgets.coord.push_layer_ex(layer.clone(), 50, true, false);
+            cx.widgets.coord.register_on_layer("over", area, Sense::CLICK, &layer);
+        }
+        // A touch-capturing canvas synthesizes ordinary tap edges on lift.
+        // Change the target after contact begins but before that tap.
+        let canvas = Rect::new(20., 210., 100., 40.);
+        self.touch_replaced |= cx.view.coarse_pointer()
+            && cx.view.raw_pointer().is_some_and(|(x, y)| canvas.contains(x, y));
+        let touch = if self.touch_replaced { "second-canvas" } else { "canvas" };
+        cx.widgets.coord.register_on_layer(touch, canvas, Sense::CLICK.with_touch(), &cx.widgets.layer);
+        lm::button("below", Rect::new(220., 140., 100., 32.)).build(cx);
+        let edge = kit::splitter("edge", kit::Axis::X, Rect::new(20., 130., 340., 60.), &mut self.edge)
+            .range(35., 145.).build(cx);
+        self.dragging = edge.pressed;
+        self.captured = cx.view.captured();
+        self.captured_outside |= self.captured && self.dragging
+            && cx.view.raw_pointer().is_some_and(|(x, _)| x > 220.);
+        self.clicks.extend(cx.view.clicks().iter().map(|(id, n)| (id.as_str().to_owned(), *n)));
+    }
+    fn automation_state(&self) -> Option<String> {
+        Some(json!({"clicks":self.clicks,"held":self.captured || self.dragging}).to_string())
+    }
+}
+
+fn press_form(drive: impl FnOnce(u16) + Send + 'static) -> HeadlessHost<TS, PressForm> {
+    serve_form(PressForm { edge: 70., ..Default::default() }, move |p| {
+        assert_eq!(rpc(p, "cursor", json!({"visible":true}))["result"]["enabled"], true);
+        drive(p);
+    })
+}
+
+fn inject(p: u16, events: Value) {
+    let count = events.as_array().unwrap().len();
+    let reply = rpc(p, "input", json!({"events":events}));
+    assert_eq!(reply["result"]["sent"], count, "{reply}");
+}
+
+fn assert_no_activation(p: u16) {
+    let reply = rpc(p, "state", json!({}));
+    assert_eq!(reply["result"], json!({"clicks":[],"held":false}));
+}
+
+#[test]
+fn click_owner_replaced_at_the_same_position_requires_a_fresh_press() {
+    let h = press_form(|p| {
+        for selector in ["#old", "#new"] {
+            let r = rpc(p, "click", json!({"selector":selector}));
+            assert_eq!(r["result"]["y"], 86.0, "{r}");
+            if selector == "#old" { assert_no_activation(p); }
+        }
+    });
+    let form = h.runtime().app();
+    assert!(form.replaced);
+    assert_eq!(form.clicks, [("new".to_owned(), 1)]);
+}
+
+#[test]
+fn click_owner_release_cannot_open_an_action_on_a_new_modal_layer() {
+    let h = press_form(|p| {
+        assert_eq!(rpc(p, "click", json!({"selector":"#under"}))["ok"], true);
+        assert_no_activation(p);
+        assert_eq!(rpc(p, "click", json!({"x":270,"y":86}))["ok"], true);
+    });
+    let form = h.runtime().app();
+    assert!(form.covered);
+    assert_eq!(form.clicks, [("over".to_owned(), 1)]);
+}
+
+#[test]
+fn click_owner_captured_tap_cannot_activate_a_replacement_canvas() {
+    let h = press_form(|p| {
+        for id in 1..=2 {
+            for phase in ["start", "end"] {
+                inject(p, json!([{"kind":"touch","phase":phase,"id":id,"x":70,"y":230}]));
+            }
+            if id == 1 { assert_no_activation(p); }
+        }
+    });
+    let form = h.runtime().app();
+    assert!(form.touch_replaced);
+    assert_eq!(form.clicks, [("second-canvas".to_owned(), 1)]);
+}
+
+#[test]
+fn click_owner_survives_batching_and_never_moves_to_another_button() {
+    let h = press_form(|p| {
+        let down = json!({"kind":"pointer","phase":"down","x":70,"y":36});
+        let up = json!({"kind":"pointer","phase":"up","x":270,"y":36});
+        inject(p, json!([down, up]));
+        inject(p, json!([down]));
+        inject(p, json!([up]));
+        inject(p, json!([{"kind":"pointer","phase":"down","x":370,"y":250}, up]));
+        inject(p, json!([down, {"kind":"pointer","phase":"cancelled"}, up]));
+        inject(p, json!([{"kind":"touch","phase":"start","x":70,"y":36},
+                        {"kind":"touch","phase":"end","x":270,"y":36}]));
+        assert_no_activation(p);
+        // A valid batched tap still targets the release, even if hover then moves.
+        inject(p, json!([down, {"kind":"pointer","phase":"up","x":70,"y":36},
+                        {"kind":"pointer","phase":"moved","x":270,"y":36}]));
+    });
+    assert_eq!(h.runtime().app().clicks, [("first".to_owned(), 1)]);
+}
+
+#[test]
+fn click_owner_splitter_keeps_capture_and_releases_without_activating_the_drop_target() {
+    let h = press_form(|p| {
+        let r = rpc(p, "drag", json!({"x":70,"y":156,"to":"#below","steps":6}));
+        assert_eq!(r["result"]["to"]["x"], 270.0, "{r}");
+        assert_no_activation(p);
+        assert_eq!(rpc(p, "click", json!({"selector":"#below"}))["ok"], true);
+    });
+    let form = h.runtime().app();
+    assert!(form.captured_outside);
+    assert_eq!(form.edge, 145.);
+    assert!(!form.captured && !form.dragging);
+    assert_eq!(form.clicks, [("below".to_owned(), 1)]);
+}
+
+#[test]
+fn click_owner_touch_drag_finishes_outside_the_splitter_without_a_click() {
+    let h = press_form(|p| {
+        for (phase, x) in [("start", 70), ("move", 105), ("move", 270), ("end", 270)] {
+            inject(p, json!([{"kind":"touch","phase":phase,"x":x,"y":156}]));
+        }
+    });
+    let form = h.runtime().app();
+    assert!(form.captured_outside);
+    assert_eq!(form.edge, 145.);
+    assert!(!form.captured && !form.dragging);
+    assert!(form.clicks.is_empty(), "{:?}", form.clicks);
 }
 
 #[test]
@@ -520,5 +688,20 @@ fn live_headless_app() {
 
 #[test]
 fn method_lists_agree_with_the_cli() {
-    assert_eq!(uzor_framework::dev_control::METHODS, uzor_devtools::METHODS);
+    // The transport lists the base protocol. Only a parity host offers
+    // inspection. Check the full advertised list and the actual RPC in both builds.
+    let extensions: &[&str] = if cfg!(feature = "parity") { &["inspection"] } else { &[] };
+    let expected = [uzor_devtools::METHODS, extensions].concat();
+    assert_eq!(uzor_framework::dev_control::METHODS, expected);
+    with_app(move |p| {
+        assert_eq!(rpc(p, "ping", json!({}))["result"]["methods"], json!(expected));
+        assert_eq!(rpc(p, "cursor", json!({"visible":true}))["result"]["enabled"], true);
+        let probe = rpc(p, "inspection", json!({"version":1,"op":"probe","points":[{"x":70,"y":36,"kind":"click"}]}));
+        if cfg!(feature = "parity") {
+            assert_eq!(probe["result"]["probes"][0]["target"], "go", "{probe}");
+        } else {
+            assert_eq!(probe["error"]["code"], "unknown_method", "{probe}");
+        }
+        assert_eq!(rpc(p, "state", json!({}))["result"]["clicks"], 0);
+    });
 }
