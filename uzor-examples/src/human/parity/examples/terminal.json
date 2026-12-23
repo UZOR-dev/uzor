@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "id": "pulse_terminal",
+  "component": "pulse",
+  "fixture": {
+    "revision": "pulse-1"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 320,
+    "height": 144,
+    "dpr": 1
+  },
+  "device": {
+    "kind": "browser",
+    "orientation": "landscape",
+    "input_source": "uzor-dev"
+  },
+  "locale": "en",
+  "theme": "light",
+  "fonts": "cells",
+  "renderer": "cells",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "immediate",
+    "revision": "1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "deferred",
+    "revision": "1",
+    "defect": "skip-pulse"
+  },
+  "steps": [
+    {
+      "id": "start",
+      "mode": "semantic",
+      "dt_ms": 0,
+      "method": "key",
+      "params": {
+        "key": "Enter"
+      },
+      "expect": {
+        "effects.counts.start": 1
+      }
+    },
+    {
+      "id": "pulse",
+      "mode": "semantic",
+      "dt_ms": 20,
+      "method": "wait",
+      "params": {
+        "field": "effects.counts.start",
+        "equals": 1,
+        "timeout_ms": 0
+      },
+      "expect": {
+        "state.phase": "Working"
+      }
+    },
+    {
+      "id": "settle",
+      "mode": "semantic",
+      "dt_ms": 50,
+      "method": "wait",
+      "params": {
+        "field": "effects.counts.start",
+        "equals": 1,
+        "timeout_ms": 0
+      },
+      "expect": {
+        "state.phase": "Finished"
+      }
+    }
+  ]
+}

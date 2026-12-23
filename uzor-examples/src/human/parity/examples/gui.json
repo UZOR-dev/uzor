@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "id": "pulse_gui",
+  "component": "pulse",
+  "fixture": {
+    "revision": "pulse-1"
+  },
+  "seed": 17,
+  "viewport": {
+    "width": 420,
+    "height": 340,
+    "dpr": 1.25
+  },
+  "device": {
+    "kind": "desktop",
+    "orientation": "landscape",
+    "safe_area": {
+      "top": 10,
+      "right": 10,
+      "bottom": 10,
+      "left": 10
+    },
+    "keyboard": {
+      "visible": true,
+      "height": 50
+    },
+    "focused": true,
+    "input_source": "uzor-dev"
+  },
+  "locale": "en",
+  "theme": "light",
+  "fonts": "DejaVu Sans",
+  "renderer": "tkagg",
+  "initial_ms": 0,
+  "a": {
+    "implementation": "immediate",
+    "revision": "1",
+    "defect": "none"
+  },
+  "b": {
+    "implementation": "deferred",
+    "revision": "1",
+    "defect": "skip-pulse"
+  },
+  "steps": [
+    {
+      "id": "start",
+      "mode": "semantic",
+      "dt_ms": 0,
+      "method": "click",
+      "params": {
+        "target": "start"
+      },
+      "expect": {
+        "effects.counts.start": 1
+      }
+    },
+    {
+      "id": "pulse",
+      "mode": "semantic",
+      "dt_ms": 20,
+      "method": "wait",
+      "params": {
+        "field": "effects.counts.start",
+        "equals": 1,
+        "timeout_ms": 0
+      },
+      "expect": {
+        "state.phase": "Working"
+      }
+    },
+    {
+      "id": "settle",
+      "mode": "semantic",
+      "dt_ms": 50,
+      "method": "wait",
+      "params": {
+        "field": "effects.counts.start",
+        "equals": 1,
+        "timeout_ms": 0
+      },
+      "expect": {
+        "state.phase": "Finished"
+      }
+    }
+  ]
+}

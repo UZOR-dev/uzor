@@ -591,9 +591,23 @@ impl Page for Human{
             "bs-atlas"=>Some(Ok(atlas::index())),
             "hs-pointer"|"bs-pointer"=>Some(Ok(self.pointer_snapshot())),
             "hs-log"|"bs-log"=>Some(Ok(self.app.log_json())),
-            "hs-vision"|"bs-vision"=>Some(self.vision(params)),
+            "hs-vision"|"bs-vision"=>Some(self.vision(params).map(|mut v|{
+                if self.screen==HQ {v["guest"]=self.guest.status();}
+                v
+            })),
             "bs-project"=>Some(Ok(self.project())),
-            "hs-take"|"bs-take"=>Some(Ok(self.app.take.data())),
+            "hs-take"|"bs-take"=>{
+                let mut take=self.app.take.data();
+                if let Some(samples)=take["pointer"].as_array(){
+                    let stamps:Vec<_>=samples.iter().map(|s|(s["ms"].as_u64(),s["pointer"]["guest"].clone())).collect();
+                    for frame in take["images"].as_array_mut().into_iter().flatten(){
+                        if let Some((_,guest))=stamps.iter().rev().find(|(t,_)|*t==frame["ms"].as_u64()){
+                            frame["guest"]=guest.clone();
+                        }
+                    }
+                }
+                Some(Ok(take))
+            }
             "hs-recipe"|"bs-recipe"=>Some(Ok(self.recipe_json())),
             "hs-controls"|"bs-controls"=>Some(Ok(self.controls())),
             _=>None,
@@ -603,6 +617,12 @@ impl Page for Human{
         Some((||{
             if c["revision"].as_u64()!=Some(self.app.revision){return Err("stale revision".into());}
             if self.app.trackers.iter().any(|(_,t)|t.active())||self.inspect{return Err("gesture in progress".into());}
+            if c["id"]=="hs/guest-control"{
+                if self.screen!=HQ || self.sys.covered(){return Err("guest is not active".into());}
+                self.guest.control(c)?;
+                self.app.revision+=1;
+                return Ok(json!({"accepted":true,"revision":self.app.revision}));
+            }
             let (a,r)=self.app.hits.iter().copied().find(|(a,_)|c["id"]==a.id(self)).ok_or("unavailable target")?;
             match a {
                 A::Work(W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))|A::Split|A::Frame(0..=7|11..=33)=>return Err("use pointer input".into()),

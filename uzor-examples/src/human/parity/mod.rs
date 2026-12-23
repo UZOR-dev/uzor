@@ -1,5 +1,8 @@
 //! HUS paired guest surface. It deliberately has no product workspace dependency.
 pub mod guest;
+mod device;
+mod export;
+pub use export::replay;
 mod input;
 mod view;
 #[cfg(test)]
@@ -32,7 +35,7 @@ impl Source {
                 std::fs::File::open(path).map_err(|e| e.to_string())?.take(1_048_577)
                     .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
                 if bytes.len() > 1_048_576 { return Err("case exceeds 1 MiB".into()); }
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+                serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).map_err(|e| e.to_string())
             }
         }
     }
@@ -46,6 +49,9 @@ impl Source {
 }
 
 struct Session {
+    id: String,
+    device: device::Device,
+    earliest: Value,
     guest: Box<dyn Guest>,
     case: Value,
     viewport: [f64;2],
@@ -58,8 +64,9 @@ struct Session {
 
 impl Session {
     fn new(open: &Mount, mut case: Value) -> Result<Self,String> {
-        // The guest receives the original portable file. Use the same
-        // Framework translation for the viewer's timeline and seek IDs.
+        // Only the usable viewport can differ. The guest and viewer use
+        // the same Framework translation for recording and seek IDs.
+        let device = device::Device::apply(&mut case)?;
         let load = json!({"op":"load","case":case});
         if let Some(recording) = case.get("recording") {
             if case.get("steps").is_some() { return Err("choose steps or recording".into()); }
@@ -70,15 +77,14 @@ impl Session {
         if case["version"] != 1 || !case["id"].is_string() || !case["steps"].is_array() {
             return Err("expected a v1 case with id and steps".into());
         }
-        let length = |field: &str| case["viewport"][field].as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0).ok_or("invalid logical viewport");
-        let viewport = [length("width")?,length("height")?];
+        let viewport = device.size();
         let mut session = Self {
+            id:device::identity(), device, earliest:Value::Null,
             guest:open()?, case, viewport, report:Value::Null, size:(0,0),
             manual:0, next_delta_ms:0, blurred:None,
         };
         session.execute(load)?;
-        if !session.report["a"].is_object() || !session.report["b"].is_object() {
+        if session.position()!=0 || !session.report["a"].is_object() || !session.report["b"].is_object() {
             return Err(format!("cannot mount pair: {}",session.report["missing"]));
         }
         Ok(session)
@@ -88,6 +94,9 @@ impl Session {
         cmd["version"] = 1.into();
         let reset = matches!(cmd["op"].as_str(),Some("reset"|"replay"));
         let reply = self.guest.request(cmd)?;
+        if reply["status"]=="incomplete" && !reply["a"].is_object() {
+            return Err(format!("guest rejected command: {}",reply["missing"]));
+        }
         let total = self.case["steps"].as_array().unwrap().len() as u64;
         if reply["version"] != 1 || reply["case_id"] != self.case["id"]
             || !reply["position"].as_u64().is_some_and(|at|at<=total) || reply["total"]!=total {
@@ -95,6 +104,7 @@ impl Session {
         }
         self.size = guest::dimensions(&reply)?;
         self.report = reply;
+        self.observe_difference(reset);
         if reset { self.manual = 0; self.next_delta_ms = 0; self.blurred = None; }
         Ok(())
     }
@@ -116,6 +126,32 @@ impl Session {
         let id = self.case["steps"][n-1]["id"].as_str().ok_or("missing checkpoint")?;
         self.execute(json!({"op":"replay","until":id}))
     }
+
+    fn observe_difference(&mut self, reset:bool) {
+        let r = &self.report;
+        if reset && self.earliest["seq"]!=0 { self.earliest = Value::Null; }
+        let event = r["events"].as_array().and_then(|v|v.last());
+        let seq = event.and_then(|e|e["seq"].as_u64()).unwrap_or(0);
+        let initial = self.earliest["seq"].as_u64().unwrap_or(u64::MAX);
+        if let Some(first) = r["first"]["seq"].as_u64().filter(|n|*n < initial) {
+            self.earliest = r["first"].clone();
+            if first < seq { return; }
+        }
+        if self.earliest["seq"].as_u64().is_some_and(|n| n <= seq) { return; }
+        let (field,a,b) = if r["hits"]["changed"].as_u64().unwrap_or(0)>0 {
+            let e = &r["hits"]["examples"][0];
+            ("hits",&e["a"],&e["b"])
+        } else if r["pixels"]["changed"].as_u64().unwrap_or(0)>0 {
+            let ids = &r["pixels"]["frame_ids"];
+            ("pixels",&ids[0],&ids[1])
+        } else if r["cells_a"].is_array() && r["cells_b"].is_array() && r["cells_a"]!=r["cells_b"] {
+            ("cells",&r["cells_a"],&r["cells_b"])
+        } else { return };
+        let step = event.map_or_else(||json!("__load__"),|e|e["step_id"].clone());
+        self.earliest = json!({"seq":seq,"step_id":step,"field":field,"a":a,"b":b,
+            "at":if seq==0 {"load"} else {"checkpoint"},"expected":"equal",
+            "input":event.map(|e|&e["input"]),"point":if field=="hits" {r["hits"]["examples"].get(0)} else {None}});
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,7 +165,7 @@ impl Tab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Select(usize), Inspect(Lane), Zoom(Lane), Link, Step, Play, Pause, Replay,
-    Reset, First, Reload, Seek(usize), Tab(Tab), Back, Next,
+    Reset, First, Reload, Align, Seek(usize), Tab(Tab), Back, Next,
 }
 
 impl Action {
@@ -143,6 +179,7 @@ impl Action {
             Self::Link=>"link".into(), Self::Step=>"step".into(), Self::Play=>"play".into(),
             Self::Pause=>"pause".into(), Self::Replay=>"replay".into(), Self::Reset=>"reset".into(),
             Self::First=>"first".into(), Self::Reload=>"reload".into(),
+            Self::Align=>"align".into(),
             Self::Back=>"back".into(), Self::Next=>"next".into(),
         }
     }
@@ -150,6 +187,8 @@ impl Action {
 
 /// One viewer can be embedded in a HUS host or opened as the development binary.
 pub struct Viewer {
+    id: String,
+    window: Option<fw::WindowId>,
     open: Mount,
     sources: Vec<Source>,
     index: usize,
@@ -172,6 +211,7 @@ impl Viewer {
     pub fn new(open: Mount, sources: Vec<Source>) -> Result<Self,String> {
         let session = Session::new(&open, sources.first().ok_or("no cases")?.read()?)?;
         Ok(Self {
+            id:device::identity(),window:None,
             open, sources, index:0, session, playing:false, armed:false, tab:Tab::State,
             linked:true, selected:Lane::A, offset:0, zoom:[0,1], panels:Default::default(),
             controls:vec![], pointer:Default::default(), problem:None, generation:1,
@@ -225,6 +265,7 @@ impl Viewer {
         match action {
             Inspect(l) => self.selected = l,
             Zoom(l) => self.zoom[l as usize] = (self.zoom[l as usize]+1)%3,
+            Align => self.zoom = [self.zoom[self.selected as usize];2],
             Link => self.linked = !self.linked,
             Tab(tab) => { self.tab = tab; self.offset = 0; }
             Back => self.offset = self.offset.saturating_sub(1),
@@ -281,6 +322,7 @@ impl Viewer {
         let r = &self.session.report;
         json!({
             "version":1,"case":r["case_id"],"generation":self.generation,
+            "hus":self.evidence(),"earliest":self.session.earliest,"aligned":self.zoom[0]==self.zoom[1],
             "position":r["position"],"total":r["total"],"status":r["status"],
             "first":r["first"],"step_expectation":self.session.step_expectation(),
             "problem":self.problem,"playing":self.playing,"linked":self.linked,
@@ -349,6 +391,7 @@ impl fw::App for Viewer {
                 (window.id,self.advance())
             }
             Intent::Window(WindowIntent::Opened{win,..}) => {
+                self.window = Some(win);
                 cx.command(AppCommand::Layout(fw::LayoutCmd::SetChrome{win,visible:false,height:0.}));
                 cx.command(AppCommand::Layout(fw::LayoutCmd::OpenPanel{win,panel:PagePanel,at:fw::DockTarget::Root}));
                 cx.command(AppCommand::Window(fw::WindowCmd::UnhandledPointer{win,all:true}));
@@ -376,7 +419,10 @@ impl fw::App for Viewer {
 
     fn dev_rpc(&self, method:&str,params:&Value) -> Option<Result<Value,String>> {
         Some(Ok(match method {
-            "hus-report" => return Some(self.captured_report(params["images"]==true)),
+            "hus-report" => return Some(self.captured_report(params["images"]==true).map(|mut report|{
+                if params["hus"]==true { report["hus"] = self.evidence(); }
+                report
+            })),
             "hus-controls" => json!({
                 "panels":self.panels.map(rect),"viewport":self.session.viewport,
                 "items":self.controls.iter().map(|(a,r)|json!({"id":a.id(),"rect":rect(*r)})).collect::<Vec<_>>(),
@@ -396,6 +442,19 @@ impl fw::App for Viewer {
                 return Ok(self.state());
             }
             if self.pointer.owner.is_some() { return Err("finish the active drag first".into()); }
+            if id=="hus-load" {
+                let case = &cmd["case"];
+                if case.to_string().len()>1_048_576 { return Err("case exceeds 1 MiB".into()); }
+                let session = Session::new(&self.open,case.clone())?;
+                self.sources[self.index] = Source::Embedded(case.clone());
+                self.session = session;
+                self.generation += 1;
+                self.playing = false;
+                self.pointer = Pointer::default();
+                self.problem = None;
+                self.offset = 0;
+                return Ok(self.state());
+            }
             let (action,_) = self.controls.iter().find(|(a,_)|a.id()==id).ok_or("control unavailable")?;
             self.act(*action)?;
             Ok(self.state())

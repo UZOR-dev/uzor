@@ -1,5 +1,9 @@
 //! Native desktop and mobile simulator with independent application surfaces.
 mod offscreen;
+mod adapter;
+mod preview;
+#[path="isolated/prototype.rs"]
+mod prototype;
 #[path="../bin/simulator/launch.rs"]
 mod launch;
 
@@ -64,7 +68,14 @@ fn main()->Result<(),String>{
     let Some(options)=launch::Options::parse(Some(inline_module),&template,help)? else{return Ok(());};
     hq_app::with_native_animations(||{
     let mut page=Human::open(options.source.as_deref())?;
-    page.install_workspace(Box::new(offscreen::Local::new()?));
+    if let Some(native)=adapter::selected()? {
+        page.install_workspace(Box::new(native));
+    } else if let Some(web)=prototype::selected()? {
+        page.install_workspace(Box::new(web));
+    } else {
+        page.install_workspace(Box::new(offscreen::Local::new()?));
+    }
+    if let Ok(slot)=std::env::var("UZOR_HUS_APP"){page.open_product(&slot);}
     if options.editor||options.example||options.play{page.open_boring();}
     if options.example{page.example();}
     if options.play{page.play();}
