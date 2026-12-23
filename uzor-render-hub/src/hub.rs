@@ -414,9 +414,8 @@ impl RenderHub {
 /// Not available on `wasm32` — use [`RenderHub::fixed`]`(RenderBackend::Canvas2d)` instead.
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
 fn probe_adapter() -> Option<wgpu::AdapterInfo> {
-    // wgpu 29: Instance::new takes the descriptor by value; default() is gone,
-    // use new_without_display_handle() instead.
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    // Probe the same backends the window can bind (including Metal-only iOS).
+    let instance = crate::factories::build_instance();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,

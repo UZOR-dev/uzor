@@ -371,6 +371,14 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         &mut self.app
     }
 
+    #[cfg(feature = "native-core")]
+    pub(crate) fn request_window_frame(&mut self, win: WindowId) {
+        self.cmds.push(AppCommand::Cadence(crate::CadenceCmd::Invalidate {
+            win, region: None, bits: uzor::render::InvalidateBits::ALL,
+        }));
+        self.paint_wants_tick = true;
+    }
+
     /// A successful application command can change data shared by several
     /// windows. Route the repaint through the same cadence as a handle request.
     #[cfg(feature = "automation")]

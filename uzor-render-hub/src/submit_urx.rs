@@ -46,6 +46,7 @@ fn with_urx_scene<R>(
     state: &mut WindowRenderState,
     submit: impl FnOnce(&mut WindowRenderState, &Scene, u64) -> R,
 ) -> Option<R> {
+    state.urx_presented = false;
     let context = state.urx_ctx.take()?;
     let result = submit(state, context.scene(), context.revision());
     state.urx_ctx = Some(context);
@@ -98,7 +99,7 @@ fn present_urx_cpu(state: &mut WindowRenderState, metrics: &mut RenderMetrics) -
     let Some(frame) = state.urx_cpu_pixmap.as_ref() else { return false };
     let (width, height) = (frame.width(), frame.height());
     let start = std::time::Instant::now();
-    let lost = match &mut state.surface {
+    let (lost, presented) = match &mut state.surface {
         SurfaceMode::Gpu { gpu_pool, surface, dev_id } => {
             let gpu = &gpu_pool.devices[*dev_id];
             gpu.queue.write_texture(
@@ -115,12 +116,12 @@ fn present_urx_cpu(state: &mut WindowRenderState, metrics: &mut RenderMetrics) -
         }
         #[cfg(not(target_arch = "wasm32"))]
         SurfaceMode::Software { presenter, .. } => {
-            presenter.present(frame.pixels(), width, height);
-            false
+            (false, presenter.try_present(frame.pixels(), width, height))
         }
         #[cfg(target_arch = "wasm32")]
         SurfaceMode::Canvas2d { .. } => return false,
     };
+    state.urx_presented = presented;
     metrics.present_us = start.elapsed().as_micros() as u64;
     lost
 }
@@ -264,6 +265,7 @@ fn submit_urx_wgpu_scene(
             uzor_urx_wgpu::Viewport { width, height },
         ) {
             eprintln!("[render-hub] submit_urx_wgpu native render error: {:?}", e);
+            return true;
         }
     }
     metrics.render_to_texture_us = r2t_t0.elapsed().as_micros() as u64;
@@ -281,6 +283,7 @@ fn submit_urx_wgpu_scene(
     surface.blitter.copy(&device, &mut encoder, &surface.target_view, &surface_view);
     queue.submit([encoder.finish()]);
     surface_texture.present();
+    state.urx_presented = true;
     metrics.present_us = present_t0.elapsed().as_micros() as u64;
     if std::env::var_os("UZOR_PROFILE_FRAMES").is_some() {
         eprintln!(
@@ -486,6 +489,7 @@ fn submit_urx_hybrid_scene(
     surface.blitter.copy(device, &mut encoder, &surface.target_view, &surface_view);
     queue.submit(std::iter::once(encoder.finish()));
     surface_texture.present();
+    state.urx_presented = true;
     metrics.present_us = present_t0.elapsed().as_micros() as u64;
     false
 }
@@ -556,6 +560,7 @@ fn submit_urx_wgpu_full_scene(
     if let Some(ref mut backend) = state.urx_wgpu_full_backend {
         if let Err(e) = backend.submit(scene, &mut encoder, &surface.target_view) {
             eprintln!("[render-hub] urx_wgpu_full submit error: {:?}", e);
+            return true;
         }
     }
     surface.blitter.copy(&device, &mut encoder, &surface.target_view, &surface_view);
@@ -564,6 +569,7 @@ fn submit_urx_wgpu_full_scene(
 
     let present_t0 = std::time::Instant::now();
     surface_texture.present();
+    state.urx_presented = true;
     metrics.present_us = present_t0.elapsed().as_micros() as u64;
     false
 }

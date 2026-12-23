@@ -34,6 +34,14 @@ impl From<String> for WindowKey { fn from(s: String) -> Self { Self(s) } }
 /// Push CPU-rasterized pixels to an OS window without a GPU.
 pub trait SoftwarePresenter: Send {
     fn present(&mut self, pixels: &[u8], width: u32, height: u32);
+
+    /// Return whether the frame was accepted for presentation. Legacy implementations
+    /// retain their infallible contract. Fallible presenters should override this.
+    fn try_present(&mut self, pixels: &[u8], width: u32, height: u32) -> bool {
+        self.present(pixels, width, height);
+        true
+    }
+
     fn resize(&mut self, width: u32, height: u32);
 }
 
