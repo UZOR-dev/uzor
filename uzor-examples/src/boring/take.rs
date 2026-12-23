@@ -106,9 +106,11 @@ impl Workshop{
     /// Drawing a thumbnail or an observation must not move the next drag in the editor.
     pub(super) fn projected<R>(&self,draw:impl FnOnce()->R)->R{
         let layout=(self.viewport.get(),self.compact.get(),self.phone.get());
+        let canvas=self.canvas.layout.take();
         let panels:Vec<_>=self.live.values().map(|p|(p,p.board.get(),p.scroll_max.get())).collect();
         let result=draw();
         self.viewport.set(layout.0);
+        self.canvas.layout.replace(canvas);
         self.compact.set(layout.1);
         self.phone.set(layout.2);
         for (panel,board,max) in panels{

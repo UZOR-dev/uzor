@@ -12,12 +12,19 @@ impl Boring{
     pub(crate) fn app_layer(&self,a:A)->&'static str{
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
+            A::Work(W::Ink)=>"ink",
+            A::Work(W::Split(..)|W::Cross(_)|W::Rail(_)|W::Move(_))=>"dock",
+            A::Work(W::Band(_)|W::ToolAction(..))=>"toolbar",
             A::Work(op) if op.path().starts_with("work/panel/")=>"widget",
             _=>"app",
         }
     }
     pub(crate) fn app_icon(&self,a:A,pressed:bool)->Icon{
         match a{
+            A::Work(W::Split(_,true))=>Icon::ResizeHorizontal,
+            A::Work(W::Cross(_))=>Icon::Move,
+            A::Work(W::Split(_,false))=>Icon::ResizeVertical,
+            A::Work(W::Ink)=>Icon::Crosshair,
             A::Work(W::Adjust(_)|W::Ratio(3)|W::Scroll(_))=>Icon::ResizeVertical,
             A::Work(W::Ratio(_)|W::Slide(_))=>Icon::ResizeHorizontal,
             A::Work(W::Write(_)|W::Compose(_))=>Icon::Text,

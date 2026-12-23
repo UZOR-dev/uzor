@@ -26,6 +26,7 @@ base64 = { version = "0.22", optional = true }
 zip = { version = "2.6", default-features = false, optional = true }
 # The hatchery monitor (`monitor_web` example) reads observe frames as JSON.
 serde_json = { version = "1", optional = true }
+serde = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 png = { version = "0.17", optional = true }
@@ -48,7 +49,7 @@ native = ["uzor-framework/native", "dep:env_logger"]
 # The `dom-gallery-frames` bin: renders the DOM gallery to PNG frames on the CPU.
 png = ["dep:uzor-render-tiny-skia"]
 page-dev = ["dep:serde_json", "uzor-framework/dev-control"]
-boring = ["page-dev", "dep:uzor-office", "dep:uzor-export"]
+boring = ["page-dev", "dep:uzor-office", "dep:uzor-export", "dep:serde"]
 boring-inspection = ["boring", "native", "uzor-framework/parity", "dep:base64", "dep:png"]
 boring-web = ["boring", "uzor-framework/web", "dep:wasm-bindgen", "dep:zip"]
 human = ["boring"]

@@ -2,6 +2,7 @@
 use super::*;
 mod patterns;
 mod catalogue;
+mod canvas_view;
 mod examples;
 mod studies;
 mod unified;
@@ -65,7 +66,8 @@ impl Boring{
         let preview=self.browsing.is_some()&&!embedded;
         let flat=s.doc.style[0]==3&&!edit;
         let bands=flat&&w>=584.&&h-y>=246.;
-        let bar=if integrated||preview&&!bands{0.}else if h-y<330.{40.}else{48.};
+        let bare_app=!edit&&s.doc.canvas.as_ref().is_some_and(|c|!c.shell);
+        let bar=if bare_app||integrated||preview&&!bands{0.}else if h-y<330.{40.}else{48.};
         d.rect(if flat{"#191a20"}else if s.doc.style[3]==1{"#c1c9d6"}else{"#e9ecf4"},0.,y,w,h-y,0.);
         let by=y+6.;
         if !integrated&&bar>0.{
@@ -101,7 +103,7 @@ impl Boring{
         }
         if shelf{self.palette(d,Rect::new(0.,y+bar,left,h-y-bar));}
         let mut bottom=h;
-        if bands{
+        if bands&&!bare_app{
             bottom-=37.;
             self.unified_bottom(d,Rect::new(0.,bottom,w,37.),integrated);
         }
@@ -126,7 +128,7 @@ impl Boring{
             }
         }
         let mut left=left;
-        if let Some(owner)=s.owner().and_then(|i|s.doc.get(i)).filter(|_|bottom-top>195.){
+        if let Some(owner)=s.owner().and_then(|i|s.doc.get(i)).filter(|_|s.doc.canvas.is_none()&&bottom-top>195.){
             if s.policy(owner.id)==6&&w-left>=525.{
                 let dark=s.doc.style[0]==1;
                 let width=if w-left<710.{76.}else{99.};
@@ -144,7 +146,12 @@ impl Boring{
         let pad=if s.doc.style[3]==1{0.}else if flat{8.}else{6.};
         let b=Rect::new(left+pad,top+pad,w-left-2.*pad,bottom-top-2.*pad);
         s.viewport.set(Rect::new(d.x+b.x*d.scale,d.y+b.y*d.scale,b.width*d.scale,b.height*d.scale));
-        self.work_panels(d,b);
+        if let Some(model)=&s.doc.canvas{
+            self.canvas_view(d,Rect::new(left,top,w-left,bottom-top),model);
+        }else{
+            s.canvas.layout.replace(Default::default());
+            self.work_panels(d,b);
+        }
         if let Some((_,zone))=s.drag{
             let (x,y,w,h)=match zone{
                 1=>(b.x,b.y,b.width*0.24,b.height*0.72),
@@ -178,19 +185,20 @@ impl Boring{
         let step=((b.height-if b.height>439.{77.}else{44.})/(last-first) as f64).min(45.);
         for (k,name) in TITLES.iter().enumerate().take(last).skip(first){
             let y=b.y+43.+(k-first) as f64*step;
-            if self.work.doc.panels.len()<LIMIT&&d.hit(A::Work(W::Add(k)),b.x+5.,y,b.width-10.,step-2.){
+            if self.work.doc.panels.len()<self.panel_limit()&&d.hit(A::Work(W::Add(k)),b.x+5.,y,b.width-10.,step-2.){
                 d.rect("#eeebff",b.x+5.,y,b.width-10.,step-2.,6.);
             }
             mark(d,k,b.x+13.,y+step/2.-12.);
             d.label(name,b.x+45.,y+step/2.,14,INK);
-            if self.work.doc.panels.len()<LIMIT{d.end("+",b.right()-13.,y+step/2.,16,DIM);}
+            if self.work.doc.panels.len()<self.panel_limit(){d.end("+",b.right()-13.,y+step/2.,16,DIM);}
         }
         if b.height>439.{
-            let full=self.work.doc.panels.len()>=LIMIT;
-            d.label(if full{"Занято 8 панелей"}else{"Нажми или перетащи"},b.x+12.,b.bottom()-19.,12,DIM);
+            let full=self.work.doc.panels.len()>=self.panel_limit();
+            d.label(if full{"Панели заполнены"}else{"Нажми или перетащи"},b.x+12.,b.bottom()-19.,12,DIM);
         }
     }
 
+    fn panel_limit(&self)->usize{if self.work.doc.canvas.is_some(){canvas::LIMIT}else{LIMIT}}
     fn work_panels(&self,d:&mut Draw<'_>,b:Rect){
         let s=&self.work;
         if s.doc.panels.is_empty(){
@@ -390,7 +398,9 @@ impl Boring{
             self.scatter_data(d,Rect::new(r.x,r.y-12.,r.width,r.height+12.),A::Work(W::Brush(id)),preview,bounds,primary);
             return;
         }
-        let direct=s.policy(id)==0||s.policy(id)==3&&r.height<67.;
+        let direct=if let Some(c)=&s.doc.canvas{!c.frames.get(&id).unwrap_or(&c.frame).local&&
+            !(0..2).any(|i|s.bar_owner(i)==Some(id)&&c.bars[i].visibility!=canvas::Visibility::Hidden)}
+            else{s.policy(id)==0||s.policy(id)==3&&r.height<67.};
         if direct&&matches!(p.kind,0|1)&&r.height>=100.{
             let w=(r.width*0.49).min(107.);
             btn(d,W::Sort(id),Rect::new(r.x+2.,r.y+1.,w-2.,28.),if live.desc{"Время ↓"}else{"Время ↕"},SOFT,BLUE);
@@ -607,7 +617,7 @@ impl Boring{
             Overlay::Lab=>{
                 items.push((W::Gallery,"Коллекция".into(),false));
                 items.push((W::Style,"Окно и панели".into(),false));
-                items.push((W::Layouts,format!("Вид · {}",if s.phone.get(){MOBILE[s.doc.layout]}else{LAYOUT_NAMES[s.doc.layout]}),false));
+                items.push((W::Layouts,format!("Вид · {}",if s.doc.canvas.is_some(){"Доки"}else if s.phone.get(){MOBILE[s.doc.layout]}else{LAYOUT_NAMES[s.doc.layout]}),false));
                 items.push((W::Planes,format!("Команды · {}",PLANE_NAMES[s.doc.plane]),false));
                 if !s.doc.panels.is_empty(){
                     for k in 3..=6{items.push((W::Pattern(k),workshop::LABELS[k].into(),false));}
@@ -621,7 +631,8 @@ impl Boring{
                 "Макеты и команды"
             }
             Overlay::Layouts=>{
-                for (i,t) in (if s.phone.get(){MOBILE}else{LAYOUT_NAMES}).iter().enumerate(){items.push((W::Layout(i),t.to_string(),i==s.doc.layout));}
+                items.push((W::Canvas,"Вложенные доки".into(),s.doc.canvas.is_some()));
+                for (i,t) in (if s.phone.get(){MOBILE}else{LAYOUT_NAMES}).iter().enumerate(){items.push((W::Layout(i),t.to_string(),s.doc.canvas.is_none()&&i==s.doc.layout));}
                 "Компоновка"
             }
             Overlay::Planes=>{
@@ -656,7 +667,7 @@ impl Boring{
                 "Устройства"
             }
             Overlay::Palette=>{
-                if s.doc.panels.len()<LIMIT{
+                if s.doc.panels.len()<self.panel_limit(){
                     for (i,t) in TITLES.iter().enumerate(){items.push((W::Add(i),t.to_string(),false));}
                     "Добавить панель"
                 }else{"Достигнут предел панелей"}

@@ -2,6 +2,7 @@
 //! into another Uzor scene. It never starts another program or owns a device.
 mod chrome;
 mod collection;
+mod canvas;
 pub(crate) mod atlas;
 pub(crate) mod pointer;
 pub(crate) mod study;
@@ -190,6 +191,7 @@ impl Scene for Boring{
     fn icon(&self,a:A,pressed:bool)->uzor::CursorIcon{self.app_icon(a,pressed)}
     fn pointer_snapshot(&self)->Value{self.app_pointer()}
     fn cancel_drag(&mut self){
+        self.work.canvas.reset_gesture();
         self.pressed=None;self.work.floating=None;self.work.preview=None;self.work.pull=None;
         self.work.drag=None;
         self.work.slider=None;
@@ -233,7 +235,7 @@ impl Page for Boring{
     fn show_chrome(&self)->bool{false}
     fn size(&self)->(u32,u32){(1360,860)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
-    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-review","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
+    fn queries(&self)->&'static [&'static str]{&["bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
         #[cfg(feature="boring-inspection")] "bs-inspection"]}
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
     fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
@@ -242,6 +244,7 @@ impl Page for Boring{
             "bs-inspection"=>Some(self.desk.as_ref().map(|d|d.state()).ok_or("inspection closed".into())),
             "bs-project"=>Some(Ok(self.project())),
             "bs-review"=>Some(Ok(self.review())),
+            "bs-canvas"=>Some(Ok(self.canvas_state())),
             "bs-catalogue"=>Some(Ok(collection::catalogue())),
             "bs-recipe"=>Some(Ok(self.document.clone())),
             "bs-controls"=>Some(Ok(self.controls())),
@@ -257,6 +260,7 @@ impl Page for Boring{
         Some((||{
             if c["revision"].as_u64()!=Some(self.revision){return Err("stale revision".into());}
             if self.trackers.iter().any(|(_,t)|t.active()){return Err("gesture in progress".into());}
+            if c["id"]=="bs/work/canvas"{return self.edit_canvas(c)}
             if c["id"]=="bs/work/compose"{
                 #[cfg(feature="boring-inspection")]
                 if self.desk.is_some(){return Err("close inspection first".into())}
@@ -269,7 +273,7 @@ impl Page for Boring{
                 return Ok(self.review())
             }
             let (a,_)=self.hits.iter().copied().find(|(a,_)|c["id"]==a.id(self)).ok_or("unavailable target")?;
-            if matches!(a,A::Work(W::Adjust(_)|W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
+            if matches!(a,A::Work(W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
             self.activate(a);
             self.hits.clear();
             Ok(self.state())
@@ -285,6 +289,9 @@ impl Page for Boring{
         if key.code==KeyCode::F9{self.activate(A::Work(W::Track));return true;}
         if key.code==KeyCode::F10{self.activate(A::Work(W::Snapshot));return true;}
         if key.code==KeyCode::F12{self.activate(A::Console);return true;}
+        if key.code==KeyCode::F2&&!self.console&&self.work.overlay==Overlay::None&&self.work.doc.canvas.is_some()&&!self.down{
+            self.activate(A::Work(W::Run));return true
+        }
         if self.console{
             if key.code==KeyCode::Escape{self.activate(A::Console);return true;}
             return false;
@@ -310,6 +317,10 @@ impl Page for Boring{
 impl Boring{
     pub(crate) fn work_pointer(&mut self,a:Action,r:Rect,p:(f64,f64),commit:bool){
         let A::Work(op)=a else{return;};
+        if self.work.doc.canvas.is_some()&&matches!(op,W::Split(..)|W::Cross(_)|W::Ink|W::Add(_)|W::Move(_)){
+            self.canvas_pointer(op,r,p,commit);
+            return
+        }
         let s=&mut self.work;
         if let W::Object(id,j)=op{
             s.object_at(id,j,p,commit);
@@ -399,6 +410,9 @@ impl Boring{
         self.record(a);
     }
     pub(crate) fn work_drag(&mut self,a:A,r:Rect,ev:Drag){
+        if a==A::Work(W::Ink){
+            if let Drag::Start{origin,..}=ev{self.work_pointer(a,r,origin,false);return}
+        }
         if let A::Work(W::Brush(i))=a{
             let xy=|p:(f64,f64)|{
                 let pct=|f:f64|(100.*f).round().clamp(0.,100.) as u32;

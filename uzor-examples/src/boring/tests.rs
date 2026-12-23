@@ -291,3 +291,242 @@ fn switching_types_on_undo_does_not_inherit_the_wrong_widget_state(){
     assert_eq!(b.work.doc.get(1).unwrap().kind,10);
     assert_eq!(b.work.route(1),0);
 }
+
+fn canvas_command(b:&mut Boring,ops:Value)->Result<Value,String>{
+    b.edit(&json!({"id":"bs/work/canvas","revision":b.revision,"ops":ops})).unwrap()
+}
+
+fn split_canvas()->Boring{
+    let mut b=Boring::open(None).unwrap();
+    b.browse("queue").unwrap();
+    canvas_command(&mut b,json!([
+        {"op":"reset","name":"Nested"},
+        {"op":"add","id":11,"kind":"formula"},
+        {"op":"add","id":22,"kind":"line-plot","edge":"right","target":11},
+        {"op":"link","id":22,"from":11},
+        {"op":"add","id":33,"kind":"note","edge":"bottom","target":22},
+        {"op":"split","path":1,"patch":{"side":"first","percent":31,"seam":{"width":1,"gap":1,"hit":16}}},
+        {"op":"split","path":3,"patch":{"percent":62,"seam":{"draggable":false,"width":6,"gap":16,"color":"#9d2839"}}},
+        {"op":"bar","index":1,"patch":{"items":["pen","clear","undo"]}},
+        {"op":"frame","id":22,"patch":{"radius":0,"border":0}},
+        {"op":"play","enabled":true}
+    ])).unwrap();
+    b
+}
+
+#[test]
+fn canvas_agent_edits_are_atomic_in_play_and_keep_instances(){
+    let mut b=split_canvas();
+    let initial=b.project();
+    let reopened=Boring::open(Some(&initial.to_string())).unwrap();
+    assert_eq!(initial,reopened.project());
+    assert!(!b.work.edit);
+    assert_eq!(b.review()["layout"],"canvas");
+    b.work.live.get_mut(&33).unwrap().draft="survive".into();
+    let rev=b.revision;
+    for edits in [
+        json!([{"op":"dock","id":22,"target":22,"edge":"right"}]),
+        json!([{"op":"set","patch":{"root":{"first":{"tabs":[22],"active":22}}}}]),
+        json!([{"op":"remove","id":33},{"op":"split","path":1,"patch":{"percent":0}}]),
+        json!([{"op":"split","path":3,"patch":{"seam":{"color":"red"}}}]),
+        json!([{"op":"bar","index":0,"patch":{"feed":"fixed","panel":404}}]),
+        json!([{"op":"set","patch":{"bad_key":true}}]),
+        json!([{"op":"widget","id":11,"kind":"talk"}])
+    ]{
+        assert!(canvas_command(&mut b,edits).is_err());
+        assert_eq!(b.project(),initial);
+        assert_eq!(b.revision,rev);
+    }
+    canvas_command(&mut b,json!([
+        {"op":"dock","id":33,"edge":"tab","target":11},
+        {"op":"bar","index":0,"patch":{"feed":"fixed","panel":11}},
+        {"op":"set","patch":{"drag":"inside","frame":{"radius":20}}},
+        {"op":"focus","id":22}
+    ])).unwrap();
+    assert_eq!(b.work.bar_owner(0),Some(11));
+    assert_eq!(b.work.live[&33].draft,"survive");
+    assert_eq!(b.project()["app"]["canvas"]["root"]["first"]["tabs"],json!([11,33]));
+    assert_eq!(b.review()["round_trip"],true);
+    let stale=json!({"id":"bs/work/canvas","revision":rev,"ops":[{"op":"remove","id":33}]});
+    assert!(b.edit(&stale).unwrap().is_err());
+    b.activate(A::Work(W::Undo));
+    assert_eq!(b.project(),initial);
+}
+
+#[test]
+fn canvas_pointer_resizes_collapses_docks_and_draws(){
+    let mut h=open(split_canvas());
+    let app=|h:&Host<Boring>|page(h).project()["app"]["canvas"].clone();
+    assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(W::Split(3,false))));
+    let r=rect(&h,A::Work(W::Split(1,true)));
+    let v=page(&h).work.viewport.get();
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(v.x+v.width*0.4,r.center_y()));
+    assert_eq!(app(&h)["root"]["percent"],40);
+    work(&mut h,W::Rail(1));
+    assert_eq!(app(&h)["root"]["mode"],"collapsed");
+    assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(W::Move(11))));
+    work(&mut h,W::Rail(1));
+    work(&mut h,W::Move(11));
+    assert_eq!(page(&h).work.bar_owner(0),Some(11));
+    work(&mut h,W::ToolAction(0,1));
+    assert_eq!(page(&h).work.parameter(22),(11,35));
+    let r=rect(&h,A::Work(W::Move(33)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(v.x+v.width*0.2,v.center_y()));
+    assert_eq!(app(&h)["root"]["first"]["tabs"],json!([11,33]));
+    let r=rect(&h,A::Work(W::Move(33)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(v.center_x(),v.bottom()-5.));
+    assert_eq!(app(&h)["root"]["axis"],"y");
+    assert_eq!(app(&h)["root"]["second"]["tabs"],json!([33]));
+    assert_eq!(page(&h).review()["round_trip"],true);
+    work(&mut h,W::ToolAction(1,0));
+    let r=rect(&h,A::Work(W::Ink));
+    assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Move(_)))));
+    drag(&mut h,Point::new(r.x+50.,r.y+40.),Point::new(r.right()-45.,r.bottom()-45.));
+    assert_eq!(app(&h)["ink"].as_array().unwrap().len(),1);
+    work(&mut h,W::ToolAction(1,0));
+    work(&mut h,W::ToolAction(1,1));
+    assert_eq!(app(&h)["ink"],json!([]));
+    work(&mut h,W::Undo);
+    assert_eq!(app(&h)["ink"].as_array().unwrap().len(),1);
+    assert_eq!(page(&h).review()["round_trip"],true);
+}
+
+#[test]
+fn canvas_limits_and_live_patch_preserve_replayable_documents(){
+    let mut b=Boring::open(None).unwrap();
+    let mut ops=vec![json!({"op":"reset","name":"Many tabs"}),json!({"op":"add","kind":"note","id":1})];
+    for id in 2..=24{ops.push(json!({"op":"add","kind":"note","id":id,"target":1,"edge":"tab"}));}
+    canvas_command(&mut b,json!(ops)).unwrap();
+    let app=b.project();
+    assert_eq!(b.review()["round_trip"],true);
+    assert!(canvas_command(&mut b,json!([{"op":"add","kind":"bars","id":25,"edge":"top"}])).is_err());
+    b.activate(A::Work(W::Layout(4)));
+    assert_eq!(app,b.project());
+    b.activate(A::Work(W::Remove));
+    assert_eq!(b.work.doc.panels.len(),23);
+    assert_eq!(b.review()["round_trip"],true);
+    b.activate(A::Work(W::Undo));
+    assert_eq!(b.work.doc.panels.len(),24);
+    let cloned=Boring::open(Some(&b.project().to_string())).unwrap();
+    assert_eq!(cloned.review()["round_trip"],true);
+}
+
+#[test]
+fn canvas_hover_and_drop_policies_run_on_the_virtual_pointer(){
+    use uzor_framework::PointerInput;
+    let mut b=split_canvas();
+    canvas_command(&mut b,json!([
+        {"op":"bar","index":0,"patch":{"visibility":"hover","reactive":false}},
+        {"op":"split","path":1,"patch":{"mode":"hover"}},
+        {"op":"frame","id":22,"patch":{"header":"hover"}},
+        {"op":"set","patch":{"shell":false,"drag":"inside"}}
+    ])).unwrap();
+    let mut h=open(b);
+    let hover=|h:&mut Host<Boring>,x,y|{
+        send(h,[InputEvent::Pointer(PointerInput::Moved{pos:Point::new(x,y),mods:ModifierKeys::default()})]);
+        h.advance(0.02);h.advance(0.02);
+    };
+    hover(&mut h,680.,400.);
+    assert_eq!(page(&h).canvas_state()["toolbars"][0]["expanded"],false);
+    hover(&mut h,680.,5.);
+    assert_eq!(page(&h).canvas_state()["toolbars"][0]["expanded"],true);
+    hover(&mut h,680.,400.);
+    let r=rect(&h,A::Work(W::Rail(1)));
+    hover(&mut h,r.center_x(),r.center_y());
+    assert_eq!(page(&h).canvas_state()["rails"][0]["expanded"],true);
+    hover(&mut h,900.,150.);
+    assert_eq!(page(&h).canvas_state()["rails"][0]["expanded"],false);
+    assert!(page(&h).hits.iter().any(|(a,_)|*a==A::Work(W::Move(22))));
+    let r=rect(&h,A::Work(W::Move(33)));
+    let before=page(&h).project();
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(0.,260.));
+    assert_eq!(before,page(&h).project());
+    assert!(page(&h).work.canvas.target.is_none());
+    assert_eq!(page(&h).app_pointer()["capture"],Value::Null);
+}
+
+#[test]
+fn canvas_header_leaves_widget_actions_available_and_the_active_tab_survives_reload(){
+    use uzor_framework::PointerInput;
+    let mut b=Boring::open(None).unwrap();
+    canvas_command(&mut b,json!([
+        {"op":"reset","name":"Toolbar check"},
+        {"op":"add","id":13,"kind":"note"},
+        {"op":"add","id":14,"kind":"candles","target":13,"edge":"tab"},
+        {"op":"add","id":15,"kind":"candles","target":14,"edge":"right"},
+        {"op":"frame","id":15,"patch":{"header":"hover"}},
+        {"op":"bar","index":1,"patch":{"interactive":false}},
+        {"op":"play","enabled":true}
+    ])).unwrap();
+    let data=b.project();
+    let restored=Boring::open(Some(&data.to_string())).unwrap();
+    assert_eq!(restored.project(),data);
+    let mut h=open(b);
+    let p=rect(&h,A::Work(W::Period(15,2)));
+    let pos=Point::new(p.center_x(),p.center_y());
+    send(&mut h,[InputEvent::Pointer(PointerInput::Moved{pos,mods:ModifierKeys::default()})]);
+    h.advance(0.02);
+    assert_eq!(page(&h).over((p.center_x(),p.center_y())),Some(A::Work(W::Period(15,2))));
+    work(&mut h,W::Period(15,2));
+    assert_eq!(page(&h).work.live[&15].route,2);
+    assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Band(1)|W::ToolAction(1,_)))));
+}
+
+#[test]
+fn canvas_four_way_join_resizes_three_splits_with_one_undo(){
+    let mut b=Boring::open(None).unwrap();
+    canvas_command(&mut b,json!([
+        {"op":"reset","name":"Cross"},
+        {"op":"add","id":1,"kind":"note"},
+        {"op":"add","id":2,"kind":"note","edge":"bottom"},
+        {"op":"add","id":3,"kind":"note","edge":"right","target":1},
+        {"op":"add","id":4,"kind":"note","edge":"right","target":2},
+        {"op":"split","path":1,"patch":{"seam":{"join":true}}},
+        {"op":"play","enabled":true}
+    ])).unwrap();
+    let mut h=open(b);
+    let initial=page(&h).project();
+    let v=page(&h).work.viewport.get();
+    let r=rect(&h,A::Work(W::Cross(1)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(v.x+v.width*0.36,v.y+v.height*0.65));
+    let tree=page(&h).project()["app"]["canvas"]["root"].clone();
+    assert_eq!(tree["percent"],65);
+    assert_eq!(tree["first"]["percent"],36);
+    assert_eq!(tree["second"]["percent"],36);
+    work(&mut h,W::Undo);
+    assert_eq!(page(&h).project(),initial);
+}
+
+#[test]
+fn canvas_guide_defers_reflow_and_edge_tab_reopens(){
+    use uzor_framework::PointerInput;
+    use uzor::input::MouseButton;
+    let mut b=split_canvas();
+    canvas_command(&mut b,json!([
+        {"op":"set","patch":{"drag":"edge_tab"}},
+        {"op":"split","path":1,"patch":{"seam":{"preview":"guide"}}}
+    ])).unwrap();
+    let mut h=open(b);
+    let r=rect(&h,A::Work(W::Split(1,true)));
+    let v=page(&h).work.viewport.get();
+    let pos=Point::new(r.center_x(),r.center_y());
+    let mods=ModifierKeys::default();
+    let button=MouseButton::Left;
+    let next=Point::new(v.center_x(),v.center_y());
+    let groups=page(&h).canvas_state()["groups"].clone();
+    send(&mut h,[PointerInput::Moved{pos,mods},PointerInput::Down{pos,mods,button},
+        PointerInput::Moved{pos:next,mods}].map(InputEvent::Pointer));
+    h.advance(0.02);
+    assert_eq!(page(&h).canvas_state()["groups"],groups);
+    send(&mut h,[InputEvent::Pointer(PointerInput::Up{pos:next,mods,button})]);
+    h.advance(0.02);
+    assert_ne!(page(&h).canvas_state()["groups"],groups);
+    let r=rect(&h,A::Work(W::Move(33)));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(v.right()-3.,v.center_y()));
+    let root=page(&h).canvas_state()["model"]["root"].clone();
+    assert_eq!(root["side"],"second");
+    assert_eq!(root["mode"],"collapsed");
+    assert_eq!(root["second"]["active"],33);
+    work(&mut h,W::Rail(1));
+    assert_eq!(page(&h).canvas_state()["model"]["root"]["mode"],"pinned");
+}

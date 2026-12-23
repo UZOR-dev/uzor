@@ -151,7 +151,8 @@ impl Boring{
         let status=if !info["round_trip"].as_bool().unwrap_or(false){"Ошибка чтения рецепта"}
             else if issue>0{"Есть замечания"}else{"Рецепт читается без потерь"};
         if wide{d.end(status,end-62.,top+24.,13,if issue>0{CORAL}else{JADE});}
-        let detail=format!("{}   /   Панели  {}   /   Связи  {}   /   {}",s.doc.name,s.doc.panels.len(),info["links"],LAYOUT_NAMES[s.doc.layout]);
+        let layout=if s.doc.canvas.is_some(){"Вложенные доки"}else{LAYOUT_NAMES[s.doc.layout]};
+        let detail=format!("{}   /   Панели  {}   /   Связи  {}   /   {}",s.doc.name,s.doc.panels.len(),info["links"],layout);
         let compact=hh<192.;
         let v=top+if compact{44.}else{81.};
         let extra=if !compact&&hh>223.{62.}else{0.};
@@ -172,7 +173,17 @@ impl Boring{
                 else if s.hidden.contains(&p.id){"Скрыта".into()}else{"—".into()};
             let size=if step<20.{10}else{13};
             d.label(&short(&label,if wide{ww*0.34}else{ww-151.},size as f64),x+46.,cy,size,INK);
-            if wide{
+            if let Some(c)=s.doc.canvas.as_ref().filter(|_|wide){
+                if let Some((path,tab))=c.location(p.id){
+                    d.label(&format!("Док {path} · {}",tab+1),x+ww*0.44,cy,size,DIM);
+                }
+                let f=c.frames.get(&p.id).unwrap_or(&c.frame);
+                let label=match (s.bar_owner(0)==Some(p.id),s.bar_owner(1)==Some(p.id),f.local){
+                    (true,true,_)=>"Верх и низ",(true,_,_)=>"Верхняя полоса",(_,true,_)=>"Нижняя полоса",
+                    (_,_,true)=>"Свои команды",_=>"Без полосы",
+                };
+                d.label(&short(label,ww*0.22,13.),x+ww*0.58,cy,size,DIM);
+            }else if wide{
                 d.label(EDGES[p.zone],x+ww*0.44,cy,size,DIM);
                 d.label(&short(PLANE_NAMES[s.policy(p.id)],ww*0.22,13.),x+ww*0.58,cy,size,DIM);
             }

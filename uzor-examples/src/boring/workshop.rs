@@ -26,6 +26,7 @@ pub(super) type Id=u32;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Command{
+    Split(u32,bool),Cross(u32),Rail(u32),Band(usize),ToolAction(usize,usize),Ink,Pen,Erase,Canvas,
     #[cfg(feature="boring-inspection")]
     Audit(usize),
     Pick(usize),Breakdown,Rebuild,Adjust(Id),Mismatch(Id),
@@ -47,6 +48,13 @@ use Command as W;
 impl Command{
     pub fn path(self)->String{
         let key=match self{
+            W::Split(path,_)=>format!("canvas/split/{path}"),
+            W::Cross(path)=>format!("canvas/cross/{path}"),
+            W::Rail(path)=>format!("canvas/rail/{path}"),
+            W::Band(i)=>format!("canvas/{}/toggle",["top","bottom"][i]),
+            W::ToolAction(i,k)=>format!("canvas/{}/item/{k}",["top","bottom"][i]),
+            W::Ink=>"canvas/draw".into(),W::Pen=>"canvas/pen".into(),W::Erase=>"canvas/clear".into(),
+            W::Canvas=>"canvas/enable".into(),
             #[cfg(feature="boring-inspection")]
             W::Audit(i)=>format!("inspection/{}",super::inspection::command(i)),
             W::Breakdown=>"review".into(),
@@ -105,11 +113,18 @@ impl Command{
         };
         format!("work/{key}")
     }
-    pub fn drag(self)->bool{matches!(self,W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
+    pub fn drag(self)->bool{matches!(self,W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
     pub fn label(self,w:&Workshop)->String{
         #[cfg(feature="boring-inspection")]
         if let W::Audit(i)=self{return super::inspection::label(i).to_owned()}
         match self{
+            W::Split(path,_)=>format!("Изменить пропорцию · {path}"),
+            W::Cross(path)=>format!("Изменить обе оси · {path}"),
+            W::Rail(_)=>"Свернуть или раскрыть сайдбар".into(),
+            W::Band(_)=>"Скрыть или вернуть панель команд".into(),
+            W::ToolAction(i,k)=>w.bar_item(i,k).map(|(_,name)|name).unwrap_or_default(),
+            W::Pen=>"Рисовать поверх панелей".into(),W::Erase=>"Очистить рисунок".into(),
+            W::Ink=>"Холст для рисования".into(),W::Canvas=>"Вложенные доки".into(),
             W::Family(i)=>atlas::GROUPS[i].into(),
             W::Shelf=>"Другая группа панелей".into(),
             W::Entry(_,j)|W::Object(_,j)=>format!("Элемент {}",j+1),
@@ -172,13 +187,14 @@ pub(crate) struct Panel{
 }
 #[derive(Clone,Debug,PartialEq)]
 pub(crate) struct Document{
+    pub canvas:Option<canvas::Canvas>,
     pub chrome:Option<[usize;20]>,pub seams:[Option<bool>;3],pub case:Option<usize>,
     pub style:[usize;5],pub layout:usize,pub plane:usize,pub overrides:BTreeMap<Id,usize>,
     pub name:String,pub panels:Vec<Panel>,pub menu:bool,pub dock:bool,pub sizes:[u32;3],
 }
 impl Default for Document{
     fn default()->Self{
-        Self{case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:"Мой проект".into(),panels:Vec::new(),menu:true,dock:true,sizes:[24,26,32]}
+        Self{canvas:None,case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:"Мой проект".into(),panels:Vec::new(),menu:true,dock:true,sizes:[24,26,32]}
     }
 }
 impl Document{
@@ -188,7 +204,7 @@ impl Document{
         let (Some(a),Some(b))=(self.get(from),self.get(to)) else{return false;};
         if !matches!((a.kind,b.kind),(0|1,0|1|2|4)|(3|7,0|1|4)|(11,8)|(13..=19,13..=19)|(19,20)){return false;}
         let mut next=Some(from);
-        for _ in 0..=LIMIT{
+        for _ in 0..=self.panels.len(){
             let Some(id)=next else{return true;};
             if id==to{return false;}
             next=self.get(id).and_then(|p|p.source);
@@ -200,6 +216,7 @@ impl Document{
             "panels":self.panels.iter().map(|p|json!({"id":p.id,"name":p.name,"kind":KINDS[p.kind],
                 "zone":ZONES[p.zone],"from":p.source,"pin":p.pinned,"text":p.text,"level":p.level})).collect::<Vec<_>>()});
         if let Some(i)=self.case{out["study"]=json!(atlas::CASES[i].key);}
+        if let Some(canvas)=&self.canvas{out["canvas"]=json!(canvas);}
         if let Some(strip)=self.chrome{out["bands"]=json!(strip.map(|i|chrome::KEYS[i]));}
         if self.seams!=[None;3]{out["lines"]=json!(self.seams);}
         if self.style!=[0;5]{
@@ -227,13 +244,14 @@ impl Document{
         let v=&migrated;
         let name=|q:&Value|q.as_str().filter(|s|!s.trim().is_empty()&&s.chars().count()<=28&&!s.chars().any(char::is_control))
             .map(str::to_owned).ok_or("invalid name");
-        let mut doc=Self{case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:name(&v["name"])?,menu:v["menu"].as_bool().ok_or("menu")?,
+        let mut doc=Self{canvas:None,case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:name(&v["name"])?,menu:v["menu"].as_bool().ok_or("menu")?,
             dock:v["dock"].as_bool().ok_or("dock")?,panels:vec![],
             sizes:serde_json::from_value(v["sizes"].clone()).map_err(|_|"invalid sizes")?};
         if doc.sizes.iter().any(|&s|!(17..=38).contains(&s)){return Err("invalid size".into());}
         let mut ids=BTreeSet::new();
         let panels=v["panels"].as_array().ok_or("missing panels")?;
-        if panels.len()>LIMIT{return Err("too many panels".into());}
+        let limit=if v.get("canvas").is_some(){canvas::LIMIT}else{LIMIT};
+        if panels.len()>limit{return Err("too many panels".into());}
         for p in panels {
             let id=p["id"].as_u64().filter(|n|(1..=999999).contains(n)).ok_or("invalid id")? as Id;
             if !ids.insert(id){return Err("duplicate panel".into());}
@@ -272,7 +290,14 @@ impl Document{
                 doc.overrides.insert(id,policy);
             }
         }
-        if doc.json()!=*v{return Err("unsupported document fields".into());}
+        if let Some(model)=v.get("canvas"){
+            let canvas:canvas::Canvas=serde_json::from_value(model.clone()).map_err(|e|e.to_string())?;
+            canvas.validate(&doc)?;
+            doc.canvas=Some(canvas);
+        }
+        let mut canonical=doc.json();
+        if doc.canvas.is_some(){canonical["canvas"]=v["canvas"].clone();}
+        if canonical!=*v{return Err("unsupported document fields".into());}
         Ok(doc)
     }
 }
@@ -287,6 +312,7 @@ pub(crate) struct Live{
 #[derive(Clone,Copy,PartialEq,Debug)]
 pub(crate) enum Overlay{None,Breakdown,Chrome,Atlas,Sheet(Id),Gallery,Style,Lab,Layouts,Planes,Detail(Id),Source(Id),Devices,Project,Layers,Wire,Menu,Palette}
 pub(crate) struct Workshop{
+    pub canvas:canvas::Session,
     pub family:usize,pub shelf:bool,pub tool:usize,pub floating:Option<W>,
     pub welcome:bool,pub folded_zones:[bool;4],pub hidden:BTreeSet<Id>,pub transition:Option<u64>,pub pull:Option<f64>,pub expanded:bool,
     pub pointer:Option<(f64,f64)>,pub phone:std::cell::Cell<bool>,
@@ -299,7 +325,7 @@ pub(crate) struct Workshop{
 }
 impl Default for Workshop{
     fn default()->Self{
-        Self{family:5,shelf:false,tool:1,floating:None,welcome:true,folded_zones:[false;4],hidden:BTreeSet::new(),transition:None,pull:None,expanded:false,pointer:None,phone:std::cell::Cell::new(false),
+        Self{canvas:Default::default(),family:5,shelf:false,tool:1,floating:None,welcome:true,folded_zones:[false;4],hidden:BTreeSet::new(),transition:None,pull:None,expanded:false,pointer:None,phone:std::cell::Cell::new(false),
             brush:None,folded:false,zoom:None,doc:Document::default(),live:BTreeMap::new(),focus:0,tabs:[0;4],edit:true,palette:true,
             overlay:Overlay::None,standalone:false,active:false,saved:None,past:vec![],future:vec![],
             slider:None,drag:None,compact:std::cell::Cell::new(false),viewport:std::cell::Cell::new(Rect::new(0.,0.,0.,0.)),preview:None,
@@ -312,12 +338,17 @@ impl Workshop{
             self.hidden.remove(&id);
             self.folded_zones[p.zone]=false;
             self.focus=id;self.tabs[p.zone]=id;
+            if let Some(c)=&mut self.doc.canvas{c.activate(id);}
             if self.zoom.is_some(){self.zoom=Some(id);}
             if self.folded&&self.doc.panels.first().is_some_and(|p|p.id!=id){self.folded=false;}
         }
     }
     pub fn swap_document(&mut self,doc:Document)->Document{
+        self.canvas.reset_gesture();
         let old=std::mem::replace(&mut self.doc,doc);
+        if let Some(selected)=self.doc.canvas.as_ref().and_then(|c|c.selected_tab(self.focus)){
+            self.focus=selected;
+        }
         self.live.retain(|id,_|old.get(*id).zip(self.doc.get(*id)).is_some_and(|(a,b)|a.kind==b.kind));
         self.reconcile();
         old
@@ -335,7 +366,12 @@ impl Workshop{
                 *tab=self.doc.panels.iter().find(|p|p.zone==z&&!self.hidden.contains(&p.id)).map_or(0,|p|p.id);
             }
         }
-        if self.doc.get(self.focus).is_none()||self.hidden.contains(&self.focus){self.focus=self.main();}
+        if self.doc.get(self.focus).is_none()||self.hidden.contains(&self.focus){
+            self.focus=self.main();
+            if let Some(selected)=self.doc.canvas.as_ref().and_then(|c|c.selected_tab(self.focus)){
+                if !self.hidden.contains(&selected){self.focus=selected;}
+            }
+        }
         self.select(self.focus);
     }
     pub fn remember(&mut self,old:Document){
@@ -356,6 +392,11 @@ impl Workshop{
         id
     }
     pub fn insert(&mut self,a:W,z:usize){
+        if self.doc.canvas.is_some(){
+            self.insert_canvas(a,z);
+            self.overlay=Overlay::None;
+            return
+        }
         if matches!(a,W::Move(_)){self.doc.layout=0;self.zoom=None;}
         match a{
             W::Add(k) if self.doc.panels.len()<LIMIT=>{self.add(k,z);}
@@ -422,7 +463,7 @@ impl Workshop{
         }).collect();
         json!({"style":self.doc.style_json(),"hidden":self.hidden,"collapsed":self.folded_zones,
             "compact":self.phone.get(),"sheetExpanded":self.expanded,"sizes":self.doc.sizes,"name":self.doc.name,"editing":self.edit,"standalone":self.standalone,
-            "layout":LAYOUTS[self.doc.layout],"plane":PLANES[self.doc.plane],"owner":self.owner(),
+            "layout":if self.doc.canvas.is_some(){"canvas"}else{LAYOUTS[self.doc.layout]},"plane":PLANES[self.doc.plane],"owner":self.owner(),
             "zoom":self.zoom,"folded":self.folded,"focus":self.focus,"panels":nodes,"overlay":format!("{:?}",self.overlay),"active":self.active})
     }
     pub fn finish_text(&mut self,commit:bool){
@@ -439,10 +480,19 @@ impl Workshop{
         self.remember(old);
     }
     pub fn apply(&mut self,a:W,jobs:&[Job]){
+        let a=match a{
+            W::ToolAction(i,k)=>if let Some((cmd,_))=self.bar_item(i,k){cmd}else{return},
+            other=>other
+        };
         self.finish_text(true);
         self.notice.clear();
+        if matches!(a,W::Layout(_))&&self.doc.panels.len()>LIMIT{
+            self.notice="Для этого макета оставь не больше восьми панелей".into();
+            return
+        }
         let old=self.doc.clone();
         if matches!(a,W::Case(_)|W::Trial|W::New|W::Example|W::Restore|W::Undo|W::Redo|W::Pattern(_)|W::ResetTrial|W::Layout(_)){
+            self.canvas=Default::default();
             self.hidden.clear();self.folded_zones=[false;4];self.expanded=false;self.zoom=None;self.folded=false;self.pull=None;
         }
         let was=self.overlay;let page=self.overlay_page;
@@ -511,7 +561,12 @@ impl Workshop{
             W::Lab=>self.overlay=Overlay::Lab,
             W::Layouts=>self.overlay=Overlay::Layouts,
             W::Planes=>self.overlay=Overlay::Planes,
-            W::Layout(k)=>{self.doc.layout=k;self.folded=false;self.zoom=None;}
+            W::Layout(k)=>{self.doc.canvas=None;self.doc.layout=k;self.folded=false;self.zoom=None;}
+            W::Canvas=>self.enable_canvas(),
+            W::Rail(path)=>if let Some(c)=&mut self.doc.canvas{c.toggle(path);},
+            W::Band(i)=>if let Some(c)=&mut self.doc.canvas{c.bars[i].collapsed=!c.bars[i].collapsed;},
+            W::Pen=>self.canvas.pen=!self.canvas.pen,
+            W::Erase=>if let Some(c)=&mut self.doc.canvas{c.ink.clear();},
             W::Plane(k)=>self.doc.plane=k,
             W::Override(k)=>if k==6{self.doc.overrides.remove(&self.focus);}else{self.doc.overrides.insert(self.focus,k);},
             W::Fold=>{self.folded=!self.folded;if self.folded{self.select(self.doc.panels[0].id);}}
@@ -537,6 +592,7 @@ impl Workshop{
             W::New|W::Example=>{
                 self.welcome=false;
                 self.doc=Document::default();self.zoom=None;self.folded=false;self.focus=0;self.edit=true;self.palette=true;
+                if a==W::New{self.enable_canvas();}
                 if a==W::Example{
                     self.doc.name="Очередь заданий".into();
                     let t=self.add(0,0);
@@ -560,6 +616,7 @@ impl Workshop{
             W::Activate(i)|W::Focus(i)|W::Jump(i)|W::Move(i)|W::Dock(i)=>self.select(i),
             W::Place(z)=>self.insert(W::Move(self.focus),z),
             W::Remove=>{self.doc.overrides.remove(&self.focus);self.doc.panels.retain(|p|p.id!=self.focus);
+                if let Some(c)=&mut self.doc.canvas{c.forget(self.focus);}
                 for p in &mut self.doc.panels{if p.source==Some(self.focus){p.source=None;}}}
             W::Wire=>self.overlay=Overlay::Wire,
             W::Connect(i)=>if self.doc.linkable(self.focus,i){
@@ -616,6 +673,7 @@ impl Workshop{
         }
     }
     pub fn owner(&self)->Option<Id>{
+        if self.doc.canvas.is_some(){return self.bar_owner(0).or_else(||self.bar_owner(1))}
         if self.focus==0{return None;}
         if matches!(self.policy(self.focus),2|4|6){return Some(self.focus);}
         let id=self.visible().next()?.id;

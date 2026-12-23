@@ -67,11 +67,20 @@ impl Boring{
                     let width=(w*0.83).min(375.).min(msg.chars().count() as f64*8.6+29.);
                     let u=if mine{r.right()-width-12.}else{x+12.};
                     let chars:Vec<_>=msg.chars().collect();
-                    let lines=chars.chunks(((width-23.)/8.5).max(1.) as usize);
+                    let capacity=((width-23.)/8.5).max(1.) as usize;
+                    let mut lines=Vec::new();
+                    let mut tail=chars.as_slice();
+                    while !tail.is_empty(){
+                        let end=if tail.len()<=capacity{tail.len()}else{
+                            tail[..capacity].iter().rposition(|ch|ch.is_whitespace()).map_or(capacity,|n|n+1)
+                        };
+                        lines.push(&tail[..end]);
+                        tail=&tail[end..];
+                    }
                     let bh=lines.len() as f64*19.+16.;
                     if bottom-bh<y+45.{break;}
                     d.rect(if mine{"#5047ce"}else{"#eef0f6"},u,bottom-bh,width,bh,13.);
-                    for (j,line) in lines.enumerate(){
+                    for (j,line) in lines.into_iter().enumerate(){
                         d.label(&line.iter().collect::<String>(),u+11.,bottom-bh+17.+j as f64*19.,14,if mine{PAPER}else{INK});
                     }
                     bottom-=bh+8.;

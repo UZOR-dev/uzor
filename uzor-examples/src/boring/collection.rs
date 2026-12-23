@@ -27,6 +27,7 @@ pub(super) struct Browse{
 pub(super) fn catalogue()->Value{
     json!({"format":"uzor.bs.catalogue/1","limit":workshop::LIMIT,"zones":ZONES,"layouts":LAYOUTS,"planes":PLANES,
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
+        "canvas":canvas::spec(),
         "templates":SAMPLES.iter().enumerate().map(|(i,s)|json!({
             "key":s.key,"name":s.name,"try":s.hint,"command":format!("bs/{}",W::Pick(i).path())
         })).collect::<Vec<_>>(),
@@ -169,6 +170,8 @@ impl Boring{
             let targets=s.doc.panels.iter().filter(|q|s.doc.linkable(p.id,q.id)).map(|q|q.id).collect::<Vec<Id>>();
             let outgoing=s.doc.panels.iter().filter(|q|q.source==Some(p.id)).map(|q|q.id).collect::<Vec<Id>>();
             json!({"id":p.id,"kind":KINDS[p.kind],"name":p.name,"zone":ZONES[p.zone],"input":p.source,
+                "dock":s.doc.canvas.as_ref().and_then(|c|c.location(p.id)).map(|(path,tab)|json!({"path":path,"tab":tab})),
+                "bars":(0..2).filter(|i|s.bar_owner(*i)==Some(p.id)).collect::<Vec<_>>(),
                 "outputs":outgoing,"can_connect":targets,"plane":PLANES[s.policy(p.id)],"hidden":s.hidden.contains(&p.id),
                 "issue":if p.kind==2&&p.source.is_none(){Some("missing_input")}else{None}})
         }).collect::<Vec<_>>();
@@ -176,7 +179,9 @@ impl Boring{
         let round_trip=Document::parse(&s.doc.json()).is_ok_and(|d|d==s.doc);
         if !round_trip||nodes.is_empty(){issues+=1;}
         json!({"format":"uzor.bs.review/1","revision":self.revision,"focus":s.focus,"nodes":nodes,
-            "issues":issues,"round_trip":round_trip,"check":self.check_sample().map(|(goal,met)|json!({"goal":goal,"met":met})),"layout":LAYOUTS[s.doc.layout],"style":s.doc.style_json(),
+            "issues":issues,"round_trip":round_trip,"check":self.check_sample().map(|(goal,met)|json!({"goal":goal,"met":met})),
+            "layout":if s.doc.canvas.is_some(){"canvas"}else{LAYOUTS[s.doc.layout]},"style":s.doc.style_json(),
+            "canvas":s.doc.canvas,
             "study":s.doc.case.map(|i|atlas::CASES[i].key),"gap":s.doc.case.map(|i|atlas::CASES[i].gap),
             "links":s.doc.panels.iter().filter(|p|p.source.is_some()).count()})
     }
