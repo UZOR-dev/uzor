@@ -573,6 +573,8 @@ impl Boring{
             Overlay::Project=>{
                 let mut add=|a,t:&str,on|items.push((a,t.to_owned(),on));
                 add(W::Gallery,"Образцы",false);add(W::Style,"Окно",false);
+                #[cfg(feature="boring-inspection")]
+                if self.mount.is_none(){add(W::Audit(0),"Проверка интерфейса",false);}
                 add(W::Atlas,"Атлас · 67",false);
                 add(W::Chrome,"Кнопки и стыки",false);
                 add(W::Lab,"Макеты",false);add(W::Trial,"Задача S06",false);

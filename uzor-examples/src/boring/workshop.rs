@@ -26,6 +26,8 @@ pub(super) type Id=u32;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Command{
+    #[cfg(feature="boring-inspection")]
+    Audit(usize),
     Family(usize),Entry(Id,usize),Object(Id,usize),Scrub(Id),Shelf,
     Atlas,Case(usize),Chrome,Tool(usize),Slot(usize),Seam(usize),ResetChrome,
     #[cfg(target_arch="wasm32")]
@@ -44,6 +46,8 @@ use Command as W;
 impl Command{
     pub fn path(self)->String{
         let key=match self{
+            #[cfg(feature="boring-inspection")]
+            W::Audit(i)=>format!("inspection/{}",super::inspection::command(i)),
             W::Family(i)=>format!("family/{i}"),
             W::Entry(i,j)=>format!("panel/{i}/entry/{j}"),
             W::Object(i,j)=>format!("panel/{i}/object/{j}"),
@@ -98,6 +102,8 @@ impl Command{
     }
     pub fn drag(self)->bool{matches!(self,W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
     pub fn label(self,w:&Workshop)->String{
+        #[cfg(feature="boring-inspection")]
+        if let W::Audit(i)=self{return super::inspection::label(i).to_owned()}
         match self{
             W::Family(i)=>atlas::GROUPS[i].into(),
             W::Shelf=>"Другая группа панелей".into(),
