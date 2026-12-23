@@ -213,6 +213,12 @@ struct PointerAccum {
     pos: Option<(f64, f64)>,
     prev_pos: Option<(f64, f64)>,
     button_down: Option<MouseButton>,
+    /// Original content Down until the coordinator receives its first snapshot.
+    pressed_at: Option<(f64, f64)>,
+    /// The delivered Down and Up did not name the same content owner.
+    missed: bool,
+    /// The release still belongs to the capture that cook just ended.
+    release_capture: Option<WidgetId>,
     /// A later pointer move can arrive before the first paint after release.
     clicked: Option<(MouseButton, (f64, f64))>,
     /// Secondary-button release not yet read by a frame (context menus).
@@ -648,15 +654,37 @@ impl PerWindowInput {
         true
     }
 
+    fn cancel_press(&mut self) -> bool {
+        if self.coord.text_fields().drag_active() {
+            self.coord.text_fields_mut().on_drag_end();
+        }
+        self.cook = CookState::default();
+        self.coord.cancel_pointer_press();
+        self.hold_keyboard_inset = false;
+        self.pointer.button_down = None;
+        self.pointer.pressed_at = None;
+        self.pointer.clicked = None;
+        self.pointer.context = None;
+        let mut changed = self.set_capture(None);
+        changed |= self.pressed.take().is_some();
+        self.press_sel = None;
+        self.drag_ended = false;
+        changed
+    }
+
     fn cook(&mut self, win: WindowId, now: Seconds, input: PointerInput) -> (bool, CookedPointer) {
         let t = now.get();
+        self.pointer.release_capture = None;
+        // A fresh press of the same button supersedes a lost release.
+        // Retire any old drag before deciding who gets this Down.
+        let mut changed = matches!(input, PointerInput::Down { button, .. }
+            if self.pointer.button_down == Some(button)) && self.cancel_press();
         let target = match &self.capture {
             Some(c) => PointerTarget::Captured(c.clone()),
             None => PointerTarget::HitTest,
         };
         let mut drag_started = false;
         let mut ended_drag = false;
-        let mut changed = false;
         // Any press (content, chrome, dock) ends keyboard modality; the
         // ring it hides needs a repaint.
         if matches!(input, PointerInput::Down { .. }) && self.focus_visible {
@@ -684,24 +712,16 @@ impl PerWindowInput {
                 if self.cook.press_origin.map(|o| o.button) == Some(button) {
                     ended_drag = self.cook.release(pos.x, pos.y, button, t);
                     self.drag_ended |= ended_drag;
+                    if let Some(Capture::Widget(owner)) = &self.capture {
+                        self.pointer.release_capture = Some(owner.clone());
+                    }
                     changed = self.set_capture(None);
                 }
             }
             PointerInput::Entered | PointerInput::RawDelta { .. } => {}
             PointerInput::Left => self.pointer.pos = None,
             PointerInput::Cancelled => {
-                // A cancelled press (a touch that became a scroll) ends a text drag.
-                if self.coord.text_fields().drag_active() {
-                    self.coord.text_fields_mut().on_drag_end();
-                }
-                self.cook.press_origin = None;
-                self.hold_keyboard_inset = false;
-                self.cook.drag_armed = false;
-                self.pointer.button_down = None;
-                changed = self.set_capture(None);
-                changed |= self.pressed.take().is_some();
-                self.press_sel = None;
-                self.drag_ended = false;
+                changed = self.cancel_press();
             }
         }
         // A drag starting on a pressed drag-sensitive widget captures the
@@ -765,7 +785,13 @@ impl PerWindowInput {
             }
             PointerInput::Down { pos, button, .. } => {
                 self.pointer.pos = Some((pos.x, pos.y));
+                if self.pointer.button_down.is_some()
+                    || self.cook.press_origin.is_some_and(|p| p.button != button)
+                {
+                    return (false, self.content_target(self.pointer.pos));
+                }
                 self.pointer.button_down = Some(button);
+                self.pointer.pressed_at = self.pointer.pos;
                 // A release no frame has evaluated yet belongs to the previous
                 // gesture; carried into this press it would click whatever is
                 // under the pointer now.
@@ -788,13 +814,19 @@ impl PerWindowInput {
             }
             PointerInput::Up { pos, button, .. } => {
                 self.pointer.pos = Some((pos.x, pos.y));
+                let target = self.pointer.release_capture.take().or_else(|| self.content_target(self.pointer.pos));
+                if self.pointer.button_down != Some(button) {
+                    // A release without content Down is still routable. It cannot
+                    // manufacture an activation or end a different button's press.
+                    return (false, target);
+                }
                 self.pointer.button_down = None;
                 self.pointer.clicked = Some((button, (pos.x, pos.y)));
-                if button == MouseButton::Right {
+                self.pointer.missed = self.pressed.is_none() || self.pressed != target;
+                if button == MouseButton::Right && self.pressed == target {
                     self.pointer.context = Some((pos.x, pos.y));
                 }
-                let target = self.content_target(self.pointer.pos);
-                let _ = self.pressed.take();
+                self.pressed = None;
                 let t = target.as_ref().map(|t| self.sel_owner(t));
                 let _ = self.release_select(win, t.as_ref(), fx);
                 // A real drag keeps the range (`anchor != cursor`); a click
@@ -1189,7 +1221,9 @@ impl PerWindowInput {
         state.pointer.pos = self.pointer.pos;
         state.pointer.prev_pos = self.pointer.prev_pos;
         state.pointer.button_down = self.pointer.button_down;
+        state.pointer.pressed_at = self.pointer.pressed_at.take();
         let release = self.pointer.clicked.take();
+        state.pointer.released_at = release.map(|(_, pos)| pos);
         self.release = release.map(|(_, pos)| (0, pos));
         state.pointer.clicked = release.map(|(button, _)| button);
         state.modifiers = self.pointer.mods;
@@ -1200,8 +1234,8 @@ impl PerWindowInput {
         state.time = now.get();
         self.pointer.prev_pos = self.pointer.pos;
         self.coord.begin_frame(state);
-        if let Some((_, pos)) = release {
-            self.coord.set_release_position(Some(pos));
+        if release.is_some() && self.pointer.missed {
+            self.coord.suppress_pointer_click();
         }
         let had_clicks = !self.clicked.is_empty();
         self.clicked.clear();
@@ -1230,7 +1264,16 @@ impl PerWindowInput {
                 clicked.push((id, count));
             }
         }
-        if let Some((count, _)) = &mut self.release { *count = clicked.len(); }
+        if let Some((count, _)) = &mut self.release {
+            *count = clicked.len();
+            // The raw cook also feeds text selection. Labels handle their
+            // own release without click sense, other rejected presses must
+            // never prime a double click on the next widget.
+            if clicked.is_empty() && self.press_sel.is_none() {
+                self.cook.last_release = None;
+                self.cook.click_count = 0;
+            }
+        }
         for w in self.key_clicks.drain(..) {
             if !clicked.iter().any(|(c, _)| *c == w) {
                 clicked.push((w, 1));
@@ -1727,18 +1770,30 @@ impl InputEngine {
             InputOp::WindowFocus { win, focused, now } => match windows.get_mut(&win) {
                 Some(w) => {
                     w.os_focused = focused;
-                    w.settle(win, now, &mut fx)
+                    let cancelled = !focused && (w.pointer.button_down.is_some() || w.capture.is_some())
+                        && w.cook(win, now, PointerInput::Cancelled).0;
+                    w.settle(win, now, &mut fx) | cancelled
                 }
                 None => false,
             },
-            InputOp::Pointer { win, now, input } => match windows.get_mut(&win) {
-                Some(w) => {
-                    let (changed, cooked) = w.cook(win, now, input);
+            InputOp::Pointer { win, now, input } => {
+                let mut changed = false;
+                // A single native pointer cannot finish a content press in
+                // another window. Layout's cross-window DnD owns its own capture.
+                if let PointerInput::Down { button, .. } | PointerInput::Up { button, .. } = input {
+                    for (id, w) in windows.iter_mut() {
+                        if *id != win && w.pointer.button_down == Some(button) {
+                            changed |= w.cook(*id, now, PointerInput::Cancelled).0;
+                        }
+                    }
+                }
+                if let Some(w) = windows.get_mut(&win) {
+                    let (updated, cooked) = w.cook(win, now, input);
                     fx.push(InputEffect::Pointer(cooked));
-                    changed
+                    changed |= updated;
                 }
-                None => false,
-            },
+                changed
+            }
             InputOp::Deliver { win, input } => match windows.get_mut(&win) {
                 Some(w) => {
                     let (changed, target) = w.deliver(win, input, &mut fx);

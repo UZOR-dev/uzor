@@ -1998,3 +1998,96 @@ fn focused_blackbox_owns_ctrl_a() {
     let fx = key(&mut e, 1.3, KeyCode::A, ctrl());
     assert!(!passed(&fx), "without it, Ctrl+A selects the page text");
 }
+
+#[test]
+fn click_ownership_uses_both_content_edges_across_rebuilds_and_batches() {
+    fn buttons(c: &mut InputCoordinator) {
+        c.register("left", Rect::new(0., 0., 20., 20.), Sense::CLICK);
+        c.register("right", Rect::new(20., 0., 20., 20.), Sense::CLICK);
+    }
+    let mut unpainted = engine();
+    click(&mut unpainted, 0.1, 21., 5.);
+    frame(&mut unpainted, 0.2, buttons);
+    assert!(unpainted.view().clicked(W).is_empty());
+    for (start, split) in [(19., false), (19., true), (50., false), (50., true)] {
+        let mut e = engine();
+        frame(&mut e, 0.1, buttons);
+        to_content(&mut e, 1., down(start, 5.));
+        if split { frame(&mut e, 1.01, buttons); }
+        to_content(&mut e, 1.02, up(21., 5.));
+        frame(&mut e, 1.03, buttons);
+        assert!(e.view().clicked(W).is_empty());
+        assert_eq!(e.view().w(W).unwrap().release, Some((0, (21., 5.))));
+        assert!(e.view().release(W).is_none());
+        assert!(e.view().cook(W).unwrap().last_release.is_none());
+        click(&mut e, 1.1, 21., 5.);
+        frame(&mut e, 1.13, buttons);
+        assert_eq!(e.view().clicked(W), &[(id("right"), 1)]);
+    }
+    let mut e = engine();
+    frame(&mut e, 0.1, buttons);
+    click(&mut e, 1., 10., 5.);
+    let replacement = |c: &mut InputCoordinator| c.register("new", Rect::new(0., 0., 20., 20.), Sense::CLICK);
+    frame(&mut e, 1.03, replacement);
+    assert!(e.view().clicked(W).is_empty());
+    click(&mut e, 1.1, 10., 5.);
+    frame(&mut e, 1.13, replacement);
+    assert_eq!(e.view().clicked(W), &[(id("new"), 1)]);
+}
+
+#[test]
+fn click_ownership_rejects_stray_up_cancel_blur_and_foreign_window() {
+    let second = WindowId(2);
+    for mode in 0..4 {
+        let mut e = engine();
+        e.apply(InputOp::Open(second));
+        let button = |c: &mut InputCoordinator| c.register("same", rect_a(), Sense::CLICK);
+        frame(&mut e, 0.1, button);
+        if mode != 0 { to_content(&mut e, 1., down(10., 10.)); }
+        match mode {
+            1 => { to_content(&mut e, 1.01, PointerInput::Cancelled); }
+            2 => { e.apply(InputOp::WindowFocus { win: W, focused: false, now: s(1.01) }); }
+            3 => {
+                let input = up(10., 10.);
+                e.apply(InputOp::Pointer { win: second, input, now: s(1.01) });
+                e.apply(InputOp::Deliver { win: second, input });
+                e.apply(InputOp::BeginFrame { win: second, now: s(1.02) });
+                button(e.registrar(second).unwrap());
+                e.apply(InputOp::EndFrame { win: second, now: s(1.02) });
+                assert!(e.view().clicked(second).is_empty());
+            }
+            _ => {}
+        }
+        to_content(&mut e, 1.03, up(10., 10.));
+        frame(&mut e, 1.04, button);
+        assert!(e.view().clicked(W).is_empty(), "mode {mode}");
+        assert!(e.view().window(W).unwrap().pressed.is_none());
+        click(&mut e, 1.1, 10., 10.);
+        frame(&mut e, 1.13, button);
+        assert_eq!(e.view().clicked(W), &[(id("same"), 1)]);
+    }
+}
+
+#[test]
+fn click_ownership_routes_drag_release_without_activating_the_drop_target() {
+    fn slider(c: &mut InputCoordinator) {
+        c.register("slider", Rect::new(0., 0., 30., 20.), Sense::CLICK_AND_DRAG);
+        c.register("below", Rect::new(0., 50., 30., 20.), Sense::CLICK);
+    }
+    let mut e = engine();
+    frame(&mut e, 0.5, slider);
+    to_content(&mut e, 1., down(10., 10.));
+    to_content(&mut e, 1.01, moved(10., 55.));
+    frame(&mut e, 1.02, slider);
+    assert!(e.view().capture(W).is_some());
+    assert_eq!(to_content(&mut e, 1.03, up(10., 55.)), Some(id("slider")));
+    frame(&mut e, 1.04, slider);
+    assert!(e.view().capture(W).is_none());
+    assert!(e.view().clicked(W).is_empty());
+    assert_eq!(e.view().w(W).unwrap().release, Some((0, (10., 55.))));
+    assert!(e.view().release(W).is_none());
+    assert!(e.view().cook(W).unwrap().last_release.is_none());
+    click(&mut e, 1.1, 10., 55.);
+    frame(&mut e, 1.13, slider);
+    assert_eq!(e.view().clicked(W), &[(id("below"), 1)]);
+}

@@ -43,9 +43,27 @@ impl<S: Spec> Kernel<S> {
         c.hit_test_now(x, y).map(|id| id.as_str().to_owned())
     }
 
+    // A window can disappear without End or Cancel. Do not retain a stale
+    // finger that turns the next independent contact into a pinch.
+    pub(super) fn cancel_contacts(&mut self, win: WindowId) {
+        if self.last_touch_owner.as_ref().is_some_and(|(w, _)| *w == win) {
+            self.last_touch_owner = None;
+        }
+        if self.touch_win != Some(win) { return; }
+        while let Some((id, _)) = self.touches.pop() {
+            let g = self.gesture.cancel(id);
+            self.push_gestures(win, g);
+        }
+        self.touch_tap = None;
+        self.touch_capture = None;
+        self.touch_win = None;
+        self.touch_mode = TouchMode::Idle;
+    }
+
     // The host may never receive the release after losing focus. Use
     // normal cancellation so a drag owner and its coordinator both reset.
     pub(super) fn cancel_pointer_on_blur(&mut self, now: Seconds, win: WindowId) {
+        self.cancel_contacts(win);
         let view = self.input.view();
         if view.capture(win).is_some() || view.cook(win).is_some_and(|c| c.press_origin.is_some()) {
             self.trace.clear();
@@ -83,7 +101,13 @@ impl<S: Spec> Kernel<S> {
                 _ => {}
             }
             match env.event {
-                InputEvent::Pointer(input) => self.route_pointer(now, win, input),
+                // Phase 2 ran before this event batch. Preserve the position
+                // of a focus loss between a Down and an Up in that same batch.
+                InputEvent::Window(crate::WindowInput::Focused(false)) => self.cancel_pointer_on_blur(now, win),
+                InputEvent::Pointer(input) => {
+                    if matches!(input, PointerInput::Cancelled) { self.cancel_contacts(win); }
+                    self.route_pointer(now, win, input);
+                }
                 InputEvent::Wheel(input) => self.route_wheel(now, win, input),
                 InputEvent::Key(input) => self.route_key(now, win, input),
                 InputEvent::Ime(input) => self.route_ime(now, win, input),
@@ -141,6 +165,12 @@ impl<S: Spec> Kernel<S> {
             crate::types::window::Point::new(v.iter().map(|c| c.1.x).sum::<f64>() / n, v.iter().map(|c| c.1.y).sum::<f64>() / n)
         };
         let ts = now.get();
+        if let Some(other) = self.touch_win.filter(|w| *w != win) {
+            // A sequence belongs to one window. A release arriving elsewhere
+            // retires it without forwarding a tap into that window.
+            self.cancel_pointer_on_blur(now, other);
+            if !matches!(t, T::Start { .. }) { return; }
+        }
         match t {
             T::Start { id, pos } => {
                 if self.touches.is_empty() {
@@ -150,14 +180,16 @@ impl<S: Spec> Kernel<S> {
                         self.gesture.set_viewport(vp.x + vp.width, vp.y + vp.height);
                     }
                     self.touch_win = Some(win);
-                    // A finger landing on a touch-capturing widget (a chart, a map)
-                    // is that widget's: gestures only, nothing scrolls.
-                    self.touch_capture = self
-                        .input
-                        .view()
-                        .coordinator(win)
-                        .and_then(|c| c.touch_capture_at(pos.x, pos.y))
-                        .map(|w| (win, w));
+                    // Gestures keep their original recipient. A delayed tap
+                    // additionally needs that registration at release.
+                    let owner = self.input.view().coordinator(win).and_then(|c| c.pointer_registration_at(pos.x, pos.y));
+                    self.touch_capture = owner.as_ref().and_then(|o| o.touch_capture()).map(|w| (win, w));
+                    self.touch_tap = self.touch_capture.as_ref().map(|_| pos);
+                    let current = Some((win, owner));
+                    if self.last_touch_owner != current {
+                        self.gesture.forget_tap();
+                        self.last_touch_owner = current;
+                    }
                     let g = self.gesture.start(id, pos, ts);
                     self.touches.push((id, pos));
                     self.push_gestures(win, g);
@@ -171,6 +203,7 @@ impl<S: Spec> Kernel<S> {
                         self.route_pointer(now, win, PointerInput::Down { pos, button: MouseButton::Left, mods });
                     }
                 } else {
+                    self.touch_tap = None;
                     let g = self.gesture.start(id, pos, ts);
                     self.touches.push((id, pos));
                     self.push_gestures(win, g);
@@ -242,8 +275,15 @@ impl<S: Spec> Kernel<S> {
                 }
             }
             T::End { id, pos } => {
+                if !self.touches.iter().any(|c| c.0 == id) { return; }
                 let primary = self.touches.first().map(|c| c.0) == Some(id);
                 self.touches.retain(|c| c.0 != id);
+                let owner = self.input.view().coordinator(win).and_then(|c| c.pointer_registration_at(pos.x, pos.y));
+                if self.last_touch_owner != Some((win, owner)) {
+                    self.last_touch_owner = None;
+                    self.touch_tap = None;
+                    self.gesture.forget_tap();
+                }
                 let g = self.gesture.end(id, pos, ts);
                 let release = g.iter().find_map(|e| match e {
                     Gesture::PanEnd { velocity, .. } => Some(*velocity),
@@ -254,10 +294,9 @@ impl<S: Spec> Kernel<S> {
                     _ => None,
                 });
                 self.push_gestures(win, g);
-                if let (TouchMode::Captured, Some(at)) = (self.touch_mode, tap) {
-                    // A tap on a captured widget still clicks it.
+                if let (TouchMode::Captured, Some(at), Some(start)) = (self.touch_mode, tap, self.touch_tap.take()) {
                     self.route_pointer(now, win, PointerInput::Moved { pos: at, mods });
-                    self.route_pointer(now, win, PointerInput::Down { pos: at, button: MouseButton::Left, mods });
+                    self.route_pointer(now, win, PointerInput::Down { pos: start, button: MouseButton::Left, mods });
                     self.route_pointer(now, win, PointerInput::Up { pos: at, button: MouseButton::Left, mods });
                 }
                 match self.touch_mode {
@@ -279,6 +318,8 @@ impl<S: Spec> Kernel<S> {
                 }
             }
             T::Cancel { id } => {
+                if !self.touches.iter().any(|c| c.0 == id) { return; }
+                self.touch_tap = None;
                 self.touches.retain(|c| c.0 != id);
                 let g = self.gesture.cancel(id);
                 self.push_gestures(win, g);
@@ -370,6 +411,18 @@ impl<S: Spec> Kernel<S> {
     /// Pointer precedence (§4.3): cook -> capture -> overlay intercept ->
     /// layout zones -> content -> unhandled.
     fn route_pointer(&mut self, now: Seconds, win: WindowId, input: PointerInput) {
+        self.dispatch_pointer(now, win, input);
+        // An overlay or another engine may consume the Up of an earlier
+        // content Down. Retire that press even though Deliver never ran.
+        if matches!(input, PointerInput::Up { .. }) && self.input.view().pointer(win).1
+            && self.input.view().cook(win).is_some_and(|c| c.press_origin.is_none())
+        {
+            self.input.apply(InputOp::Pointer { win, now, input: PointerInput::Cancelled });
+            self.invalidate(win, None, InvalidateBits::MATERIAL);
+        }
+    }
+
+    fn dispatch_pointer(&mut self, now: Seconds, win: WindowId, input: PointerInput) {
         self.trace_push("route::pointer");
         #[cfg(feature = "inspector")]
         if self.inspector.enabled {

@@ -100,6 +100,13 @@ pub struct PointerState {
     /// Which button is currently held down (if any)
     pub button_down: Option<MouseButton>,
 
+    /// Down edge in this frame, before any coalesced motion or release.
+    pub pressed_at: Option<(f64, f64)>,
+
+    /// Up edge in this frame. A standalone `clicked` with no recorded
+    /// edges is the legacy already-recognized activation.
+    pub released_at: Option<(f64, f64)>,
+
     /// Which button was clicked this frame (single click)
     pub clicked: Option<MouseButton>,
 
@@ -114,6 +121,32 @@ pub struct PointerState {
 }
 
 impl PointerState {
+    pub(crate) fn press(&mut self, pos: (f64, f64), button: MouseButton) {
+        self.pos = Some(pos);
+        if self.button_down.is_some_and(|held| held != button) { return; }
+        self.button_down = Some(button);
+        self.pressed_at = Some(pos);
+        self.released_at = None;
+        self.clicked = None;
+    }
+
+    pub(crate) fn release(&mut self, pos: (f64, f64), button: MouseButton) {
+        self.pos = Some(pos);
+        if self.button_down != Some(button) { return; }
+        self.button_down = None;
+        self.released_at = Some(pos);
+        self.clicked = Some(button);
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.button_down = None;
+        self.pressed_at = None;
+        self.released_at = None;
+        self.clicked = None;
+        self.double_clicked = None;
+        self.triple_clicked = None;
+    }
+
     pub fn delta(&self) -> (f64, f64) {
         match (self.pos, self.prev_pos) {
             (Some((x, y)), Some((px, py))) => (x - px, y - py),
@@ -251,6 +284,8 @@ impl InputState {
     pub fn consume_click(&mut self) -> bool {
         if self.pointer.clicked.is_some() {
             self.pointer.clicked = None;
+            self.pointer.released_at = None;
+            self.pointer.pressed_at = None;
             true
         } else {
             false
@@ -281,6 +316,8 @@ impl InputState {
     }
 
     pub fn end_frame(&mut self) {
+        self.pointer.pressed_at = None;
+        self.pointer.released_at = None;
         self.pointer.clicked = None;
         self.pointer.double_clicked = None;
         self.pointer.triple_clicked = None;

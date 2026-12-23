@@ -232,7 +232,10 @@ fn host() -> (Host<TS, TestApp>, Handle<TS>) {
 }
 
 fn open_main(h: &mut Host<TS, TestApp>) -> WindowId {
-    h.open_window(SizePx::new(800, 600), 1.0)
+    let win = h.open_window(SizePx::new(800, 600), 1.0);
+    #[cfg(feature = "automation")]
+    assert!(h.runtime_mut().presentation_cursor(win, Some(true)).0);
+    win
 }
 
 /// A panel with one leaf; returns the window.
@@ -1920,4 +1923,80 @@ fn paint_slot_gets_the_pinch_and_the_scroller_stays() {
     assert!(app.seen_slot.iter().any(|g| matches!(g, G::Pinch { scale, .. } if *scale > 1.5)), "{:?}", app.seen_slot);
     assert!(app.seen_slot.iter().any(|g| matches!(g, G::PinchPan { .. })));
     assert!(app.seen_slot.iter().any(|g| matches!(g, G::PinchEnd { .. })));
+}
+
+#[cfg(feature = "automation")]
+#[test]
+fn click_ownership_keeps_captured_gestures_on_the_original_canvas() {
+    use crate::TouchInput as T;
+    let (mut h, win) = capture_host();
+    assert!(h.runtime_mut().presentation_cursor(win, Some(true)).0);
+    let pos = Point::new(100., 300.);
+    h.automation_input(win, InputEvent::Touch(T::Start { id: 1, pos }));
+    h.advance(0.017);
+    h.runtime_mut().app_mut().top_widgets[0].0 = wid("replacement");
+    h.advance(0.017);
+    h.automation_input(win, InputEvent::Touch(T::End { id: 1, pos }));
+    h.advance(0.017);
+    h.advance(0.017);
+    assert!(h.runtime().app().seen_clicks.is_empty());
+    assert!(captured(&h).iter().any(|g| matches!(g, crate::types::gesture::Gesture::Tap { .. })));
+    h.automation_input(win, InputEvent::Touch(T::Start { id: 2, pos }));
+    h.automation_input(win, InputEvent::Touch(T::End { id: 2, pos }));
+    h.advance(0.017);
+    h.advance(0.017);
+    assert_eq!(h.runtime().app().seen_clicks, [(wid("replacement"), 1)]);
+    assert!(!h.runtime().app().seen_captured.iter().any(|(id, g)|
+        *id == wid("replacement") && matches!(g, crate::types::gesture::Gesture::DoubleTap { .. })));
+}
+
+#[cfg(feature = "automation")]
+#[test]
+fn click_ownership_blur_retires_a_captured_contact_even_if_end_never_arrives() {
+    use crate::{TouchInput as T, WindowInput};
+    let (mut h, win) = capture_host();
+    let pos = Point::new(100., 300.);
+    h.automation_input(win, InputEvent::Touch(T::Start { id: 1, pos }));
+    h.advance(0.017);
+    h.automation_input(win, InputEvent::Window(WindowInput::Focused(false)));
+    h.advance(0.017);
+    h.automation_input(win, InputEvent::Window(WindowInput::Focused(true)));
+    h.automation_input(win, InputEvent::Touch(T::Start { id: 2, pos }));
+    h.automation_input(win, InputEvent::Touch(T::End { id: 2, pos }));
+    h.advance(0.017);
+    h.advance(0.017);
+    assert_eq!(h.runtime().app().seen_clicks, [(wid("chart"), 1)]);
+}
+
+#[cfg(feature = "automation")]
+#[test]
+fn click_ownership_disallows_touch_transfer_and_blur_inside_one_tick() {
+    use crate::{TouchInput as T, WindowInput};
+    let (mut h, handle) = host();
+    let win = open_with_panel(&mut h, &handle);
+    assert!(h.runtime_mut().presentation_cursor(win, Some(true)).0);
+    let app = h.runtime_mut().app_mut();
+    app.panel_widgets.push((wid("left"), Rect::new(10., 100., 20., 24.), Sense::CLICK));
+    app.panel_widgets.push((wid("right"), Rect::new(30., 100., 20., 24.), Sense::CLICK));
+    app.request_frame = true;
+    h.advance(0.017);
+    let a = Point::new(29., 112.);
+    let b = Point::new(31., 112.);
+    h.automation_input(win, InputEvent::Touch(T::Start { id: 1, pos: a }));
+    h.automation_input(win, InputEvent::Touch(T::End { id: 1, pos: b }));
+    h.advance(0.017);
+    h.advance(0.017);
+    assert!(h.runtime().app().seen_clicks.is_empty());
+    h.automation_input(win, InputEvent::Pointer(PointerInput::Down { pos: b, button: MouseButton::Left, mods: Default::default() }));
+    h.automation_input(win, InputEvent::Window(WindowInput::Focused(false)));
+    h.automation_input(win, InputEvent::Pointer(PointerInput::Up { pos: b, button: MouseButton::Left, mods: Default::default() }));
+    h.advance(0.017);
+    h.advance(0.017);
+    assert!(h.runtime().app().seen_clicks.is_empty());
+    h.automation_input(win, InputEvent::Window(WindowInput::Focused(true)));
+    h.automation_input(win, InputEvent::Touch(T::Start { id: 2, pos: b }));
+    h.automation_input(win, InputEvent::Touch(T::End { id: 2, pos: b }));
+    h.advance(0.017);
+    h.advance(0.017);
+    assert_eq!(h.runtime().app().seen_clicks, [(wid("right"), 1)]);
 }

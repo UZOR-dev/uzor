@@ -157,6 +157,11 @@ pub(crate) struct Kernel<S: Spec> {
     /// The widget that captured the current touch sequence (`Sense::touch`):
     /// its gestures go to `VisualView::captured_gestures`, nothing scrolls.
     touch_capture: Option<(WindowId, uzor::WidgetId)>,
+    /// The canvas keeps gestures for its lifetime. Only this registration
+    /// may also receive the deferred tap, even if the canvas is replaced.
+    touch_tap: Option<crate::Point>,
+    /// GestureRecognizer tracks time and distance. The kernel supplies identity.
+    last_touch_owner: Option<(WindowId, Option<uzor::input::core::coordinator::PointerRegistration>)>,
     /// Captured gestures of this tick, per window, with the widget that owns them.
     captured: VecMap<WindowId, Vec<(uzor::WidgetId, crate::types::gesture::Gesture)>>,
     /// Debug-only phase order assertions (design §4.2 `PhaseClock`).
@@ -224,6 +229,8 @@ impl<S: Spec> Kernel<S> {
             coarse_pointer: cfg!(any(target_os = "ios", target_os = "android")),
             gestures: VecMap::new(),
             touch_capture: None,
+            touch_tap: None,
+            last_touch_owner: None,
             captured: VecMap::new(),
             clock: PhaseClock::new(),
             #[cfg(feature = "inspector")]
@@ -344,6 +351,7 @@ impl<S: Spec> Kernel<S> {
                 }
             }
             WindowEffect::Closed(win) => {
+                self.cancel_contacts(win);
                 let fx = self.layout.apply(LayoutOp::Close(win));
                 self.conduct_layout(now, fx);
                 let fx = self.overlays.apply(OverlayOp::CloseWindow(win));

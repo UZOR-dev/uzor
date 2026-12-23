@@ -173,18 +173,12 @@ impl EventProcessor {
             }
 
             PlatformEvent::PointerDown { x, y, button } => {
-                input.pointer.pos = Some((*x, *y));
-                input.pointer.button_down = Some(*button);
+                input.pointer.press((*x, *y), *button);
                 true
             }
 
             PlatformEvent::PointerUp { x, y, button } => {
-                input.pointer.pos = Some((*x, *y));
-                if input.pointer.button_down == Some(*button) {
-                    input.pointer.button_down = None;
-                    // Mark as clicked this frame
-                    input.pointer.clicked = Some(*button);
-                }
+                input.pointer.release((*x, *y), *button);
                 true
             }
 
@@ -195,7 +189,8 @@ impl EventProcessor {
 
             PlatformEvent::PointerLeft => {
                 input.pointer.pos = None;
-                input.pointer.button_down = None;
+                // Leaving after Up changes hover only.
+                if input.pointer.button_down.is_some() { input.pointer.cancel(); }
                 true
             }
 
@@ -216,8 +211,10 @@ impl EventProcessor {
 
                 // For single-touch compatibility, update pointer
                 if self.active_touches.len() == 1 {
-                    input.pointer.pos = Some((*x, *y));
-                    input.pointer.button_down = Some(MouseButton::Left);
+                    input.pointer.press((*x, *y), MouseButton::Left);
+                } else {
+                    // A second finger changes the gesture, even if it lifts first.
+                    input.pointer.cancel();
                 }
                 true
             }
@@ -241,7 +238,7 @@ impl EventProcessor {
             }
 
             PlatformEvent::TouchEnd { id, x, y } => {
-                let was_single_touch = self.active_touches.len() == 1;
+                let was_single_touch = self.active_touches.len() == 1 && self.active_touches.contains_key(id);
                 self.active_touches.remove(id);
 
                 // Update TouchState
@@ -251,9 +248,7 @@ impl EventProcessor {
 
                 // Generate click for single touch
                 if was_single_touch {
-                    input.pointer.pos = Some((*x, *y));
-                    input.pointer.button_down = None;
-                    input.pointer.clicked = Some(MouseButton::Left);
+                    input.pointer.release((*x, *y), MouseButton::Left);
                 }
 
                 if self.active_touches.is_empty() {
@@ -263,7 +258,7 @@ impl EventProcessor {
             }
 
             PlatformEvent::TouchCancel { id } => {
-                self.active_touches.remove(id);
+                if self.active_touches.remove(id).is_some() { input.pointer.cancel(); }
 
                 // Update TouchState
                 if let Some(ref mut touch) = input.multi_touch {
@@ -272,7 +267,6 @@ impl EventProcessor {
 
                 if self.active_touches.is_empty() {
                     self.touch_active = false;
-                    input.pointer.button_down = None;
                 }
                 true
             }
@@ -314,7 +308,10 @@ impl EventProcessor {
             PlatformEvent::WindowFocused(focused) => {
                 if !focused {
                     // Clear state when window loses focus
-                    input.pointer.button_down = None;
+                    input.pointer.cancel();
+                    self.active_touches.clear();
+                    self.touch_active = false;
+                    input.multi_touch = None;
                     input.modifiers = ModifierKeys::default();
                 }
                 true
@@ -430,6 +427,32 @@ mod tests {
 
         // Check InputState also has touches
         assert_eq!(input.touch_count(), 2);
+    }
+
+    #[test]
+    fn only_a_complete_single_contact_can_supply_a_tap() {
+        use PlatformEvent::*;
+        let start = TouchStart { id: 1, x: 10., y: 10. };
+        let end = TouchEnd { id: 1, x: 12., y: 10. };
+        for interrupt in [
+            vec![TouchStart { id: 2, x: 20., y: 20. }, TouchEnd { id: 2, x: 20., y: 20. }],
+            vec![TouchCancel { id: 1 }],
+            vec![WindowFocused(false)],
+        ] {
+            let mut p = EventProcessor::new();
+            let mut s = InputState::new();
+            p.process(&start, &mut s, 1.);
+            for event in interrupt { p.process(&event, &mut s, 1.1); }
+            p.process(&end, &mut s, 1.2);
+            assert!(s.pointer.clicked.is_none() && s.pointer.button_down.is_none());
+            p.process(&start, &mut s, 1.3);
+            p.process(&end, &mut s, 1.4);
+            p.process(&PointerLeft, &mut s, 1.5);
+            assert_eq!(s.pointer.clicked, Some(MouseButton::Left));
+            assert_eq!(s.pointer.pressed_at, Some((10., 10.)));
+            assert_eq!(s.pointer.released_at, Some((12., 10.)));
+            assert!(s.pointer.pos.is_none());
+        }
     }
 
     #[test]
