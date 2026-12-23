@@ -272,12 +272,26 @@ pub(crate) struct Constraint {
     pub teeth: [u32; 2],
     pub gap_mm: f64,
     pub jacobian_m: Point,
+    #[cfg(feature = "spatial")]
+    pub sliding_m: Point,
+    #[cfg(feature = "spatial")]
+    pub tip_mm: Point,
+    #[cfg(feature = "spatial")]
+    pub normal_on_second: Point,
 }
 
 // The face with the largest signed support gap is the separating axis.
 // Its two moment arms map shaft speeds to relative normal velocity.
 fn constraint(teeth: [u32; 2], p: &[Point], q: &[Point], centers: [Point; 2]) -> Constraint {
-    let mut best = Constraint { teeth, gap_mm: f64::NEG_INFINITY, jacobian_m: [0.0; 2] };
+    let mut best = Constraint {
+        teeth, gap_mm: f64::NEG_INFINITY, jacobian_m: [0.0; 2],
+        #[cfg(feature = "spatial")]
+        sliding_m: [0.0;2],
+        #[cfg(feature = "spatial")]
+        tip_mm: [0.0;2],
+        #[cfg(feature = "spatial")]
+        normal_on_second: [0.0;2],
+    };
     for (faces, vertices, i) in [(p, q, 0), (q, p, 1)] {
         for (u, v) in edges(faces) {
             let e = sub(v, u);
@@ -293,6 +307,14 @@ fn constraint(teeth: [u32; 2], p: &[Point], q: &[Point], centers: [Point; 2]) ->
                 best.gap_mm = gap;
                 best.jacobian_m[i] = -cross(sub(tip, centers[i]), n) * 0.001;
                 best.jacobian_m[1-i] = cross(sub(tip, centers[1-i]), n) * 0.001;
+                #[cfg(feature = "spatial")]
+                {
+                    let tangent = [-n[1], n[0]];
+                    best.tip_mm = tip;
+                    best.normal_on_second = if i==0 { n } else { [-n[0],-n[1]] };
+                    best.sliding_m[i] = -cross(sub(tip,centers[i]),tangent)*0.001;
+                    best.sliding_m[1-i] = cross(sub(tip,centers[1-i]),tangent)*0.001;
+                }
             }
         }
     }

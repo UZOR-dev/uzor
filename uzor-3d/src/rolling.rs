@@ -15,6 +15,9 @@ use crate::{Assembly, Error, MeshId, OccurrenceId, Revision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[cfg(feature = "spatial")]
+pub mod spatial;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tyres {

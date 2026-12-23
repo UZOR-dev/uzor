@@ -29,6 +29,8 @@ pub struct Playback<'a> {
 enum Motion<'a> {
     Ideal(&'a Take),
     Rolling(&'a RollingTake),
+    #[cfg(feature = "spatial")]
+    Live(&'a crate::rolling::spatial::Vehicle),
 }
 
 impl<'a> Playback<'a> {
@@ -46,8 +48,18 @@ impl<'a> Playback<'a> {
         Ok(Self { motion: Motion::Rolling(take), model, units_per_mm })
     }
 
+    /// Two local poses from one vehicle. Zero denotes assembly and one
+    /// denotes the current step. Apply the spatial carrier after place_local.
+    #[cfg(feature = "spatial")]
+    pub fn live(vehicle: &'a crate::rolling::spatial::Vehicle, units_per_mm:f32) -> Result<Self,Error> {
+        if !units_per_mm.is_normal() || units_per_mm < 0.0 { return Err(Error::InvalidProjection); }
+        Ok(Self { motion:Motion::Live(vehicle),model:&vehicle.model,units_per_mm })
+    }
+
     fn sample(&self, index: usize) -> Result<(&Pose, f64), Error> {
         match self.motion {
+            #[cfg(feature = "spatial")]
+            Motion::Live(v) => [v.initial(),&v.sample().pose].get(index).map(|p| (*p,0.0)),
             Motion::Ideal(t) => t.samples.get(index).map(|p| (p,0.0)),
             Motion::Rolling(t) => t.frames.get(index).map(|f| (&f.pose,f.x_mm)),
         }.ok_or(Error::InvalidProjection)
@@ -55,6 +67,8 @@ impl<'a> Playback<'a> {
 
     fn pivot(&self, anchor: Anchor, pose: &Pose) -> Result<(Vec3, f64), Error> {
         let link = match self.motion {
+            #[cfg(feature = "spatial")]
+            Motion::Live(v) => v.drive.linkage,
             Motion::Ideal(t) => t.rig.linkage,
             Motion::Rolling(t) => {
                 if anchor == Anchor::Rod && t.drive.load.is_none() { return Err(Error::InvalidProjection); }

@@ -4,13 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Revisioned mechanical assemblies, planar drives and tooth contact experiments"
+description = "Revisioned mechanical assemblies, spatial rolling and tooth contact experiments"
 
 [features]
 default = []
 urx = ["dep:uzor-urx-3d", "dep:uzor-urx-physics"]
 controls = ["urx", "dep:uzor", "dep:uzor-framework", "dep:serde_json"]
 gpu-proof = ["urx", "dep:wgpu", "dep:pollster", "dep:png"]
+spatial = ["dep:glam"]
+workbench = ["controls", "spatial", "gpu-proof", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [dependencies]
 serde.workspace = true
@@ -22,6 +24,17 @@ uzor-urx-physics = { workspace = true, optional = true }
 wgpu = { version = "29", optional = true }
 pollster = { version = "0.4", optional = true }
 png = { version = "0.17", optional = true }
+glam = { version = "0.29", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"], optional = true }
+
+[[example]]
+name = "workbench"
+crate-type = ["cdylib"]
+required-features = ["workbench"]
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
