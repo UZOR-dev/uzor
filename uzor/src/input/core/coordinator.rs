@@ -98,6 +98,9 @@ struct Layer {
     /// layers inside its rect, whatever its `Sense` (an opaque drawer,
     /// sheet or popup card: what is painted under it is not reachable).
     opaque: bool,
+    /// Bounds of a host-composed surface. Only these layers are strict
+    /// barriers above both ordinary chrome and window-local scoped regions.
+    surface: Option<Rect>,
 }
 
 /// An explicit occluder: inside `rect`, widgets of `layer` registered
@@ -225,6 +228,7 @@ impl InputCoordinator {
                 modal: false,
                 chrome: false,
                 opaque: false,
+                surface: None,
             }],
             widget_state: WidgetInputState::new(),
             input: InputState::new(),
@@ -286,6 +290,7 @@ impl InputCoordinator {
             modal: false,
             chrome: false,
             opaque: false,
+            surface: None,
         });
         self.occluders.clear();
         self.frame += 1;
@@ -568,7 +573,32 @@ impl InputCoordinator {
     /// modal is open elsewhere on screen. Non-chrome layers underneath an
     /// active modal stay blocked exactly as [`Self::push_layer`] today.
     pub fn push_layer_ex(&mut self, id: LayerId, z_order: u32, modal: bool, chrome: bool) {
-        self.layers.push(Layer { id, z_order, modal, chrome, opaque: false });
+        self.layers.push(Layer { id, z_order, modal, chrome, opaque: false, surface: None });
+    }
+
+    /// Register the next surface in paint order, above the host's layers.
+    /// Plain registrations use this layer for the duration of the callback.
+    /// A blank part of the surface blocks the layers below it. A modal also
+    /// shields the entire background, including chrome and scoped regions.
+    /// Pass no bounds for a painted, input-transparent layer.
+    pub fn with_surface_layer<R>(
+        &mut self, id: LayerId, bounds: Option<Rect>, modal: bool,
+        register: impl FnOnce(&mut Self, &LayerId) -> R,
+    ) -> R {
+        if let Some(rect) = bounds {
+            let z = self.layers.iter().map(|l| l.z_order).max().unwrap_or(0).saturating_add(1);
+            self.layers.push(Layer {
+                id: id.clone(), z_order: z, modal, chrome: false, opaque: true, surface: Some(rect),
+            });
+        }
+        let previous = self.default_layer.replace(id.clone());
+        let result = register(self, &id);
+        self.default_layer = previous;
+        result
+    }
+
+    fn surface_at(&self, x: f64, y: f64) -> Option<&Layer> {
+        self.layers.iter().rev().find(|l| l.surface.is_some_and(|r| l.modal || r.contains(x, y)))
     }
 
     /// Push an opaque layer: each widget registered on it occludes every
@@ -576,7 +606,7 @@ impl InputCoordinator {
     /// popup cards painted over other content). Hover on what it covers
     /// clears with the next bake.
     pub fn push_layer_opaque(&mut self, id: LayerId, z_order: u32) {
-        self.layers.push(Layer { id, z_order, modal: false, chrome: false, opaque: true });
+        self.layers.push(Layer { id, z_order, modal: false, chrome: false, opaque: true, surface: None });
     }
 
     /// Mark an already pushed layer opaque (or not); see [`Self::push_layer_opaque`].
@@ -740,6 +770,37 @@ impl InputCoordinator {
         self.hit_test_at_filtered(x, y, &|_| true)
     }
 
+    fn hit_in_layer(
+        &self, layer: &Layer, x: f64, y: f64, filter: &dyn Fn(&Sense) -> bool,
+    ) -> (Option<&RegisteredWidget>, bool) {
+        // Occluders of this layer at the point: widgets registered
+        // before the highest one are covered, and so is every lower
+        // layer.
+        let floor = self
+            .occluders
+            .iter()
+            .filter(|o| o.layer == layer.id && o.rect.contains(x, y))
+            .map(|o| o.below)
+            .max();
+
+        // Walk widgets in this layer in REVERSE registration order
+        // (last-registered = on top) and return the first one that
+        // contains the point AND satisfies the sense filter.
+        let matched = self
+            .widgets
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(i, _)| floor.map_or(true, |f| *i >= f))
+            .map(|(_, w)| w)
+            .find(|w| {
+                w.layer == layer.id
+                    && w.rect.contains(x, y)
+                    && filter(&w.sense)
+            });
+        (matched, floor.is_some())
+    }
+
     /// Hit-test at `(x, y)` returning the TOPMOST widget that satisfies
     /// `filter` (instead of returning the topmost widget unconditionally
     /// then post-filtering, which would miss valid widgets sitting *below*
@@ -750,6 +811,14 @@ impl InputCoordinator {
         y: f64,
         filter: &dyn Fn(&Sense) -> bool,
     ) -> Option<&RegisteredWidget> {
+        // A composed surface owns its entire rectangle, even where there
+        // is no matching widget. Its children are clipped to that rectangle.
+        if let Some(layer) = self.surface_at(x, y) {
+            if !layer.surface?.contains(x, y) {
+                return None;
+            }
+            return self.hit_in_layer(layer, x, y, filter).0;
+        }
         // Sort layers by z-order (highest first)
         let mut sorted_layers = self.layers.clone();
         crate::sort::sort_by(&mut sorted_layers, |a, b| b.z_order.cmp(&a.z_order));
@@ -761,35 +830,14 @@ impl InputCoordinator {
         let mut behind_modal = false;
 
         for layer in &sorted_layers {
+            if layer.surface.is_some() {
+                continue;
+            }
             if behind_modal && !layer.chrome {
                 continue;
             }
 
-            // Occluders of this layer at the point: widgets registered
-            // before the highest one are covered, and so is every lower
-            // layer.
-            let floor = self
-                .occluders
-                .iter()
-                .filter(|o| o.layer == layer.id && o.rect.contains(x, y))
-                .map(|o| o.below)
-                .max();
-
-            // Walk widgets in this layer in REVERSE registration order
-            // (last-registered = on top) and return the first one that
-            // contains the point AND satisfies the sense filter.
-            let matched = self
-                .widgets
-                .iter()
-                .enumerate()
-                .rev()
-                .take_while(|(i, _)| floor.map_or(true, |f| *i >= f))
-                .map(|(_, w)| w)
-                .find(|w| {
-                    w.layer == layer.id
-                        && w.rect.contains(x, y)
-                        && filter(&w.sense)
-                });
+            let (matched, blocked) = self.hit_in_layer(layer, x, y, filter);
             if matched.is_some() {
                 return matched;
             }
@@ -806,7 +854,7 @@ impl InputCoordinator {
             }
             // An occluder or an opaque layer's widget at the point ends the
             // scan: nothing below is reachable here.
-            if floor.is_some()
+            if blocked
                 || (layer.opaque
                     && self.widgets.iter().any(|w| w.layer == layer.id && w.rect.contains(x, y)))
             {
@@ -924,6 +972,15 @@ impl InputCoordinator {
         self.hit_test_with_sense(x, y, &|_| true)
     }
 
+    /// Hit only a specific current surface. An uncomposed or replaced
+    /// surface cannot return a widget from the previous host frame.
+    pub fn hit_surface(&self, id: &LayerId, x: f64, y: f64) -> Option<WidgetId> {
+        if &self.surface_at(x, y)?.id != id {
+            return None;
+        }
+        self.hit_test_at(x, y).map(|w| w.id.clone())
+    }
+
     /// The widget that takes a finger landing at `(x, y)` whole: the topmost widget
     /// there (sense-agnostic, modal-barrier aware, like [`Self::hit_test_now`]) when
     /// it was registered with [`Sense::touch`](crate::input::Sense) (`with_touch()`).
@@ -932,7 +989,7 @@ impl InputCoordinator {
     /// widget registered above it (a button over a chart) keeps the ordinary
     /// tap / scroll behaviour.
     pub fn touch_capture_at(&self, x: f64, y: f64) -> Option<WidgetId> {
-        if !self.layers.iter().any(|l| l.modal) {
+        if self.surface_at(x, y).is_none() && !self.layers.iter().any(|l| l.modal) {
             for region in self.scoped_regions.iter().rev() {
                 if region.contains(x, y) {
                     let (lx, ly) = region.to_local(x, y);
@@ -1277,6 +1334,9 @@ impl InputCoordinator {
         y: f64,
         filter: &dyn Fn(&Sense) -> bool,
     ) -> Option<WidgetId> {
+        if self.surface_at(x, y).is_some() {
+            return self.hit_test_at_filtered(x, y, filter).map(|w| w.id.clone());
+        }
         let has_modal = self.layers.iter().any(|l| l.modal);
 
         if !has_modal {
@@ -1409,6 +1469,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
             modal: false,
             chrome: false,
             opaque: false,
+            surface: None,
         });
         self.occluders.clear();
         self.input = input.clone();
@@ -1775,6 +1836,11 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
     /// directly) because it also has to mutate drag state (`start_drag`),
     /// which needs `&mut self`.
     fn process_drag_start(&mut self, x: f64, y: f64) -> Option<WidgetId> {
+        if self.surface_at(x, y).is_some() {
+            let id = self.process_drag_press(x, y)?;
+            self.widget_state.start_drag(id.clone(), x, y);
+            return Some(id);
+        }
         // Build the scoped-region + modal + sense logic inline (needs &mut self).
         let has_modal = self.layers.iter().any(|l| l.modal);
 

@@ -49,6 +49,7 @@ pub mod automation;
 #[cfg(feature = "dev-control")]
 pub mod dev_control;
 pub(crate) mod engine;
+pub mod embedded;
 pub mod flex;
 pub mod handle;
 pub mod host;
