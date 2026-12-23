@@ -44,6 +44,8 @@ extern "C"{
     fn key_event(phase:&str,key:&str);
     #[wasm_bindgen(js_name=uzorHumanDev)]
     fn dev_enabled()->bool;
+    #[wasm_bindgen(js_name=uzorHumanPrototype)]
+    fn prototype(key:&str)->bool;
     #[wasm_bindgen(js_name=uzorHumanDocument)]
     fn dev_document(key:&str)->Option<web_sys::Document>;
     #[wasm_bindgen(js_name=uzorHumanCursor)]
@@ -92,6 +94,8 @@ impl Workspace for Web{
             if self.chat.is_none(){self.chat=chat::Chat::new(None).ok();}
             return self.chat.as_mut().map(|app|app.paint(c,i)).unwrap_or_default();
         }
+        if !prototype(i.product.key()){return WorkspaceOutput::default();}
+        let peer=serde_json::json!({"kind":"html-prototype","renderer":"browser","document":i.product.key()});
         use uzor::CursorIcon as Icon;
         if i.overlay{underlay(i.viewport.width,i.viewport.height,i.desktop);}
         if self.point!=i.point||self.held!=i.down||i.context||i.wheel!=(0.,0.){
@@ -100,9 +104,9 @@ impl Workspace for Web{
             self.point=i.point;
             self.held=i.down;
         }
-        if !dev_enabled(){return WorkspaceOutput::default();}
+        if !dev_enabled(){return WorkspaceOutput{state:serde_json::json!({"peer":peer}),..Default::default()};}
         let Some(doc)=dev_document(i.product.key()) else{
-            return WorkspaceOutput{state:serde_json::json!({"dev":true}),..Default::default()};
+            return WorkspaceOutput{state:serde_json::json!({"dev":true,"peer":peer}),..Default::default()};
         };
         let attr=|name:&str|doc.body().and_then(|b|b.get_attribute(name));
         let app=if i.product==Product::Multi{attr("data-app").unwrap_or_else(||"hq".into())}else{i.product.key().into()};
@@ -113,7 +117,7 @@ impl Workspace for Web{
             "ew-resize"=>Icon::ResizeHorizontal,"ns-resize"=>Icon::ResizeVertical,_=>Icon::Default,
         };
         let targets=surface_targets(&doc,i.product);
-        WorkspaceOutput{state:serde_json::json!({"app":app,"paired":paired,"dev":true}),cursor,targets,command:None}
+        WorkspaceOutput{state:serde_json::json!({"app":app,"paired":paired,"dev":true,"peer":peer}),cursor,targets,command:None}
     }
     fn flyout(&mut self,c:&mut dyn RenderContext,i:WorkspaceInput)->Vec<WorkspaceTarget>{
         self.tray.paint(if i.widget==Product::Multi{&self.companion}else{&self.widgets},c,i)

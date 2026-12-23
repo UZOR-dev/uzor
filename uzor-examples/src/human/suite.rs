@@ -52,6 +52,7 @@ pub struct WorkspaceOutput{
     pub command:Option<WindowRequest>,
 }
 pub trait Workspace{
+    fn control(&mut self,_:&Value)->Result<(),String>{Err("guest has no scripted controls".into())}
     fn paint(&mut self,c:&mut dyn RenderContext,input:WorkspaceInput)->WorkspaceOutput;
     fn flyout(&mut self,c:&mut dyn RenderContext,input:WorkspaceInput)->Vec<WorkspaceTarget>;
     fn activate(&mut self,id:&str)->bool;
@@ -82,6 +83,23 @@ pub(super) struct Guest{
     behind:Vec<(RefCell<Box<dyn Workspace>>,Simulator)>,
 }
 impl Guest{
+    pub fn control(&mut self,cmd:&Value)->Result<(),String>{
+        if self.view.get().is_none() || self.popup || self.cover.get().is_some(){
+            return Err("guest is not active".into());
+        }
+        self.native.as_mut().ok_or("no mounted guest")?.get_mut().control(cmd)
+    }
+
+    pub fn peer(&self)->Value{
+        let frame=self.output.borrow();
+        if let Some(peer)=frame.state.get("peer"){return peer.clone();}
+        if self.product.peer(){
+            return json!({"kind":"unavailable","failed":true,"ready":false,
+                "reason":"No isolated build selected. HTML requires explicit prototype mode."});
+        }
+        Value::Null
+    }
+
     pub fn install(&mut self,w:Box<dyn Workspace>){self.native=Some(RefCell::new(w));}
     pub fn linked(&self)->bool{self.native.is_some()}
     pub fn icon(&self,c:&mut dyn RenderContext,r:Rect,product:Product){
@@ -163,14 +181,15 @@ impl Guest{
     pub fn controls(&self)->Value{
         let mut v=self.status();
         v["serial"]=self.serial.get().into();
-        v["pending"]=0.into();
+        v["pending"]=v["peer"]["pending"].as_u64().unwrap_or(0).into();
         v["items"]=json!([]);
         if let Some((b,k))=self.view.get().filter(|_|!self.popup&&self.cover.get().is_none()){
             let frame=self.output.borrow();
             v["workspace"]=frame.state.clone();
             v["items"]=json!(frame.targets.iter().map(|t|{
                 let r=t.rect;
-                json!({"id":t.id,"label":t.name,"rect":[b.x+r.x*k,b.y+r.y*k,r.width*k,r.height*k]})
+                json!({"id":t.id,"label":t.name,"guest_rect":[r.x,r.y,r.width,r.height],
+                    "rect":[b.x+r.x*k,b.y+r.y*k,r.width*k,r.height*k]})
             }).collect::<Vec<_>>());
         }
         v
@@ -178,8 +197,14 @@ impl Guest{
     pub fn status(&self)->Value{
         let r=self.view.get().map(|(r,k)|[r.x,r.y,r.width,r.height,k]);
         let size=self.view.get().map(|(r,k)|[(r.width/k).round() as u32,(r.height/k).round() as u32]);
-        json!({"app":self.product.id(),"widgetApp":self.widget_product.id(),"demo":true,"viewport":r,"logicalSize":size,"failed":self.failed,"mounted":r.is_some(),
-            "windows":if self.product==Product::Multi{self.behind.len()+1}else{1},"renderer":if cfg!(target_arch="wasm32"){"web"}else if self.linked(){"uzor"}else{"unlinked"},"widget":self.popup})
+        let peer=self.peer();
+        let outer=if cfg!(target_arch="wasm32"){"web"}else if self.linked(){"uzor"}else{"unlinked"};
+        let renderer=peer["identity"]["renderer"].as_str().or_else(||peer["renderer"].as_str())
+            .unwrap_or(if peer.is_object(){"unavailable"}else{outer});
+        json!({"app":self.product.id(),"widgetApp":self.widget_product.id(),"demo":peer["kind"]!="native",
+            "viewport":r,"logicalSize":size,"failed":self.failed||peer["failed"]==true,"mounted":r.is_some(),
+            "peer":peer,"identity":peer["identity"],"kind":peer["kind"],"freshness":peer["freshness"],
+            "windows":if self.product==Product::Multi{self.behind.len()+1}else{1},"renderer":renderer,"host_renderer":outer,"widget":self.popup})
     }
     pub fn paint(&self,c:&mut dyn RenderContext,view:Rect,k:f64,active:bool){
         if active{self.view.set(Some((view,k)));}
@@ -222,6 +247,7 @@ impl Guest{
         }
         if view.is_none()&&self.last.is_some(){
             if let Some(n)=&mut self.native{n.get_mut().suspend();}
+            *self.output.get_mut()=Default::default();
             self.drag=None;
         }
         self.last=view;

@@ -64,7 +64,7 @@ impl Human {
             A::Theme(i)=>system::THEME_LABEL[i].into(),
             A::Channel(i)=>["Все","Экран","Задача","Система"][i].into(),
             A::Launch(HQ)|A::Shortcut(HQ)|A::Tab(HQ)=>"Мультиапп · Hatchery, MyLittleChart, Mirage и Журнал".into(),
-            A::Launch(i)|A::Shortcut(i)|A::Tab(i)=>if i>HQ{format!("{} · Демо",APPS[i].1)}else{APPS[i].1.into()},
+            A::Launch(i)|A::Shortcut(i)|A::Tab(i)=>APPS[i].1.into(),
             A::Pick(i)=>format!("{}, {} МБ, {} с",self.app.jobs[i].id,self.app.jobs[i].mb,self.app.jobs[i].seconds),
             A::Mode(i)=>format!("{} {}",DESKS[i],POLICIES[i]),
             A::Dock(i)=>PLACES[i].into(),
@@ -346,6 +346,25 @@ impl Human {
         d.c.save();d.c.translate(0.,y);d.c.clip_rect(0.,0.,w,h-y);
         self.guest.paint(d.c,view,d.scale,active);
         d.c.restore();
+        let peer=self.guest.peer();
+        if peer.is_object(){
+            let id=&peer["identity"];
+            let short=|v:&Value,n|v.as_str().unwrap_or("—").chars().take(n).collect::<String>();
+            let (line,detail,ink)=if peer["failed"]==true{
+                ("Гость недоступен".to_string(),short(&peer["reason"],62),"#ffae85")
+            }else if peer["kind"]=="html-prototype"{
+                ("HTML · прототип".to_string(),short(&peer["document"],36),"#ffd284")
+            }else if peer["ready"]==true{
+                (format!("{} · {} · {}",short(&id["kind"],10),short(&id["product"],16),short(&id["renderer"],12)),
+                    format!("rev {}   dirty {}   build {}",short(&id["revision"],8),short(&id["dirty_fingerprint"],7),
+                        short(&id["build_id"],10)),"#96edce")
+            }else{
+                ("Ожидание гостя".into(),format!("{} мс · часы остановлены",peer["waiting_ms"].as_u64().unwrap_or(0)),"#b8daff")
+            };
+            d.rect("#111c2c",6.,y+5.,(w-12.).min(386.),40.,5.);
+            d.label(&line,14.,y+16.,12,ink);
+            d.label(&detail,14.,y+34.,11,PAPER);
+        }
     }
 
     fn browser(&self,d:&mut Draw<'_>,w:f64,height:f64){

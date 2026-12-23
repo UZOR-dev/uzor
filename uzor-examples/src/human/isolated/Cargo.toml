@@ -1,0 +1,25 @@
+# Product-free assembly of the regular Human page and its native guest port.
+[workspace]
+resolver = "2"
+
+[package]
+name = "uzor-human-isolated"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "uzor-human"
+path = "main.rs"
+
+[dependencies]
+uzor-examples = { path = "../../..", version = "1.5.59", features = ["human", "native"] }
+uzor-framework = { path = "../../../../uzor-framework", version = "1.5.59", features = ["native", "dev-control"] }
+uzor = { path = "../../../../uzor", version = "1.5.59", default-features = false }
+uzor-export = { path = "../../../../uzor-export", version = "1.5.59" }
+uzor-urx-image = { path = "../../../../uzor-urx-image", version = "1.5.59", features = ["image-decode"] }
+serde_json = "1"
+base64 = "0.22"
+wry = { version = "0.57.4", default-features = false, features = ["os-webview"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation","Win32_System_Com","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }

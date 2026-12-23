@@ -25,6 +25,8 @@ const glass=document.createElement("div");
 glass.style.cssText="position:fixed;pointer-events:none;border-radius:19px;backdrop-filter:blur(4px)";
 glass.hidden=true;
 const workspaceDev=new URLSearchParams(location.search).get("dev")==="1";
+const prototypeSlot=new URLSearchParams(location.search).get("prototype");
+window.uzorHumanPrototype=key=>prototypeSlot===key;
 // Browser DevControl is opt-in. The live document receives ordinary browser
 // input directly. Only the local dev bridge forwards synthetic canvas input.
 function devDocument(){
@@ -88,19 +90,21 @@ window.uzorHumanPopup=(x,y,w,h,widget,overlay)=>{
     if(open&&document.activeElement===suite)canvas.focus();
 };
 window.uzorHumanWorkspace=(x,y,w,h,scale,desktop,key,phone)=>{
-    if(!w||key==="hq"){
+    const denied=w&&key!=="hq"&&prototypeSlot!==key;
+    if(!w||key==="hq"||denied){
         window.uzorHumanPopup(0,0,0,0,false,false);
         if(suite){
             suite.hidden=caption.hidden=true;
             if(document.activeElement===suite)canvas.focus();
             suite=undefined;
         }
-        if(!w&&scale===0){
+        if(!w||denied){
             for(const frame of pages.values())frame.remove();
             pages.clear();
             selection=undefined;
         }
         ready=fullPeer=false;
+        if(denied)throw new Error("Select an explicit HTML prototype for this slot");
         return;
     }
     const [file,title]=key==="market"&&phone?["mlc-chart.html","MyLittleChart"]:guestDocuments.get(key);
@@ -116,7 +120,7 @@ window.uzorHumanWorkspace=(x,y,w,h,scale,desktop,key,phone)=>{
     if(!pages.has(file)){
         const frame=document.createElement("iframe");
         frame.dataset.product=key;
-        frame.title=title;
+        frame.title=title+" · HTML prototype";
         frame.style.cssText="position:fixed;border:none;transform-origin:top left;background:#161925";
         if(key!=="workspace")frame.addEventListener("load",()=>{
             if(workspaceDev&&location.protocol!=="file:")installGuestInput(frame.contentWindow,frame.contentDocument);
@@ -124,11 +128,12 @@ window.uzorHumanWorkspace=(x,y,w,h,scale,desktop,key,phone)=>{
             sendCaption(frame);
             if(suite===frame)ready=true;
         });
-        frame.src="./"+file;
+        frame.src="./"+file+"?prototype="+Date.now();
         pages.set(file,frame);
         document.body.insertBefore(frame,caption);
     }
     suite=pages.get(file);
+    suite.style.outline="2px solid #ffd284";
     if(suite.dataset.desktop!==String(desktop)){
         suite.dataset.desktop=String(desktop);
         sendCaption(suite);

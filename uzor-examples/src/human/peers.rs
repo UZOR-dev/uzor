@@ -4,38 +4,10 @@
 use super::*;
 use serde_json::Value;
 use uzor::CursorIcon;
-use std::{collections::HashMap,num::NonZeroIsize,path::PathBuf,sync::{Mutex,mpsc},time::{Duration,Instant}};
-use windows::{core::w,Win32::{
-    Foundation::HWND,System::Com::STREAM_SEEK_SET,
-    UI::{Shell::{SHCreateMemStream,IStream_Size},WindowsAndMessaging::*},
-}};
-use wry::{WebView,WebViewBuilder,WebViewExtWindows,NewWindowResponse,
-    raw_window_handle::{HandleError,HasWindowHandle,RawWindowHandle,Win32WindowHandle,WindowHandle}};
-use webview2_com::{CapturePreviewCompletedHandler,Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG};
+use std::{path::PathBuf,sync::{Mutex,mpsc},time::{Duration,Instant}};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use uzor_export::RgbaImage;
-
-// CapturePreview supplies a PNG. A frame belongs to this WebView only. Release
-// the temporary URX handle immediately, including when a newer capture wins.
-fn decode_preview(bytes:&[u8])->Option<RgbaImage>{
-    if bytes.get(..8)?!=b"\x89PNG\r\n\x1a\n"||bytes.get(12..16)?!=b"IHDR"{return None;}
-    let w=u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
-    let h=u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
-    if w==0||h==0||w.checked_mul(h)?>16_777_216{return None;}
-    let id=uzor_urx_image::decode_and_register(bytes).ok()?;
-    let data=uzor_urx_image::lookup_image(id);
-    uzor_urx_image::unregister_image(id);
-    let image=Arc::into_inner(data?)?;
-    if (image.width,image.height)!=(w,h){return None;}
-    // ImagePainter accepts straight alpha. Most WebView pixels are opaque.
-    let mut rgba=image.bytes;
-    for pixel in rgba.chunks_exact_mut(4){
-        let alpha=u32::from(pixel[3]);
-        if (1..255).contains(&alpha){
-            for v in &mut pixel[..3]{*v=((u32::from(*v)*255+alpha/2)/alpha).min(255) as u8;}
-        }
-    }
-    Some(RgbaImage{width:w,height:h,rgba})
-}
+use crate::preview;
 
 fn slot(s:Surface)->i32{s.dock.map_or(0,|r|r.width.round() as i32)}
 #[derive(Clone,Copy,PartialEq)]
@@ -135,6 +107,14 @@ impl Pages{
         state:&mut Value,targets:&mut Vec<WorkspaceTarget>,cursor:&mut CursorIcon,command:&mut Option<WindowRequest>){
         let Some(s)=s else{self.park();return;};
         let mount=Mount{surface:s,standalone:i.product.peer(),phone:i.product.peer()&&i.phone};
+        // Multi-app previews are also prototypes. Never infer consent from
+        // the presence of a similarly named file in the run directory.
+        if std::env::var("UZOR_HUS_PROTOTYPE").as_deref()!=Ok(s.key) {
+            self.park();
+            state["peer"]=serde_json::json!({"kind":"unavailable","ready":false,"failed":true,
+                "reason":"No isolated build selected. HTML requires explicit prototype mode."});
+            return;
+        }
         self.mount(mount);
         if self.multiple!=self.port.multiple(){
             self.multiple=self.port.multiple();
@@ -157,9 +137,9 @@ impl Pages{
                     image.rgba[4*(y*w+col(r.x))..4*(y*w+col(r.right()))].fill(0);
                 }
             }
-            self.image=Some(image);
+            if preview::replace(&mut self.image,image).is_err(){output.failed=true;self.image=None;}
         }
-        state["peer"]=serde_json::json!({"document":document(mount),"standalone":mount.standalone,"ready":self.image.is_some(),
+        state["peer"]=serde_json::json!({"kind":"html-prototype","renderer":"WebView2","document":document(mount),"standalone":mount.standalone,"ready":self.image.is_some(),
             "failed":output.failed,"rect":[b.x,b.y,b.width,b.height]});
         let failed=output.failed;
         drop(output);
@@ -184,19 +164,7 @@ impl Pages{
     }
 }
 
-struct Owner(HWND);
-impl HasWindowHandle for Owner{
-    fn window_handle(&self)->Result<WindowHandle<'_>,HandleError>{
-        let id=NonZeroIsize::new(self.0.0 as isize).ok_or(HandleError::Unavailable)?;
-        // The owner and webview have the same thread lifetime. Drop the webview first.
-        Ok(unsafe{WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(id)))})
-    }
-}
-impl Drop for Owner{
-    fn drop(&mut self){unsafe{let _=DestroyWindow(self.0);}}
-}
-
-struct Page{web:WebView,_owner:Owner,menu:u32,busy:std::rc::Rc<Cell<bool>>}
+struct Page{inner:preview::Page,menu:u32}
 fn init(s:Surface)->String{
     let (right,height)=s.chrome.map_or((0.,0.),|r|(r.width,r.height));
     format!("window.hqMounted=true;window.hqChrome={{right:{right},height:{height}}};window.hqDockWidth={};window.hqOwnMark={};",slot(s),slot(s)==48)
@@ -207,76 +175,35 @@ fn standalone_chrome(s:Surface)->String{
 }
 impl Page{
     fn create(path:PathBuf,mount:Mount,port:Arc<SurfacePort>,shared:Arc<Mutex<Output>>)->Result<Self,String>{
-        let owner=Owner(unsafe{
-            CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,w!("STATIC"),w!("Uzor offline surface"),
-                WS_POPUP|WS_DISABLED,0,0,1,1,None,None,None,None).map_err(|e|e.to_string())?
-        });
-        let data=std::fs::read(path).map_err(|e|e.to_string())?;
         let s=mount.surface;
         let key=s.key;
         let host=if mount.standalone{standalone_chrome(s)}else{format!("window.hqMultipleWindows={};",port.multiple())+&init(s)};
         let boot=host+include_str!("peer.js");
-        let web=WebViewBuilder::new().with_incognito(true).with_devtools(false).with_focused(false).with_clipboard(false)
-            .with_custom_protocol("uzorpage".into(),move|_,req|{
-                let ok=req.uri().path()=="/"&&req.method()=="GET";
-                wry::http::Response::builder().status(if ok{200}else{404})
-                    .header("Content-Type","text/html; charset=utf-8")
-                    .body(std::borrow::Cow::Owned(if ok{data.clone()}else{vec![]})).unwrap()
-            })
-            .with_navigation_handler(|url|matches!(url.as_str(),"http://uzorpage.localhost/"|"uzorpage://localhost/"|"about:blank"))
-            .with_new_window_req_handler(|_,_|NewWindowResponse::Deny)
-            .with_initialization_script_for_main_only(boot,true)
-            .with_ipc_handler(move|req|{
-                if !mount.standalone||req.body().starts_with("cursor:")||req.body()=="drag-chart"{
-                    receive(key,req.body(),&port,&shared);
-                }
-            })
-            .with_url("uzorpage://localhost/").build_as_child(&owner).map_err(|e|e.to_string())?;
-        Ok(Self{web,_owner:owner,menu:0,busy:Default::default()})
+        let inner=preview::Page::create(&path,&boot,move|msg|{
+            if !mount.standalone||msg.starts_with("cursor:")||msg=="drag-chart"{
+                receive(key,msg,&port,&shared);
+            }
+        })?;
+        Ok(Self{inner,menu:0})
     }
     fn update(&mut self,mount:Mount){
         let s=mount.surface;
         let b=s.bounds;
         let size=wry::dpi::PhysicalSize::new(b.width.round().max(1.) as u32,b.height.round().max(1.) as u32);
-        let _=self.web.set_bounds(wry::Rect{position:wry::dpi::PhysicalPosition::new(0,0).into(),size:size.into()});
+        let _=self.inner.web.set_bounds(wry::Rect{position:wry::dpi::PhysicalPosition::new(0,0).into(),size:size.into()});
         if mount.standalone{
             let js=standalone_chrome(s)+"window.hqParked=false;dispatchEvent(new Event('hq-chrome'));dispatchEvent(new Event('resize'));";
-            let _=self.web.evaluate_script(&js);
+            let _=self.inner.web.evaluate_script(&js);
             return;
         }
         let mut js=init(s);
         js+=&format!("window.hqMenu={};window.hqPicker={:?};window.hqParked=false;",s.menu,marks::picker(s));
         js+="for(const k of ['hq-show','hq-chrome','hq-picker','resize'])dispatchEvent(new Event(k));";
         if self.menu!=s.menu_serial{self.menu=s.menu_serial;js+="dispatchEvent(new Event('hq-app-menu'));";}
-        let _=self.web.evaluate_script(&js);
-    }
-    fn capture(&self,key:&'static str,shared:Arc<Mutex<Output>>){
-        if self.busy.get(){return;}
-        let Some(stream)=(unsafe{SHCreateMemStream(None)})else{return;};
-        let read=stream.clone();
-        let busy=self.busy.clone();
-        let callback=CapturePreviewCompletedHandler::create(Box::new(move|result|{
-            busy.set(false);
-            if result.is_err(){return Ok(());}
-            unsafe{
-                let len=IStream_Size(&read)?;
-                if len==0||len>32*1024*1024{return Ok(());}
-                read.Seek(0,STREAM_SEEK_SET,None)?;
-                let mut bytes=vec![0u8;len as usize];
-                let mut used=0;
-                read.Read(bytes.as_mut_ptr().cast(),len as u32,Some(&mut used)).ok()?;
-                if let Some(p)=decode_preview(&bytes[..used as usize]){
-                    shared.lock().unwrap().frame=Some((key,p));
-                }
-            }
-            Ok(())
-        }));
-        self.busy.set(true);
-        if unsafe{self.web.webview().CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,&stream,&callback)}.is_err(){
-            self.busy.set(false);
-        }
+        let _=self.inner.web.evaluate_script(&js);
     }
 }
+
 fn receive(key:&str,msg:&str,port:&SurfacePort,shared:&Mutex<Output>){
     match msg{
         "choose"=>port.send(SurfaceCommand::Picker),
@@ -311,7 +238,7 @@ fn receive(key:&str,msg:&str,port:&SurfacePort,shared:&Mutex<Output>){
     }
 }
 fn worker(rx:mpsc::Receiver<Task>,root:PathBuf,port:Arc<SurfacePort>,output:Arc<Mutex<Output>>){
-    let mut pages=HashMap::<&'static str,Page>::new();
+    let mut page:Option<Page>=None;
     let mut active=None;
     let mut last=Instant::now();
     loop{
@@ -323,27 +250,30 @@ fn worker(rx:mpsc::Receiver<Task>,root:PathBuf,port:Arc<SurfacePort>,output:Arc<
         }
         match rx.recv_timeout(Duration::from_millis(8)){
             Ok(Task::Mount(s))=>{
-                if let Some(p)=active.and_then(|key|pages.get(key)){
-                    let _=p.web.evaluate_script("window.hqParked=true");
-                }
+                if active!=s.map(document){page=None;}
                 active=s.map(document);
                 if let Some(s)=s{
                     let key=document(s);
-                    if let std::collections::hash_map::Entry::Vacant(e)=pages.entry(key){
+                    if page.is_none(){
                         match Page::create(root.join(key),s,port.clone(),output.clone()){
-                            Ok(p)=>{e.insert(p);}
+                            Ok(p)=>page=Some(p),
                             Err(err)=>{eprintln!("Offline {key}: {err}");output.lock().unwrap().failed=true;continue;}
                         }
                     }
-                    pages.get_mut(key).unwrap().update(s);
+                    page.as_mut().unwrap().update(s);
                 }
             }
-            Ok(Task::Script(js))=>if let Some(p)=active.and_then(|key|pages.get(key)){let _=p.web.evaluate_script(&js);},
+            Ok(Task::Script(js))=>if let Some(p)=&page{let _=p.inner.web.evaluate_script(&js);},
             Err(mpsc::RecvTimeoutError::Disconnected)=>break,
             Err(mpsc::RecvTimeoutError::Timeout)=>{}
         }
         if last.elapsed()>=Duration::from_millis(50){
-            if let Some(key)=active{if let Some(p)=pages.get(key){p.capture(key,output.clone());}}
+            if let (Some(key),Some(p))=(active,&page){
+                let shared=output.clone();
+                if !shared.lock().unwrap().failed {
+                    p.inner.capture(move|frame|shared.lock().unwrap().frame=Some((key,frame)));
+                }
+            }
             last=Instant::now();
         }
     }
