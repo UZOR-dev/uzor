@@ -228,6 +228,12 @@ def proof(path, pin_file):
                 assert run("replay")["peer"]["frame"]["position"]==8
                 renewed=run("reconnect")
                 assert renewed["peer"]["frame"]["process_id"]!=cold["peer"]["frame"]["process_id"]
+                compact=run("resize",width=640,height=440)
+                assert compact["logicalSize"]==[640,440] and compact["peer"]["frame"]["seq"]==0
+                assert compact["peer"]["frame"]["process_id"]!=renewed["peer"]["frame"]["process_id"]
+                point(d,next(t["rect"] for t in compact["items"] if t["id"]=="save"))
+                assert snap("compact-save")["peer"]["frame"]["observation"]["effects"]["counts"]["save"]==1
+                d("screenshot","source=offscreen","-o",str(path/"compact.png"))
                 act(d,"launch/device")
                 act(d,"device/phone")
                 act(d,"launch/mirage")

@@ -90,7 +90,12 @@ impl Guest{
         if self.view.get().is_none() || self.popup || self.cover.get().is_some(){
             return Err("guest is not active".into());
         }
-        self.native.as_mut().ok_or("no mounted guest")?.get_mut().control(cmd)
+        self.native.as_mut().ok_or("no mounted guest")?.get_mut().control(cmd)?;
+        if cmd["action"]=="reconnect"{
+            self.view.set(None);
+            *self.output.get_mut()=Default::default();
+        }
+        Ok(())
     }
 
     pub fn peer(&self)->Value{

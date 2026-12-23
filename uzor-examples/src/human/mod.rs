@@ -613,7 +613,22 @@ impl Page for Human{
             if self.app.trackers.iter().any(|(_,t)|t.active())||self.inspect{return Err("gesture in progress".into());}
             if c["id"]=="hs/guest-control"{
                 if self.screen!=HQ || self.sys.covered(){return Err("guest is not active".into());}
-                self.guest.control(c)?;
+                if c["action"]=="resize" {
+                    if !self.guest_window(){return Err("resize needs a virtual desktop".into());}
+                    let peer=self.guest.peer();
+                    if peer["kind"]!="native" || peer["ready"]!=true || peer["pending"]!=0{
+                        return Err("wait for a verified native guest".into());
+                    }
+                    let width=c["width"].as_u64().filter(|w|(160..=8192).contains(w)).ok_or("invalid width")?;
+                    let height=c["height"].as_u64().filter(|h|(120..=8192).contains(h)).ok_or("invalid height")?;
+                    let dpr=peer["frame"]["viewport"]["dpr"].as_f64().ok_or("missing guest DPR")?;
+                    let size=[width,height].map(|n|(n as f64*dpr).round() as u64);
+                    if size[0].max(size[1])>8192 || size[0]*size[1]>8_388_608 {
+                        return Err("guest viewport exceeds frame budget".into());
+                    }
+                    self.guest.control(&json!({"action":"reconnect"}))?;
+                    self.sim=Recipe::desktop(self.recipe.left,width as u32,height as u32);
+                }else{self.guest.control(c)?;}
                 self.app.revision+=1;
                 return Ok(json!({"accepted":true,"revision":self.app.revision}));
             }
