@@ -45,7 +45,7 @@ use uzor::{CursorIcon, Rect};
 use crate::types::bus::{HostCaps, RenderInfo, WindowInput};
 use crate::types::command::{ClipboardCmd, ThemeCmd, WindowCmd};
 use crate::types::frame::WindowSurface;
-use crate::types::ids::{Revision, WindowId};
+use crate::types::ids::{Revision, Ticket, WindowId};
 use crate::types::ops::{WindowEffect, WindowOp};
 use crate::types::window::{
     ClosePolicy, CursorMode, FullscreenMode, ImePurpose, SizePx, ThemeHint, WindowCommand,
@@ -226,6 +226,8 @@ pub struct WindowEngine {
     exit_requested: bool,
     render: RenderInfo,
     queue: Vec<(WindowId, WindowCommand)>,
+    // Tickets that could not reach a host. Published independently of visual revisions.
+    unavailable: Vec<Ticket>,
     rev: Revision,
 }
 
@@ -244,6 +246,7 @@ impl WindowEngine {
             exit_requested: false,
             render: RenderInfo::default(),
             queue: Vec::new(),
+            unavailable: Vec::new(),
             rev: Revision::ZERO,
         }
     }
@@ -267,7 +270,12 @@ impl WindowEngine {
                 self.push(win, WindowCommand::ClipboardOffer(text))
             }
             WindowOp::Screenshot { win, ticket } => {
-                self.push(win, WindowCommand::Screenshot(ticket))
+                if self.windows.get(&win).is_none_or(|w| w.status == WindowStatus::Closing) {
+                    self.unavailable.push(ticket);
+                    false
+                } else {
+                    self.push(win, WindowCommand::Screenshot(ticket))
+                }
             }
             WindowOp::Shutdown => self.shutdown(),
             WindowOp::Enqueue { win, cmd } => self.push(win, cmd),
@@ -284,6 +292,10 @@ impl WindowEngine {
             self.rev.bump();
         }
         fx
+    }
+
+    pub(crate) fn unavailable_screenshots(&mut self) -> impl Iterator<Item = Ticket> + '_ {
+        self.unavailable.drain(..)
     }
 
     /// Move every queued host command out, in production order. A second
@@ -337,7 +349,13 @@ impl WindowEngine {
             if self.windows.remove(&win).is_none() {
                 return false;
             }
-            self.queue.retain(|(w, _)| *w != win);
+            self.queue.retain(|(w, cmd)| {
+                if *w != win { return true; }
+                if let WindowCommand::Screenshot(ticket) = cmd {
+                    self.unavailable.push(*ticket);
+                }
+                false
+            });
             fx.push(WindowEffect::Closed(win));
             return true;
         }
@@ -1063,8 +1081,14 @@ mod tests {
             win: W2,
             cmd: WindowCommand::RequestRedraw,
         });
+        e.apply(WindowOp::Screenshot { win: W1, ticket: Ticket(1) });
         e.apply(life(W1, WindowInput::Destroyed));
         assert_eq!(kinds(&e.drain()), vec![(2, "RequestRedraw".into())]);
+        assert_eq!(e.unavailable_screenshots().collect::<Vec<_>>(), [Ticket(1)]);
+        assert!(e.unavailable_screenshots().next().is_none());
+        e.apply(WindowOp::Cmd(WindowCmd::Close(W2)));
+        e.apply(WindowOp::Screenshot { win: W2, ticket: Ticket(2) });
+        assert_eq!(e.unavailable_screenshots().collect::<Vec<_>>(), [Ticket(2)]);
     }
 
     #[test]
@@ -1089,6 +1113,7 @@ mod tests {
         assert_eq!(e.revision(), rev);
         assert!(e.drain().is_empty());
         assert!(e.view().window(ghost).is_none());
+        assert_eq!(e.unavailable_screenshots().collect::<Vec<_>>(), [Ticket(1)]);
     }
 
     #[test]

@@ -48,6 +48,9 @@ impl<S: Spec> Kernel<S> {
         };
 
         let window_commands = self.windows.drain();
+        self.outbox.intents.extend(self.windows.unavailable_screenshots().map(|ticket| {
+            crate::Intent::Screenshot { ticket, png: Default::default() }
+        }));
         let surfaces = self.windows.view().surfaces();
         let background = clear_color(self.windows.view().tokens());
         // A fling steps every frame; a finger inside the slop needs ticks to reach its

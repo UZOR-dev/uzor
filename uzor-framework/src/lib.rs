@@ -100,7 +100,7 @@ pub use types::ids::{
     TrayItemId, WindowId,
 };
 pub use types::intent::{
-    CloseCause, DockIntent, DropIntent, Intent, OverlayIntent, TextIntent, UnhandledInput,
+    CloseCause, DockIntent, DropIntent, Intent, OverlayIntent, ScreenshotOutcome, TextIntent, UnhandledInput,
     WindowIntent,
 };
 pub use types::layout_blob::{LayoutBlob, LayoutCodecError, WindowGeometrySnapshot};

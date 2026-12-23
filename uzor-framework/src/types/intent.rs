@@ -38,11 +38,11 @@ pub enum Intent<S: Spec> {
     PasteImage(PastedImage),
     /// An app timer armed with `CadenceCmd::WakeAt` fired (CadenceEngine).
     Timer(u64),
-    /// A screenshot the app requested, as PNG bytes.
+    /// Terminal screenshot reply. See [`Self::screenshot_outcome`].
     Screenshot {
         /// The request's ticket.
         ticket: Ticket,
-        /// Encoded PNG.
+        /// Encoded PNG on success, empty on failure. Check before saving.
         png: Arc<[u8]>,
     },
     /// A tray menu entry was selected (native only).
@@ -50,6 +50,36 @@ pub enum Intent<S: Spec> {
     /// Input nothing in the framework consumed; the one place the app may add
     /// behaviour the framework does not know.
     Unhandled(UnhandledInput),
+}
+
+/// Borrowed screenshot result for clients that need to distinguish unavailable
+/// frames without changing their existing `Intent::Screenshot` pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenshotOutcome<'a> {
+    /// A frame was captured.
+    Captured {
+        /// Original request ticket.
+        ticket: Ticket,
+        /// Non-empty encoded PNG.
+        png: &'a [u8],
+    },
+    /// No usable frame was available for this request.
+    Unavailable {
+        /// Original request ticket.
+        ticket: Ticket,
+    },
+}
+
+impl<S: Spec> Intent<S> {
+    /// Return the screenshot result, or `None` for any other intent.
+    pub fn screenshot_outcome(&self) -> Option<ScreenshotOutcome<'_>> {
+        let Self::Screenshot { ticket, png } = self else { return None };
+        Some(if png.is_empty() {
+            ScreenshotOutcome::Unavailable { ticket: *ticket }
+        } else {
+            ScreenshotOutcome::Captured { ticket: *ticket, png }
+        })
+    }
 }
 
 // Manual impls: a derive would demand the bounds of the marker type `S`

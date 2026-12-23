@@ -371,6 +371,37 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         &mut self.app
     }
 
+    /// Deliver the last ticket replies directly when no further tick can run.
+    /// Shutdown callbacks cannot schedule new host work.
+    #[cfg(feature = "native-core")]
+    pub(crate) fn cancel_screenshots(&mut self, pending: impl Iterator<Item = crate::Ticket>) {
+        use crate::{HostEvent, InputEvent, Intent};
+        let mut final_replies = Vec::new();
+        self.inputs.retain(|env| {
+            if let InputEvent::Host(HostEvent::Screenshot { ticket, png }) = &env.event {
+                final_replies.push(Intent::Screenshot { ticket: *ticket, png: png.clone() });
+                return false;
+            }
+            true
+        });
+        let mut cancel = |ticket| {
+            final_replies.push(Intent::Screenshot { ticket, png: Arc::default() });
+        };
+        pending.for_each(&mut cancel);
+        self.cmds.retain(|cmd| {
+            if let AppCommand::Screenshot { ticket, .. } = cmd {
+                cancel(*ticket);
+                return false;
+            }
+            true
+        });
+        if final_replies.is_empty() { return; }
+        let snapshot = self.snap.load_full();
+        for reply in final_replies {
+            self.app.intent(reply, &mut IntentCx { view: &snapshot, out: &mut Vec::new() });
+        }
+    }
+
     #[cfg(feature = "native-core")]
     pub(crate) fn request_window_frame(&mut self, win: WindowId) {
         self.cmds.push(AppCommand::Cadence(crate::CadenceCmd::Invalidate {

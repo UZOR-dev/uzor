@@ -4,6 +4,7 @@
 //! File-system save paths (`screenshot_save_dir`, timestamps) are deleted
 //! (L-D2): the host answers `WindowCommand::Screenshot` with PNG bytes only.
 
+use std::time::{Duration, Instant};
 use uzor_render_hub::{wgpu, RenderSurface};
 
 /// Recreate `surface.target_texture` with `COPY_SRC` and `RENDER_ATTACHMENT`.
@@ -54,6 +55,17 @@ pub fn capture_screenshot_texture(
     texture: &wgpu::Texture,
     crop: Option<(u32, u32, u32, u32)>,
 ) -> Option<(Vec<u8>, u32, u32)> {
+    capture_until(device, queue, texture, crop, Instant::now() + Duration::from_secs(10))
+}
+
+pub(super) fn capture_until(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    crop: Option<(u32, u32, u32, u32)>,
+    deadline: Instant,
+) -> Option<(Vec<u8>, u32, u32)> {
+    deadline.checked_duration_since(Instant::now())?;
     let size = texture.size();
     let full_width = size.width;
     let full_height = size.height;
@@ -112,14 +124,14 @@ pub fn capture_screenshot_texture(
 
     // Wait for this copy on the presentation queue, including its preceding render
     // and blit. A bounded wait avoids spinning forever on device loss.
-    let timeout = std::time::Duration::from_secs(10);
+    let timeout = deadline.checked_duration_since(Instant::now())?;
     if let Err(e) = device.poll(wgpu::PollType::Wait {
         submission_index: Some(copy), timeout: Some(timeout),
     }) {
         log::warn!("screenshot: GPU copy unavailable: {e:?}");
         return None;
     }
-    if !matches!(rx.recv_timeout(timeout), Ok(Ok(()))) {
+    if !matches!(rx.recv_timeout(deadline.saturating_duration_since(Instant::now())), Ok(Ok(()))) {
         log::warn!("screenshot: map failed or timed out");
         return None;
     }
@@ -172,8 +184,29 @@ pub fn encode_png(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
         .map_err(|e| log::warn!("screenshot: PNG encoding failed: {e}")).ok()
 }
 
+/// A command asking for visible window contents cannot succeed on a transparent
+/// clear or a stale target with the previous physical size. Raw RGBA APIs keep
+/// their ability to capture fully transparent layers.
+pub(super) fn visible_frame(
+    rgba: &[u8], width: u32, height: u32, expected: (u32, u32),
+) -> bool {
+    (width, height) == expected
+        && (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) == Some(rgba.len())
+        && rgba.chunks_exact(4).any(|p| p[3] != 0)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_complete_nonempty_target_can_answer_a_window_ticket() {
+        let valid = [0, 0, 0, 255, 0, 0, 0, 0];
+        assert!(super::visible_frame(&valid, 2, 1, (2, 1)));
+        assert!(!super::visible_frame(&valid, 2, 1, (1, 2)));
+        assert!(!super::visible_frame(&valid[..4], 2, 1, (2, 1)));
+        assert!(!super::visible_frame(&[99, 0, 0, 0], 1, 1, (1, 1)));
+        assert!(!super::visible_frame(&[], 0, 0, (0, 0)));
+    }
+
     use super::*;
 
     #[test]

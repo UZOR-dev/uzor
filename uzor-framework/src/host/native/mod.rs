@@ -18,6 +18,7 @@
 //! (`host/web/paint.rs`). The hub was not changed.
 
 mod app_handler;
+mod capture_queue;
 mod clipboard;
 mod desktop;
 pub use desktop::DesktopShell;
