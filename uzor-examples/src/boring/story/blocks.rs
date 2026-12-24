@@ -3,6 +3,10 @@
 use super::*;
 use std::collections::{BTreeMap,BTreeSet};
 use base64::{Engine,engine::general_purpose::STANDARD};
+#[cfg(not(target_arch="wasm32"))]
+mod native;
+mod media;
+pub(in crate::boring) use media::available;
 #[cfg(target_arch="wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -65,7 +69,7 @@ pub(crate) enum Content {
         #[serde(default)] scripts:bool, fallback:String },
 }
 impl Content {
-    fn builtin_guide(&self)->bool{
+    pub(in crate::boring) fn builtin_guide(&self)->bool{
         matches!(self,Self::Web{html,scripts:true,url,..} if url.is_empty()&&
             html.replace("\r\n","\n")==include_str!("guide.html").replace("\r\n","\n"))
     }
@@ -155,7 +159,7 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum Op { Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Play,Jump,Pick,Panel,Attach,
+pub(crate) enum Op { Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Element(usize),Play,Jump,Pick,Panel,Attach,
     Body,Companion,Pin,ResetView,Numbers,RowScale,Previous,Peak,Next,FocusRange,Candle(usize),
     Lift,Shift,Detail,Trace,FloatBody,Pace,PaceDetail,Rest,Point(usize) }
 impl Op{
@@ -167,11 +171,11 @@ impl Op{
             Self::Next=>"full/next",Self::FocusRange=>"full/focus",
             Self::Lift=>"lift",Self::Shift=>"shift",Self::Detail=>"detail",Self::Trace=>"trace",Self::FloatBody=>"body",
             Self::Attach=>"attach",Self::Scrub=>"scrub",Self::Expand=>"expand",Self::Back=>"back",Self::Zoom=>"zoom",
-            Self::Close=>"close",Self::Shield=>"shield",Self::Start=>"start",Self::Guest=>"guest",
+            Self::Close=>"close",Self::Shield=>"shield",Self::Start=>"start",Self::Guest=>"guest",Self::Element(_)=>"element",
             Self::Play=>"play",Self::Jump=>"jump",Self::Pick=>"pick",Self::Panel=>"panel"}
     }
     pub fn label(self)->&'static str{
-        match self{Self::Pace|Self::PaceDetail=>"Сменить скорость",Self::Rest=>"Остановка на перевале",Self::Point(_)=>"Выбрать точку",
+        match self{Self::Element(_)=>"Элемент страницы",Self::Pace|Self::PaceDetail=>"Сменить скорость",Self::Rest=>"Остановка на перевале",Self::Point(_)=>"Выбрать точку",
             Self::Body|Self::Companion|Self::Lift=>"Перетащить или открыть двойным щелчком",
             Self::Pin=>"Закрепить или убрать боковой вид",Self::ResetView=>"Сбросить вид",
             Self::Numbers=>"Показать или скрыть числа",Self::RowScale=>"Изменить шкалу по строкам",
@@ -192,6 +196,11 @@ pub(super) struct Control{
     pub data:data::State,
     pub selected:Option<usize>,pub active:bool,pub started:Option<u64>,pub offset:u64,
     pub duration:u64,pub status:String,pub guest:Value,pub intrinsic:Option<u16>,pub paired:bool,
+    pub targets:Vec<media::Target>,
+    #[cfg(target_arch="wasm32")]
+    instance:u64,
+    #[cfg(not(target_arch="wasm32"))]
+    media:native::Media,
 }
 impl Control{
     pub fn arrival(&self,meters:u64)->String{
@@ -230,6 +239,8 @@ pub(crate) struct Runtime{
     pub(super) boxes:RefCell<BTreeMap<u16,Rect>>,
     pub(super) images:RefCell<BTreeMap<u16,Bitmap>>,
     pub(super) placements:RefCell<Vec<Value>>,
+    pub(in crate::boring) web_focus:Option<u16>,
+    pub(super) web_hover:Option<(u16,(f64,f64),bool)>,
     pub(super) tracks:RefCell<BTreeMap<u16,Rect>>,
     pub(super) view:Cell<Option<Rect>>,
     model:Vec<Block>,
@@ -282,6 +293,8 @@ impl Runtime{
         if self.model==items{return}
         let same=|id:u16|items.iter().any(|b|b.id==id&&self.model.iter().any(|old|old.id==id&&old.content==b.content));
         self.controls.retain(|id,_|same(*id));
+        self.web_hover=None;
+        if self.web_focus.is_some_and(|id|!same(id)){self.web_focus=None;}
         if self.layout_menu.is_some_and(|id|!same(id)){self.layout_menu=None;}
         if self.search.is_some_and(|(id,_)|!same(id)){self.search=None;}
         self.images.get_mut().retain(|id,_|same(*id));
@@ -314,7 +327,8 @@ impl Runtime{
         if dismiss{self.dismiss();}
         if close{self.exit_full();}
         #[cfg(target_arch="wasm32")]
-        port("model",json!({"blocks":items,"cursor":uzor_framework::automation::web_cursor_script()}));
+        port("model",json!({"blocks":items,"cursor":uzor_framework::automation::web_cursor_script(),
+            "bridge":include_str!("blocks/guest.js")}));
         self.model=items.to_vec();
     }
     pub fn state(&self,work:&Workshop,now:u64)->Value{
@@ -328,7 +342,9 @@ impl Runtime{
             json!({"id":b.id,"kind":b.content.kind(),"rect":self.boxes.borrow().get(&b.id).copied().map(rect_json),
                 "trace":trace,"lines":self.lines.borrow().get(&b.id),
                 "layout":layout::style(b).and(state).map(|c|c.layout.snapshot(self.layout_menu==Some(b.id))),
-                "views":b.supports_views(work).then_some(["inline","companion","full"]),
+                "views":if matches!(b.content,Content::Video{..}|Content::Web{..}){Some(["inline","sidebar","modal"])}
+                    else{b.supports_views(work).then_some(["inline","companion","full"])},
+                "media":state.and_then(|c|c.media_state(b)),
                 "candles":if let Content::Panel{panel,..}=b.content{
                     work.live.get(&panel).filter(|_|b.supports_views(work)).map(|l|
                         json!({"period":work.route(panel),"index":l.inspect.unwrap_or(31)}))
@@ -427,9 +443,9 @@ impl Boring{
         match &block.content{
             Content::Plot{values,..}=>c.selected=Some((u*(values.len()-1) as f64).round() as usize),
             Content::Video{src,..}=>{
-                c.offset=(u*c.duration.saturating_sub(1) as f64) as u64;
+                c.offset=((u*c.duration as f64).round() as u64).min(c.duration.saturating_sub(1));
                 c.started=None;
-                if src!="uzor:ridge"{port("seek",json!([id,c.offset]));}
+                if src!="uzor:ridge"{c.media_event(id,json!(["seek",c.offset]));}
             }
             _=>{}
         }
@@ -483,7 +499,10 @@ impl Boring{
                 }
                 rt.drawer=false;
             }
-            Op::Guest|Op::Detail=>if let Some((x,y))=p{port("tap",json!([id,x,y,op==Op::Detail]));},
+            Op::Guest|Op::Detail|Op::Element(_)=>if let Some(pos)=p{
+                rt.web_focus=Some(id);
+                rt.guest_pointer(id,pos,"tap",Value::Null,op==Op::Detail);
+            },
             Op::Start|Op::Play|Op::Pick=>{
                 let Some(c)=rt.controls.get_mut(&id)else{return};
                 if op==Op::Start{c.active=true;}
@@ -491,7 +510,7 @@ impl Boring{
                 else{
                     c.offset=c.time(self.clock);
                     c.started=if c.started.is_some(){None}else{Some(self.clock)};
-                    port("play",json!([id,c.started.is_some()]));
+                    c.media_event(id,json!(["play",c.started.is_some()]));
                 }
             }
         }
@@ -519,6 +538,7 @@ impl Boring{
         let rt=&mut self.story.blocks;
         if rt.model.is_empty(){return false}
         let hide=self.console||self.work.overlay!=Overlay::None||self.story.menu||self.story.reader.is_some()
+            ||self.panels.menu.is_some()
             ||self.mount.is_some()||self.meter.enabled;
         if hide||rt.full.is_some(){rt.placements.borrow_mut().clear();}
         // A release can open a modal after the canvas layout has been painted.
@@ -528,6 +548,11 @@ impl Boring{
         }else if rt.drawer{
             rt.placements.borrow_mut().retain(|slot|slot["side"]==true);
         }
+        if let Some(e)=self.work.doc.surfaces.iter().find(|e|e.settings.container==panels::Host::Modal){
+            rt.placements.borrow_mut().retain(|slot|matches!(e.target,panels::Target::Block(i) if slot["id"]==i));
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        if rt.sync_native(self.clock){return true}
         #[cfg(target_arch="wasm32")]
         {
             let cursor=self.take.pointer.get().map(|f|json!([f.point.x,f.point.y,f.icon.css_name(),f.size()]));
@@ -535,9 +560,11 @@ impl Boring{
                 "phantom":rt.phantom.get().map(rect_json),
                 "floating":rt.detail_rect.get().filter(|_|rt.at(Place::Window)&&!self.story.detached).map(rect_json)}));
             let mut changed=false;
-            if let Ok(rows)=serde_json::from_str::<Vec<(u16,String,u64,u64,bool,Value,Option<u16>,bool)>>(&response){
-                for (id,status,at,len,running,guest,height,paired) in rows{
+            if let Ok(rows)=serde_json::from_str::<Vec<(u16,String,u64,u64,bool,Value,Option<u16>,bool,Vec<media::Target>,u64)>>(&response){
+                for (id,status,at,len,running,guest,height,paired,targets,instance) in rows{
                     if let Some(c)=rt.controls.get_mut(&id){
+                        changed|=c.targets!=targets;
+                        c.targets=targets;c.instance=instance;
                         let height=height.map(|h|h.clamp(72,720));
                         changed|=c.status!=status||c.duration!=len||running!=c.started.is_some()||height!=c.intrinsic||paired!=c.paired||c.guest!=guest;
                         c.paired=paired;

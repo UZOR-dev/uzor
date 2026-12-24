@@ -51,6 +51,8 @@ impl Boring{
                 let block=|op|W::Story(Act::Block(i,op));
                 let data=|cmd|W::Story(Act::Data(i,false,cmd));
                 match t.kind(&w.doc){
+                    "video"=>vec![("Пуск / пауза",block(BlockOp::Play))],
+                    "web"=>vec![("Сбоку",W::Surface(t,SideView)),("Раскрыть",W::Surface(t,FullView))],
                     "trace"=>vec![("Сигналы",data(Data::Alerts)),("Приблизить",data(Data::In))],
                     "series"=>vec![("Числа",block(BlockOp::Numbers)),("По строкам",block(BlockOp::RowScale))],
                     "plot"=>vec![("Пик",block(BlockOp::Peak)),("Далее",block(BlockOp::Next))],
@@ -85,6 +87,7 @@ impl Boring{
             First|Second=>{
                 if let Some((_,a))=self.surface_tools(t).get(usize::from(op==Second)){
                     match *a{
+                        W::Story(Act::Block(id,BlockOp::Play))=>self.apply_work(W::Story(Act::Block(id,BlockOp::Play))),
                         W::Story(Act::Block(id,b))=>self.view_control(id,b),
                         _=>self.apply_work(*a),
                     }
@@ -93,7 +96,20 @@ impl Boring{
             }
             Collapse|Grip=>spec.collapsed=!spec.collapsed,
             Enlarge=>{spec.size=if spec.size==Size::Full{Size::Inline}else{Size::Full};spec.collapsed=false;}
-            Back|Home|Outside=>{spec.container=Host::Origin;spec.collapsed=false;}
+            SideView=>{
+                spec.container=if matches!(spec.container,Host::Left|Host::Right){Host::Origin}else{Host::Right};
+                spec.collapsed=false;
+            }
+            FullView if spec.container!=Host::Modal=>{
+                self.panels.restore=Some((t,spec.container));
+                spec.container=Host::Modal;spec.collapsed=false;
+            }
+            Back|Home|Outside|FullView=>{
+                spec.container=if op==Home{Host::Origin}else{
+                    self.panels.restore.filter(|v|v.0==t).map_or(Host::Origin,|v|v.1)
+                };
+                spec.collapsed=false;
+            }
         }
         if op!=Defaults{doc.assign(t,spec);}
         if let Some(modal)=doc.surfaces.iter().find(|e|e.settings.container==Host::Modal){focus=modal.target;}

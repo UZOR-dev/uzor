@@ -106,6 +106,7 @@ impl Act{
     pub fn drag(self)->bool{matches!(self,Self::Grip|Self::Move|Self::Seek|Self::Timeline|Self::Scroll|
         Self::Layout(_,layout::Action::Move|layout::Action::ChipGrip)|
         Self::Block(_,blocks::Op::Body|blocks::Op::Companion)|
+        Self::Block(_,blocks::Op::Guest|blocks::Op::Element(_)|blocks::Op::Detail)|
         Self::Data(_,_,data::Command::Cell(_)|data::Command::Row(_))|
         Self::Data(_,_,data::Command::Range|data::Command::Left|data::Command::Right)|
         Self::Block(_,blocks::Op::Scrub|blocks::Op::Trace|blocks::Op::Lift|blocks::Op::Shift))}
@@ -113,6 +114,7 @@ impl Act{
         match self{
             Self::Layout(id,cmd)=>format!("block/{id}/layout/{}",cmd.path()),
             Self::Block(id,blocks::Op::Point(n))=>format!("block/{id}/point/{n}"),
+            Self::Block(id,blocks::Op::Element(n))=>format!("block/{id}/element/{n}"),
             Self::Block(id,blocks::Op::Candle(n))=>format!("block/{id}/detail/candle/{n}"),
             Self::Data(id,detail,cmd)=>format!("block/{id}/{}{}",if detail{"detail/"}else{""},cmd.path()),
             Self::Block(id,op)=>format!("block/{id}/{}",op.key()),
@@ -231,7 +233,10 @@ impl Boring{
             let dy=cx.view.scroll().1;
             let s=&self.story;
             if dy!=0.&&s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none()&&self.panels.menu.is_none(){
-                if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.surface_modal(){
+                let guest=cx.view.raw_pointer().and_then(|p|self.over(p).map(|a|(p,a)));
+                if let Some((pos,A::Work(W::Story(Act::Block(id,op @ (blocks::Op::Guest|blocks::Op::Element(_)|blocks::Op::Detail))))))=guest{
+                    self.story.blocks.guest_pointer(id,pos,"wheel",json!(-dy),op==blocks::Op::Detail);
+                }else if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.surface_modal(){
                     let rt=&mut self.story.blocks;
                     if rt.full.is_some(){
                         rt.full_scroll=(rt.full_scroll-dy).clamp(0.,rt.full_max.get());
@@ -264,6 +269,18 @@ impl Boring{
         }
         let anchor=if child{None}else{self.story.blocks.reveal_origin.take()};
         self.frame(cx,now);
+        if !child&&!self.down{
+            let hover=cx.view.raw_pointer().and_then(|p|match self.over(p){
+                Some(A::Work(W::Story(Act::Block(id,op @ (blocks::Op::Guest|blocks::Op::Element(_)|blocks::Op::Detail)))))=>
+                    Some((id,p,op==blocks::Op::Detail)),
+                _=>None,
+            });
+            let rt=&mut self.story.blocks;
+            if rt.web_hover!=hover{
+                if let Some((id,pos,detail))=hover{rt.guest_pointer(id,pos,"move",json!(false),detail);}
+                rt.web_hover=hover;
+            }
+        }
         if !child&&!self.down{self.story.blocks.cancelled_lift=false;}
         if let Some(id)=anchor{
             let rt=&self.story.blocks;
@@ -418,6 +435,16 @@ impl Boring{
             Drag::Move{pos,..}=>(pos,false),
             Drag::End{pos,..}=>(if self.story.touch{pos}else{self.work.pointer.unwrap_or(pos)},true),
         };
+        if let Act::Block(id,op @ (blocks::Op::Guest|blocks::Op::Element(_)|blocks::Op::Detail))=act{
+            let detail=op==blocks::Op::Detail;
+            if let Drag::Start{origin,..}=ev{
+                self.story.blocks.web_focus=Some(id);
+                self.story.blocks.guest_pointer(id,origin,"down",json!(true),detail);
+            }
+            self.story.blocks.guest_pointer(id,p,if end{"up"}else{"move"},json!(!end),detail);
+            if end{self.block_click=true;self.record(A::Work(W::Story(act)));}
+            return
+        }
         if let Act::Layout(id,layout::Action::Move)=act{
             if let Some(c)=self.story.blocks.controls.get_mut(&id){c.layout.slide(p,start,end);}
             if end{self.block_click=true;self.record(A::Work(W::Story(act)));}

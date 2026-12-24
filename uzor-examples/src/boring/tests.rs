@@ -500,6 +500,48 @@ fn ade_escape_aborts_projection_before_a_late_release(){
     assert_eq!(t["blocks"]["items"][5]["guest"]["arrival"],"08:54");
 }
 #[test]
+fn ade_media_views_keep_seek_and_return_to_the_previous_container(){
+    use panels::{Op,Target,Host as Place};
+    use story::{Act,blocks::Op as Block};
+    let recipe=json!({"format":"uzor.bs.ade/1","heading":"Clip","blocks":[
+        {"id":2,"flow":"left","content":{"kind":"video","title":"Scene","src":"uzor:ridge"}},
+        {"id":3,"content":{"kind":"text","body":"A paragraph beside the frame."}}
+    ]});
+    let mut h=open(Boring::open(Some(&recipe.to_string())).unwrap());
+    let target=Target::Block(2);
+    let panel=|op|W::Surface(target,op);
+    let scrub=W::Story(Act::Block(2,Block::Scrub));
+    work(&mut h,scrub);
+    let time=|h:&Host<Boring>|page(h).thread_state()["blocks"]["items"][0]["time_ms"].as_u64().unwrap();
+    let at=time(&h);
+    assert!((5800..6200).contains(&at));
+    for (op,place) in [(Op::SideView,Place::Right),(Op::FullView,Place::Modal),(Op::Back,Place::Right),
+        (Op::SideView,Place::Origin),(Op::FullView,Place::Modal),(Op::Back,Place::Origin)]{
+        work(&mut h,panel(op));
+        assert_eq!(page(&h).work.doc.face(target).unwrap().container,place);
+        assert_eq!(time(&h),at);
+        assert_eq!(page(&h).hits.iter().filter(|(a,_)|*a==A::Work(scrub)).count(),1);
+    }
+}
+#[test]
+fn ade_web_panel_reflows_without_recreating_the_document(){
+    use panels::{Op,Target};
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let guide=app.work.thread().unwrap().blocks.iter().find(|b|b.id==5).unwrap();
+    let recipe=json!({"format":"uzor.bs.ade/1","heading":"Guide","blocks":[guide,
+        {"id":12,"content":{"kind":"text","body":"Next to the guide."}}],
+        "surfaces":[{"target":{"block":5},"settings":{"wrap":"right"}}]});
+    let mut h=open(Boring::open(Some(&recipe.to_string())).unwrap());
+    let panel=|op|W::Surface(Target::Block(5),op);
+    let change=W::Story(story::Act::Block(5,story::blocks::Op::Pace));
+    work(&mut h,change);
+    for (op,pace) in [(Op::SideView,2),(Op::FullView,0),(Op::Back,1),(Op::SideView,2)]{
+        work(&mut h,panel(op));
+        assert_eq!(page(&h).thread_state()["blocks"]["items"][0]["guest"]["pace"],pace);
+        work(&mut h,change);
+    }
+}
+#[test]
 fn ade_native_views_edit_one_itinerary_and_return_to_the_same_flow(){
     use story::{Act,blocks::Op};
     let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();

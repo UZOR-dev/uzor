@@ -1,5 +1,5 @@
 //! Portable application constructor and player. This page can also be projected
-//! into another Uzor scene. It never starts another program or owns a device.
+//! into another Uzor scene. Native media decoding uses an optional isolated worker.
 mod chrome;
 mod measure;
 pub(crate) mod story;
@@ -206,6 +206,8 @@ impl Scene for Boring{
     }
     fn label(&self,a:A)->String{
         match a{
+            A::Work(W::Story(story::Act::Block(id,story::blocks::Op::Element(n))))=>
+                self.story.blocks.element_name(id,n).unwrap_or("Элемент страницы").into(),
             A::Work(W::Surface(t,op @ (panels::Op::First|panels::Op::Second)))=>
                 self.surface_tools(t).get(usize::from(op==panels::Op::Second)).map_or(op.label(),|v|v.0).into(),
             A::Work(op)=>op.label(&self.work),
@@ -229,6 +231,9 @@ impl Scene for Boring{
         self.trackers.clear();
     }
     fn activate(&mut self,a:A){
+        if !matches!(a,A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Element(_)|story::blocks::Op::Detail)))){
+            self.story.blocks.web_focus=None;
+        }
         if let Some(target)=self.panels.owner(a){self.panels.focus=Some(target);}
         self.cancel_drag();
         match a{
@@ -350,6 +355,7 @@ impl Page for Boring{
             return false;
         }
         if self.panel_key(key){return true}
+        if self.work.overlay==Overlay::None&&self.work.typing.is_none()&&self.story.blocks.guest_key(key){return true}
         if (self.surface_modal()||self.panels.menu.is_some())&&self.work.typing.is_none()&&self.work.overlay==Overlay::None{
             return true
         }

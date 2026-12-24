@@ -22,12 +22,13 @@ struct Case{
 }
 #[derive(Default,Copy,Clone,Deserialize,PartialEq,Debug)]
 #[serde(rename_all="snake_case")]
-enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release}
+enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release,Type}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step{
     id:String,#[serde(default)] action:Action,target:Option<String>,point:Option<[f64;2]>,
     drop:Option<String>,#[serde(default)] child:bool,#[serde(default)] wait_ms:u32,
+    text:Option<String>,
     reference:Option<String>,#[serde(default)] checks:Vec<Rule>,
 }
 
@@ -84,7 +85,11 @@ impl Plan{
                     return Err("invalid step id or plan budget".into())
                 }
                 let destinations=usize::from(s.point.is_some())+usize::from(s.target.is_some())+usize::from(s.drop.is_some());
-                if (s.action==Action::Inspect&&destinations!=0)||(s.action!=Action::Inspect&&destinations!=1){
+                if (s.action==Action::Type)!=s.text.is_some()||s.text.as_ref().is_some_and(|t|
+                    t.is_empty()||t.chars().count()>96||t.chars().any(char::is_control)){
+                    return Err("type expects 1..96 printable characters".into())
+                }
+                if destinations!=usize::from(!matches!(s.action,Action::Inspect|Action::Type)){
                     return Err(format!("{} needs exactly one target, point or drop for each input",s.id))
                 }
                 for rule in &s.checks{rule.validate()?;}
@@ -200,7 +205,21 @@ impl Session{
     }
     fn act(&mut self,win:WindowId,s:&Step)->Result<(),String>{
         self.enable(win)?;
-        if s.action!=Action::Inspect{
+        if s.action==Action::Type{
+            use uzor_framework::{KeyInput,KeyState};
+            if self.held.is_some()||!self.enabled.contains(&win){return Err("typing requires a free virtual cursor".into())}
+            let text=s.text.as_deref().ok_or("missing input")?;
+            let events=text.chars().flat_map(|ch|[KeyState::Down,KeyState::Up].map(|state|{
+                InputEvent::Key(KeyInput{code:uzor::input::KeyCode::Unknown,mods:ModifierKeys::default(),
+                    text:(state==KeyState::Down).then(||ch.to_string()),state})
+            })).collect();
+            match self.call(AutoCmd::Input{win:Some(win),events})?{
+                AutoReply::InputDone{window,..} if window==win=>{
+                    self.events.push(json!({"window":win.0,"kind":"type","text":text}));
+                }
+                _=>return Err("text delivery failed".into())
+            }
+        }else if s.action!=Action::Inspect{
             if self.held.as_ref().is_some_and(|(w,_)|*w!=win){return Err("drag belongs to a different window".into())}
             let p=self.destination(s)?;
             match s.action{
@@ -223,7 +242,7 @@ impl Session{
                     if s.action==Action::Release{self.pointer(win,"up",p)?;self.held=None;}
                 }
                 Action::Hover=>self.pointer(win,"moved",p)?,
-                Action::Inspect=>unreachable!()
+                Action::Inspect|Action::Type=>unreachable!()
             }
         }
         // Give animations and pending close commands their normal tick sequence.
@@ -243,6 +262,14 @@ fn render_case(c:&Case,dir:&Path,root:&Path,seq:&mut usize,rows:&mut Vec<Value>)
         session.enable(win)?;
         if s.child&&s.target.is_some()&&(!session.page().story.detached||index==0||!c.steps[index-1].child){session.layout(win)?;}
         session.act(win,s).map_err(|why|format!("{} · {why}",s.id))?;
+        // Wait for this interaction's browser response before measuring its pixels.
+        // This pump belongs to the headless harness, never the interactive paint path.
+        let start=std::time::Instant::now();
+        while session.page().story.blocks.media_pending(){
+            if start.elapsed()>Duration::from_secs(25){return Err(format!("{} · browser response timed out",s.id))}
+            std::thread::sleep(Duration::from_millis(12));
+            session.host.advance(0.012);
+        }
         let child=s.child&&session.page().story.detached;
         let output=if child{win}else{session.main};
         let pixels=session.shot(output)?;

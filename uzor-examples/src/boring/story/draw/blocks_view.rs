@@ -5,6 +5,7 @@ use super::super::blocks::{Content,Block,Flow,Op,Runtime};
 mod data_view;
 use data_view::study;
 mod focus;
+mod media;
 
 const PAPER:&str="#191819";
 const RULE:&str="#323134";
@@ -211,7 +212,7 @@ fn place(d:&mut Draw<'_>,rt:&Runtime,id:u16,r:Rect,clip:Rect,side:bool,web:bool)
     if web{hit(d,action(id,if side{Op::Detail}else{Op::Guest}),visible);}
     rt.placements.borrow_mut().push(json!({"id":id,"side":side,"rect":rect_json(global(d,r)),"clip":rect_json(global(d,visible))}));
 }
-// A native equivalent of the bundled document only. Unrecognised HTML stays inert.
+// The built-in guide also works without a browser renderer.
 fn itinerary(d:&mut Draw<'_>,rt:&Runtime,id:u16,r:Rect,view:View){
     let Some(c)=rt.controls.get(&id)else{return};
     let wide=r.width>=535.&&r.height>=175.;
@@ -269,13 +270,16 @@ fn itinerary(d:&mut Draw<'_>,rt:&Runtime,id:u16,r:Rect,view:View){
     d.label(&label,x+22.,v,13,if hot{TEXT}else{"#ceced0"});
 }
 fn web(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,view:View){
+    caption(d,rt,b,r,view);
+    web_body(d,rt,b,r,clip,view)
+}
+fn web_body(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,view:View){
     let Content::Web{html,scripts,url,fallback,..}=&b.content else{return};
     let side=view==View::Detail;
     let paired=rt.controls.get(&b.id).is_some_and(|c|c.paired);
     let elsewhere=rt.side==Some(b.id)&&!side&&!paired;
     let ready=rt.controls.get(&b.id).is_some_and(|c|c.active);
-    let host=cfg!(target_arch="wasm32");
-    caption(d,rt,b,r,view);
+    let host=cfg!(target_arch="wasm32")||url.is_empty()&&super::super::blocks::available();
     let frame=Rect::new(r.x,r.y+36.,r.width,(r.height-36.).max(1.));
     d.c.save();d.c.clip_rect(frame.x,frame.y,frame.width,frame.height);
     if rt.controls.get(&b.id).is_some_and(|c|c.status=="uzor"){
@@ -284,7 +288,19 @@ fn web(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,view:View){
         let rect=rect_json(global(d,frame));
         rt.placements.borrow_mut().push(json!({"id":b.id,"ghost":true,"side":false,"rect":rect,"clip":rect}));
     }else if host&&ready&&!elsewhere&&view!=View::Phantom{
+        if !cfg!(target_arch="wasm32"){
+            if rt.images.borrow().contains_key(&b.id){picture(d,rt,b.id,frame);}
+            else{
+                let info=match rt.controls.get(&b.id).map(|c|c.status.as_str()){
+                    Some("renderer-limit")=>"Уже открыто четыре источника",
+                    Some("renderer-error"|"decode-error")=>"Ошибка запуска браузера",
+                    _=>"Открываю страницу…",
+                };
+                d.mid(info,frame.center_x(),frame.center_y(),13,QUIET);
+            }
+        }
         place(d,rt,b.id,frame,clip,side,true);
+        if !side{media::targets(d,rt,b.id,frame);}
     }else{
         let bottom=paragraph(d,fallback,frame.x,frame.y+2.,frame.width,MUTED);
         if host&&!elsewhere&&view!=View::Phantom{
@@ -311,13 +327,17 @@ fn motion(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
     let progress=time as f64/len.max(1) as f64;
     let frame=Rect::new(r.x,r.y+31.,r.width,r.height-66.);
     icon(d,"video",r.x,r.y+14.,QUIET);
-    title(d,b.content.title(),r.x+23.,r.y+14.,r.width-104.,14);
+    title(d,b.content.title(),r.x+23.,r.y+14.,r.width-if src=="local"{173.}else{104.},14);
     if src=="uzor:ridge"{ridge(d,frame,progress);}
-    else if cfg!(target_arch="wasm32"){
+    else if cfg!(target_arch="wasm32")||src.starts_with("data:video/")&&super::super::blocks::available(){
         place(d,rt,b.id,frame,clip,false,false);
-        if src=="local"{key(d,action(b.id,Op::Pick),Rect::new(r.right()-75.,r.y,75.,29.),"Файл…",false);}
+        if !cfg!(target_arch="wasm32")&&rt.images.borrow().contains_key(&b.id){picture(d,rt,b.id,frame);}
+        if src=="local"{key(d,action(b.id,Op::Pick),Rect::new(r.right()-145.,r.y,73.,29.),"Файл…",false);}
         if len==0{
-            d.mid(match c.status.as_str(){"error"=>"Видео недоступно","empty"=>"Выбери файл",_=>"Загрузка…"},frame.center_x(),frame.center_y(),13,QUIET);
+            d.mid(match c.status.as_str(){
+                "error"|"renderer-error"|"decode-error"=>"Видео недоступно","empty"=>"Выбери файл",
+                "renderer-limit"=>"Уже открыто четыре источника",_=>"Загрузка…"
+            },frame.center_x(),frame.center_y(),13,QUIET);
         }
     }else{d.mid("Декодирование в веб-версии",frame.center_x(),frame.center_y(),13,MUTED);}
     if len==0{return}
@@ -334,9 +354,10 @@ fn motion(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
 }
 
 impl Boring{
-    pub(in crate::boring) fn surface_figure(&self,d:&mut Draw<'_>,block:&Block,r:Rect,preview:bool,titled:bool){
+    pub(in crate::boring) fn surface_figure(&self,d:&mut Draw<'_>,block:&Block,r:Rect,preview:bool,titled:bool,host:panels::Host){
         let rt=&self.story.blocks;
         match block.content{
+            Content::Video{..}|Content::Web{..}=>self.media_figure(d,block,r,preview,host),
             Content::Trace{..}|Content::Series{..} if preview=>data_view::figure(d,rt,block,r,View::Phantom),
             Content::Trace{..}|Content::Series{..}=>data_view::surface(d,rt,block,r,titled),
             Content::Plot{..}=>chart_area(d,rt,block,r,if preview{View::Phantom}else{View::Inline}),
@@ -396,6 +417,8 @@ impl Boring{
                 let height=match block.content{
                     Content::Panel{height,..}=>height as f64,
                     Content::Plot{..}=>if narrow{155.}else{184.},
+                    Content::Video{..}=>w*9./16.+66.,
+                    Content::Web{height,..}=>36.+rt.controls.get(&id).and_then(|c|c.intrinsic).unwrap_or(height) as f64,
                     _=>data_view::height(rt,block),
                 };
                 let h=self.inline_surface(d,target,spec,Rect::new(x,y,w,height));

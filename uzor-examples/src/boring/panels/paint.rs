@@ -87,13 +87,20 @@ impl Boring{
             let mut slot=*body;
             let horizontal=host==Host::Dock||host==Host::Canvas;
             if rest&&body.width>=640.&&matches!(host,Host::Left|Host::Right){
-                let want=items.iter().map(|e|match e.settings.size{Size::Mini=>245,Size::Inline=>345,Size::Expanded=>448,Size::Full=>570}).max().unwrap() as f64;
+                let want=items.iter().map(|e|match e.settings.size{
+                    Size::Mini=>245,Size::Inline if e.target.kind(doc)=="video"=>444,
+                    Size::Inline=>345,Size::Expanded=>448,Size::Full=>570,
+                }).max().unwrap() as f64;
                 let width=want.min(body.width*0.46);
                 slot.width=width;
                 if host==Host::Left{body.x+=width+1.;}else{slot.x=body.right()-width;}
                 body.width-=width+1.;
             }else if rest{
-                let h=items.iter().map(|e|match e.settings.size{Size::Mini=>160,Size::Inline=>276,Size::Expanded=>385,Size::Full=>655}).max().unwrap() as f64;
+                let h=items.iter().map(|e|match e.settings.size{
+                    Size::Mini=>160,Size::Inline if e.target.kind(doc)=="web"=>335,
+                    Size::Inline if e.target.kind(doc)=="video"=>(body.width*9./16.+76.).ceil() as i32,
+                    Size::Inline=>276,Size::Expanded=>385,Size::Full=>655,
+                }).max().unwrap() as f64;
                 slot.height=h.min(body.height*if host==Host::Canvas{0.58}else{0.46});
                 if host==Host::Canvas{body.y+=slot.height+1.;}else{slot.y=body.bottom()-slot.height;}
                 body.height=(body.height-slot.height-1.).max(0.);
@@ -132,7 +139,11 @@ impl Boring{
     }
 
     pub(in crate::boring) fn block_surface(&self,b:&Block)->Option<(Target,Spec)>{
-        let t=Target::block(b)?;Some((t,self.work.doc.face(t)?))
+        let t=Target::block(b)?;
+        let spec=self.work.doc.face(t).or_else(||{
+            (matches!(b.content,Content::Video{..}|Content::Web{..})&&!b.content.builtin_guide()).then(Spec::default)
+        })?;
+        Some((t,spec))
     }
     pub(in crate::boring) fn inline_surface(&self,d:&mut Draw<'_>,t:Target,s:Spec,r:Rect)->f64{
         if s.container!=Host::Origin{
@@ -218,7 +229,13 @@ impl Boring{
             Size::Mini=>(352.,243.),Size::Inline=>if pop{(428.,365.)}else{(636.,492.)},
             Size::Expanded=>(825.,628.),Size::Full=>(area.width,area.height),
         };
-        let w=width.min(area.width-16.);let h=if s.collapsed{42.}else{height.min(area.height-16.)};
+        let w=width.min(area.width-16.);
+        let kind=t.kind(&self.work.doc);
+        let media=modal&&matches!(kind,"video"|"web");
+        let height=if media&&kind=="video"{
+            height.min(w*9./16.+66.+decorations(s,w)+12.)
+        }else{height};
+        let h=if s.collapsed{42.}else{height.min(area.height-16.)};
         let mut x=area.center_x()-w/2.;let mut y=area.center_y()-h/2.;
         if modal||pop{
             if modal{
@@ -242,7 +259,7 @@ impl Boring{
             }
         }
         let r=Rect::new(x.clamp(area.x+8.,(area.right()-w-8.).max(area.x+8.)),y.clamp(area.y+8.,(area.bottom()-h-8.).max(area.y+8.)),w,h);
-        let strip=if s.collapsed{0.}else{34.};
+        let strip=if s.collapsed||media{0.}else{34.};
         d.rect("#00000060",r.x-4.,r.y-2.,w+8.,h+10.,10.);
         d.rect("#222226",r.x,r.y,w,h,6.);
         hit(d,t,Shield,r);
@@ -412,8 +429,10 @@ impl Boring{
         // Scale the scene and target registration together. The original widget
         // continues to own all gestures, selection and editing.
         let z=match s.size{Size::Mini=>0.73,Size::Inline=>1.,Size::Expanded=>1.10,Size::Full=>1.20};
-        let min=match t.kind(&self.work.doc){"trace"=>if s.size==Size::Mini{165.}else{258.},"series"=>134.,"plot"=>114.,"pocket"=>240.,_=>110.};
-        let scale=(body.height/min).min(body.width/235.).min(z).max(0.25);
+        let kind=t.kind(&self.work.doc);
+        let min=match kind{"trace"=>if s.size==Size::Mini{165.}else{258.},"series"=>134.,"plot"=>114.,"pocket"=>240.,"video"=>156.,_=>110.};
+        let scale=if matches!(kind,"video"|"web")&&body.width>=235.&&body.height>=min{1.}
+            else{(body.height/min).min(body.width/235.).min(z).max(0.25)};
         let pos=global(d,body);
         d.c.save();d.c.clip_rect(body.x,body.y,body.width,body.height);d.c.translate(body.x,body.y);d.c.scale(scale,scale);
         let mut view:Draw=Surface{c:d.c,x:pos.x,y:pos.y,scale:d.scale*scale,hot:d.hot,hits:vec![],geometry:None};
@@ -425,7 +444,7 @@ impl Boring{
             },
             Target::Block(_)=>if let Some(b)=t.content(&self.work.doc){
                 let titled=matches!(s.identity,Identity::Title|Identity::Chip|Identity::Tab)||s.container.floating();
-                self.surface_figure(&mut view,b,r,preview,titled);
+                self.surface_figure(&mut view,b,r,preview,titled,s.container);
             },
         }
         view.c.restore();

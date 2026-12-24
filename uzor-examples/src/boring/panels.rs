@@ -19,7 +19,7 @@ impl Target{
     pub fn block(b:&Block)->Option<Self>{
         match b.content{
             Content::Panel{panel,..}=>Some(Self::Panel(panel)),
-            Content::Plot{..}|Content::Series{..}|Content::Trace{..}=>Some(Self::Block(b.id)),
+            Content::Plot{..}|Content::Series{..}|Content::Trace{..}|Content::Web{..}|Content::Video{..}=>Some(Self::Block(b.id)),
             _=>None,
         }
     }
@@ -131,7 +131,7 @@ impl Document{
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Op{
     Select,Menu(usize),Choose(usize,usize),Cancel,Defaults,ToggleEditor,Grip,Collapse,Move,Back,Outside,Shield,
-    First,Second,Enlarge,Home,
+    First,Second,Enlarge,Home,SideView,FullView,
 }
 impl Op{
     pub fn path(self)->String{
@@ -146,6 +146,7 @@ impl Op{
         Self::Grip=>"Перетащить или свернуть",Self::Collapse=>"Свернуть или раскрыть",
         Self::Move=>"Передвинуть окно",Self::Shield=>"Панель",Self::Back|Self::Outside|Self::Home=>"Вернуть на место",
         Self::First=>"Первое действие",Self::Second=>"Второе действие",Self::Enlarge=>"Развернуть или восстановить",
+        Self::SideView=>"Показать сбоку или вернуть в текст",Self::FullView=>"Развернуть или вернуться",
     }}
 }
 #[derive(Default)]
@@ -157,6 +158,7 @@ pub(super) struct Session{
     pub area:Cell<Option<Rect>>,
     pub scale:Cell<f64>,
     pub anchor:Cell<Option<(Target,(f64,f64))>>,
+    pub restore:Option<(Target,Host)>,
 }
 impl Session{
     pub fn owner(&self,a:A)->Option<Target>{
@@ -194,7 +196,8 @@ impl Boring{
         self.work.remember(old);
         let anchor=self.work.doc.surfaces.iter().find(|e|e.settings.container==Host::Popover)
             .and_then(|e|self.panels.anchor.get().filter(|v|v.0==e.target).or_else(||self.work.pointer.map(|p|(e.target,p))));
-        self.panels=Session{editor,focus,anchor:Cell::new(anchor),..Session::default()};
+        let restore=self.panels.restore.filter(|(t,_)|self.work.doc.face(*t).is_some_and(|s|s.container==Host::Modal));
+        self.panels=Session{editor,focus,restore,anchor:Cell::new(anchor),..Session::default()};
         self.hits.clear();
         Ok(())
     }

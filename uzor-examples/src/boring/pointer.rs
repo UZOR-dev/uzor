@@ -37,12 +37,12 @@ impl Boring{
         if self.story.blocks.full.is_some()&&!self.story.in_child{return "modal"}
         if matches!(a,A::Work(W::Surface(_,panels::Op::Menu(_)|panels::Op::Choose(..)|panels::Op::ToggleEditor|
             panels::Op::Cancel|panels::Op::Defaults))){return "editor"}
+        if matches!(a,A::Work(W::Story(story::Act::Block(_,Op::Guest|Op::Element(_)|Op::Detail)))){return "web"}
         if let Some(owner)=self.panels.owner(a){
             if let Some(spec)=self.work.doc.face(owner){return spec.container.layer()}
         }
         match a{
             A::Work(_) if self.work.overlay!=Overlay::None=>"overlay",
-            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Detail)))=>"web",
             A::Work(W::Story(story::Act::Data(_,true,_)|
                 story::Act::Block(_,Op::PaceDetail|Op::Rest|Op::Trace|Op::Point(_)|Op::Shift|Op::FloatBody|Op::Companion|Op::Candle(_))))=>{
                 match self.story.blocks.spot{
@@ -67,6 +67,8 @@ impl Boring{
             A::Work(W::Split(_,true))=>Icon::ResizeHorizontal,
             A::Work(W::Cross(_))=>Icon::Move,
             A::Work(W::Surface(_,panels::Op::Move))=>Icon::Move,
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Element(_))))=>Icon::PointingHand,
+            A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Detail)))=>Icon::Default,
             A::Work(W::Surface(_,panels::Op::Grip))=>if pressed{Icon::Grabbing}else{Icon::Grab},
             A::Work(W::Surface(_,panels::Op::Shield|panels::Op::Outside|panels::Op::Cancel))=>Icon::Default,
             A::Work(W::Split(_,false))=>Icon::ResizeVertical,
