@@ -1,8 +1,10 @@
 # Changelog
 
-All crates in the workspace share one version.
+Library releases share one version. The bundled font assets keep their own version.
 
 ## 1.5.60
+
+- Reuse the published `uzor-fonts` 1.5.59 assets. Source builds use the matching Git files.
 
 - Add the `uzor-simulation` crate with fixed-step worlds, procedural geometry and terrain.
 - Include HUS replay, Boring, Studio, 3D assembly examples and the two inspection tools.
