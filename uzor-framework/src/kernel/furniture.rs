@@ -180,10 +180,28 @@ pub(super) fn paint_dock<P: DockPanel>(
 /// A 2 px ring in `focus_ring` around the focused widget, following its
 /// declared corner radius (`InputCoordinator::set_focus_radius`), like a CSS
 /// `outline` following `border-radius`.
-pub(super) fn paint_focus_ring(render: &mut dyn RenderContext, tokens: &Tokens, ring: Option<(Rect, f64)>) {
-    let Some((rect, radius)) = ring else {
+pub(super) fn paint_focus_ring(
+    render: &mut dyn RenderContext, tokens: &Tokens, coord: &uzor::input::InputCoordinator, id: &uzor::WidgetId,
+) {
+    // Fields indicate focus with their own caret and border.
+    if coord.text_fields().field_state(id).is_some() || coord.widget_visible_rect(id).is_none() {
         return;
-    };
+    }
+    let Some(rect) = coord.widget_rect(id) else { return };
+    let clip = coord.widget_clip_rect(id);
+    // Clip the original outline. Rebuilding it around the intersection
+    // would draw a new edge across the middle of a scrolled control.
+    if let Some(r) = clip {
+        render.save();
+        render.clip_rect(r.x, r.y, r.width, r.height);
+    }
+    draw_outline(render, tokens, rect, coord.focus_radius(id));
+    if clip.is_some() {
+        render.restore();
+    }
+}
+
+fn draw_outline(render: &mut dyn RenderContext, tokens: &Tokens, rect: Rect, radius: f64) {
     if rect.width <= 0.0 || rect.height <= 0.0 {
         return;
     }
@@ -211,4 +229,25 @@ fn xywh(r: PanelRect) -> (f64, f64, f64, f64) {
 
 fn zone_preview(zone: DropZone, rect: PanelRect) -> PanelRect {
     zone.preview_rect(rect)
+}
+
+#[test]
+fn clipped_focus_outline_keeps_original_edges_and_restores_the_painter() {
+    use uzor::input::{InputCoordinator, Sense};
+    use uzor::testing::{DrawOp, RecordingRenderContext};
+    let mut c = InputCoordinator::new();
+    c.with_clip(Rect::new(0., 100., 160., 120.), |c| {
+        c.register("partial", Rect::new(20., 80., 100., 40.), Sense::FOCUSABLE);
+        c.register("hidden", Rect::new(20., 10., 100., 40.), Sense::FOCUSABLE);
+    });
+    let tokens = Tokens::builtin(uzor::tokens::BuiltinSet::Dark);
+    let mut ctx = RecordingRenderContext::new();
+    paint_focus_ring(&mut ctx, &tokens, &c, &"hidden".into());
+    assert!(ctx.ops.is_empty());
+    paint_focus_ring(&mut ctx, &tokens, &c, &"partial".into());
+    assert_eq!(ctx.ops.first(), Some(&DrawOp::Save));
+    assert!(ctx.ops.contains(&DrawOp::Rect { x: 0., y: 100., w: 160., h: 120. }));
+    assert!(ctx.ops.contains(&DrawOp::Clip));
+    assert!(ctx.ops.contains(&DrawOp::FillRect { x: 18., y: 78., w: 104., h: 2. }));
+    assert_eq!(ctx.ops.last(), Some(&DrawOp::Restore));
 }

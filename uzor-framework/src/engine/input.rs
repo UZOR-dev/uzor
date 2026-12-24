@@ -458,15 +458,15 @@ impl PerWindowInput {
         self.focus.as_ref().map(|f| &f.id)
     }
 
-    /// Tab order candidates: the active scope's members registered this
-    /// frame, in list order, without negative-`tabindex` ones.
+    /// Follow the scope's list order. Skip missing, fully clipped and
+    /// negative-`tabindex` members as in the coordinator's normal Tab order.
     fn scoped_candidates(&self) -> Option<Vec<WidgetId>> {
         let scope = self.scopes.last()?;
         Some(
             scope
                 .members
                 .iter()
-                .filter(|m| self.coord.widget_rect(m).is_some() && self.coord.tab_index(m) >= 0)
+                .filter(|m| self.coord.widget_visible_rect(m).is_some() && self.coord.tab_index(m) >= 0)
                 .cloned()
                 .collect(),
         )

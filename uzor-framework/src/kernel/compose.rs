@@ -50,7 +50,7 @@ impl<S: Spec> Kernel<S> {
         t
     }
 
-    /// Every widget registered in `win`'s last composed frame.
+    /// Geometrically visible registrations in `win`'s last composed frame.
     pub(crate) fn widget_snapshot(&self, win: WindowId) -> Vec<uzor::input::core::WidgetInfo> {
         self.input.view().coordinator(win).map(|c| c.widget_snapshot()).unwrap_or_default()
     }
@@ -298,15 +298,11 @@ impl<S: Spec> Kernel<S> {
         // has re-registered above).
         {
             // `:focus-visible`: keyboard focus only, like the browser default.
-            let ring = view.focused.as_ref().filter(|_| view.focus_visible).and_then(|id| {
-                self.input
-                    .view()
-                    .coordinator(win)
-                    // Text fields show focus with their caret / border; no ring.
-                    .filter(|c| c.text_fields().field_state(id).is_none())
-                    .and_then(|c| c.widget_rect(id).map(|r| (r, c.focus_radius(id))))
-            });
-            super::furniture::paint_focus_ring(render, &tokens, ring);
+            if let Some(id) = view.focused.as_ref().filter(|_| view.focus_visible) {
+                if let Some(coord) = self.input.view().coordinator(win) {
+                    super::furniture::paint_focus_ring(render, &tokens, coord, id);
+                }
+            }
         }
 
         #[cfg(feature = "inspector")]

@@ -87,6 +87,58 @@ fn existing_coordinator_uses_actual_stack_and_bounds() {
 }
 
 #[test]
+fn nested_input_clips_follow_scroll_without_stealing_a_captured_release() {
+    let mut host = Host::new();
+    let bounds = Rect::new(0., 0., 800., 800.);
+    host.viewport(WIN, bounds);
+    open(&mut host, WIN, "editor", OverlayKind::Modal, 800.);
+    let mut c = InputCoordinator::new();
+    let compose = |host: &Host, c: &mut InputCoordinator, y| {
+        c.begin_frame_widgets_only();
+        c.register("background", bounds, Sense::CLICK);
+        host.compose(WIN, c, |_, c, layer| {
+            c.register("header", Rect::new(20., 195., 300., 45.5), Sense::CLICK);
+            c.with_clip(Rect::new(20., 240.5, 300., 354.), |c| {
+                c.with_clip(Rect::new(50., 180., 240., 600.), |c| {
+                    c.register_on_layer("slider", Rect::new(20., y, 300., 40.), Sense::CLICK_AND_DRAG, layer);
+                    c.register("hidden", Rect::new(20., 620., 300., 40.), Sense::CLICK);
+                    c.register("far", Rect::new(20., 1490.5, 300., 40.), Sense::CLICK);
+                });
+            });
+            c.register("footer", Rect::new(20., 680., 300., 40.), Sense::CLICK);
+        });
+    };
+    compose(&host, &mut c, 210.5);
+    let slider = WidgetId::from("slider");
+    assert_eq!(c.widget_rect(&slider), Some(Rect::new(20., 210.5, 300., 40.)));
+    assert_eq!(c.widget_visible_rect(&slider), Some(Rect::new(50., 240.5, 240., 10.)));
+    assert_eq!(c.hit_test_now(60., 1500.), None);
+    assert_eq!(c.hit_test_now(60., 700.), Some(WidgetId::from("footer")));
+    for (x, y) in [(30., 245.), (60., 630.)] {
+        assert_eq!(c.hit_test_now(x, y), None);
+        let blank = host.pointer(WIN, &c, down(x, y));
+        assert!(matches!(blank.route, PointerRoute::Overlay { id: "editor", .. }));
+        assert_eq!(blank.widget, None);
+        assert_eq!(host.pointer(WIN, &c, up(x, y)).widget, None);
+        assert_eq!(host.wheel(WIN, &c, scroll(x, y)).widget, None);
+    }
+    let header = WidgetId::from("header");
+    assert_eq!(host.wheel(WIN, &c, scroll(60., 230.)).widget, Some(header.clone()));
+    assert_eq!(host.pointer(WIN, &c, down(60., 230.)).widget, Some(header.clone()));
+    assert_eq!(host.pointer(WIN, &c, up(60., 230.)).widget, Some(header.clone()));
+    assert_eq!(host.wheel(WIN, &c, scroll(60., 245.)).widget, Some(slider.clone()));
+    assert_eq!(host.pointer(WIN, &c, down(60., 245.)).widget, Some(slider.clone()));
+    compose(&host, &mut c, 150.);
+    assert_eq!(c.widget_visible_rect(&slider), None);
+    assert_eq!(host.wheel(WIN, &c, scroll(60., 230.)).widget, Some(header.clone()));
+    let moved = PointerInput::Moved { pos: Point::new(60., 230.), mods: Default::default() };
+    assert_eq!(host.pointer(WIN, &c, moved).widget, Some(slider.clone()));
+    assert_eq!(host.pointer(WIN, &c, up(60., 230.)).widget, Some(slider));
+    assert_eq!(host.capture(WIN), None);
+    assert_eq!(c.hit_test_now(60., 230.), Some(header));
+}
+
+#[test]
 fn outside_closes_just_the_child_and_never_retargets_its_release() {
     let mut host = pair();
     let mut c = InputCoordinator::new();

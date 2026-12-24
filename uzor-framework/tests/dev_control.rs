@@ -281,6 +281,48 @@ fn assert_no_activation(p: u16) {
     assert_eq!(reply["result"], json!({"clicks":[],"held":false}));
 }
 
+#[derive(Default)]
+struct ClipForm(Vec<String>);
+
+impl App for ClipForm {
+    type Spec = TS;
+    fn overlay_model(&self, _w: WindowId, id: Ov) -> OverlayModel { match id {} }
+    fn overlay_body(&mut self, _cx: &mut OverlayCx<'_, TS>) {}
+    fn intent(&mut self, _i: Intent<TS>, _cx: &mut IntentCx<'_, TS>) {}
+    fn panel(&mut self, cx: &mut PanelCx<'_, TS>) {
+        use uzor::input::Sense;
+        let layer = &cx.widgets.layer;
+        cx.widgets.coord.register_on_layer("header", Rect::new(0., 40., 300., 60.), Sense::CLICK, layer);
+        // Both logical centres overlap the header. Only a narrow corner of
+        // the first button is visible within both scroll viewports.
+        cx.widgets.coord.with_clip(Rect::new(0., 100., 300., 120.), |c| {
+            c.with_clip(Rect::new(120., 40., 200., 180.), |c| {
+                c.register_on_layer("partial", Rect::new(20., 60., 120., 52.), Sense::CLICK, layer);
+                c.register_on_layer("hidden", Rect::new(180., 60., 80., 30.), Sense::CLICK, layer);
+            });
+        });
+        self.0.extend(cx.view.clicks().iter().map(|(id, _)| id.as_str().to_owned()));
+    }
+}
+
+#[test]
+fn clipped_controls_resolve_only_visible_pixels_by_id_and_selector() {
+    let host = serve_form(ClipForm::default(), |p| {
+        assert_eq!(rpc(p, "cursor", json!({"visible":true}))["result"]["enabled"], true);
+        let tree = rpc(p, "dump-tree", json!({"widgets":true}))["result"].to_string();
+        assert!(tree.contains("partial") && !tree.contains("hidden"), "{tree}");
+        for target in [json!({"id":"hidden"}), json!({"selector":"#hidden"})] {
+            assert_eq!(err_code(p, "click", target.clone()), "not_found");
+            assert_eq!(err_code(p, "hover", target), "not_found");
+        }
+        for target in [json!({"id":"partial"}), json!({"selector":"#partial"}), json!({"x":80,"y":86})] {
+            let reply = rpc(p, "click", target);
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+    });
+    assert_eq!(host.runtime().app().0, ["partial", "partial", "header"]);
+}
+
 #[test]
 fn click_owner_replaced_at_the_same_position_requires_a_fresh_press() {
     let h = press_form(|p| {

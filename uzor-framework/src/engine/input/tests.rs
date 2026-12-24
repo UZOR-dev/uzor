@@ -642,6 +642,23 @@ fn tab_order_is_scoped_to_the_active_scope() {
 }
 
 #[test]
+fn scoped_tab_skips_clipped_members_and_keeps_partial_fields() {
+    let mut e = engine();
+    frame(&mut e, 0.5, |c| {
+        c.with_clip(Rect::new(280., 10., 150., 50.), modal_frame);
+    });
+    push(&mut e, 1.0, overlay(1), &["m1", "m2", "m3"]);
+    for (mods, target) in [(no_mods(), "m1"), (shift(), "m2"), (no_mods(), "m1")] {
+        key(&mut e, 1.1, KeyCode::Tab, mods);
+        assert_eq!(e.view().focused(W), Some(&id(target)));
+    }
+    // A later frame can expose a member without changing scope membership.
+    frame(&mut e, 1.2, modal_frame);
+    focus(&mut e, 1.3, FocusOp::Prev);
+    assert_eq!(e.view().focused(W), Some(&id("m3")));
+}
+
+#[test]
 fn tab_without_a_scope_cycles_every_focusable_widget() {
     let mut e = engine();
     frame(&mut e, 0.5, modal_frame);
