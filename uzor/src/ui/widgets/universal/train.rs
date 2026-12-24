@@ -1,6 +1,7 @@
 //! A vector passenger train. A host may draw it once or feed it a playhead.
 //! The nose and wheel contact point are the anchor, independent of car count.
 use crate::render::RenderContext;
+use super::tokens::train as palette;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Train<'a> {
@@ -14,7 +15,7 @@ pub struct Train<'a> {
 
 impl Default for Train<'_> {
     fn default() -> Self {
-        Self { cars: 4, body: "#f15936", roof: "#f9e3b1", light: "#ffbb56", stripe: "#992f25" }
+        Self { cars: 4, body: palette::BODY, roof: palette::ROOF, light: palette::LIGHT, stripe: palette::STRIPE }
     }
 }
 
@@ -38,19 +39,19 @@ impl Train<'_> {
         let mut d=Brush(c);
         for m in 0..cars {
             let x=-120.-m as f64*123.;
-            d.rect("#0e2131",x+7.,416.,103.,9.,3.);
-            for w in [17.,26.,87.,96.] {d.dot("#091c29",x+w,422.,4.);}
+            d.rect(palette::CHASSIS,x+7.,416.,103.,9.,3.);
+            for w in [17.,26.,87.,96.] {d.dot(palette::WHEEL,x+w,422.,4.);}
             if m==0 {
                 d.path(self.body,&[(x,388.),(x+75.,388.),(x+89.,391.),(x+114.,408.),
                     (x+118.,416.),(x+110.,420.),(x,420.)]);
                 d.path(self.roof,&[(x,389.),(x+76.,389.),(x+90.,394.),(x+106.,405.),(x+2.,405.)]);
-                d.path("#173249",&[(x+77.,393.),(x+87.,393.),(x+103.,403.),(x+83.,403.)]);
-                d.rect("#ffe4a0",x+103.,411.,10.,3.,1.);
+                d.path(palette::WINDSHIELD,&[(x+77.,393.),(x+87.,393.),(x+103.,403.),(x+83.,403.)]);
+                d.rect(palette::HEADLIGHT,x+103.,411.,10.,3.,1.);
             } else {
                 d.rect(self.body,x,389.,120.,31.,2.);
                 d.rect(self.roof,x,389.,120.,16.,1.);
-                d.rect("#8fa9a7",x+4.,386.,112.,3.,1.);
-                d.rect("#0f2531",x+120.,396.,3.,22.,0.);
+                d.rect(palette::TRIM,x+4.,386.,112.,3.,1.);
+                d.rect(palette::COUPLER,x+120.,396.,3.,22.,0.);
             }
             d.rect(self.stripe,x,415.,if m==0 {89.} else {120.},3.,0.);
             for n in 0..if m==0 {6} else {10} {
@@ -58,7 +59,7 @@ impl Train<'_> {
                 let slot = if m == 0 { n } else { 6 + (m - 1) * 10 + n };
                 let on = (slot * stride) % windows < lit;
                 let u=x+6.+n as f64*11.;
-                d.rect("#1c3b4b",u,394.,8.,8.,1.);
+                d.rect(palette::WINDOW,u,394.,8.,8.,1.);
                 if on {d.rect(self.light,u+1.,395.,6.,6.,0.);}
             }
         }

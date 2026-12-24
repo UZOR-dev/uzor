@@ -1,5 +1,6 @@
 use super::{Camera, Device, Hit, Layout, Rect, Simulator, State};
 use crate::render::RenderContext;
+use crate::ui::widgets::universal::tokens::DEVICE_DIM;
 
 /// Device colours and text are supplied by the presentation, including
 /// the status string. No wall clock is consulted on playback.
@@ -96,7 +97,7 @@ impl Simulator {
         draw(ctx, l);
         ctx.restore();
         if self.brightness < 1.0 || self.shade > 0.0 {
-            ctx.set_fill_color_alpha("#000000", (1.0 - self.brightness)*0.72 + self.shade*0.2);
+            ctx.set_fill_color_alpha(DEVICE_DIM, (1.0 - self.brightness)*0.72 + self.shade*0.2);
             ctx.fill_rect(r.x, r.y, r.width, r.height);
         }
         if self.shade > 0.0 {

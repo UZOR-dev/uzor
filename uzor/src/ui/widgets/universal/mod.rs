@@ -21,5 +21,6 @@ pub mod performance;
 pub mod select;
 pub mod shimmer_text;
 pub mod terminal;
+mod tokens;
 pub mod train;
 pub mod worksheet;
