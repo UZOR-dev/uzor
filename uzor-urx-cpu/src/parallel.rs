@@ -9,7 +9,7 @@
 //! one — but most UI scenes have lots of independent rects, so the
 //! parallelism wins per-frame regardless).
 
-use std::time::Instant;
+use web_time::Instant;
 
 use uzor_urx_core::math::{Affine, Rect};
 use uzor_urx_core::scene::{DrawCommand, Scene};

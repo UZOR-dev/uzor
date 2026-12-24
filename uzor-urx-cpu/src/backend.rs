@@ -1,7 +1,7 @@
 //! Top-level CPU backend — walks `Scene::commands`, dispatches to
 //! per-primitive rasterisers, emits metrics.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use uzor_urx_core::math::{Affine, BezPath, Brush, Rect};
 use uzor_urx_core::scene::{DrawCommand, Scene};
