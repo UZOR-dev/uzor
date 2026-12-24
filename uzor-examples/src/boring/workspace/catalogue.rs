@@ -17,7 +17,10 @@ fn thumb(d:&mut Draw<'_>,k:usize,r:Rect){
     if k>=22{
         let (x,y,w,h)=(r.x,r.y,r.width,r.height);
         d.rect(if k==24{"#35363c"}else{"#f4f4fa"},x,y,w,h,3.);
-        if k==22{
+        if k==25{
+            d.rect(INK,x+w*0.32,y+h/2.,w*0.36,1.,0.);
+            for t in [0.07,0.66]{d.rect("#f6cb44",x+w*t,y+h*0.17,w*0.27,h*0.66,2.);}
+        }else if k==22{
             d.rect(JADE,x,y,w,h*0.25,2.);
             d.rect("#a5e5d2",x+5.,y+h*0.38,w-10.,h*0.4,1.);
         }else{
@@ -123,10 +126,10 @@ impl Boring{
             ribbon(d,20.,24.);
             d.label("Uzor Boring",55.,33.,21,PAPER);
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
-            let headings=h>=720.;
+            let headings=h>=265.+18.*SAMPLES.len() as f64;
             let line=((h-if headings{265.}else{157.})/SAMPLES.len() as f64).clamp(18.,48.);
             let mut y=111.;
-            for i in [22,23,24,19,20,21,8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
+            for i in [22,23,25,24,19,20,21,8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
                 let item=&SAMPLES[i];
                 let heading=match i{22=>"ЖИВЫЕ МАКЕТЫ",19=>"ВСТРОЕННЫЕ ВИДЖЕТЫ",8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
                 if headings&&!heading.is_empty(){
@@ -144,7 +147,7 @@ impl Boring{
             }
             d.rect("#393b4a",16.,h-44.,side-32.,1.,0.);
             if d.hit(A::Work(W::Atlas),10.,h-42.,side-20.,41.){d.rect("#393b4a",10.,h-42.,side-20.,41.,6.);}
-            d.label("Все эскизы",21.,h-22.,14,PAPER);
+            d.label("Атлас интерфейсов",21.,h-22.,14,PAPER);
             d.end(&atlas::CASES.len().to_string(),side-21.,h-22.,14,ACCENT);
             d.label(sample.name,side+pad,25.,21,INK);
             if let Some((goal,met))=self.check_sample(){

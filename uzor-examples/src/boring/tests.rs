@@ -751,6 +751,54 @@ fn scene_map_drops_respect_ancestry_and_restore_visible_siblings(){
     }
 }
 #[test]
+fn scene_map_changes_orientation_and_stroke_without_mutating_the_tree(){
+    use scenes::Op::*;
+    let mut b=Boring::open(None).unwrap();b.browse("mind").unwrap();
+    let mut h=open(b);
+    let at=|h:&Host<Boring>,i|rect(h,A::Work(W::Scene(Node(i))));
+    let child=at(&h,1);
+    assert!(child.x>at(&h,0).right());
+    for op in [Peer,Axis,Stroke,Color,Tone(1),Strong]{work(&mut h,W::Scene(op));}
+    let s=page(&h).scene_state();
+    assert!(at(&h,2).y>at(&h,0).bottom());
+    assert_eq!(s["data"]["nodes"][2]["parent"],0);
+    assert_eq!(s["data"]["nodes"][2]["color"],1);
+    assert_eq!(s["data"]["nodes"][2]["strong"],true);
+    assert_eq!(s["data"]["stroke"],1);
+    work(&mut h,W::Scene(Color));
+    work(&mut h,W::Scene(Outside(1)));
+    assert_eq!(page(&h).scene_state()["data"],s["data"]);
+}
+#[test]
+fn scene_split_keeps_style_and_undo_restores_the_original_edge(){
+    use scenes::Op::*;
+    let mut b=Boring::open(None).unwrap();b.browse("reroute").unwrap();
+    let mut h=open(b);
+    for op in [Edge(0),Stroke,Color,Tone(2),Insert,Shape(2)]{work(&mut h,W::Scene(op));}
+    let s=page(&h).scene_state();
+    assert_eq!(s["data"]["nodes"][2]["shape"],2);
+    assert_eq!(s["data"]["edges"][0]["ends"],json!([0,2]));
+    assert_eq!(s["data"]["edges"][1]["ends"],json!([2,1]));
+    for i in 0..2{
+        assert_eq!(s["data"]["edges"][i]["color"],2);
+        assert_eq!(s["data"]["edges"][i]["stroke"],0);
+    }
+    work(&mut h,W::Scene(Undo));
+    assert_eq!(page(&h).scene_state()["data"]["edges"][0]["ends"],json!([0,1]));
+    for op in [Redo,Edge(0)]{work(&mut h,W::Scene(op));}
+    let move_end=|h:&mut Host<Boring>,i|{
+        let p=rect(h,A::Work(W::Scene(End(false))));
+        let q=rect(h,A::Work(W::Scene(Node(i))));
+        drag(h,Point::new(p.center_x(),p.center_y()),Point::new(q.center_x(),q.center_y()));
+    };
+    move_end(&mut h,0);
+    assert_eq!(page(&h).scene_state()["data"]["edges"][0]["ends"],json!([0,2]));
+    move_end(&mut h,1);
+    assert_eq!(page(&h).scene_state()["data"]["edges"][0]["ends"],json!([0,1]));
+    work(&mut h,W::Scene(Undo));
+    assert_eq!(page(&h).scene_state()["data"]["edges"][0]["ends"],json!([0,2]));
+}
+#[test]
 fn scene_menu_and_two_dialogs_have_exclusive_input(){
     use scenes::Op::*;
     let mut b=Boring::open(None).unwrap();b.browse("execution").unwrap();
@@ -1202,10 +1250,11 @@ fn public_research_index_separates_sketches_and_portable_examples(){
     let index=atlas::index();
     let rows=index.as_array().unwrap();
     assert_eq!(rows.len(),67);
-    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),10);
+    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),11);
     assert!(rows.iter().all(|v|v.get("source").is_none()&&!v["gap"].as_str().unwrap().is_empty()));
     let mut b=Boring::open(None).unwrap();
-    b.work.apply(W::Case(46),&b.jobs);
+    assert!(b.open_study("unknown").is_err());
+    b.open_study("field-pair").unwrap();
     let mut recipe=b.project();
     recipe["app"]["study"]=json!("snip");
     let restored=Boring::open(Some(&recipe.to_string())).unwrap();

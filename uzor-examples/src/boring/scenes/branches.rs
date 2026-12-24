@@ -1,7 +1,7 @@
 use super::*;
 use paint::*;
 
-const COLORS:[&str;4]=["#5624eb","#0b9186","#dc6045","#3560d8"];
+pub(super) const COLORS:[&str;6]=["#5624eb","#0b9186","#dc6045","#3560d8","#111338","#f6cb44"];
 const BOARD:&str="#f2f2f4";
 impl Branches{
     pub(super) fn children(&self,parent:usize)->Vec<usize>{
@@ -19,6 +19,7 @@ impl Branches{
             "parent":b.parent,"label":b.name,"color":b.tint,"strong":b.strong,"locked":b.locked,
             "folded":b.folded,"visible":self.visible(i)})).collect::<Vec<_>>();
         json!({"selected":self.map.selected,"nodes":nodes,"count":nodes.len(),"editing":self.edit,
+            "vertical":self.map.vertical,"stroke":self.map.stroke,
             "undo":self.past.len(),"redo":self.future.len()})
     }
     fn save(&mut self){
@@ -44,6 +45,28 @@ impl Branches{
             self.map.items[self.map.selected].name=text.trim().to_owned();
         }
     }
+    pub(super) fn shortcut(&self,key:KeyCode)->Option<Op>{
+        let i=self.map.selected;
+        let parent=self.map.items[i].parent;
+        let vertical=self.map.vertical;
+        let key=if vertical{match key{
+            KeyCode::ArrowDown=>KeyCode::ArrowRight,KeyCode::ArrowUp=>KeyCode::ArrowLeft,
+            KeyCode::ArrowRight=>KeyCode::ArrowDown,KeyCode::ArrowLeft=>KeyCode::ArrowUp,
+            _=>key
+        }}else{key};
+        Some(match key{
+            KeyCode::Tab=>Add,KeyCode::Enter=>Peer,
+            KeyCode::ArrowLeft=>Node(parent),
+            KeyCode::ArrowRight if self.map.items[i].folded=>Fold(i),
+            KeyCode::ArrowRight=>Node(*self.children(i).first()?),
+            KeyCode::ArrowDown|KeyCode::ArrowUp=>{
+                let peers=self.children(parent);
+                let at=peers.iter().position(|&id|id==i)?;
+                Node(*peers.get(if key==KeyCode::ArrowDown{at+1}else{at.checked_sub(1)?})?)
+            }
+            _=>return None,
+        })
+    }
     pub(super) fn change(&mut self,op:Op)->Option<&'static str>{
         let i=self.map.selected;
         match op{
@@ -53,7 +76,10 @@ impl Branches{
                 let Some(v)=from.pop()else{return Some("Нет действий")};
                 to.push(std::mem::replace(&mut self.map,v));
             }
-            Add=>{
+            Axis=>{self.save();self.map.vertical^=true;}
+            Stroke=>{self.save();self.map.stroke=(self.map.stroke+1)%3;}
+            Add|Peer=>{
+                let i=if op==Peer{self.map.items[i].parent}else{i};
                 if self.map.items.len()==12{return Some("На карте уже 12 идей")}
                 self.save();
                 self.map.items[i].folded=false;
@@ -68,7 +94,8 @@ impl Branches{
                 self.map.items[j].folded^=true;
                 if !self.visible(i){self.map.selected=j;}
             }
-            Color|More|Less=>{self.save();let b=&mut self.map.items[i];b.tint=(b.tint+if op==Less{3}else{1})%4;}
+            Tone(n)=>{self.save();self.map.items[i].tint=n;}
+            More|Less=>{self.save();let b=&mut self.map.items[i];b.tint=(b.tint+if op==Less{COLORS.len()-1}else{1})%COLORS.len();}
             Strong=>{self.save();self.map.items[i].strong^=true;}
             Lock=>{self.save();self.map.items[i].locked^=true;}
             Rename=>{if self.edit.is_none(){self.edit=Some(String::new());}else{self.commit();}}
@@ -88,7 +115,28 @@ impl Branches{
         span
     }
 }
-fn glyph(d:&mut Draw<'_>,r:Rect,op:Op,on:bool){
+pub(super) fn caption(d:&mut Draw<'_>,r:Rect,t:&str,size:i32,strong:bool,caret:bool,fg:&str){
+    let weight=if strong{"bold "}else{""};
+    d.c.set_font(&format!("{weight}{size}px Inter"));
+    let text=uzor::ui::css_box::ellipsize(d.c,t,(r.width-12.).max(1.));
+    let width=d.c.measure_text(&text);
+    d.c.set_text_align(uzor::render::TextAlign::Left);
+    d.c.set_text_baseline(uzor::render::TextBaseline::Middle);
+    d.c.set_fill_color(fg);d.c.fill_text(&text,r.center_x()-width/2.,r.center_y());
+    if caret{d.rect(fg,r.center_x()+width/2.+1.,r.center_y()-size as f64*0.6,1.4,size as f64*1.2,0.);}
+}
+pub(super) fn connector(d:&mut Draw<'_>,a:(f64,f64),b:(f64,f64),vertical:bool,style:usize,c:&str,weight:f64){
+    let (x,y)=((a.0+b.0)/2.,(a.1+b.1)/2.);
+    let (p,q)=if vertical{((a.0,y),(b.0,y))}else{((x,a.1),(x,b.1))};
+    match style{
+        0=>{d.c.begin_path();d.c.move_to(a.0,a.1);
+            d.c.bezier_curve_to(p.0,p.1,q.0,q.1,b.0,b.1);
+            d.c.set_stroke_color(c);d.c.set_stroke_width(weight);d.c.stroke();}
+        1=>d.path(c,&[a,p,q,b],weight),
+        _=>d.path(c,&[a,b],weight),
+    }
+}
+pub(super) fn glyph(d:&mut Draw<'_>,r:Rect,op:Op,on:bool){
     let (x,y)=(r.center_x(),r.center_y());
     let c=if on{VIOLET}else{"#141635"};
     let hot=hit(d,op,r);
@@ -97,6 +145,34 @@ fn glyph(d:&mut Draw<'_>,r:Rect,op:Op,on:bool){
         d.path(c,&pts.iter().map(|(u,v)|(x+u,y+v)).collect::<Vec<_>>(),1.7);
     };
     match op{
+        Shape(0)=>path(d,&[(-8.,-7.),(8.,-7.),(8.,7.),(-8.,7.),(-8.,-7.)]),
+        Shape(1)=>{d.dot(c,x,y,9.);d.dot(WHITE,x,y,7.);}
+        Shape(_)=>path(d,&[(0.,-10.),(10.,0.),(0.,10.),(-10.,0.),(0.,-10.)]),
+        Insert=>{
+            path(d,&[(-10.,0.),(-7.,0.)]);path(d,&[(7.,0.),(10.,0.)]);
+            path(d,&[(-5.,-5.),(5.,-5.),(5.,5.),(-5.,5.),(-5.,-5.)]);
+        }
+        Swap=>{
+            path(d,&[(-8.,-3.),(8.,-3.),(4.,-7.)]);
+            path(d,&[(8.,3.),(-8.,3.),(-4.,7.)]);
+        }
+        Peer=>{
+            path(d,&[(-8.,-7.),(-8.,5.),(-3.,5.)]);path(d,&[(-8.,-5.),(7.,-5.)]);
+            path(d,&[(0.,5.),(9.,5.)]);path(d,&[(4.5,0.5),(4.5,9.5)]);
+        }
+        Axis=>{
+            path(d,&[(-9.,0.),(-2.,0.),(-5.,-3.)]);path(d,&[(-5.,3.),(-2.,0.)]);
+            path(d,&[(1.,-9.),(1.,9.)]);for z in [-6.,0.,6.]{path(d,&[(4.,z),(if z==0.{11.}else{9.},z)]);}
+        }
+        Stroke=>{
+            d.c.begin_path();d.c.move_to(x-10.,y+4.);
+            d.c.bezier_curve_to(x-4.,y-14.,x+3.,y+14.,x+10.,y-4.);
+            d.c.set_stroke_color(c);d.c.set_stroke_width(1.9);d.c.stroke();
+        }
+        Pin=>{
+            path(d,&[(-9.,-7.),(9.,-7.),(9.,7.),(-9.,7.),(-9.,-7.)]);d.rect(c,x+3.,y-5.,4.,10.,0.);
+        }
+        Expand=>{path(d,&[(-8.,-2.),(-8.,8.),(4.,8.),(4.,5.)]);path(d,&[(-2.,2.),(8.,-8.),(8.,0.)]);path(d,&[(0.,-8.),(8.,-8.)]);}
         Tree|Fold(_)=>{
             path(d,&[(-6.,-8.),(-6.,5.),(6.,5.)]);path(d,&[(-6.,-4.),(6.,-4.)]);
             for dy in [-4.,5.]{d.rect(c,x+3.,y+dy-2.,5.,4.,1.);}
@@ -131,35 +207,34 @@ fn palette(d:&mut Draw<'_>,s:&State,v:Rect,l:&mut Layout,nodes:&[Rect;12]){
     let b=nodes[s.ideas.map.selected];
     let mini=v.width<572.;
     let sel=&s.ideas.map.items[s.ideas.map.selected];
-    let row=((v.height-22.)/10.).clamp(24.,42.);
+    let row=((v.height-36.)/10.).clamp(18.,42.);
     let w=if mini{36.}else{48.};
     let x=v.x+5.;
-    let top=(v.center_y()-row*5.7).max(v.y+5.);
-    for (n,actions) in [[Tree,Add,Zoom(true),Zoom(false),Home,Expand,Pin].as_slice(),[Undo,Redo].as_slice()].into_iter().enumerate(){
-        let band=Rect::new(x,top+n as f64*(row*7.+14.),w,row*actions.len() as f64+6.);
+    let top=(v.center_y()-row*5.95).max(v.y+5.);
+    for (n,actions) in [[Tree,Add,Peer,Zoom(true),Zoom(false),Home,Expand,Pin].as_slice(),[Undo,Redo].as_slice()].into_iter().enumerate(){
+        let band=Rect::new(x,top+n as f64*(row*8.+14.),w,row*actions.len() as f64+6.);
         shadow(d,band,5.);flat(d,band,WHITE,5.);
         for (i,&op) in actions.iter().enumerate(){
             let area=Rect::new(x+2.,band.y+3.+row*i as f64,w-4.,row);
-            if op==Expand||op==Pin{link(d,op,area,if op==Expand{"↗"}else{"◫"},INK);}
-            else{glyph(d,area,op,false);}
+            glyph(d,area,op,op==Tree&&s.tree||op==Pin&&s.pin);
         }
     }
-    let step=((v.width-w-25.)/6.).clamp(25.,52.);
-    let tx=(b.center_x()-step*3.).clamp(x+w+5.,(v.right()-step*6.-5.).max(x+w+5.));
+    let step=((v.width-w-25.)/8.).clamp(19.,51.);
+    let tx=(b.center_x()-step*4.).clamp(x+w+5.,(v.right()-step*8.-5.).max(x+w+5.));
     let low=v.y+5.;
     let high=(v.bottom()-60.).max(low);
-    let overlaps=|y:f64|nodes.iter().any(|n|n.width>0.&&n.x<tx+step*6.&&n.right()>tx&&n.y<y+59.&&n.bottom()>y-9.);
-    let ty=[b.y-114.,b.bottom()+46.,low,high].into_iter().map(|y|y.clamp(low,high))
+    let overlaps=|y:f64|nodes.iter().any(|n|n.width>0.&&n.x<tx+step*8.&&n.right()>tx&&n.y<y+59.&&n.bottom()>y-9.);
+    let ty=[b.y-115.,b.bottom()+46.,low,high].into_iter().map(|y|y.clamp(low,high))
         .find(|&y|!overlaps(y)).unwrap_or(low);
-    let tool=Rect::new(tx,ty,step*6.,step.min(50.));
+    let tool=Rect::new(tx,ty,step*8.,step.clamp(34.,51.));
     shadow(d,tool,6.);flat(d,tool,WHITE,6.);
-    for (i,op) in [Color,Strong,Rename,Fold(12),Lock,Menu].into_iter().enumerate(){
+    for (i,op) in [Color,Axis,Strong,Stroke,Rename,Fold(12),Lock,Menu].into_iter().enumerate(){
         let b=Rect::new(tx+i as f64*step,ty,step,tool.height);
-        if i>0{d.rect("#e2e4ea",b.x,ty,1.,b.height,0.);}
+        if [1,2,4,6,7].contains(&i){d.rect("#e2e4ea",b.x,ty,1.,b.height,0.);}
         match op{
-            Color=>{if hit(d,op,b){flat(d,b,"#eee9fb",5.);}d.dot(COLORS[sel.tint],b.center_x(),b.center_y(),10.);}
+            Color=>{l.popup=abs(d,b);if hit(d,op,b){flat(d,b,"#eee9fb",5.);}d.dot(COLORS[sel.tint],b.center_x(),b.center_y(),10.);}
             Menu=>menu(d,l,b,GREY),
-            _=>glyph(d,b,op,match op{Lock=>sel.locked,Strong=>sel.strong,Fold(_)=>sel.folded,Rename=>s.ideas.edit.is_some(),_=>false}),
+            _=>glyph(d,b,op,match op{Axis=>s.ideas.map.vertical,Stroke=>s.ideas.map.stroke!=0,Lock=>sel.locked,Strong=>sel.strong,Fold(_)=>sel.folded,Rename=>s.ideas.edit.is_some(),_=>false}),
         }
     }
 }
@@ -181,18 +256,24 @@ pub(super) fn board(d:&mut Draw<'_>,s:&State,r:Rect,l:&mut Layout){
     let mut loc=[(0usize,0.);12];
     let height=a.arrange(&mut loc,0,0,0.);
     let max=loc.iter().map(|p|p.0).max().unwrap_or(1).max(1);
-    let scale=((v.width-78.)/(253.+max as f64*243.)).clamp(0.47,1.)*s.zoom;
+    let vertical=a.map.vertical;
+    let scale=if vertical{
+        ((v.width-70.)/(245.*height)).min((v.height-90.)/(96.+max as f64*126.))
+    }else{(v.width-78.)/(253.+max as f64*243.)}.clamp(0.42,1.)*s.zoom;
     let stride=if max==1&&!mini{(v.width*0.286).min(335.)}else{238.*scale};
     let dy=(v.height/(height+0.6)).clamp(52.,110.)*s.zoom;
-    let origin=(v.center_x()+if mini{18.}else{-18.}-stride*max as f64/2.+s.pan.0,v.center_y()+s.pan.1);
+    let base=(v.center_x()+if mini{18.}else{-20.}+s.pan.0,v.center_y()-3.+s.pan.1);
+    let pitch=if vertical{(v.height/(max+1) as f64).min(168.)*s.zoom}else{stride};
+    let spread=if vertical{((v.width-64.)/height).min(238.)*s.zoom}else{dy};
     let mut nodes=[Rect::default();12];
     let selected=a.map.selected;
     clipped(d,v,|d|{
         let start=d.hits.len();
         for (i,&(level,at)) in loc.iter().take(a.map.items.len()).enumerate(){
             if !a.visible(i){continue}
-            let x=origin.0+level as f64*stride;
-            let y=origin.1+(at-height/2.)*dy;
+            let across=(level as f64-max as f64/2.)*pitch;
+            let along=(at-height/2.)*spread;
+            let (x,y)=if vertical{(base.0+along,base.1+across)}else{(base.0+across,base.1+along)};
             let w=if i==0{231.}else{166.}*scale;
             let h=if i==0{87.}else{50.}*scale.max(0.72);
             let b=Rect::new(x-w/2.,y-h/2.,w,h);
@@ -201,7 +282,10 @@ pub(super) fn board(d:&mut Draw<'_>,s:&State,r:Rect,l:&mut Layout){
         for (i,node) in a.map.items.iter().enumerate().skip(1){
             if nodes[i].width==0.{continue}
             let parent=nodes[node.parent];
-            wire(d,(parent.right(),parent.center_y()),(nodes[i].x,nodes[i].center_y()),COLORS[node.tint],2.4);
+            let n=nodes[i];
+            let (from,to)=if vertical{((parent.center_x(),parent.bottom()),(n.center_x(),n.y))}
+                else{((parent.right(),parent.center_y()),(n.x,n.center_y()))};
+            connector(d,from,to,vertical,a.map.stroke,COLORS[node.tint],2.4);
         }
         for (i,node) in a.map.items.iter().enumerate(){
             let b=nodes[i];if b.width==0.{continue}
@@ -214,13 +298,10 @@ pub(super) fn board(d:&mut Draw<'_>,s:&State,r:Rect,l:&mut Layout){
                 flat(d,b,if i==0{color}else{"#4789ff"},rad);
                 flat(d,b.inset(if i==0{2.6}else{1.3}),if hot{"#e6e6ff"}else{BOARD},rad);
             }else{d.rect(color,b.x,b.bottom()-2.,b.width,2.,0.);}
-            let size=(19.*scale).clamp(12.,24.) as i32;
+            let size=(20.*scale).clamp(12.,24.) as i32;
             let t=if i==selected{a.edit.as_deref().unwrap_or(&node.name)}else{&node.name};
             if s.skin==0{
-                d.c.set_font(&format!("{size}px Inter"));
-                let u=(b.center_x()-d.c.measure_text(t)/2.).max(b.x+5.);
-                fitted(d,t,u,b.center_y(),b.right()-u-4.,size,if node.strong{color}else{INK});
-                if i==selected&&a.edit.is_some(){d.rect(INK,b.x+6.,b.center_y()-10.,1.,20.,0.);}
+                caption(d,b,t,size,node.strong,i==selected&&a.edit.is_some(),INK);
             }else{
                 let h=(b.height-8.).min(37.);
                 face(d,s,Rect::new(b.x+4.,b.center_y()-h/2.,b.width-8.,h),t,color);
@@ -228,11 +309,11 @@ pub(super) fn board(d:&mut Draw<'_>,s:&State,r:Rect,l:&mut Layout){
             if node.folded{d.dot(color,b.right()-6.,b.y+6.,4.);}
             if i==selected{
                 for y in [b.y-13.,b.bottom()+13.]{d.dot("#80aaff",b.center_x(),y,2.5);}
-                let u=b.right()+21.;
-                if u<v.right()-12.&&a.children(i).is_empty(){
-                    let add=Rect::new(u-14.,b.center_y()-14.,28.,28.);
+                let (u,y)=if vertical{(b.center_x(),b.bottom()+24.)}else{(b.right()+24.,b.center_y())};
+                if u<v.right()-12.&&y<v.bottom()-12.&&a.children(i).is_empty(){
+                    let add=Rect::new(u-14.,y-14.,28.,28.);
                     let c=if hit(d,Sprout,add){VIOLET}else{"#9299ae"};
-                    d.dot(c,u,b.center_y(),12.);d.mid("+",u,b.center_y(),18,WHITE);
+                    d.dot(c,u,y,12.);d.mid("+",u,y,18,WHITE);
                 }
             }
         }
@@ -275,6 +356,6 @@ pub(super) fn inspector(d:&mut Draw<'_>,s:&State,r:Rect){
         flat(d,b,"#eef1fb",8.);link(d,op,b,t,INK);
     }
     for (j,&color) in COLORS.iter().enumerate(){
-        d.rect(color,x+j as f64*w/4.,y+211.,w/4.-5.,if j==n.tint{9.}else{3.},1.);
+        d.rect(color,x+j as f64*w/6.,y+211.,w/6.-5.,if j==n.tint{9.}else{3.},1.);
     }
 }

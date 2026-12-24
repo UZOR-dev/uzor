@@ -62,7 +62,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"note-map",group:9,title:"Связанные заметки",panes:b"g-n-",style:[0,0,1,1,2],gap:"Локальная карта"},
     Case{key:"shared-note",group:9,title:"Общая карточка",panes:b"gm-n",style:[3,0,1,0,2],gap:"Общий экземпляр"},
     Case{key:"mind",group:9,title:"Ветви идеи",panes:b"g-i-",style:[2,0,0,0,2],gap:"Совместная правка"},
-    Case{key:"reroute",group:9,title:"Маршрут связи",panes:b"g-if",style:[1,1,0,1,2],gap:"Перенос конца линии"},
+    Case{key:"reroute",group:9,title:"Маршрут связи",panes:b"g-if",style:[1,1,0,1,2],gap:"Обход препятствий и произвольные порты"},
     Case{key:"elbows",group:9,title:"Угловые линии",panes:b"g--i",style:[0,0,1,0,2],gap:"Обход препятствий"},
     Case{key:"margin",group:9,title:"Конспект на полях",panes:b"d-ng",style:[2,0,1,1,2],gap:"Рукописные пометки"},
     Case{key:"object-properties",group:10,title:"Свойства объекта",panes:b"g-if",style:[2,0,1,0,2],gap:"Свойства фигуры"},
@@ -131,7 +131,7 @@ pub(super) fn migrate(doc:&mut Value){
 impl Case{
     pub fn exercise(&self)->&'static str{
         match self.key{
-            "touch"=>"Сценарий и расшифровка","mind"=>"Управление ветвями","execution"=>"Узел и инспектор",
+            "touch"=>"Сценарий и расшифровка","mind"=>"Управление ветвями","reroute"=>"Вставка в связь","execution"=>"Узел и инспектор",
             "mini"=>"Тренд в строке","events"=>"Аннотация на оси","inline-value"=>"Вычисления в тексте",
             "daily-payments"=>"График над выпиской","field-pair"=>"Проверка полей","slope"=>"Наклон прямой",
             _=>match self.panes[0]{
@@ -172,6 +172,7 @@ impl Workshop{
         }
         let parts:&[&str]=match case.key{
             "touch"=>&["Сценарий","Условия"],"mind"=>&["Карта","Ветка"],
+            "reroute"=>&["Полотно","Выбор","Связи"],
             "execution"=>&["Схема","Свойства","Дерево"],
             "mini"=>&["Статьи","Тренд","По месяцам"],
             "events"=>&["Запросы к серверу","Аннотация","Журнал событий"],

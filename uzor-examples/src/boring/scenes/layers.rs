@@ -140,10 +140,11 @@ fn ghost(d:&mut Draw<'_>,s:&State,g:Gesture,v:Rect){
     shadow(d,b,9.);
     flat(d,b,if s.kind==Execution{"#262932f9"}else{"#fffffff9"},9.);
     let i=if let Node(i)=g.op{i}else if s.kind==Mind{s.ideas.map.selected}else{s.program.selected};
-    let name=match s.kind{Execution=>graph::NAMES[i],Mind=>&s.ideas.map.items[i].name,Touch=>s.title()};
+    let name=match s.kind{Execution=>graph::NAMES[i],Mind=>&s.ideas.map.items[i].name,Route=>s.routes.name(i),Touch=>s.title()};
     face(d,s,Rect::new(b.x+6.,b.y+6.,196.,28.),name,VIOLET);
     let msg=match s.kind{
         Execution=>format!("Сигнал  {}   ×   {}",s.program.signal,s.program.values[i]),
+        Route=>format!("Связей   {}",s.routes.degree(i)),
         Mind=>format!("Вложенных идей   {}",s.ideas.children(i).len()),
         Touch=>format!("Сценарий   {}",s.calc.ratio()),
     };
@@ -201,6 +202,34 @@ impl Boring{
             let next=Rect::new(b.right()-83.,b.y+105.,69.,36.);
             flat(d,next,"#43745e",7.);link(d,Step,next,"Шаг",WHITE);
         }
+        if let Some((op,r,_))=s.hint.filter(|(op,_,at)|self.clock.saturating_sub(*at)>=450
+            &&s.drag.is_none()&&s.menu==0&&s.depth==0&&s.picker.is_none()&&d.hot==Some(A::Work(W::Scene(*op)))){
+            let text=match op{Zoom(true)=>"Приблизить",Zoom(false)=>"Отдалить",Add=>"Ветвь · Tab",Peer=>"Соседняя ветвь · Enter",_=>op.label()};
+            d.c.set_font("12px Inter");
+            let w=d.c.measure_text(text)+20.;
+            let x=(r.center_x()-d.x-w/2.).clamp(4.,(v.width-w-4.).max(4.));
+            let y=if r.bottom()-d.y<v.height-40.{r.bottom()-d.y+5.}else{r.y-d.y-33.};
+            d.rect("#171934ed",x,y,w,28.,5.);
+            d.mid(text,x+w/2.,y+14.,12,WHITE);
+        }
         if s.menu>0{menu_stack(d,s,v);}
+        if let Some(op)=s.picker{
+            let anchor=s.layout.get().popup;
+            let count=if op==Insert{3}else{branches::COLORS.len()};
+            let step=((v.width-32.)/count as f64).min(46.);
+            let width=count as f64*step+12.;
+            let x=(anchor.center_x()-d.x-width/2.).clamp(15.,v.width-width-15.);
+            let y=if anchor.bottom()-d.y+70.<v.height{anchor.bottom()-d.y+6.}else{(anchor.y-d.y-64.).max(15.)};
+            let b=Rect::new(x,y,width,58.);
+            shield(d,v,b);panel(d,s,b);
+            for i in 0..count{
+                let cell=Rect::new(b.x+6.+i as f64*step,b.y+6.,step,46.);
+                if op==Insert{branches::glyph(d,cell,Shape(i),false);}
+                else{
+                    if hit(d,Tone(i),cell){flat(d,cell,"#ecebfa",6.);}
+                    d.dot(branches::COLORS[i],cell.center_x(),cell.center_y(),11.);
+                }
+            }
+        }
     }
 }
