@@ -50,7 +50,7 @@ struct RafDriver<S: Spec, A: App<Spec = S>> {
     raf_cb: Option<Closure<dyn FnMut(f64)>>,
     timeout_cb: Option<Closure<dyn FnMut()>>,
     raf: Option<i32>,
-    timeout: Option<i32>,
+    timeout: Option<(Seconds, i32)>,
     stopped: bool,
     needs_tick: bool,
     in_frame: Arc<AtomicBool>,
@@ -116,6 +116,29 @@ pub(super) fn now_seconds() -> Seconds {
     Seconds(if ms.is_finite() { ms / 1000.0 } else { 0.0 })
 }
 
+/// RAF and a stationary finger's timeout can be armed together. Only
+/// ordinary cadence wakes that are already due turn into an immediate RAF.
+pub(super) fn schedule(wake: Wake, hold: Option<Seconds>, now: Seconds) -> (bool, Option<Seconds>) {
+    match wake {
+        Wake::Idle => (false, hold),
+        Wake::Immediate => (true, hold),
+        Wake::At(t) if t <= now => (true, hold),
+        Wake::At(t) => (false, Some(hold.filter(|at| *at < t).unwrap_or(t))),
+    }
+}
+
+/// Optional browser hint for input queued during a long paint. Browsers
+/// without the hint still get task delivery and input-first batch routing.
+fn input_pending() -> bool {
+    let Some(window) = web_sys::window() else { return false };
+    let Ok(scheduling) = js_sys::Reflect::get(&window.navigator(), &"scheduling".into()) else { return false };
+    let Ok(method) = js_sys::Reflect::get(&scheduling, &"isInputPending".into()) else { return false };
+    let Some(check) = method.dyn_ref::<js_sys::Function>() else { return false };
+    let options = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&options, &"includeContinuous".into(), &true.into());
+    check.call1(&scheduling, &options).ok().and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
 /// Run `app` against the canvas element `canvas_id`.
 ///
 /// Returns after the first frame is scheduled. The driver stays alive for
@@ -171,7 +194,8 @@ where
     let ime = super::ime::Ime::install(&document, &canvas);
     #[cfg(feature = "a11y-dom")]
     let aria = super::aria::Aria::install(&document, &canvas);
-    let (runtime, handle) = Runtime::new(app, cfg, waker);
+    let (mut runtime, handle) = Runtime::new(app, cfg, waker);
+    runtime.use_hold_timer();
     let queue = Queue::new();
     let driver = Rc::new(RefCell::new(RafDriver {
         runtime,
@@ -216,9 +240,12 @@ where
             if let Ok(mut guard) = d.try_borrow_mut() {
                 let now = now_seconds();
                 guard.timeout = None;
-                guard
-                    .queue
-                    .push_raw(InputEvent::Timer(crate::types::bus::TimerWake { now }));
+                // Yield to input still waiting outside the Rust queue. App
+                // timers drain on the tick itself, even without the echo.
+                let due = guard.runtime.kernel().hold_deadline().is_some_and(|at| at <= now);
+                if !due || !input_pending() {
+                    guard.queue.push_raw(InputEvent::Timer(crate::types::bus::TimerWake { now }));
+                }
                 guard.ensure_scheduled();
             }
         }) as Box<dyn FnMut()>);
@@ -341,14 +368,14 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         }
         let force = self.needs_tick || kicked || dev_busy || self.runtime.take_paint_wants_tick();
         self.needs_tick = false;
-        if force {
+        let wake = if force { Wake::Immediate } else { out.wake };
+        let (raf, timeout) = schedule(wake, self.runtime.kernel().hold_deadline(), now_seconds());
+        if raf {
             self.ensure_scheduled();
-            return;
         }
-        match out.wake {
-            Wake::Immediate => self.ensure_scheduled(),
-            Wake::At(t) => self.arm_timeout(t),
-            Wake::Idle => self.disarm(),
+        match timeout {
+            Some(at) => self.arm_timeout(at),
+            None => self.cancel_timeout(),
         }
     }
 
@@ -519,7 +546,6 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         if self.stopped || self.raf.is_some() {
             return;
         }
-        self.cancel_timeout();
         let Some(window) = web_sys::window() else {
             return;
         };
@@ -534,17 +560,13 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
     }
 
     fn arm_timeout(&mut self, at: Seconds) {
-        if self.stopped {
+        if self.stopped || self.timeout.is_some_and(|(armed, _)| armed == at) {
             return;
         }
-        self.cancel_raf();
-        let now = now_seconds().get();
-        let delay = (at.get() - now) * 1000.0;
-        if !delay.is_finite() || delay <= 0.0 {
-            self.ensure_scheduled();
-            return;
-        }
-        let delay_ms = delay.min(60_000_000.0).ceil() as i32;
+        // Even an overdue hold must yield to the browser event loop.
+        // Repeated RAFs must neither consume nor postpone this timeout.
+        let delay = (at.get() - now_seconds().get()) * 1000.0;
+        let delay_ms = delay.clamp(0.0, 60_000_000.0).ceil() as i32;
         self.cancel_timeout();
         let Some(window) = web_sys::window() else {
             return;
@@ -554,7 +576,7 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         };
         let function: &js_sys::Function = cb.as_ref().unchecked_ref();
         match window.set_timeout_with_callback_and_timeout_and_arguments_0(function, delay_ms) {
-            Ok(id) => self.timeout = Some(id),
+            Ok(id) => self.timeout = Some((at, id)),
             Err(err) => log::warn!("setTimeout failed: {err:?}"),
         }
     }
@@ -581,7 +603,7 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
     }
 
     fn cancel_timeout(&mut self) {
-        if let Some(id) = self.timeout.take() {
+        if let Some((_, id)) = self.timeout.take() {
             if let Some(window) = web_sys::window() {
                 window.clear_timeout_with_handle(id);
             }
