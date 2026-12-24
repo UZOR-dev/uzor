@@ -209,6 +209,12 @@ impl<S: Spec> Kernel<S> {
         self.gesture.deadline().map(Seconds)
     }
 
+    /// A frame wake can mask an earlier timer when animation is continuous.
+    #[cfg(feature = "web")]
+    pub(crate) fn next_timer(&self) -> Option<Seconds> {
+        self.cadence.view().wheel().earliest()
+    }
+
     /// A kernel with no windows and the engines wired per the config.
     pub(crate) fn new(cfg: &KernelConfig) -> Self {
         Self {

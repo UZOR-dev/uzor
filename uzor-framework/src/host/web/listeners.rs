@@ -120,6 +120,11 @@ impl Queue {
         }
     }
 
+    /// A real event must break a pause in automatic painting immediately.
+    pub(super) fn has_input(&self) -> bool {
+        !self.events.borrow().is_empty()
+    }
+
     /// Pop the oldest stamped envelope.
     pub fn pop(&self) -> Option<InputEnvelope> {
         self.events.borrow_mut().pop_front()

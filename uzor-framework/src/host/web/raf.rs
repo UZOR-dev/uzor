@@ -119,15 +119,18 @@ pub(super) fn now_seconds() -> Seconds {
 
 // A slow paint may span an entire short tap. A zero-delay callback can
 // then run before the browser dispatches Up, even with no pending-input
-// hint. Require an on-time task after a real turn of the event loop.
+// hint. Require a timely callback or a quiet interval between tasks.
 // These intervals govern recovery only. The recognizer owns the deadline.
 const HOLD_RECHECK: Seconds = Seconds(0.100);
 const MAX_TIMER_LAG: Seconds = Seconds(0.050);
+const MAX_PAINT_PAUSE: Seconds = Seconds(0.300);
 
 #[derive(Clone, Copy)]
 struct Hold {
     deadline: Seconds,
     check: Seconds,
+    /// An independent browser turn that returned without painting.
+    quiet_since: Option<Seconds>,
 }
 
 /// One browser timeout serves two clocks. An overdue app timer still
@@ -136,6 +139,7 @@ struct Hold {
 pub(super) struct Timers {
     cadence: Option<Seconds>,
     hold: Option<Hold>,
+    resume_by: Option<Seconds>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,13 +163,43 @@ impl Timers {
                 _ if deadline > now => deadline,
                 _ => now.after(HOLD_RECHECK),
             };
-            Hold { deadline, check }
+            Hold { deadline, check, quiet_since: previous.and_then(|h| h.quiet_since) }
         });
         self.cadence = match wake {
             Wake::At(t) if t > now => Some(t),
             _ => None,
         };
         self.cadence.is_none() && !matches!(wake, Wake::Idle)
+    }
+
+    /// A follow-up paint can monopolize the event loop until the check is
+    /// already stale, on every frame. Leave room for one browser task when
+    /// a long paint ends near or beyond the deadline. The limit belongs to
+    /// this paint and cannot be extended by a late or throttled callback.
+    pub(super) fn after_paint(&mut self, start: Seconds, end: Seconds) {
+        self.resume_by = None;
+        if let Some(h) = &mut self.hold {
+            h.quiet_since = None;
+            if end.since(start) > MAX_TIMER_LAG && h.check <= end.after(HOLD_RECHECK) {
+                self.resume_by = Some(end.after(MAX_PAINT_PAUSE));
+            }
+        }
+    }
+
+    /// Keep a lightweight RAF as a backstop if the browser throttles
+    /// timeouts. Neither a RAF nor expiry of the pause delivers a hold.
+    pub(super) fn defer_frame(&mut self, now: Seconds, input: bool, timer: Option<Seconds>) -> bool {
+        if let Some(h) = &mut self.hold {
+            if input {
+                h.quiet_since = None;
+            } else if self.resume_by.is_some_and(|limit| now < limit)
+                && timer.is_none_or(|at| at > now) {
+                h.quiet_since.get_or_insert(now);
+                return true;
+            }
+        }
+        self.resume_by = None;
+        false
     }
 
     pub(super) fn next(&self) -> Option<Seconds> {
@@ -180,13 +214,24 @@ impl Timers {
         let app_due = self.cadence.is_some_and(|at| at <= now);
         if app_due {
             self.cadence = None;
+            self.resume_by = None;
         }
         if let Some(h) = &mut self.hold {
             if now >= h.check {
-                if now.since(h.check) <= MAX_TIMER_LAG && !input_pending() {
+                // A slow device can miss the punctuality window on every
+                // callback. A separate browser turn followed by a full
+                // quiet interval also lets the input queue make progress.
+                let pending = input_pending();
+                let quiet = h.quiet_since.is_some_and(|start| {
+                    let elapsed = now.since(start);
+                    (HOLD_RECHECK..=MAX_PAINT_PAUSE).contains(&elapsed)
+                });
+                if !pending && (now.since(h.check) <= MAX_TIMER_LAG || quiet) {
                     self.hold = None;
+                    self.resume_by = None;
                     return TimeoutAction::Deliver;
                 }
+                h.quiet_since = (!pending).then_some(now);
                 h.check = now.after(HOLD_RECHECK);
             }
             if app_due && now >= h.deadline {
@@ -372,6 +417,12 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         if self.stopped {
             return;
         }
+        let started = now_seconds();
+        if self.timers.hold.is_some()
+            && self.timers.defer_frame(started, self.queue.has_input(), self.runtime.kernel().next_timer()) {
+            self.ensure_scheduled();
+            return;
+        }
         self.in_frame.store(true, Ordering::Release);
         let dpr = device_pixel_ratio();
         if let Some(scale) = self.listeners.as_mut().and_then(|l| l.scale.as_mut()) {
@@ -442,7 +493,12 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         self.needs_tick = false;
         let wake = if force { Wake::Immediate } else { out.wake };
         let hold = self.runtime.kernel().hold_deadline();
-        if self.timers.schedule(wake, hold, now_seconds()) {
+        let finished = now_seconds();
+        let request_frame = self.timers.schedule(wake, hold, finished);
+        if hold.is_some() && !out.frames.is_empty() {
+            self.timers.after_paint(started, finished);
+        }
+        if request_frame {
             self.ensure_scheduled();
         }
         self.sync_timeout();

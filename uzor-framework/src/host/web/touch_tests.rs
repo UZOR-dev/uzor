@@ -30,6 +30,10 @@ struct Controls {
     clicks: Vec<String>,
     contexts: Vec<(f64, f64)>,
     gestures: Vec<Gesture>,
+    slot: Vec<Gesture>,
+    slot_clicks: usize,
+    animate: bool,
+    timers: Vec<u64>,
 }
 
 impl App for Controls {
@@ -37,6 +41,9 @@ impl App for Controls {
     fn overlay_model(&self, _: WindowId, _: ()) -> OverlayModel { OverlayModel::default() }
     fn overlay_body(&mut self, _: &mut OverlayCx<'_, Panel>) {}
     fn intent(&mut self, i: Intent<Panel>, cx: &mut IntentCx<'_, Panel>) {
+        if let Intent::Timer(token) = &i {
+            self.timers.push(*token);
+        }
         if let Intent::Window(WindowIntent::Opened { win, .. }) = i {
             crate::host::mount_canvas(cx, win, Panel);
         }
@@ -52,6 +59,13 @@ impl App for Controls {
             let rect = response.dom.rect(id).unwrap();
             assert!(rect.contains(x, y), "{id} {rect:?} must contain ({x}, {y})");
         }
+        let slot = kit::paint_slot("surface", uzor::Rect::new(0., 200., 390., 360.))
+            .paint(cx, |_, _| {});
+        self.slot.extend(slot.gestures);
+        self.slot_clicks += usize::from(slot.clicked);
+        if self.animate {
+            cx.out.request_frame();
+        }
         self.clicks.extend(response.clicked);
         self.contexts.extend(cx.view.context_click());
         self.gestures.extend(cx.view.gestures().iter().copied());
@@ -61,13 +75,17 @@ impl App for Controls {
 type Host = HeadlessHost<Panel, Controls>;
 
 fn host() -> Host {
-    let (mut h, _) = Host::new(Controls::default(), RuntimeConfig::default());
+    host_and_handle().0
+}
+
+fn host_and_handle() -> (Host, crate::Handle<Panel>) {
+    let (mut h, handle) = Host::new(Controls::default(), RuntimeConfig::default());
     h.runtime_mut().use_hold_timer();
     let win = h.open_window(SizePx::new(390, 844), 1.);
     assert_eq!(win, WindowId::FIRST);
     assert!(h.runtime_mut().presentation_cursor(win, Some(true)).0);
     h.advance(0.0);
-    h
+    (h, handle)
 }
 
 fn edge(h: &mut Host, kind: &str, id: u64, p: (f64, f64), stamp_ms: f64, received_ms: f64) {
@@ -433,4 +451,164 @@ fn a_queued_release_beats_the_hold_timer_in_either_order() {
         assert!(app.contexts.is_empty());
         assert_eq!(h.runtime().kernel().hold_deadline(), None);
     }
+}
+
+#[test]
+fn continuous_slow_paints_yield_for_a_stationary_captured_hold_before_move() {
+    use super::raf::{TimeoutAction, Timers};
+    // With uninterrupted painting the second pass ends beyond the
+    // confirmation window and the driver would keep moving the deadline.
+    for (down, stamp, start, end, next, next_end, callback) in [
+        (4., 6.2, 6.2, 406.9, 408., 835.1, 502.),
+        (3.9, 6.5, 6.7, 1034., 1035.2, 2095.1, 1193.2),
+        (32.2, 30.1, 35.6, 1207.4, 1222.6, 2978.2, 1377.6),
+    ] {
+        let at = |ms| Seconds::from_millis(1000. + ms);
+        let mut h = host();
+        h.runtime_mut().app_mut().animate = true;
+        let mut timers = Timers::default();
+        let p = (126., 356.);
+        edge(&mut h, "touchstart", 1, p, 1000., 1000. + down);
+        h.advance(at(stamp).get());
+        let deadline = h.runtime().kernel().hold_deadline();
+        assert_eq!(deadline, Some(at(500.)));
+        assert!(h.runtime_mut().take_paint_wants_tick());
+        assert!(timers.schedule(crate::Wake::Immediate, deadline, at(end)));
+        timers.after_paint(at(start), at(end));
+        let check = timers.next().unwrap();
+        assert!(at(next_end).since(check) > Seconds(0.050));
+        // The real second paint would cover the callback. Keep only a
+        // lightweight frame until a timer or an input edge can run.
+        assert!(timers.defer_frame(at(next), false, None));
+        assert!(timers.defer_frame(at(next + 17.), false, None));
+        assert_eq!(timers.next(), Some(check));
+        assert!(h.runtime().app().slot.is_empty());
+        assert_eq!(timers.fire(at(callback), || false), TimeoutAction::Deliver);
+        assert!(!timers.defer_frame(at(callback + 1.), true, None));
+        wake(&mut h, at(callback).get());
+        h.advance((callback + 1. - stamp) / 1000.);
+        let app = h.runtime().app();
+        assert!(matches!(app.slot.as_slice(), [Gesture::LongPress { .. }]), "{:?}", app.slot);
+        assert!(app.contexts.is_empty());
+        let moved = (191., 408.);
+        edge(&mut h, "touchmove", 1, moved, 1040. + callback, 1041. + callback);
+        h.advance(0.05);
+        edge(&mut h, "touchend", 1, moved, 1080. + callback, 1081. + callback);
+        h.advance(0.05);
+        let app = h.runtime().app();
+        assert!(app.slot.iter().any(|g| matches!(g, Gesture::LongPressDrag { .. })));
+        assert!(app.slot.iter().any(|g| matches!(g, Gesture::LongPressEnd { .. })));
+        assert_eq!(app.slot.iter().filter(|g| matches!(g, Gesture::LongPress { .. })).count(), 1);
+        assert_eq!(app.slot_clicks, 0);
+    }
+}
+
+#[test]
+fn queued_touch_breaks_the_pause_and_keeps_its_physical_time() {
+    use super::raf::Timers;
+    for kind in ["touchend", "touchmove", "touchcancel", "touchstart"] {
+        let mut h = host();
+        let mut timers = Timers::default();
+        let win = WindowId::FIRST;
+        edge(&mut h, "touchstart", 1, (40., 70.), 1000., 1015.3);
+        h.advance(1.0141);
+        let deadline = h.runtime().kernel().hold_deadline();
+        timers.schedule(crate::Wake::Immediate, deadline, Seconds(2.021));
+        timers.after_paint(Seconds(1.0169), Seconds(2.021));
+        let q = Queue::new();
+        q.bind_window(win);
+        assert!(timers.defer_frame(Seconds(2.033), q.has_input(), None));
+        let id = if kind == "touchstart" { 2 } else { 1 };
+        let x = if kind == "touchend" { 40. } else { 110. };
+        q.push_touch(touch_from_local(kind, id, x, 70.).unwrap(), 1016., Seconds(2.060));
+        assert!(!timers.defer_frame(Seconds(2.061), q.has_input(), None));
+        let env = q.pop().unwrap();
+        h.runtime_mut().note_automation_input(win, &env.event);
+        h.runtime_mut().push_input(env);
+        h.advance(2.061 - 1.0141);
+        h.advance(0.017);
+        assert_eq!(h.runtime().kernel().hold_deadline(), None);
+        let app = h.runtime().app();
+        assert!(app.contexts.is_empty(), "{kind}");
+        assert_eq!(app.clicks.len(), usize::from(kind == "touchend"), "{kind}");
+        assert!(!app.gestures.iter().any(|g| matches!(g, Gesture::LongPress { .. })));
+    }
+}
+
+#[test]
+fn animation_cannot_hide_a_due_app_timer_during_a_hold_pause() {
+    use super::raf::Timers;
+    let (mut h, handle) = host_and_handle();
+    let at = Seconds(2.08);
+    handle.dispatch(crate::AppCommand::Cadence(crate::CadenceCmd::WakeAt { token: 7, at })).unwrap();
+    edge(&mut h, "touchstart", 1, (40., 70.), 1000., 1004.);
+    h.advance(1.007);
+    let mut timers = Timers::default();
+    let kernel = h.runtime().kernel();
+    assert_eq!(kernel.next_timer(), Some(at));
+    timers.schedule(crate::Wake::Immediate, kernel.hold_deadline(), Seconds(2.034));
+    timers.after_paint(Seconds(1.007), Seconds(2.034));
+    assert!(timers.defer_frame(Seconds(2.05), false, kernel.next_timer()));
+    assert!(!timers.defer_frame(at, false, kernel.next_timer()));
+    h.advance(1.078);
+    assert_eq!(h.runtime().app().timers, [7]);
+    assert!(h.runtime().app().contexts.is_empty());
+}
+
+#[test]
+fn throttled_timeouts_cannot_freeze_paint_or_create_phantom_holds() {
+    use super::raf::{TimeoutAction, Timers};
+    let mut timers = Timers::default();
+    let deadline = Some(Seconds(0.5));
+    timers.schedule(crate::Wake::Immediate, deadline, Seconds(1.));
+    timers.after_paint(Seconds(0.010), Seconds(1.));
+    assert!(timers.defer_frame(Seconds(1.020), false, None));
+    // A pending edge prevents confirmation even after a quiet turn.
+    assert_eq!(timers.fire(Seconds(1.170), || true), TimeoutAction::Wait);
+    assert!(timers.defer_frame(Seconds(1.180), false, None));
+    // A retry never extends this paint's pause. A background gap alone
+    // cannot confirm a hold on return to the foreground.
+    assert!(!timers.defer_frame(Seconds(1.301), false, None));
+    assert_eq!(timers.fire(Seconds(4.), || false), TimeoutAction::Wait);
+    assert!(!timers.defer_frame(Seconds(4.01), false, None));
+    // Two separate tasks with no painting in between allow recovery
+    // even when both callbacks miss their targets by more than 50 ms.
+    assert_eq!(timers.fire(Seconds(4.220), || false), TimeoutAction::Deliver);
+}
+
+#[test]
+fn intervening_paint_invalidates_a_quiet_turn_and_fast_frames_do_not_pause() {
+    use super::raf::{TimeoutAction, Timers};
+    let mut timers = Timers::default();
+    let deadline = Some(Seconds(0.5));
+    timers.schedule(crate::Wake::Immediate, deadline, Seconds(0.46));
+    timers.after_paint(Seconds(0.45), Seconds(0.46));
+    assert!(!timers.defer_frame(Seconds(0.47), false, None));
+    assert_eq!(timers.fire(Seconds(0.69), || false), TimeoutAction::Wait);
+    timers.schedule(crate::Wake::Immediate, deadline, Seconds(0.78));
+    timers.after_paint(Seconds(0.71), Seconds(0.78));
+    assert_eq!(timers.fire(Seconds(0.86), || false), TimeoutAction::Wait);
+}
+
+#[test]
+fn eighty_ms_frames_cannot_keep_replacing_the_hundred_ms_recheck() {
+    use super::raf::{TimeoutAction, Timers};
+    let mut timers = Timers::default();
+    let deadline = Some(Seconds(0.5));
+    // At 80 ms per frame the first overrun is 560 - 500 = 60 ms.
+    // Every two more frames would miss a 100 ms retry by 60 ms again.
+    let mut paints = 0;
+    for frame in 0..12 {
+        let start = Seconds::from_millis(frame as f64 * 80.);
+        if timers.defer_frame(start, false, None) {
+            break;
+        }
+        let end = start.after(Seconds(0.080));
+        timers.schedule(crate::Wake::Immediate, deadline, end);
+        timers.after_paint(start, end);
+        paints += 1;
+    }
+    assert!(paints <= 6, "painted through the original deadline");
+    assert_eq!(timers.next(), deadline);
+    assert_eq!(timers.fire(Seconds(0.502), || false), TimeoutAction::Deliver);
 }
