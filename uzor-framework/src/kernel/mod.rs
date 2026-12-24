@@ -149,6 +149,9 @@ pub(crate) struct Kernel<S: Spec> {
     touch_wheel: bool,
     /// Last frame clock for idle holds and inertia, shared by settle passes.
     touch_clock: Option<f64>,
+    /// Hosts with an independent timer can keep painting while a touch
+    /// release is still waiting in the platform input queue.
+    timer_holds: bool,
     /// The last pointer input came from a finger (CSS `pointer: coarse`); a mouse
     /// move turns it off again. Starts on for iOS / Android builds.
     coarse_pointer: bool,
@@ -196,6 +199,16 @@ pub(crate) enum TouchMode {
 }
 
 impl<S: Spec> Kernel<S> {
+    #[cfg(feature = "web")]
+    pub(crate) fn use_hold_timer(&mut self) {
+        self.timer_holds = true;
+    }
+
+    #[cfg(feature = "web")]
+    pub(crate) fn hold_deadline(&self) -> Option<Seconds> {
+        self.gesture.deadline().map(Seconds)
+    }
+
     /// A kernel with no windows and the engines wired per the config.
     pub(crate) fn new(cfg: &KernelConfig) -> Self {
         Self {
@@ -226,6 +239,7 @@ impl<S: Spec> Kernel<S> {
             fling: None,
             touch_wheel: false,
             touch_clock: None,
+            timer_holds: false,
             coarse_pointer: cfg!(any(target_os = "ios", target_os = "android")),
             gestures: VecMap::new(),
             touch_capture: None,

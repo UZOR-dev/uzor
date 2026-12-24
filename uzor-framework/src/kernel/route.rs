@@ -91,6 +91,7 @@ impl<S: Spec> Kernel<S> {
             self.step_fling(now);
         }
         let mut had_touch = false;
+        let mut hold_time = (!self.timer_holds && first_pass).then_some(now);
         for env in inputs.drain(..) {
             self.trace.clear();
             let win = env.window;
@@ -136,6 +137,11 @@ impl<S: Spec> Kernel<S> {
                 InputEvent::Drop(input) => self.route_drop(now, win, input),
                 // Lifecycle and host facts are phase 2's; the wheel drains
                 // by clock in phase 4a regardless of the wake echo.
+                InputEvent::Timer(wake) if self.timer_holds && self.touch_win == Some(win) => {
+                    // A wake can precede a queued release in the very same
+                    // batch. Only a stationary contact may consume it.
+                    hold_time = Some(wake.now);
+                }
                 InputEvent::Window(_) | InputEvent::Host(_) | InputEvent::Timer(_) => {}
                 InputEvent::Touch(t) => {
                     had_touch = true;
@@ -150,8 +156,8 @@ impl<S: Spec> Kernel<S> {
             self.finish_input(win, diagnostic);
             self.trace_max = self.trace_max.max(self.trace.len());
         }
-        if first_pass && !had_touch {
-            self.poll_long_press(now, now.get());
+        if let Some(t) = hold_time.filter(|_| !had_touch) {
+            self.poll_long_press(now, t.get());
         }
     }
 

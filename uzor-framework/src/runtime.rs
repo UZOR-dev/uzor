@@ -147,6 +147,12 @@ impl<S: Spec, A: App<Spec = S>> Runtime<S, A> {
         (runtime, handle)
     }
 
+    /// The browser sends TimerWake independently of animation frames.
+    #[cfg(feature = "web")]
+    pub(crate) fn use_hold_timer(&mut self) {
+        self.kernel.use_hold_timer();
+    }
+
     /// Feed one host input event; the next tick routes it.
     pub fn push_input(&mut self, input: InputEnvelope) {
         self.inputs.push(input);

@@ -53,11 +53,11 @@ impl<S: Spec> Kernel<S> {
         }));
         let surfaces = self.windows.view().surfaces();
         let background = clear_color(self.windows.view().tokens());
-        // A fling steps every frame; a finger inside the slop needs ticks to reach its
-        // long-press deadline.
+        // A browser arms a separate timeout for a stationary contact.
+        // Frame-driven hosts keep ticking until the deadline.
         let animating = !self.anim.view().animating_windows().is_empty()
             || self.fling.is_some()
-            || self.gesture.deadline().is_some();
+            || (!self.timer_holds && self.gesture.deadline().is_some());
         let tick_view = CadenceTickView::new(&surfaces, background, animating);
         let frames = self.cadence.frames(now, &tick_view);
         let wake = self.cadence.next_wake(now, &tick_view);
