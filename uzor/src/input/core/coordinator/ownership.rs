@@ -71,7 +71,8 @@ impl InputCoordinator {
 
     fn owner_at(&self, pos: Option<Pos>) -> Option<PointerRegistration> {
         if let Some(id) = &self.cook.grabbed {
-            return self.widgets.iter().rev().find(|w| &w.id == id).map(PointerRegistration::new);
+            return self.widgets.iter().rev().find(|w| &w.id == id && w.accepts_grab_click(pos))
+                .map(PointerRegistration::new);
         }
         let (x, y) = pos?;
         let local = self.hit_test_at(x, y);
@@ -79,9 +80,8 @@ impl InputCoordinator {
         // an explicit cover or a higher layer at the point.
         // A non-modal embedded surface also owns its blank interior.
         // Match hit_test_now so a scoped widget behind it cannot activate.
-        let barrier = self.surface_at(x, y).is_some()
+        let barrier = self.covers_regions(x, y)
             || self.layers.iter().any(|l| l.modal)
-            || self.occluders.iter().any(|o| o.rect.contains(x, y))
             || local.is_some_and(|w| self.layers.iter().any(|l| l.id == w.layer && (l.z_order > 0 || l.opaque)));
         if !barrier {
             for region in self.scoped_regions.iter().rev() {
@@ -109,7 +109,18 @@ impl InputCoordinator {
             coord = &region.coordinator;
         }
         let widget = coord.widgets.iter().rev().find(|w| owner.matches(w))?;
-        Some(origin.is_some_and(|(x, y)| widget.rect.contains(x, y)))
+        // Losing the viewport invalidates click eligibility even when
+        // scrolling also moved the original rectangle off the press point.
+        Some(widget.visible_rect().is_none() || origin.is_some_and(|(x, y)| {
+            widget.rect.contains(x, y) || !widget.clip.contains(x, y)
+        }))
+    }
+
+    // Revealing a clipped widget under an already held pointer is not a
+    // drag start. Active drags keep their separate update and release path.
+    pub(super) fn owns_drag_start(&self, w: &RegisteredWidget) -> bool {
+        self.ownership.held.as_ref().is_some_and(|p| p.eligible
+            && p.owner.as_ref().is_some_and(|o| o.scopes.is_empty() && o.matches(w)))
     }
 
     /// An upstream router observed a miss or a different delivery target.
@@ -177,6 +188,9 @@ impl InputCoordinator {
                 }
                 _ => {}
             }
+            if !press.eligible || press.owner.is_none() {
+                self.widget_state.hover.set_press_origin(None);
+            }
             if let Some(owner) = press.owner.as_ref().filter(|o| text_permitted && o.sense.text) {
                 result.text_scope = owner.scopes.last().cloned();
                 if result.text_scope.is_none() {
@@ -206,7 +220,11 @@ impl InputCoordinator {
             result.scope = owner.scopes.last().cloned();
             if result.scope.is_none() {
                 result.slot = self.widgets.iter().rposition(|w| {
-                    owner.matches(w) && (self.cook.grabbed.is_some() || pos.is_some_and(|(x,y)| w.rect.contains(x,y)))
+                    owner.matches(w) && if self.cook.grabbed.is_some() {
+                        w.accepts_grab_click(pos)
+                    } else {
+                        pos.is_some_and(|(x, y)| w.contains(x, y))
+                    }
                 });
             }
         }

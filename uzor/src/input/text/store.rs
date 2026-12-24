@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::types::WidgetId;
+use crate::input::core::coordinator::Clip;
 use crate::input::keyboard::keyboard::KeyPress;
 use super::selection::{char_from_x as cursor_from_x, char_index_at_x, word_left, word_right, TextSelection};
 
@@ -172,6 +173,8 @@ pub struct TextFieldState {
     pub selection_start: Option<usize>,
     /// Last rendered bounding rect `(x, y, width, height)`.
     pub last_rect: Option<(f64, f64, f64, f64)>,
+    /// Constrain geometric drag starts without moving character positions.
+    pub(in crate::input) hit_clip: Clip,
     /// X positions of char boundaries (length = char_count + 1).
     pub last_char_positions: Vec<f64>,
     /// Multiline fields ([`TextFieldStore::update_field_lines`]): the top y of the line
@@ -218,6 +221,7 @@ impl TextFieldState {
             cursor: 0,
             selection_start: None,
             last_rect: None,
+            hit_clip: Clip::Unbounded,
             last_char_positions: Vec::new(),
             last_char_tops: Vec::new(),
             last_line_h: 0.0,
@@ -944,7 +948,7 @@ impl TextFieldStore {
     /// previous one).
     fn hit_test_field_rect(&self, x: f64, y: f64) -> Option<WidgetId> {
         for (id, state) in &self.fields {
-            if state.config.capability == InputCapability::Keyboard {
+            if state.config.capability == InputCapability::Keyboard || !state.hit_clip.contains(x, y) {
                 continue;
             }
             let frame_lag = self.current_frame.wrapping_sub(state.last_frame);

@@ -7,6 +7,8 @@
 //! widgets within a bounded screen region (e.g. a chart panel toolbar) without
 //! polluting the global widget namespace.
 
+mod clip;
+pub(in crate::input) use clip::Clip;
 mod ownership;
 pub use ownership::PointerRegistration;
 
@@ -75,6 +77,8 @@ pub struct WidgetInfo {
 struct RegisteredWidget {
     id: WidgetId,
     rect: Rect,
+    /// Input only. The original rect is kept for editing and responses.
+    clip: Clip,
     sense: Sense,
     layer: LayerId,
     /// Widget kind — controls hierarchy semantics and hit-test behaviour.
@@ -103,7 +107,7 @@ struct Layer {
     opaque: bool,
     /// Bounds of a host-composed surface. Only these layers are strict
     /// barriers above both ordinary chrome and window-local scoped regions.
-    surface: Option<Rect>,
+    surface: Option<Clip>,
 }
 
 /// An explicit occluder: inside `rect`, widgets of `layer` registered
@@ -168,6 +172,11 @@ impl ScopedRegion {
 pub struct InputCoordinator {
     /// Registered widgets for current frame
     widgets: Vec<RegisteredWidget>,
+    /// Current registration scope, copied into each widget and cover.
+    clip: Clip,
+    /// Keep bounded automation samples cheap, even for long scrolled lists.
+    #[cfg(feature = "testing")]
+    visible_slots: Vec<usize>,
     /// Z-order layers
     layers: Vec<Layer>,
     /// Per-widget interaction state (persists across frames)
@@ -226,6 +235,9 @@ impl InputCoordinator {
     pub fn new() -> Self {
         Self {
             widgets: Vec::new(),
+            clip: Clip::Unbounded,
+            #[cfg(feature = "testing")]
+            visible_slots: Vec::new(),
             layers: vec![Layer {
                 id: LayerId::main(),
                 z_order: 0,
@@ -283,6 +295,8 @@ impl InputCoordinator {
         self.widget_state.hover.set_hovered(hovered);
 
         self.widgets.clear();
+        #[cfg(feature = "testing")]
+        self.visible_slots.clear();
         self.a11y.clear();
         self.a11y_masked.clear();
         self.a11y_disabled.clear();
@@ -340,15 +354,37 @@ impl InputCoordinator {
         sense: Sense,
         layer: &LayerId,
     ) {
-        self.widgets.push(RegisteredWidget {
-            id: id.into(),
-            rect,
-            sense,
-            layer: layer.clone(),
-            kind: WidgetKind::Custom,
-            parent: None,
-            cursor: None,
+        self.add_widget(id.into(), WidgetKind::Custom, rect, sense, layer.clone(), None);
+    }
+
+    fn registration_clip(&self, layer: &LayerId) -> Clip {
+        let surface = self.layers.iter().rev().find(|l| &l.id == layer).and_then(|l| l.surface);
+        self.clip.intersect(surface.unwrap_or_default())
+    }
+
+    fn add_widget(
+        &mut self, id: WidgetId, kind: WidgetKind, rect: Rect, sense: Sense,
+        layer: LayerId, parent: Option<(WidgetId, Clip)>,
+    ) {
+        let mut clip = self.registration_clip(&layer);
+        let parent = parent.map(|(id, inherited)| {
+            clip = clip.intersect(inherited);
+            id
         });
+        let widget = RegisteredWidget { id, rect, clip, sense, layer, kind, parent, cursor: None };
+        if sense.text {
+            if let Some(state) = self.text_fields.field_state_mut(&widget.id) {
+                state.hit_clip = match clip {
+                    Clip::Unbounded => Clip::Unbounded,
+                    _ => clip.within(rect),
+                };
+            }
+        }
+        #[cfg(feature = "testing")]
+        if widget.visible_rect().is_some() {
+            self.visible_slots.push(self.widgets.len());
+        }
+        self.widgets.push(widget);
     }
 
     /// Register a composite (parent) widget and return its typed [`CompositeId`].
@@ -375,15 +411,7 @@ impl InputCoordinator {
             kind
         );
         let id = id.into();
-        self.widgets.push(RegisteredWidget {
-            id: id.clone(),
-            rect,
-            sense,
-            layer: layer.clone(),
-            kind,
-            parent: None,
-            cursor: None,
-        });
+        self.add_widget(id.clone(), kind, rect, sense, layer.clone(), None);
         CompositeId(id)
     }
 
@@ -414,7 +442,7 @@ impl InputCoordinator {
             kind
         );
         let parent_id = &parent.0;
-        let parent_layer = {
+        let (layer, clip) = {
             let pw = self
                 .widgets
                 .iter()
@@ -432,17 +460,11 @@ impl InputCoordinator {
                 parent_id,
                 pw.kind
             );
-            pw.layer.clone()
+            (pw.layer.clone(), pw.clip)
         };
-        self.widgets.push(RegisteredWidget {
-            id: child_id.into(),
-            rect,
-            sense,
-            layer: parent_layer,
-            kind,
-            parent: Some(parent_id.clone()),
-            cursor: None,
-        });
+        // A child may be registered after the parent's closure returned.
+        // Inherit the parent's clip, never its layout rectangle.
+        self.add_widget(child_id.into(), kind, rect, sense, layer, Some((parent_id.clone(), clip)));
     }
 
     /// Register a top-level atomic widget without a parent.
@@ -468,15 +490,7 @@ impl InputCoordinator {
             kind
         );
         let id = id.into();
-        self.widgets.push(RegisteredWidget {
-            id: id.clone(),
-            rect,
-            sense,
-            layer: layer.clone(),
-            kind,
-            parent: None,
-            cursor: None,
-        });
+        self.add_widget(id.clone(), kind, rect, sense, layer.clone(), None);
         AtomicId(id)
     }
 
@@ -593,17 +607,26 @@ impl InputCoordinator {
         if let Some(rect) = bounds {
             let z = self.layers.iter().map(|l| l.z_order).max().unwrap_or(0).saturating_add(1);
             self.layers.push(Layer {
-                id: id.clone(), z_order: z, modal, chrome: false, opaque: true, surface: Some(rect),
+                id: id.clone(), z_order: z, modal, chrome: false, opaque: true, surface: Some(self.clip.within(rect)),
             });
         }
         let previous = self.default_layer.replace(id.clone());
-        let result = register(self, &id);
+        let result = if bounds.is_some() {
+            register(self, &id)
+        } else {
+            // A paint-only surface must not supply automation targets.
+            self.with_clip(Rect::default(), |c| register(c, &id))
+        };
         self.default_layer = previous;
         result
     }
 
     fn surface_at(&self, x: f64, y: f64) -> Option<&Layer> {
         self.layers.iter().rev().find(|l| l.surface.is_some_and(|r| l.modal || r.contains(x, y)))
+    }
+
+    fn covers_regions(&self, x: f64, y: f64) -> bool {
+        self.surface_at(x, y).is_some() || self.occluders.iter().any(|o| o.rect.contains(x, y))
     }
 
     /// Push an opaque layer: each widget registered on it occludes every
@@ -627,7 +650,9 @@ impl InputCoordinator {
     /// same layer (a drawer over the base view); widgets registered after
     /// it, on top, stay reachable.
     pub fn occlude(&mut self, rect: Rect, layer: &LayerId) {
-        self.occluders.push(Occluder { layer: layer.clone(), rect, below: self.widgets.len() });
+        if let Some(rect) = self.registration_clip(layer).visible(rect) {
+            self.occluders.push(Occluder { layer: layer.clone(), rect, below: self.widgets.len() });
+        }
     }
 
     /// [`Self::occlude`] on the default layer.
@@ -673,14 +698,14 @@ impl InputCoordinator {
     /// child.register("btn_zoom_in", zoom_btn_rect, Sense::CLICK);
     /// ```
     pub fn push_scoped_region(&mut self, id: &str, rect: Rect) -> &mut InputCoordinator {
-        // Check if a region with this id already exists.
-        if let Some(pos) = self.scoped_regions.iter().position(|r| r.id == id) {
-            self.scoped_regions[pos].rect = rect;
-            return &mut self.scoped_regions[pos].coordinator;
-        }
-        self.scoped_regions.push(ScopedRegion::new(id, rect));
-        let last = self.scoped_regions.len() - 1;
-        &mut self.scoped_regions[last].coordinator
+        let index = self.scoped_regions.iter().position(|r| r.id == id).unwrap_or_else(|| {
+            self.scoped_regions.push(ScopedRegion::new(id, rect));
+            self.scoped_regions.len() - 1
+        });
+        let region = &mut self.scoped_regions[index];
+        region.rect = rect;
+        region.coordinator.clip = self.clip.in_region(rect);
+        &mut region.coordinator
     }
 
     /// Remove a scoped region by id.  A no-op if no region with that id exists.
@@ -695,9 +720,9 @@ impl InputCoordinator {
 
     /// Return a mutable reference to a scoped region's child coordinator by id.
     pub fn scoped_region_coordinator_mut(&mut self, id: &str) -> Option<&mut InputCoordinator> {
-        self.scoped_regions.iter_mut()
-            .find(|r| r.id == id)
-            .map(|r| &mut r.coordinator)
+        let region = self.scoped_regions.iter_mut().find(|r| r.id == id)?;
+        region.coordinator.clip = self.clip.in_region(region.rect);
+        Some(&mut region.coordinator)
     }
 
 
@@ -802,7 +827,7 @@ impl InputCoordinator {
             .map(|(_, w)| w)
             .find(|w| {
                 w.layer == layer.id
-                    && w.rect.contains(x, y)
+                    && w.contains(x, y)
                     && filter(&w.sense)
             });
         (matched, floor.is_some())
@@ -863,7 +888,7 @@ impl InputCoordinator {
             // scan: nothing below is reachable here.
             if blocked
                 || (layer.opaque
-                    && self.widgets.iter().any(|w| w.layer == layer.id && w.rect.contains(x, y)))
+                    && self.widgets.iter().any(|w| w.layer == layer.id && w.contains(x, y)))
             {
                 return None;
             }
@@ -884,7 +909,16 @@ impl InputCoordinator {
                 return region.coordinator.is_hovered(&WidgetId::new(widget_part));
             }
         }
-        self.widget_state.hover.is_hovered(id)
+        self.widget_state.hover.is_hovered(id) && self.hover_in_clip(id)
+    }
+
+    // Hover is baked from the previous complete frame. A viewport that
+    // just scrolled away must also clear the old hover during this build.
+    fn hover_in_clip(&self, id: &WidgetId) -> bool {
+        if self.cook.grabbed.as_ref() == Some(id) { return true; }
+        self.widgets.iter().rev().find(|w| &w.id == id).is_none_or(|w| {
+            matches!(w.clip, Clip::Unbounded) || self.input.pointer.pos.is_some_and(|(x, y)| w.contains(x, y))
+        })
     }
 
     /// Check if widget is focused
@@ -914,7 +948,7 @@ impl InputCoordinator {
                 return Some(hovered);
             }
         }
-        self.widget_state.hover.hovered.as_ref()
+        self.widget_state.hover.hovered.as_ref().filter(|id| self.hover_in_clip(id))
     }
 
     /// Returns the z_order of the layer that the currently hovered widget belongs to.
@@ -1035,18 +1069,23 @@ impl InputCoordinator {
         self.widget_state.focus.focused.as_ref()
     }
 
-    /// Borrow IDs and bounds in registration order without copying the widget tree.
+    /// Borrow visible IDs and clipped bounds in registration order. This is
+    /// the same geometry used by agent selectors and [Self::widget_snapshot].
     #[cfg(feature = "testing")]
     pub fn widget_bounds(&self) -> impl ExactSizeIterator<Item = (&WidgetId, Rect)> {
-        self.widgets.iter().map(|w| (&w.id, w.rect))
+        self.visible_slots.iter().map(|&slot| {
+            let w = &self.widgets[slot];
+            (&w.id, w.visible_rect().expect("visible registration"))
+        })
     }
 
-    /// Every widget registered this frame, in registration order.
+    /// Visible targets in registration order, including widgets without an
+    /// accessibility role. A selector may safely aim at the clipped bounds.
     pub fn widget_snapshot(&self) -> Vec<WidgetInfo> {
-        self.widgets
-            .iter()
-            .map(|w| WidgetInfo { id: w.id.clone(), rect: w.rect, kind: w.kind, parent: w.parent.clone() })
-            .collect()
+        self.widgets.iter().filter_map(|w| {
+            let rect = w.visible_rect()?;
+            Some(WidgetInfo { id: w.id.clone(), rect, kind: w.kind, parent: w.parent.clone() })
+        }).collect()
     }
 
     /// Declare a widget's accessible name (its visible label, or what an icon
@@ -1087,7 +1126,7 @@ impl InputCoordinator {
         self.focus_radius.iter().rev().find(|f| &f.0 == id).map_or(0.0, |f| f.1)
     }
 
-    /// This frame's accessibility tree: one node per registered widget whose
+    /// This frame's accessibility tree: one node per visible widget whose
     /// kind has a role (text fields are text inputs), in registration order,
     /// with the declared name, checked state, focus and parent links.
     pub fn a11y_tree(&self) -> crate::a11y::A11yTree {
@@ -1095,12 +1134,13 @@ impl InputCoordinator {
         let mut t = A11yTree::new();
         let focus = self.focused_widget();
         for (i, w) in self.widgets.iter().enumerate() {
+            let Some(bounds) = w.visible_rect() else { continue };
             let role = if w.sense.text { Some(A11yRole::TextInput) } else { A11yRole::for_kind(w.kind) };
             let Some(role) = role else { continue };
-            if self.widgets[i + 1..].iter().any(|o| o.id == w.id) {
+            if self.widgets[i + 1..].iter().any(|o| o.id == w.id && o.visible_rect().is_some()) {
                 continue;
             }
-            let mut n = A11yNode::new(w.id.clone(), role, "", w.rect).with_focused(focus == Some(&w.id));
+            let mut n = A11yNode::new(w.id.clone(), role, "", bounds).with_focused(focus == Some(&w.id));
             n.kind = Some(w.kind);
             if let Some((_, name, checked, value)) = self.a11y.iter().rev().find(|a| a.0 == w.id) {
                 n.name = name.clone();
@@ -1114,12 +1154,16 @@ impl InputCoordinator {
             } else {
                 n.masked = self.a11y_masked.contains(&w.id);
             }
-            n.children = self.widgets.iter().filter(|c| c.parent.as_ref() == Some(&w.id)).map(|c| c.id.clone()).collect();
+            n.children = self.widgets.iter()
+                .filter(|c| c.parent.as_ref() == Some(&w.id) && c.visible_rect().is_some())
+                .map(|c| c.id.clone()).collect();
             t.push(n);
         }
         t
     }
 
+    /// Original layout bounds, including any parts outside the viewport.
+    /// Use [Self::widget_visible_rect] for a spatial action.
     pub fn widget_rect(&self, id: &WidgetId) -> Option<Rect> {
         self.widgets.iter().find(|w| &w.id == id).map(|w| w.rect)
     }
@@ -1165,8 +1209,8 @@ impl InputCoordinator {
     pub fn register_text_field(&mut self, id: impl Into<WidgetId>, rect: Rect, config: TextFieldConfig) {
         let id = id.into();
         let layer = self.default_layer.clone().unwrap_or_else(LayerId::main);
-        self.register_on_layer(id.clone(), rect, Sense::TEXT_INPUT, &layer);
-        self.text_fields.register(id, config);
+        self.text_fields.register(id.clone(), config);
+        self.register_on_layer(id, rect, Sense::TEXT_INPUT, &layer);
     }
 
     /// Unregister a widget's text field state (if any).
@@ -1266,7 +1310,7 @@ impl InputCoordinator {
     fn sequential(&self, negative: bool, keep: impl Fn(&RegisteredWidget) -> bool) -> Vec<WidgetId> {
         let mut seen: Vec<&WidgetId> = Vec::new();
         let mut v: Vec<(i64, WidgetId)> = Vec::new();
-        for w in self.widgets.iter().filter(|w| w.sense.focus && keep(w)) {
+        for w in self.widgets.iter().filter(|w| w.sense.focus && w.visible_rect().is_some() && keep(w)) {
             if seen.contains(&&w.id) {
                 continue;
             }
@@ -1330,7 +1374,7 @@ impl InputCoordinator {
         y: f64,
         filter: &dyn Fn(&Sense) -> bool,
     ) -> Option<WidgetId> {
-        if self.surface_at(x, y).is_some() {
+        if self.covers_regions(x, y) {
             return self.hit_test_at_filtered(x, y, filter).map(|w| w.id.clone());
         }
         let has_modal = self.layers.iter().any(|l| l.modal);
@@ -1514,7 +1558,7 @@ impl InputCoordinator {
 
                     // Check drag start
                     if is_hovered && button_down.is_some() && widget.sense.drag
-                        && self.widget_state.drag.dragging.is_none() {
+                        && self.widget_state.drag.dragging.is_none() && self.owns_drag_start(widget) {
                             response.drag_started = true;
                             drag_started_this_frame = true;
                         }
@@ -1571,7 +1615,8 @@ impl InputCoordinator {
         if scroll_dx != 0.0 || scroll_dy != 0.0 {
             if let Some(hovered) = &hovered_id {
                 if let Some(widget) = self.widgets.iter().find(|w| &w.id == hovered) {
-                    if widget.sense.scroll {
+                    if widget.sense.scroll && (matches!(widget.clip, Clip::Unbounded)
+                        || mouse_pos.is_some_and(|(x, y)| widget.contains(x, y))) {
                         let mut response = WidgetResponse::new(widget.id.clone(), widget.rect, widget.sense);
                         response.scrolled = true;
                         response.scroll_delta = (scroll_dx, scroll_dy);
@@ -1626,6 +1671,8 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
         self.widget_state.hover.set_hovered(hovered);
 
         self.widgets.clear();
+        #[cfg(feature = "testing")]
+        self.visible_slots.clear();
         self.a11y.clear();
         self.a11y_masked.clear();
         self.a11y_disabled.clear();
@@ -1838,7 +1885,7 @@ impl crate::input::driver::CoordinatorDriver for InputCoordinator {
     /// directly) because it also has to mutate drag state (`start_drag`),
     /// which needs `&mut self`.
     fn process_drag_start(&mut self, x: f64, y: f64) -> Option<WidgetId> {
-        if self.surface_at(x, y).is_some() {
+        if self.covers_regions(x, y) {
             let id = self.process_drag_press(x, y)?;
             self.widget_state.start_drag(id.clone(), x, y);
             return Some(id);
