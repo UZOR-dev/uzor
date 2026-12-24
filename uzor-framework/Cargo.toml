@@ -213,6 +213,11 @@ path = "examples/demo/main_native.rs"
 required-features = ["native"]
 
 [[example]]
+name = "offscreen_web"
+required-features = ["web", "automation"]
+crate-type = ["cdylib"]
+
+[[example]]
 name = "demo_web"
 path = "examples/demo/main_web.rs"
 required-features = ["web"]
