@@ -19,6 +19,118 @@ fn equal_replay_is_deterministic_including_deliveries_at_the_same_instant() {
 }
 
 #[test]
+fn spatial_right_click_and_split_edges_are_delivered_and_replayed() {
+    let mut lab = load("dialog_right_button");
+    let caps = lab.command(json!({"version":1,"op":"capabilities"}));
+    let r = lab.command(json!({"version":1,"op":"run"}));
+    assert_eq!(r["status"], "pass", "{} {}", r["missing"], r["first"]);
+    assert_eq!(r, lab.command(json!({"version":1,"op":"replay"})));
+    for key in SIDES {
+        assert!(caps[key]["capabilities"].as_array().unwrap().contains(&json!(POINTER_RIGHT)));
+        let events = &r["events"];
+        assert!(events[0]["input"][key].get("button").is_none());
+        for (i, phase) in [(1,"down"),(2,"up"),(3,"down"),(4,"up"),(9,"down"),(10,"up")] {
+            assert_eq!(events[i]["input"][key]["button"], "right");
+            assert_eq!(events[i]["input"][key]["phase"], phase);
+            assert_eq!(events[i][key]["route"]["button"], "right");
+            assert_eq!(events[i][key]["route"]["phase"], phase);
+            assert_eq!(events[i][key]["effects"]["counts"]["save"], 0);
+        }
+        assert_eq!(events[3]["t_ms"], 20);
+        assert_eq!(events[4]["t_ms"], 45);
+        assert_eq!(events[9][key]["route"]["blocker"], "popup");
+        assert_eq!(events[10][key]["route"]["blocker"], "popup");
+        for i in 13..16 {
+            assert_eq!(events[i]["input"][key]["button"], "left");
+            assert!(events[i][key]["route"].get("button").is_none());
+        }
+        assert_eq!(r[key]["effects"]["counts"]["save"], 1);
+    }
+}
+
+#[test]
+fn recorded_right_click_preserves_button_and_rejects_bad_params() {
+    let mut case = builtin("dialog_right_button").unwrap();
+    case.as_object_mut().unwrap().remove("steps");
+    case["recording"] = json!([{"method":"click","t_ms":23,"params":{"x":300,"y":262,"button":"right"}}]);
+    let mut lab = Lab::default();
+    lab.command(json!({"version":1,"op":"load","case":case}));
+    let report = lab.command(json!({"version":1,"op":"run"}));
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["events"][1]["a"]["route"]["button"], "right");
+    assert_eq!(report["events"][2]["b"]["route"]["phase"], "up");
+    let mut step = lab.case["steps"][0].clone();
+    for invalid in [Value::Null, json!(2), json!("middle"), json!("Right")] {
+        step["params"]["button"] = invalid;
+        assert!(lab.resolve(0, &step).is_err());
+    }
+    step["params"]["button"] = json!("right");
+    for method in ["move", "scroll"] {
+        step["method"] = json!(method);
+        assert!(lab.resolve(0, &step).unwrap_err().contains("spatial click"));
+    }
+    step["method"] = json!("click");
+    step["mode"] = json!("semantic");
+    step["params"]["target"] = json!("save");
+    assert!(lab.resolve(0, &step).unwrap_err().contains("spatial click"));
+}
+
+// Model an older adapter and two incomplete implementations of the new contract.
+struct RightAdapter(Box<dyn Guest>, &'static str);
+impl Guest for RightAdapter {
+    fn capabilities(&self) -> &'static [&'static str] {
+        if self.1 == "older" { &[] } else { &[POINTER_RIGHT] }
+    }
+    fn targets(&self) -> Vec<Target> { self.0.targets() }
+    fn probe(&self, x: f64, y: f64, kind: &str) -> Value { self.0.probe(x, y, kind) }
+    fn advance(&mut self, dt: u64) -> Result<(), String> { self.0.advance(dt) }
+    fn input(&mut self, e: &Value) -> Result<(), String> {
+        if self.1 == "primary" && e["button"] == "right" {
+            let mut left = e.clone();
+            left["button"] = json!("left");
+            return self.0.input(&left);
+        }
+        self.0.input(e)
+    }
+    fn observe(&self) -> Value {
+        let mut v = self.0.observe();
+        if self.1 == "stale" && v["route"]["phase"] == "up" { v["route"]["phase"] = json!("down"); }
+        v
+    }
+    fn paint(&self, ctx: &mut dyn RenderContext) { self.0.paint(ctx); }
+}
+
+#[test]
+fn unsupported_right_guest_is_rejected_before_advancing_either_side() {
+    let mut lab = load("dialog_right_button");
+    let b = lab.pair.pop().unwrap();
+    lab.pair.push(Box::new(RightAdapter(b, "older")));
+    let r = lab.command(json!({"version":1,"op":"step"}));
+    assert_eq!(r["status"], "incomplete");
+    assert!(r["missing"][0].as_str().unwrap().contains("right_click b missing capability pointer_right"));
+    assert_eq!(r["clocks"], json!([0,0]));
+    assert_eq!(r["events"], json!([]));
+    let step = lab.case["steps"][0].clone();
+    let a = lab.command(json!({"version":1,"op":"input","side":"a","step":step}));
+    assert_eq!(a["events"][2]["a"]["route"]["button"], "right");
+    assert_eq!(a["events"][2]["input"]["b"], Value::Null);
+    assert_eq!(a["clocks"], json!([10,0]));
+}
+
+#[test]
+fn a_primary_substitution_or_stale_edge_cannot_pass_even_when_both_guests_agree() {
+    for (mode, phase, count) in [("primary","down",2), ("stale","up",3)] {
+        let mut lab = load("dialog_right_button");
+        lab.pair = lab.pair.into_iter().map(|g| Box::new(RightAdapter(g, mode)) as Box<dyn Guest>).collect();
+        let r = lab.command(json!({"version":1,"op":"run"}));
+        assert_eq!(r["status"], "incomplete");
+        assert_eq!(r["position"], 0);
+        assert_eq!(r["events"].as_array().unwrap().len(), count);
+        assert!(r["missing"][0].as_str().unwrap().contains(&format!("right {phase} delivery")));
+    }
+}
+
+#[test]
 fn unlinked_edits_do_not_touch_the_other_guest() {
     let mut lab = load("dialog_equal");
     let start = lab.command(json!({"version":1,"op":"inspect"}));

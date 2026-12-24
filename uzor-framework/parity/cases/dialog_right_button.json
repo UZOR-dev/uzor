@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "id": "dialog_right_button",
+  "component": "settings",
+  "fixture": {"revision":"settings-1","value":10,"accent":"#2867ce"},
+  "seed": 17,
+  "viewport": {"width":400,"height":320,"dpr":1},
+  "locale": "en",
+  "fonts": "uzor-default",
+  "theme": "light",
+  "renderer": "urx-cpu",
+  "initial_ms": 0,
+  "a": {"implementation":"legacy","revision":"legacy-1","defect":"none"},
+  "b": {"implementation":"framework","revision":"framework-1","defect":"none"},
+  "steps": [
+    {
+      "id":"right_click","dt_ms":10,"mode":"spatial","method":"click",
+      "params":{"x":300,"y":262,"button":"right"},
+      "expect":{"route.button":"right","route.phase":"up","route.target":"save","effects.counts.save":0}
+    },
+    {
+      "id":"right_down","dt_ms":10,"mode":"spatial","method":"down",
+      "params":{"x":300,"y":262,"button":"right"},
+      "expect":{"route.button":"right","route.phase":"down","effects.counts.save":0}
+    },
+    {
+      "id":"right_up","dt_ms":25,"mode":"spatial","method":"up",
+      "params":{"x":300,"y":262,"button":"right"},
+      "expect":{"route.button":"right","route.phase":"up","effects.counts.save":0}
+    },
+    {
+      "id":"open","dt_ms":10,"mode":"semantic","method":"click",
+      "params":{"target":"popup"},
+      "expect":{"interaction.overlays":["popup"]}
+    },
+    {
+      "id":"shield","dt_ms":10,"mode":"spatial","method":"click",
+      "params":{"x":320,"y":156,"button":"right"},
+      "expect":{"route.button":"right","route.phase":"up","route.blocker":"popup","state.background":0}
+    },
+    {
+      "id":"escape","dt_ms":10,"mode":"semantic","method":"key",
+      "params":{"key":"Escape"},
+      "expect":{"interaction.overlays":[]}
+    },
+    {
+      "id":"left_control","dt_ms":10,"mode":"spatial","method":"click",
+      "params":{"x":300,"y":262},
+      "expect":{"route.target":"save","effects.counts.save":1}
+    }
+  ]
+}

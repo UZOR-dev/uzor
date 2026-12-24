@@ -6,7 +6,7 @@ use super::{Guest, Target, number, string};
 use crate::{self as fw, App, HeadlessHost, InputEvent, Intent, KeyInput, KeyState, PointerInput,
             UnhandledInput, WindowInput, WindowId, WindowIntent, dev_control};
 use serde_json::{Value, json};
-use uzor::input::{KeyCode, Sense};
+use uzor::input::{KeyCode, MouseButton, Sense};
 use uzor::layout::docking::DockPanel;
 use uzor::render::RenderContext;
 use uzor::types::{Rect, WidgetId};
@@ -206,7 +206,7 @@ impl Dialog {
         self.hover = name.clone();
         self.capture = capture;
         match pointer {
-            PointerInput::Down { pos, .. } => {
+            PointerInput::Down { pos, button: MouseButton::Left, .. } => {
                 self.origin = [pos.x, pos.y];
                 self.pressed = name.clone();
                 if name.as_deref() != Some("shield") { self.focus = name; }
@@ -214,7 +214,7 @@ impl Dialog {
             PointerInput::Moved { pos, .. } if self.capture.is_some() => {
                 self.slider = ((pos.x - 24.) / 198. * 100.).round().clamp(0., 100.) as i64;
             }
-            PointerInput::Up { pos, .. } => {
+            PointerInput::Up { pos, button: MouseButton::Left, .. } => {
                 if self.pressed.take() == name {
                     if let Some(n) = name { self.activate(&n, pos.y); }
                 }
@@ -336,6 +336,9 @@ pub(super) fn guest(c: &Value, side: &str) -> Result<Box<dyn Guest>, String> {
 }
 
 fn decode(e: &Value) -> Result<InputEvent, String> {
+    if e["kind"] == "pointer" {
+        return super::pointer_input(e).map(InputEvent::Pointer);
+    }
     if e["kind"] != "key" {
         return dev_control::parse_input_event(e).map_err(|e| e.message);
     }
@@ -427,6 +430,10 @@ impl Instance {
         if d.legacy {
             if let Some(frame) = &mut self.cursor { frame.icon = d.canvas_icon; }
         }
+        if let Some((phase, MouseButton::Right)) = routes.pointer_edge(0) {
+            self.route["button"] = json!("right");
+            self.route["phase"] = json!(phase);
+        }
         self.route["hops"] = json!(event.map(|e| &e.hops));
         self.route["content_widget"] = json!(widget);
         if d.detailed {
@@ -454,7 +461,8 @@ impl Instance {
 
 impl Guest for Instance {
     fn capabilities(&self) -> &'static [&'static str] {
-        &["nodes","routes","frames","actions","slots","clock","probe","reset","selectors","effects"]
+        &["nodes","routes","frames","actions","slots","clock","probe","reset","selectors","effects",
+          super::POINTER_RIGHT]
     }
 
     fn inspection(&self) -> Result<Value,String> { self.read_scene() }

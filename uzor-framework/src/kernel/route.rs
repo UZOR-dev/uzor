@@ -74,7 +74,7 @@ impl<S: Spec> Kernel<S> {
             self.finish_input(win, cancellation);
             #[cfg(feature = "parity")]
             if let Some(record) = &mut self.evidence {
-                record.push(win, &self.trace);
+                record.push(win, &self.trace, None);
             }
         }
     }
@@ -89,6 +89,12 @@ impl<S: Spec> Kernel<S> {
             let win = env.window;
             #[cfg(feature = "parity")]
             let diagnostic = self.observe_input(win, env.t, &env.event);
+            #[cfg(feature = "parity")]
+            let edge = match &env.event {
+                InputEvent::Pointer(PointerInput::Down { button, .. }) => Some(("down", *button)),
+                InputEvent::Pointer(PointerInput::Up { button, .. }) => Some(("up", *button)),
+                _ => None,
+            };
             match &env.event {
                 InputEvent::Touch(_) if !self.coarse_pointer => {
                     self.coarse_pointer = true;
@@ -128,7 +134,7 @@ impl<S: Spec> Kernel<S> {
             }
             #[cfg(feature = "parity")]
             if let Some(record) = &mut self.evidence {
-                record.push(win, &self.trace);
+                record.push(win, &self.trace, edge);
             }
             #[cfg(feature = "parity")]
             self.finish_input(win, diagnostic);

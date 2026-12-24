@@ -4,6 +4,7 @@ use crate::{WindowId, offscreen};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use serde_json::{Value, json};
+use uzor::input::MouseButton;
 use uzor::render::RenderContext;
 
 mod evidence;
@@ -28,6 +29,7 @@ pub struct Delivery {
 #[derive(Default)]
 pub struct Routing {
     pub(crate) widget: Option<String>,
+    pointer_edges: Vec<Option<(&'static str, MouseButton)>>,
     /// One entry per kernel input, in delivery order.
     pub events: Vec<Delivery>,
     /// Evidence beyond the bounded batch was lost.
@@ -35,12 +37,20 @@ pub struct Routing {
 }
 
 impl Routing {
-    pub(crate) fn push(&mut self, window: WindowId, hops: &[&'static str]) {
+    /// Button and phase at the kernel, indexed by original delivery order (zero-based).
+    /// Movement, cancellation and non-pointer inputs have no button edge.
+    pub fn pointer_edge(&self, index: usize) -> Option<(&'static str, MouseButton)> {
+        self.pointer_edges.get(index).copied().flatten()
+    }
+
+    pub(crate) fn push(&mut self, window: WindowId, hops: &[&'static str],
+                       edge: Option<(&'static str, MouseButton)>) {
         let widget = self.widget.take();
         if self.events.len() >= 512 {
             self.truncated = true;
         } else {
             self.events.push(Delivery { window, hops: hops.to_vec(), widget });
+            self.pointer_edges.push(edge);
         }
     }
 }
@@ -60,10 +70,36 @@ pub struct Target {
     pub clipped: [f64; 4],
 }
 
+/// Guest opt-in for spatial right clicks with per-edge delivery evidence.
+pub const POINTER_RIGHT: &str = "pointer_right";
+
+fn button_name(params: &Value) -> Result<&'static str, String> {
+    match params.get("button") {
+        None => Ok("left"),
+        Some(v) if v == "left" => Ok("left"),
+        Some(v) if v == "right" => Ok("right"),
+        _ => Err("unsupported button (expected left or right)".into()),
+    }
+}
+
+/// Decode a resolved v1 pointer event for Guest::input using the DevControl parser.
+/// The guest must still dispatch the typed input and report the delivered edge.
+pub fn pointer_input(event: &Value) -> Result<crate::PointerInput, String> {
+    if event["kind"] != "pointer" || !matches!(event["phase"].as_str(), Some("moved" | "down" | "up"))
+        || (button_name(event)? == "right" && event["phase"] == "moved") {
+        return Err("invalid v1 pointer event".into());
+    }
+    match crate::dev_control::parse_input_event(event).map_err(|e| e.message)? {
+        crate::InputEvent::Pointer(p) => Ok(p),
+        _ => Err("expected pointer input".into()),
+    }
+}
+
 /// In-process adapter for a product or a remote guest. Use only declared safe
 /// fields in observations. No guest receives a reference to its peer.
 pub trait Guest {
-    /// Explicit inspection support. Undeclared operations are unavailable.
+    /// Explicit inspection and input support. Only advertise POINTER_RIGHT if
+    /// observe() reports route.button and route.phase for each delivered right edge.
     fn capabilities(&self) -> &'static [&'static str] { &[] }
     /// Read the composed guest's layout, registrations and effects metadata.
     fn inspection(&self) -> Result<Value,String> { Err("guest has no inspection channel".into()) }
@@ -99,7 +135,8 @@ pub fn builtin(name: &str) -> Option<Value> {
         } };
     }
     cases!("dialog_equal", "dialog_value_diverges", "dialog_double_effect",
-           "dialog_overlay_shield", "dialog_shifted_hit", "dialog_capture_reset", "dialog_reload")
+           "dialog_overlay_shield", "dialog_shifted_hit", "dialog_capture_reset", "dialog_reload",
+           "dialog_right_button")
 }
 
 const SIDES: [&str; 2] = ["a", "b"];
@@ -249,7 +286,16 @@ impl Lab {
             return Err("invalid params or expectations".into());
         }
         if matches!(method, "click" | "move" | "down" | "up" | "scroll") {
-            if p.get("button").is_some_and(|b| b != "left") { return Err("unsupported button".into()); }
+            let button = button_name(p)?;
+            if button == "right" {
+                let id = string(step, "id")?;
+                if mode != "spatial" || !matches!(method, "click" | "down" | "up") {
+                    return Err(format!("{id} right button requires spatial click, down or up"));
+                }
+                if !self.pair[i].capabilities().contains(&POINTER_RIGHT) {
+                    return Err(format!("{id} {} missing capability {POINTER_RIGHT} for right {method}", SIDES[i]));
+                }
+            }
             let (x, y) = if mode == "semantic" {
                 let name = string(p, "target")?;
                 let list = self.pair[i].targets();
@@ -286,8 +332,12 @@ impl Lab {
                 "down" => &["down"],
                 _ => &["up"],
             };
-            return Ok(phases.iter().map(|phase| json!({"kind":"pointer","phase":phase,
-                "button":"left","x":x,"y":y})).collect());
+            return Ok(phases.iter().map(|&phase| {
+                let mut event = json!({"kind":"pointer","phase":phase,"x":x,"y":y});
+                // Keep the historical moved payload for left-button recordings.
+                if phase != "moved" || button == "left" { event["button"] = json!(button); }
+                event
+            }).collect());
         }
         match method {
             "key" | "type" => {
@@ -412,6 +462,18 @@ impl Lab {
             let event = json!({"case_id":self.case["id"],"seq":seq,"step_id":id,"t_ms":t_ms,
                 "clocks":self.clocks,"mode":step["mode"],"input":input,"a":a,"b":b});
             self.events.push(event);
+            // The request alone cannot distinguish delivery from a guest silently
+            // substituting a primary press. Keep the failed edge in the trace.
+            for (key, observation) in [("a", &a), ("b", &b)] {
+                let sent = &input[key];
+                if sent["button"] == "right" {
+                    let route = &observation["route"];
+                    if route["button"] != "right" || route["phase"] != sent["phase"] {
+                        return Err(format!("{id} {key} missing or mismatched right {} delivery (route.button/phase)",
+                            sent["phase"].as_str().unwrap_or_default()));
+                    }
+                }
+            }
             if side == "both" {
                 // A step's expectation can explain an early mismatch (Enter
                 // down), but only becomes an assertion at the final transition.
