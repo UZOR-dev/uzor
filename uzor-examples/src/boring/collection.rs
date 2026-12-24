@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;25]=[
+pub(super) const SAMPLES:[Sample;26]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -32,8 +32,9 @@ pub(super) const SAMPLES:[Sample;25]=[
     Sample{key:"events",name:"Событие на оси",pattern:None,hint:"Веди по графику, чтобы выбрать момент. Потяни подпись к краю. Двойной щелчок откроет журнал."},
     Sample{key:"inline-value",name:"Расчёт в тексте",pattern:None,hint:"Измени число порций. Потяни синюю величину к краю или открой двойным щелчком."},
     Sample{key:"touch",name:"Расчёт на телефоне",pattern:None,hint:"Потяни ползунок. Коснись слагаемого для расшифровки. Меню открывается снизу."},
-    Sample{key:"mind",name:"Ветви идеи",pattern:None,hint:"Добавь ветку плюсом. Перетащи её к другой идее или к правому краю. Двойной щелчок откроет детали."},
+    Sample{key:"mind",name:"Ветви идеи",pattern:None,hint:"Tab добавит ветку, Enter — соседнюю. Поверни схему второй кнопкой над узлом. Тяни ветку на нового родителя."},
     Sample{key:"execution",name:"Граф команд",pattern:None,hint:"Выбери узел в дереве или на сетке. Сделай шаг. Меню справа меняет заголовки, стыки и фон."},
+    Sample{key:"reroute",name:"Маршрут связи",pattern:None,hint:"Нажми на стрелку, затем на квадрат между штрихами. Вставь фигуру. Тяни концы стрелки между блоками."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -46,7 +47,7 @@ pub(super) fn catalogue()->Value{
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
         "canvas":canvas::spec(),
         "surfaces":panels::catalogue(),
-        "scenes":{"query":"bs-scene","templates":["touch","mind","execution"],
+        "scenes":{"query":"bs-scene","templates":["touch","mind","reroute","execution"],
             "prefix":"bs/work/panel/scene/","skins":scenes::SKINS,"bounds":["hairline","islands"],
             "entry":"menu","double_tap":"expand","drop":["sidebar","window"]},
         "inline":{"query":"bs-inline","templates":["mini","events","inline-value"],
@@ -85,6 +86,7 @@ impl Boring{
         Some(match SAMPLES[index].key{
             "touch"=>("Измени условия сделки",s.scene()?.changed()),
             "mind"=>("Добавь ветку",s.scene()?.changed()),
+            "reroute"=>("Вставь блок в связь",s.scene()?.changed()),
             "execution"=>("Сделай шаг по графу",s.scene()?.changed()),
             "mini"=>("Закрепи график из строки",s.in_place()?.pinned),
             "events"=>("Закрепи подпись события",s.in_place()?.pinned),
@@ -124,6 +126,15 @@ impl Boring{
             "network"=>("Включи локальное соединение",s.live[&panel(10)?].enabled),
             _=>return None,
         })
+    }
+
+    /// Open an archive comparison from a neutral, stable key on a fresh page.
+    pub fn open_study(&mut self,key:&str)->Result<(),String>{
+        let i=atlas::CASES.iter().position(|c|c.key==key).ok_or("unknown study")?;
+        self.activate(A::Work(W::Case(i)));
+        self.work.welcome=false;
+        self.work.edit=false;
+        Ok(())
     }
 
     pub fn browse(&mut self,key:&str)->Result<(),String>{

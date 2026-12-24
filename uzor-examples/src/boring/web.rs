@@ -25,6 +25,7 @@ pub fn open_boring_template(source:&str,example:bool,play:bool,template:&str)->R
         .map_err(|why|JsValue::from_str(&why))?;
     if source.is_empty()&&!example&&!play{
         if template=="blank"{page.blank();}
+        else if let Some(key)=template.strip_prefix("study/"){page.open_study(key).map_err(|why|JsValue::from_str(&why))?;}
         else{page.browse(template).map_err(|why|JsValue::from_str(&why))?;}
     }
     if source.is_empty()&&example{page.example();}

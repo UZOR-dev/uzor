@@ -64,12 +64,21 @@ pub(super) fn clipped(d:&mut Draw<'_>,b:Rect,draw:impl FnOnce(&mut Draw<'_>)){
 // layout. The union always covers the entire pan surface.
 pub(super) fn backdrop(d:&mut Draw<'_>,v:Rect,start:usize){
     let area=abs(d,v);
-    let regions=|t:f64|[Rect::new(area.x,area.y,area.width,area.height*t),
-        Rect::new(area.x,area.y+area.height*t,area.width,area.height*(1.-t))];
-    let divider=[0.5,0.65,0.35,0.77,0.23,0.84,0.16].into_iter().find(|&t|
-        regions(t).iter().all(|b|!d.hits[start..].iter().any(|(_,h)|
-            pointer::inside(*h,(b.center_x(),b.center_y()))))).unwrap_or(0.5);
-    for (n,b) in regions(divider).into_iter().enumerate(){
+    let regions=|t:f64,vertical:bool|if vertical{
+        [Rect::new(area.x,area.y,area.width*t,area.height),
+         Rect::new(area.x+area.width*t,area.y,area.width*(1.-t),area.height)]
+    }else{
+        [Rect::new(area.x,area.y,area.width,area.height*t),
+         Rect::new(area.x,area.y+area.height*t,area.width,area.height*(1.-t))]
+    };
+    let split=[false,true].into_iter().find_map(|vertical|{
+        // Keep the largest balanced pair that also works for a dense diagram.
+        (0..=45).flat_map(|i|[0.5+i as f64/100.,0.5-i as f64/100.])
+            .map(|t|regions(t,vertical)).find(|pair|pair.iter().all(|b|
+                b.width.min(b.height)>=18.&&!d.hits[start..].iter().any(|(_,h)|
+                pointer::inside(*h,(b.center_x(),b.center_y())))))
+    }).unwrap_or_else(||regions(0.5,false));
+    for (n,b) in split.into_iter().enumerate(){
         d.hits.insert(start+n,(A::Work(W::Scene(if n==0{Scroll}else{Pan})),b));
     }
 }
@@ -124,18 +133,20 @@ fn primary(d:&mut Draw<'_>,s:&State,r:Rect,l:&mut Layout,editor:bool){
     clipped(d,r,|d|match s.kind{
         Touch=>mobile::book(d,s,r,l,editor),
         Mind=>branches::board(d,s,r,l),
+        Route=>routes::board(d,s,r,l),
         Execution=>graph::canvas(d,s,r,l,editor),
     });
 }
 fn outline(d:&mut Draw<'_>,s:&State,b:Rect){
     clipped(d,b,|d|match s.kind{
-        Execution=>graph::outline(d,s,b),Mind=>branches::outline(d,s,b),_=>{}
+        Execution=>graph::outline(d,s,b),Mind=>branches::outline(d,s,b),Route=>routes::outline(d,s,b),_=>{}
     });
 }
 pub(super) fn detail(d:&mut Draw<'_>,s:&State,r:Rect){
     clipped(d,r,|d|match s.kind{
         Execution=>graph::inspector(d,s,r),
         Mind=>branches::inspector(d,s,r),
+        Route=>routes::inspector(d,s,r),
         Touch=>mobile::inspector(d,s,r),
     });
 }
