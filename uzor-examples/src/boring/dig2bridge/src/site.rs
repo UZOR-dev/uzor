@@ -1,7 +1,48 @@
-//! An opt-in network guest. The caller grants exact HTTPS hosts out of band.
+//! Opt-in browsing, with a separate restricted mode for repeatable test runs.
 use super::*;
 use tokio::time::sleep;
 
+pub fn public()->bool{
+    std::env::var("UZOR_BORING_MEDIA_SITES").is_ok_and(|s|s=="public")
+}
+fn internet(ip:std::net::IpAddr)->bool{
+    use std::net::IpAddr::*;
+    match ip{
+        V4(v)=>{
+            let [a,b,_,_]=v.octets();
+            a!=0&&a<224&&!v.is_loopback()&&!v.is_private()&&!v.is_link_local()&&!v.is_documentation()
+                &&!(a==100&&(64..128).contains(&b))&&!(a==198&&(18..=19).contains(&b))&&!(a==192&&b==0)
+        }
+        V6(v)=>(v.segments()[0]&0xe000)==0x2000&&v.segments()[..2]!=[0x2001,0xdb8],
+    }
+}
+fn destination(raw:&str)->Option<url::Url>{
+    let url=url::Url::parse(raw).ok()?;
+    if !matches!(url.scheme(),"http"|"https")||!url.username().is_empty()||url.password().is_some(){return None}
+    match url.host()?{
+        url::Host::Domain(s)=>{
+            let s=s.trim_end_matches('.');
+            if !s.contains('.')||[".local",".localhost",".internal",".lan",".home",".arpa"].iter().any(|e|s.ends_with(e)){return None}
+        }
+        url::Host::Ipv4(v) if !internet(v.into())=>return None,
+        url::Host::Ipv6(v) if !internet(v.into())=>return None,
+        _=>{}
+    }
+    Some(url)
+}
+async fn public_request(raw:&str,seen:&mut std::collections::HashSet<String>)->bool{
+    let Some(url)=destination(raw)else{return false};
+    let Some(url::Host::Domain(name))=url.host()else{return true};
+    if seen.contains(name){return true}
+    let Ok(Ok(mut addresses))=timeout(Duration::from_secs(4),tokio::net::lookup_host((name,443))).await else{return false};
+    let mut found=false;
+    for addr in &mut addresses{
+        if !internet(addr.ip()){return false}
+        found=true;
+    }
+    if found&&seen.len()<256{seen.insert(name.to_owned());}
+    found
+}
 pub fn sites() -> Vec<String> {
     std::env::var("UZOR_BORING_MEDIA_SITES").unwrap_or_default().split(',')
         .map(|s|s.trim().to_ascii_lowercase())
@@ -11,6 +52,7 @@ pub fn sites() -> Vec<String> {
         .take(32).collect()
 }
 pub fn permitted(url:&str,sites:&[String])->bool {
+    if public(){return destination(url).is_some()}
     let Some(rest)=url.strip_prefix("https://") else{return false};
     let host=rest.split(['/', '?', '#']).next().unwrap_or_default();
     !url.contains(['\\','\n','\r'])&&sites.iter().any(|s|host.eq_ignore_ascii_case(s))
@@ -20,12 +62,16 @@ pub async fn open(page:&CdpSession,url:&str,allowed:Vec<String>)->Result<()> {
     if !permitted(url,&allowed){return Err("hostname outside the supplied site list".into())}
     page.call("Page.enable",None).await?;
     page.call("Network.setBypassServiceWorker",Some(json!({"bypass":true}))).await?;
-    page.call("Network.setBlockedURLs",Some(json!({"urls":["file://*","http://*","ws://*","wss://*","ftp://*"]}))).await?;
+    let open_web=public();
+    let mut denied=vec!["file://*","ws://*","wss://*","ftp://*"];
+    if !open_web{denied.push("http://*");}
+    page.call("Network.setBlockedURLs",Some(json!({"urls":denied}))).await?;
     page.client().root_session().call("Browser.setDownloadBehavior",Some(json!({"behavior":"deny"}))).await?;
-    let hosts=serde_json::to_string(&allowed)?;
+    let hosts=if open_web{"null".into()}else{serde_json::to_string(&allowed)?};
     let mut rx=page.client().subscribe();
     let target=page.clone();
     tokio::spawn(async move{
+        let mut seen=std::collections::HashSet::new();
         while let Ok(event)=rx.recv().await {
             if event.session_id.as_deref()!=target.session_id(){continue}
             if event.method=="Page.javascriptDialogOpening"{
@@ -34,8 +80,9 @@ pub async fn open(page:&CdpSession,url:&str,allowed:Vec<String>)->Result<()> {
             if event.method!="Fetch.requestPaused"{continue}
             let Some(p)=event.params else{continue};
             let req=&p["request"];
+            let raw=req["url"].as_str().unwrap_or_default();
             let allow=matches!(req["method"].as_str(),Some("GET"|"HEAD"))&&
-                req["url"].as_str().is_some_and(|s|permitted(s,&allowed));
+                if open_web{public_request(raw,&mut seen).await}else{permitted(raw,&allowed)};
             let (method,args)=if allow{
                 ("Fetch.continueRequest",json!({"requestId":p["requestId"]}))
             }else{
@@ -53,7 +100,9 @@ pub async fn open(page:&CdpSession,url:&str,allowed:Vec<String>)->Result<()> {
         const a=e.target.closest?.('a[href]')
         if(!a)return
         const u=new URL(a.href,location.href)
-        if(u.protocol!=='https:'||u.port||u.username||u.password||!HOSTS.includes(u.hostname)){
+        const hosts=HOSTS
+        if(!['http:','https:'].includes(u.protocol)||u.username||u.password||
+            (hosts&&(u.protocol!=='https:'||u.port||!hosts.includes(u.hostname)))){
             e.preventDefault()
             window.uzorDenied=true
         }else if(a.target==='_blank')a.target='_self'

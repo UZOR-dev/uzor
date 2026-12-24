@@ -45,6 +45,7 @@ impl Worker{
 }
 #[derive(Default)]
 pub(super) struct Media{
+    pub(super) file:Option<std::path::PathBuf>,
     worker:Option<Worker>,events:Vec<Value>,busy:bool,failed:bool,extent:[u32;2],
     last:Option<Instant>,id:u64,painted:[u32;2],
 }
@@ -70,12 +71,12 @@ impl Media{
     pub fn pending(&self)->bool{self.busy||!self.events.is_empty()}
     pub fn live(&self)->bool{self.worker.is_some()}
     pub fn identity(&self)->u64{self.id}
-    fn update(&mut self,content:&Content,rect:Option<&Value>,playing:bool)->Result<Option<Value>,String>{
+    fn update(&mut self,content:&Content,rect:Option<&Value>,playing:bool,settling:bool)->Result<Option<Value>,String>{
         if self.failed{return Ok(None)}
         let mut reply=None;
         if let Some(worker)=&self.worker{
             match worker.recv.try_recv(){
-                Ok(row)=>{self.busy=false;self.painted=self.extent;reply=Some(row?);}
+                Ok(row)=>{self.busy=false;self.painted=self.extent;self.last=Some(Instant::now());reply=Some(row?);}
                 Err(TryRecvError::Disconnected)=>return Err("disconnected".into()),
                 Err(TryRecvError::Empty)=>{}
             }
@@ -89,7 +90,10 @@ impl Media{
             None=>return Ok(reply),
         };
         let elapsed=if playing{42}else{260};
-        if self.events.is_empty()&&self.extent==size&&(reply.is_some()||self.last.is_some_and(|t|t.elapsed()<Duration::from_millis(elapsed))){
+        // A paused decoder keeps its pixels. While settling a batch drain all
+        // queued input and resizes, without starting unrelated refreshes.
+        let idle=!playing&&!matches!(content,Content::Web{..});
+        if self.events.is_empty()&&self.extent==size&&(settling||idle||reply.is_some()||self.last.is_some_and(|t|t.elapsed()<Duration::from_millis(elapsed))){
             return Ok(reply)
         }
         let mut msg=json!({"w":size[0],"h":size[1],"events":std::mem::take(&mut self.events)});
@@ -98,6 +102,7 @@ impl Media{
             let mut source=json!(content);
             source["bridge"]=json!(include_str!("guest.js"));
             msg["source"]=source;
+            if let Some(path)=&self.file{msg["file"]=json!(path);}
             self.worker=Some(Worker::start()?);
             self.id=SERIAL.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
         }
@@ -117,18 +122,24 @@ impl Runtime{
         for b in &self.model{
             let Some(c)=self.controls.get_mut(&b.id)else{continue};
             match &b.content{
+                Content::Video{src,..}|Content::Audio{src,..}|Content::Image{src,..}
+                    if src=="local"&&c.media.file.is_some()=>{},
                 Content::Video{src,..} if src.starts_with("data:video/")=>{},
                 Content::Audio{src,..} if src.starts_with("data:audio/")=>{},
                 Content::Web{..} if c.active&&c.status!="uzor"=>{},
                 _=>continue,
             }
-            if !c.media.live()&&live>=4{
+            if !c.media.live()&&live>=4+usize::from(matches!(b.content,Content::Image{..})){
                 c.status="renderer-limit".into();continue
             }
             let slots=self.placements.borrow();
-            let rect=slots.iter().find(|row|row["id"]==b.id&&row["ghost"]!=true).map(|row|&row["rect"]);
+            let image=matches!(b.content,Content::Image{..});
+            let bounds=json!([0,0,320,180]);
+            let rect=if image{Some(&bounds)}else{
+                slots.iter().find(|row|row["id"]==b.id&&row["ghost"]!=true).map(|row|&row["rect"])
+            };
             let start=!c.media.live();
-            match c.media.update(&b.content,rect,c.started.is_some()){
+            match c.media.update(&b.content,rect,c.started.is_some(),self.settling.get()){
                 Ok(Some(row))=>{
                     let im=row["png"].as_str().and_then(|v|decode(&format!("data:image/png;base64,{v}")));
                     if im.is_some()||matches!(b.content,Content::Audio{..}){
@@ -136,6 +147,10 @@ impl Runtime{
                         c.status="ready".into();
                         c.targets=serde_json::from_value(row["targets"].clone()).unwrap_or_default();
                         c.guest=row["state"].clone();
+                        if image{
+                            c.media=Media::default();
+                            live=live.saturating_sub(1);
+                        }
                         c.duration=row["duration"].as_u64().unwrap_or(0);
                         c.offset=row["at"].as_u64().unwrap_or(0);
                         c.started=(row["running"]==true).then_some(now);

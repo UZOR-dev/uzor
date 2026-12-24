@@ -332,7 +332,8 @@ impl Boring{
         let input=Rect::new(x+42.,r.y+3.,width-93.,r.height-6.);
         d.hit(A::Work(W::Compose(t.chat)),input.x,input.y,input.width,input.height);
         let value=self.work.typing.as_ref().filter(|(k,_)|*k==W::Compose(t.chat)).map(|(_,v)|format!("{v}│")).unwrap_or_else(||current.draft.clone());
-        let shown=fit(d,if value.is_empty(){"Сообщение или ссылка"}else{&value},input.width,14);
+        let placeholder=if t.blocks.is_empty()||input.width<300.{"Сообщение или ссылка"}else{"Вставь ссылку или перетащи файл"};
+        let shown=fit(d,if value.is_empty(){placeholder}else{&value},input.width,14);
         d.label(&shown,input.x,input.center_y(),14,if value.is_empty(){MUTED}else{TEXT});
         let send=d.hit(A::Work(W::Post(t.chat)),r.right()-45.,r.center_y()-18.,36.,36.);
         d.dot(if send{SEA}else{TEXT},r.right()-26.,r.center_y(),15.);

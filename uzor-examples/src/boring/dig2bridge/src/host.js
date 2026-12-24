@@ -1,6 +1,25 @@
 async function host(source) {
     // All guest script runs inside an opaque sandbox. Only this wrapper is inspected.
     const audio = source.kind === 'audio'
+    const picker = document.querySelector('#transfer')
+    const file = picker?.files[0]
+    picker?.remove()
+    if(source.src==='local' && !file)throw Error('Missing media file')
+    const local=file&&URL.createObjectURL(file)
+    if(source.kind==='image'){
+        const im=new Image()
+        im.src=local
+        await im.decode()
+        const s=Math.min(1,1800/Math.max(im.naturalWidth,im.naturalHeight))
+        const canvas=document.createElement('canvas')
+        canvas.width=Math.max(1,Math.round(im.naturalWidth*s))
+        canvas.height=Math.max(1,Math.round(im.naturalHeight*s))
+        canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height)
+        const png=canvas.toDataURL('image/png').split(',')[1]
+        URL.revokeObjectURL(local)
+        window.observe=()=>({png,targets:[],state:{width:im.naturalWidth,height:im.naturalHeight}})
+        return
+    }
     const el = document.createElement(audio ? 'audio' : source.kind === 'video' ? 'video' : 'iframe')
     document.body.style.cssText = 'background:#191819;margin:0;overflow:hidden'
     el.style.cssText = 'width:100%;height:100%;position:fixed;inset:0;border:0;object-fit:contain'
@@ -11,10 +30,10 @@ async function host(source) {
         el.addEventListener('error',fail,{once:true})
     })
     if (video) {
-        if (!/^data:(video\/(webm|mp4)|audio\/(ogg|mpeg|wav|webm));base64,/.test(source.src)) throw Error('Local media only')
+        if (!local&&!/^data:(video\/(webm|mp4)|audio\/(ogg|mpeg|wav|webm));base64,/.test(source.src)) throw Error('Local media only')
         el.muted = !audio
         el.loop = true
-        el.src = source.src
+        el.src = local||source.src
     } else {
         const csp = "default-src 'none'; script-src " + (source.scripts ? "'unsafe-inline'" : "'none'") +
             "; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
@@ -34,6 +53,19 @@ async function host(source) {
     }
     document.body.append(el)
     await ready
+    if(file&&el.videoWidth)state={width:el.videoWidth,height:el.videoHeight}
+    if(audio&&file&&file.size<8000000&&el.duration<120){
+        try{
+            const buffer=await new OfflineAudioContext(1,1,16000).decodeAudioData(await file.arrayBuffer())
+            const data=buffer.getChannelData(0), bins=new Array(256).fill(0)
+            for(let i=0;i<data.length;i++){
+                const j=Math.floor(i*256/data.length)
+                bins[j]=Math.max(bins[j],Math.abs(data[i]))
+            }
+            const scale=255/Math.max(0.001,...bins)
+            state={peaks:bins.map(v=>Math.round(v*scale))}
+        }catch{}
+    }
     window.control = async ([op,arg])=>{
         if (!video) return
         if (op==='play'&&arg) await el.play()

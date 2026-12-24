@@ -22,12 +22,13 @@ async fn launch(remote:bool,sound:bool)->Result<(Child,CdpSession)>{
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut resolver="--host-resolver-rules=MAP * ~NOTFOUND".to_owned();
-    if remote{for host in site::sites(){resolver.push_str(&format!(", EXCLUDE {host}"));}}
+    if remote&&site::public(){resolver.clear();}
+    else if remote{for host in site::sites(){resolver.push_str(&format!(", EXCLUDE {host}"));}}
     if !sound||std::env::var_os("UZOR_BORING_MEDIA_SILENT").is_some(){command.arg("--mute-audio");}
     let mut child=command.args(["--headless","--disable-gpu","--disable-background-networking",
         "--no-first-run","--disable-sync","--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0","--disable-quic","--disable-notifications","--disable-extensions",
-        "--autoplay-policy=no-user-gesture-required"]).arg(resolver)
+        "--autoplay-policy=no-user-gesture-required"]).args((!resolver.is_empty()).then_some(resolver))
         .arg(format!("--user-data-dir={}",profile.display())).arg("about:blank")
         .kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     let mut log=BufReader::new(child.stderr.take().ok_or("missing browser pipe")?).lines();
@@ -66,6 +67,16 @@ async fn update(page:&CdpSession,remote:bool,audio:bool,request:&Value)->Result<
         if remote{
             site::open(page,model["url"].as_str().ok_or("no url")?,site::sites()).await?;
             settle=true;
+        }else if model["src"]=="local"{
+            // A dedicated blank document gets one dropped file as a Blob. No file:
+            // navigation, script guest, path in the project or full-size base64 copy.
+            if !matches!(model["kind"].as_str(),Some("audio"|"video"|"image")){return Err("invalid file kind".into())}
+            let file=request["file"].as_str().ok_or("missing drop")?;
+            js(page,"document.body.innerHTML='<input hidden type=file id=transfer>';true").await?;
+            let doc=page.call("DOM.getDocument",None).await?;
+            let el=page.call("DOM.querySelector",Some(json!({"nodeId":doc["root"]["nodeId"],"selector":"#transfer"}))).await?;
+            page.call("DOM.setFileInputFiles",Some(json!({"nodeId":el["nodeId"],"files":[file]}))).await?;
+            js(page,&format!("({})({model})",include_str!("host.js"))).await?;
         }else{
             js(page,&format!("({})({model})",include_str!("host.js"))).await?;
         }
@@ -112,7 +123,7 @@ async fn update(page:&CdpSession,remote:bool,audio:bool,request:&Value)->Result<
         }
     }
     let mut info=if remote{site::observe(page,settle).await?}else{js(page,"window.observe()").await?};
-    if !audio{
+    if !audio&&info["png"].is_null(){
         let pixels=page.call("Page.captureScreenshot",Some(json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}))).await?;
         info["png"]=pixels["data"].clone();
     }

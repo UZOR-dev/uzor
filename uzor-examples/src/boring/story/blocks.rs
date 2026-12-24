@@ -7,6 +7,7 @@ use base64::{Engine,engine::general_purpose::STANDARD};
 mod native;
 mod media;
 mod application;
+mod intake;
 pub(in crate::boring) use media::available;
 #[cfg(target_arch="wasm32")]
 use wasm_bindgen::prelude::*;
@@ -155,8 +156,7 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
                 ["data:video/mp4;base64,","data:video/webm;base64,"].iter().any(|prefix|
                     src.strip_prefix(prefix).is_some_and(|v|!v.is_empty()&&STANDARD.decode(v).is_ok())),
             Web{height,html,url,scripts,fallback,..}=>{
-                let remote=url.strip_prefix("https://").is_some_and(|rest|!rest.is_empty()&&url.len()<=2048
-                    &&!url.contains(['@','\\','\n'])&&!url.chars().any(char::is_whitespace));
+                let remote=intake::address(url).is_some_and(|normalized|normalized==*url);
                 (72..=720).contains(height)&&plain(fallback,1000)&&
                     (url.is_empty()&&!html.trim().is_empty()&&html.len()<=96000||
                      html.is_empty()&&remote&&!*scripts)
@@ -261,6 +261,10 @@ pub(crate) struct Runtime{
     pub(super) view:Cell<Option<Rect>>,
     model:Vec<Block>,
     importing:bool,
+    pub(super) dragging_file:bool,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(in crate::boring) settling:Cell<bool>,
+    pub(super) intake_error:Option<(u64,String)>,
     reveal:bool,
 }
 #[cfg(target_arch="wasm32")]
@@ -375,6 +379,7 @@ impl Runtime{
                 "flow":b.flow,"intrinsic":state.and_then(|c|c.intrinsic)})
         }).collect();
         json!({"items":rows,"side":self.side.filter(|_|self.spot==Place::Side),"drawer":self.drawer,"lightbox":self.lightbox,
+            "file_hover":self.dragging_file,"transfer_error":self.intake_error.as_ref().map(|(_,e)|e),
             "full":self.full.map(|id|json!({"id":id,"rect":self.full_rect.get().map(rect_json),
                 "track":self.full_track.get().map(rect_json),"scroll":self.full_scroll,"max_scroll":self.full_max.get()})),
             "detail":self.side.map(|id|json!({"id":id,"place":self.spot,"rect":self.detail_rect.get().map(rect_json),
@@ -540,6 +545,8 @@ impl Boring{
         }
     }
     pub(super) fn sync_blocks(&mut self)->bool{
+        #[cfg(target_arch="wasm32")]
+        if self.drain_transfers(){return true}
         if std::mem::take(&mut self.story.blocks.reveal){self.story.follow_post=true;}
         if self.story.blocks.importing{
             let next=port("inbox",Value::Null);

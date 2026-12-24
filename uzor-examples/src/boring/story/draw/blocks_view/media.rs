@@ -29,7 +29,7 @@ impl Boring{
         let r=if host==Host::Modal||rt_side{r.inset(6.)}else{r};
         if matches!(b.content,Content::Video{..}){
             // Keep the seek bar next to the picture on tall surfaces.
-            let h=r.height.min(r.width*9./16.+66.);
+            let h=r.height.min(video_height(rt,b.id,r.width));
             motion(d,rt,b,Rect::new(r.x,r.y,r.width,h),clip,self.clock);
         }else if matches!(b.content,Content::Audio{..}){
             sound(d,rt,b,r,clip,self.clock);
@@ -99,10 +99,16 @@ fn navigation(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect){
     d.label(&name,r.x+94.,y,13,color);
 }
 
+pub(super) fn video_height(rt:&Runtime,id:u16,width:f64)->f64{
+    let ratio=rt.controls.get(&id).and_then(|c|{
+        Some(c.guest["height"].as_f64()?/c.guest["width"].as_f64()?)
+    }).unwrap_or(9./16.);
+    (width*ratio).clamp(72.,560.)+66.
+}
 fn sound(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
     let Content::Audio{peaks,src,..}=&b.content else{return};
     let c=&rt.controls[&b.id];
-    let local=src=="local";
+    let local=src=="local"&&cfg!(target_arch="wasm32");
     let len=c.duration;
     let t=c.time(now);
     let pos=t as f64/len.max(1) as f64;
@@ -112,14 +118,15 @@ fn sound(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
         key(d,action(b.id,Op::Pick),Rect::new(r.right()-137.,r.y,67.,29.),"Файл…",false);
     }
     let track=Rect::new(r.x+51.,r.y+33.,(r.width-54.).max(10.),(r.height-65.).max(19.));
-    if cfg!(target_arch="wasm32")||src.starts_with("data:audio/")&&super::super::blocks::available(){
+    if super::super::blocks::available(){
         place(d,rt,b.id,track,clip,false,false);
     }
     if len==0{
         let text=match c.status.as_str(){
             "renderer-error"|"decode-error"|"error"=>"Ошибка декодирования",
             "renderer-limit"=>"Уже открыто четыре источника",
-            "empty"=>"Выбери запись",_ if !super::super::blocks::available()||local&&!cfg!(target_arch="wasm32")=>"Требуется аудиоплеер",
+            "empty"=>"Выбери запись",_ if !super::super::blocks::available()=>"Требуется аудиоплеер",
+            "" if src=="local"=>"Перетащи запись в чат",
             _=>"Чтение записи…"
         };
         d.mid(text,r.center_x(),track.center_y(),13,QUIET);return
@@ -134,7 +141,9 @@ fn sound(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
     let hot=hit(d,action(b.id,Op::Scrub),track);
     let count=(track.width/3.).floor().max(1.) as usize;
     for i in 0..count{
-        let peak=peaks.get(i*peaks.len()/count).map_or(0.,|p|*p as f64/255.);
+        let peak=if let Some(values)=c.guest["peaks"].as_array(){
+            values.get(i*values.len()/count).and_then(|v|v.as_f64()).unwrap_or_default()/255.
+        }else{peaks.get(i*peaks.len()/count).map_or(0.,|p|*p as f64/255.)};
         let h=3.+peak*(track.height-6.);
         let u=i as f64/count as f64;
         d.rect(if u<pos{MINT}else{"#798187"},track.x+u*track.width,y-h/2.,2.,h,1.);

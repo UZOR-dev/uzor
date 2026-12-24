@@ -500,6 +500,48 @@ fn ade_escape_aborts_projection_before_a_late_release(){
     assert_eq!(t["blocks"]["items"][5]["guest"]["arrival"],"08:54");
 }
 #[test]
+fn feed_paste_opens_only_an_explicit_link_and_keeps_the_rest_of_the_message(){
+    let recipe=json!({"format":"uzor.bs.ade/1","heading":"Test","blocks":[
+        {"id":1,"content":{"kind":"text","body":"First"}}]});
+    let mut h=open(Boring::open(Some(&recipe.to_string())).unwrap());
+    send(&mut h,[InputEvent::Paste("https://www.example.net/a?item=2#x".into())]);
+    h.advance(0.06);
+    let snap=page(&h).thread_state();
+    assert_eq!(snap["blocks"]["items"][1]["kind"],"web");
+    assert_eq!(snap["blocks"]["items"][1]["active"],true);
+    let saved=page(&h).project();
+    assert_eq!(saved["app"]["canvas"]["thread"]["blocks"][1]["content"]["url"],"https://www.example.net/a?item=2#x");
+    let mut next=open(Boring::open(Some(&saved.to_string())).unwrap());
+    next.advance(0.06);
+    assert_eq!(page(&next).thread_state()["blocks"]["items"][1]["active"],false);
+    send(&mut h,[InputEvent::Paste("См. https://www.example.org/b и подпись".into())]);
+    h.advance(0.06);
+    send(&mut h,[InputEvent::Key(KeyInput{code:KeyCode::Enter,text:None,mods:ModifierKeys::default(),state:KeyState::Down})]);
+    h.advance(0.06);
+    let snap=page(&h).thread_state();
+    assert_eq!(snap["blocks"]["items"][3]["kind"],"web");
+    assert_eq!(snap["blocks"]["items"][4]["kind"],"text");
+}
+#[test]
+fn feed_rejects_non_web_pastes_and_cancelled_drops(){
+    let mut app=Boring::open(None).unwrap();app.browse("thread-ade").unwrap();
+    let before=app.project();
+    let mut h=open(app);
+    for raw in ["file:///disk/local","javascript:alert(0)","https://user@site.org/","data:text/plain,b"]{
+        send(&mut h,[InputEvent::Paste(raw.into())]);
+        h.advance(0.02);
+        assert_eq!(page(&h).project(),before);
+        send(&mut h,[InputEvent::Key(KeyInput{code:KeyCode::Escape,text:None,mods:ModifierKeys::default(),state:KeyState::Down})]);
+        h.advance(0.02);
+    }
+    let file=uzor_framework::DroppedFile{name:"a.webm".into(),path:None,bytes:None};
+    send(&mut h,[InputEvent::Drop(uzor_framework::DropInput::Hovered(file))]);h.advance(0.05);
+    assert_eq!(page(&h).thread_state()["blocks"]["file_hover"],true);
+    send(&mut h,[InputEvent::Drop(uzor_framework::DropInput::Cancelled)]);h.advance(0.05);
+    assert_eq!(page(&h).thread_state()["blocks"]["file_hover"],false);
+    assert_eq!(page(&h).project(),before);
+}
+#[test]
 fn media_contract_accepts_only_known_apps_and_bounded_audio(){
     let open=|content:Value|Boring::open(Some(&json!({"format":"uzor.bs.ade/1","heading":"Review",
         "blocks":[{"id":2,"content":content}]}).to_string()));

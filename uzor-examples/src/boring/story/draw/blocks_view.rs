@@ -327,15 +327,17 @@ fn motion(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
     let progress=time as f64/len.max(1) as f64;
     let frame=Rect::new(r.x,r.y+31.,r.width,r.height-66.);
     icon(d,"video",r.x,r.y+14.,QUIET);
-    title(d,b.content.title(),r.x+23.,r.y+14.,r.width-if src=="local"{173.}else{104.},14);
+    let pick=src=="local"&&cfg!(target_arch="wasm32");
+    title(d,b.content.title(),r.x+23.,r.y+14.,r.width-if pick{173.}else{104.},14);
     if src=="uzor:ridge"{ridge(d,frame,progress);}
-    else if cfg!(target_arch="wasm32")||src.starts_with("data:video/")&&super::super::blocks::available(){
+    else if super::super::blocks::available(){
         place(d,rt,b.id,frame,clip,false,false);
         if !cfg!(target_arch="wasm32")&&rt.images.borrow().contains_key(&b.id){picture(d,rt,b.id,frame);}
-        if src=="local"{key(d,action(b.id,Op::Pick),Rect::new(r.right()-145.,r.y,73.,29.),"Файл…",false);}
+        if pick{key(d,action(b.id,Op::Pick),Rect::new(r.right()-145.,r.y,73.,29.),"Файл…",false);}
         if len==0{
             d.mid(match c.status.as_str(){
                 "error"|"renderer-error"|"decode-error"=>"Видео недоступно","empty"=>"Выбери файл",
+                "" if src=="local"=>"Перетащи видео в чат",
                 "renderer-limit"=>"Уже открыто четыре источника",_=>"Загрузка…"
             },frame.center_x(),frame.center_y(),13,QUIET);
         }
@@ -417,7 +419,7 @@ impl Boring{
                 let height=match block.content{
                     Content::Panel{height,..}=>height as f64,
                     Content::Plot{..}=>if narrow{155.}else{184.},
-                    Content::Video{..}=>w*9./16.+66.,
+                    Content::Video{..}=>media::video_height(rt,id,w),
                     Content::Audio{..}=>142.,
                     Content::App{..}=>w*9./16.+108.,
                     Content::Web{height,..}=>36.+rt.controls.get(&id).and_then(|c|c.intrinsic).unwrap_or(height) as f64,
@@ -476,7 +478,8 @@ impl Boring{
                         if cfg!(target_arch="wasm32"){
                             if rt.lightbox.is_none(){place(d,rt,id,r,scroll,false,false);}
                             if !ready{d.mid("Выбрать изображение…",r.center_x(),r.center_y(),13,BLUE_LINK);}
-                        }else{d.mid("Локальный файл веб-сеанса",r.center_x(),r.center_y(),12,QUIET);}
+                        }else if ready{picture(d,rt,id,r);}
+                        else{d.mid(if rt.controls.get(&id).is_some_and(|c|c.status=="loading"){"Чтение…"}else{"Перетащи изображение в чат"},r.center_x(),r.center_y(),12,QUIET);}
                     }else{picture(d,rt,id,r);}
                     let hot=(ready||cfg!(target_arch="wasm32"))&&hit(d,action(id,if ready{Op::Zoom}else{Op::Pick}),r);
                     let caption=fit(d,title,w,12);
@@ -503,6 +506,14 @@ impl Boring{
         if let Some(a)=around{y=y.max(a.bottom()+gap);}
         self.meter.scope.set("app");
         self.message_tail(d,b,t,scroll,start,x,y+12.,w,foot);
+        let issue=rt.intake_error.as_ref().filter(|(at,_)|self.clock.saturating_sub(*at)<5000);
+        if rt.dragging_file||issue.is_some(){
+            let hint=if rt.dragging_file{"Отпусти, чтобы добавить в ленту"}else{&issue.unwrap().1};
+            let y=scroll.bottom()-39.;
+            let text=fit(d,hint,w-30.,14);
+            d.rect(if rt.dragging_file{"#16473f"}else{"#523228"},x,y,w,36.,8.);
+            d.mid(&text,x+w/2.,y+18.,14,TEXT);
+        }
     }
 
     pub(super) fn block_side(&self,d:&mut Draw<'_>,r:Rect,t:&Thread,popup:bool){
@@ -629,7 +640,7 @@ impl Boring{
             let area=b.inset(if b.width<540.{18.}else{50.});
             let bounds=Rect::new(area.x,area.y+16.,area.width,(area.height-32.).max(1.));
             let local=t.blocks.iter().any(|b|b.id==id&&matches!(&b.content,Content::Image{src,..} if src=="local"));
-            let r=if local{place(d,rt,id,bounds,b,true,false);bounds}else{picture(d,rt,id,bounds)};
+            let r=if local&&cfg!(target_arch="wasm32"){place(d,rt,id,bounds,b,true,false);bounds}else{picture(d,rt,id,bounds)};
             self.story.sheet_bounds.set(Some(global(d,r)));
             // Keep the entire image inert. Only the backdrop and close control dismiss it.
             hit(d,action(id,Op::Zoom),r);

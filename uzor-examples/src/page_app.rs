@@ -37,6 +37,8 @@ pub trait Page: 'static {
     }
     /// Unconsumed keys on the page. Return true to invalidate its next frame.
     fn on_key(&mut self, _key: &uzor_framework::KeyInput) -> bool { false }
+    /// Opt in to host file drops and unconsumed paste. Return the window to repaint.
+    fn on_transfer(&mut self, _intent: &Intent<PageSpec>) -> Option<WindowId> { None }
     /// Chords managed by this page outside text fields, e.g. a media clipboard.
     fn local_shortcuts(&self) -> Vec<uzor::input::KeyboardShortcut> { Vec::new() }
     /// Paint into `cx.rect` (the whole leaf: the panel has no dock header). `now_ms` is the frame clock.
@@ -155,6 +157,14 @@ impl<P: Page> App for PageApp<P> {
     }
 
     fn intent(&mut self, intent: Intent<PageSpec>, cx: &mut IntentCx<'_, PageSpec>) {
+        if matches!(&intent, Intent::Drop(_) | Intent::Unhandled(uzor_framework::UnhandledInput::Paste { .. })) {
+            if let Some(win) = self.page.on_transfer(&intent) {
+                cx.command(AppCommand::Cadence(uzor_framework::CadenceCmd::Invalidate {
+                    win, region: None, bits: uzor::render::InvalidateBits::ALL,
+                }));
+            }
+            return;
+        }
         if let Intent::Unhandled(uzor_framework::UnhandledInput::Key { win, ref key }) = intent {
             if self.page.on_key(key) {
                 cx.command(AppCommand::Cadence(uzor_framework::CadenceCmd::Invalidate {

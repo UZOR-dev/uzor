@@ -135,6 +135,9 @@ impl Boring{
     }
 
     pub(crate) fn apply_work(&mut self,op:W){
+        if let W::Post(chat)=op{
+            if self.send_to_feed(chat){return}
+        }
         if let W::Surface(key,action)=op{self.surface_action(key,action);return}
         let op=if matches!(op,W::Outside(_)){W::Close}else{op};
         if op==W::Measure{self.toggle_meter();return}
@@ -332,6 +335,9 @@ impl Page for Boring{
             Ok(self.state())
         })())
     }
+    fn on_transfer(&mut self,intent:&uzor_framework::Intent<PageSpec>)->Option<uzor_framework::WindowId>{
+        self.feed_transfer(intent)
+    }
     fn on_key(&mut self,key:&KeyInput)->bool{
         if key.state!=KeyState::Down{return false;}
         if self.story.blocks.full.is_some(){
@@ -370,7 +376,7 @@ impl Page for Boring{
                 self.story_action(if key.code==KeyCode::PageUp{story::Act::Up}else{story::Act::Down});return true;
             }
         }
-        if self.work_key(key){return true;}
+        if self.feed_key(key)||self.work_key(key){return true;}
         if key.code==KeyCode::Escape&&self.browsing.is_some()&&!self.down{self.activate(A::Work(W::Close));return true;}
         if key.code==KeyCode::Escape{
             self.cancel_drag();self.block_click=true;

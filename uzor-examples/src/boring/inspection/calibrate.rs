@@ -20,9 +20,9 @@ struct Case{
     name:String,viewport:[u32;2],template:Option<String>,study:Option<String>,project:Option<Value>,
     #[serde(default)] editor:bool,steps:Vec<Step>,
 }
-#[derive(Default,Copy,Clone,Deserialize,PartialEq,Debug)]
+#[derive(Default,Copy,Clone,Deserialize,serde::Serialize,PartialEq,Debug)]
 #[serde(rename_all="snake_case")]
-enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release,Type,Wheel}
+enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release,Type,Wheel,Paste,FileHover,FileDrop,FileLeave}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step{
@@ -30,6 +30,7 @@ struct Step{
     drop:Option<String>,#[serde(default)] child:bool,#[serde(default)] wait_ms:u32,
     text:Option<String>,
     pixels:Option<i32>,
+    file:Option<String>,
     reference:Option<String>,#[serde(default)] checks:Vec<Rule>,
 }
 
@@ -89,11 +90,14 @@ impl Plan{
                 if (s.action==Action::Wheel)!=s.pixels.is_some()||s.pixels.is_some_and(|x|x==0||x.unsigned_abs()>1600){
                     return Err("wheel expects a nonzero signed distance of up to 1600 pixels".into())
                 }
-                if (s.action==Action::Type)!=s.text.is_some()||s.text.as_ref().is_some_and(|t|
-                    t.is_empty()||t.chars().count()>96||t.chars().any(char::is_control)){
-                    return Err("type expects 1..96 printable characters".into())
+                if matches!(s.action,Action::FileDrop|Action::FileHover)!=s.file.is_some(){
+                    return Err("file_drop and file_hover require one relative fixture".into())
                 }
-                if destinations!=usize::from(!matches!(s.action,Action::Inspect|Action::Type)){
+                if matches!(s.action,Action::Type|Action::Paste)!=s.text.is_some()||s.text.as_ref().is_some_and(|t|
+                    t.is_empty()||t.len()>4096||(s.action==Action::Type&&t.chars().count()>96)||t.chars().any(char::is_control)){
+                    return Err("type expects up to 96 printable characters, paste up to 4 KiB".into())
+                }
+                if destinations!=usize::from(!matches!(s.action,Action::Inspect|Action::Type|Action::Paste|Action::FileLeave)){
                     return Err(format!("{} needs exactly one target, point or drop for each input",s.id))
                 }
                 for rule in &s.checks{rule.validate()?;}
@@ -218,9 +222,36 @@ impl Session{
         if s.action==Action::Grab&&t["draggable"]!=true{return Err(format!("{name} does not accept a drag"))}
         serde_json::from_value(t["aim"].clone()).map_err(err)
     }
-    fn act(&mut self,win:WindowId,s:&Step)->Result<(),String>{
+    fn act(&mut self,win:WindowId,s:&Step,root:&Path)->Result<(),String>{
         self.enable(win)?;
-        if s.action==Action::Type{
+        if matches!(s.action,Action::Paste|Action::FileHover|Action::FileDrop|Action::FileLeave){
+            use uzor_framework::{DropInput,DroppedFile};
+            if self.held.is_some()||!self.enabled.contains(&win){return Err("transfer requires a free virtual cursor".into())}
+            let event=match s.action{
+                Action::Paste=>InputEvent::Paste(s.text.clone().ok_or("missing text")?),
+                Action::FileLeave=>InputEvent::Drop(DropInput::Cancelled),
+                _=>{
+                    let file=s.file.as_deref().ok_or("missing fixture")?;
+                    let root=root.canonicalize().map_err(err)?;
+                    if Path::new(file).components().any(|c|!matches!(c,std::path::Component::Normal(_)))||file.contains(':'){
+                        return Err("expected fixture below plan".into())
+                    }
+                    let path=root.join(file).canonicalize().map_err(err)?;
+                    if !path.starts_with(&root)||!path.is_file(){return Err("file outside plan".into())}
+                    let name=path.file_name().unwrap().to_string_lossy().into_owned();
+                    let at=self.destination(s)?;
+                    self.pointer(win,"moved",at)?;
+                    let f=DroppedFile{name,path:Some(path),bytes:None};
+                    InputEvent::Drop(if s.action==Action::FileHover{DropInput::Hovered(f)}else{DropInput::Dropped(f)})
+                }
+            };
+            match self.call(AutoCmd::Input{win:Some(win),events:vec![event]})?{
+                AutoReply::InputDone{window,..} if window==win=>{
+                    self.events.push(json!({"window":win.0,"kind":s.action,"file":s.file,"text":s.text}));
+                }
+                _=>return Err("transfer delivery failed".into())
+            }
+        }else if s.action==Action::Type{
             use uzor_framework::{KeyInput,KeyState};
             if self.held.is_some()||!self.enabled.contains(&win){return Err("typing requires a free virtual cursor".into())}
             let text=s.text.as_deref().ok_or("missing input")?;
@@ -271,7 +302,7 @@ impl Session{
                         _=>return Err("wheel delivery failed".into())
                     }
                 }
-                Action::Inspect|Action::Type=>unreachable!()
+                Action::Inspect|Action::Type|Action::Paste|Action::FileHover|Action::FileDrop|Action::FileLeave=>unreachable!()
             }
         }
         // Give animations and pending close commands their normal tick sequence.
@@ -290,15 +321,17 @@ fn render_case(c:&Case,dir:&Path,root:&Path,seq:&mut usize,rows:&mut Vec<Value>)
         let win=if s.child{session.page().story.child.ok_or("no child surface")?}else{session.main};
         session.enable(win)?;
         if s.child&&s.target.is_some()&&(!session.page().story.detached||index==0||!c.steps[index-1].child){session.layout(win)?;}
-        session.act(win,s).map_err(|why|format!("{} · {why}",s.id))?;
+        session.act(win,s,root).map_err(|why|format!("{} · {why}",s.id))?;
         // Wait for this interaction's browser response before measuring its pixels.
         // This pump belongs to the headless harness, never the interactive paint path.
         let start=std::time::Instant::now();
+        session.page().story.blocks.settling.set(true);
         while session.page().story.blocks.media_pending(){
             if start.elapsed()>Duration::from_secs(25){return Err(format!("{} · browser response timed out",s.id))}
             std::thread::sleep(Duration::from_millis(12));
             session.host.advance(0.012);
         }
+        session.page().story.blocks.settling.set(false);
         let child=s.child&&session.page().story.detached;
         let output=if child{win}else{session.main};
         let pixels=session.shot(output)?;
@@ -314,7 +347,7 @@ fn render_case(c:&Case,dir:&Path,root:&Path,seq:&mut usize,rows:&mut Vec<Value>)
         frame["name"]=json!(c.name);
         frame["step"]=json!(s.id);
         frame["events"]=json!(session.events);
-        frame["action"]=if s.action==Action::DoubleTap{json!("double_tap")}else{json!(format!("{:?}",s.action).to_ascii_lowercase())};
+        frame["action"]=json!(s.action);
         frame["input_target"]=json!(s.target);
         frame["reference"]=Value::Null;
         let stem=format!("frame-{:03}",*seq);
