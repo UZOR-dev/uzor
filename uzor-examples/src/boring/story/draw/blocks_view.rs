@@ -334,13 +334,23 @@ fn motion(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
 }
 
 impl Boring{
+    pub(in crate::boring) fn surface_figure(&self,d:&mut Draw<'_>,block:&Block,r:Rect,preview:bool,titled:bool){
+        let rt=&self.story.blocks;
+        match block.content{
+            Content::Trace{..}|Content::Series{..} if preview=>data_view::figure(d,rt,block,r,View::Phantom),
+            Content::Trace{..}|Content::Series{..}=>data_view::surface(d,rt,block,r,titled),
+            Content::Plot{..}=>chart_area(d,rt,block,r,if preview{View::Phantom}else{View::Inline}),
+            _=>{}
+        }
+    }
+
     pub(super) fn block_flow(&self,d:&mut Draw<'_>,b:Rect,t:&Thread){
         if b.width<190.||b.height<156.{return}
         let rt=&self.story.blocks;
         let narrow=b.width<540.;
         let w=(b.width-if narrow{34.}else{58.}).min(706.);
         let x=(b.center_x()-w/2.).round();
-        let subject=t.blocks.iter().find(|block|layout::style(block).is_some());
+        let subject=t.blocks.iter().find(|block|layout::style(block).is_some()&&self.block_surface(block).is_none());
         let top=b.y+subject.map_or(46.,|s|study::header_height(b.width,rt,s));
         let foot=if narrow{64.}else{77.};
         d.rect(PAPER,b.x,b.y,b.width,b.height,0.);
@@ -367,7 +377,13 @@ impl Boring{
             }
             let base=y;
             let id=block.id;
-            let placement=if rt.controls.get(&id).is_some_and(|c|c.layout.style==layout::Style::Wrap){Flow::Right}else{block.flow};
+            let surface=self.block_surface(block);
+            let placement=if let Some((_,spec))=surface{
+                match spec.wrap{
+                    panels::Wrap::Auto=>block.flow,panels::Wrap::Off=>Flow::Full,
+                    panels::Wrap::Left=>Flow::Left,panels::Wrap::Right=>Flow::Right,
+                }
+            }else if rt.controls.get(&id).is_some_and(|c|c.layout.style==layout::Style::Wrap){Flow::Right}else{block.flow};
             let flow=placement!=Flow::Full&&measure>=555.&&!matches!(block.content,Content::Text{..})
                 &&t.blocks.get(index+1).is_some_and(|next|matches!(next.content,Content::Text{..}));
             let w=if !flow{measure}else{match block.content{
@@ -376,6 +392,18 @@ impl Boring{
                 _=>(measure*0.46).min(321.),
             }};
             let x=if flow&&placement==Flow::Right{left+measure-w}else{left};
+            if let Some((target,spec))=surface{
+                let height=match block.content{
+                    Content::Panel{height,..}=>height as f64,
+                    Content::Plot{..}=>if narrow{155.}else{184.},
+                    _=>data_view::height(rt,block),
+                };
+                let h=self.inline_surface(d,target,spec,Rect::new(x,y,w,height));
+                let bounds=Rect::new(x,y,w,h);
+                rt.boxes.borrow_mut().insert(id,global(d,bounds));
+                if flow{around=Some(bounds);}else{y+=h+gap;}
+                continue
+            }
             match &block.content{
                 Content::Panel{panel,height,..}=>{
                     // This is the existing live body. The text flow owns the surrounding space.
@@ -563,7 +591,7 @@ impl Boring{
     }
     pub(super) fn block_overlay(&self,d:&mut Draw<'_>,b:Rect,t:&Thread,first:usize,mobile:bool,g:&Geometry){
         let rt=&self.story.blocks;
-        if let Some(block)=t.blocks.iter().find(|b|layout::style(b).is_some()){
+        if let Some(block)=t.blocks.iter().find(|b|layout::style(b).is_some()&&self.block_surface(b).is_none()){
             study::child(d,rt,block);
             if rt.layout_menu==Some(block.id){study::menu(d,rt,block,b,first);return}
         }

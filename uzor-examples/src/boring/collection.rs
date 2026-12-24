@@ -39,6 +39,7 @@ pub(super) fn catalogue()->Value{
     json!({"format":"uzor.bs.catalogue/1","limit":workshop::LIMIT,"zones":ZONES,"layouts":LAYOUTS,"planes":PLANES,
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
         "canvas":canvas::spec(),
+        "surfaces":panels::catalogue(),
         "blocks":{"id":"bs/work/blocks","template":"thread-ade","requires":["revision","blocks"],
             "panel_study":story::layout::catalogue(),
             "presentations":{"template":"thread-trace","kinds":["plot","trace","series","panel:candles"],

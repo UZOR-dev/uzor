@@ -8,6 +8,120 @@ fn page(h:&Host<Boring>)->&Boring {&h.runtime().app().page}
 fn data_packet()->Value{
     json!({"format":"uzor.bs.ade/1","heading":"Data","blocks":story::data::sample()})
 }
+fn patch_panels(b:&mut Boring,ops:Value)->Result<Value,String>{
+    b.edit(&json!({"id":"bs/work/panels","revision":b.revision,"ops":ops})).unwrap()
+}
+#[test]
+fn panel_edits_are_atomic_persisted_and_local_to_the_instance(){
+    let mut b=split_canvas();
+    b.work.live.get_mut(&33).unwrap().draft="survive".into();
+    let original=b.project();
+    let rev=b.revision;
+    let change=json!({"target":{"panel":22},"set":{"size":"mini","identity":"chip","commands":"joined",
+        "container":"window","edge":"frame","radius":2,"wrap":"off","offset":[20,-10]}});
+    for bad in [
+        json!({"target":{"panel":11},"set":{"edge":"bad"}}),
+        json!({"target":{"panel":11},"set":{"radius":33}}),
+        json!({"target":{"panel":11},"set":{"chip_radius":16}}),
+        json!({"target":{"panel":11},"set":{"inset":33}}),
+        json!({"target":{"panel":11},"set":{"typo":1}}),
+        json!({"target":{"block":22},"reset":true}),
+        json!({"target":{"panel":33},"reset":true,"set":{"identity":"grip"}}),
+    ]{
+        assert!(patch_panels(&mut b,json!([change,bad])).is_err());
+        assert_eq!(b.project(),original);
+        assert_eq!(b.revision,rev);
+    }
+    patch_panels(&mut b,json!([change,{"target":{"panel":33},"set":{"identity":"tab","commands":"shared"}}])).unwrap();
+    assert!(b.edit(&json!({"id":"bs/work/panels","revision":rev,"ops":[change]})).unwrap().is_err());
+    let prior=b.work.doc.surfaces.clone();
+    patch_panels(&mut b,json!([{"target":{"panel":22},"set":{"edge":"line","reveal":"hover"}}])).unwrap();
+    let mut expected=prior.clone();
+    expected[0].settings.edge=panels::Edge::Line;
+    expected[0].settings.reveal=panels::Reveal::Hover;
+    assert_eq!(b.work.doc.surfaces,expected);
+    assert_eq!(b.work.live[&33].draft,"survive");
+    let saved=b.project();
+    assert_eq!(Boring::open(Some(&saved.to_string())).unwrap().project(),saved);
+    b.apply_work(W::Undo);
+    assert_eq!(b.work.doc.surfaces,prior);
+    patch_panels(&mut b,json!([{"target":{"panel":22},"reset":true}])).unwrap();
+    assert_eq!(b.work.doc.surfaces,prior[1..]);
+}
+#[test]
+fn each_catalogue_panel_accepts_the_same_editor_and_keeps_its_id(){
+    use panels::{Op,Target,Size};
+    for kind in workshop::KINDS{
+        let recipe=json!({"format":"uzor.bs.ade/1","heading":"Projections",
+            "panels":[{"id":30,"name":"Probe","kind":kind}],
+            "blocks":[{"id":5,"content":{"kind":"panel","panel":30,"title":"Test","height":310}}],
+            "surfaces":[{"target":{"panel":30},"settings":{"commands":"bottom","edge":"line","identity":"chip"}}]});
+        let app=Boring::open(Some(&recipe.to_string())).unwrap_or_else(|e|panic!("{kind}: {e}"));
+        let mut h=open(app);
+        let t=Target::Panel(30);
+        work(&mut h,W::Surface(t,Op::Enlarge));
+        assert_eq!(page(&h).work.doc.face(t).unwrap().size,Size::Full,"{kind}");
+        assert_eq!(page(&h).surface_state()["items"][0]["kind"],kind);
+        work(&mut h,W::Surface(t,Op::Grip));
+        assert!(page(&h).work.doc.face(t).unwrap().collapsed,"{kind}");
+        work(&mut h,W::Surface(t,Op::Collapse));
+        assert!(!page(&h).work.doc.face(t).unwrap().collapsed,"{kind}");
+    }
+}
+#[test]
+fn shared_commands_follow_focus_between_two_instances_of_the_same_widget(){
+    use panels::{Op,Target};
+    let mut b=Boring::open(None).unwrap();
+    b.browse("queue").unwrap();
+    canvas_command(&mut b,json!([
+        {"op":"reset","name":"Twin"},
+        {"op":"add","id":11,"kind":"candles"},
+        {"op":"add","id":12,"kind":"candles","target":11,"edge":"right"},
+        {"op":"play","enabled":true}
+    ])).unwrap();
+    patch_panels(&mut b,json!([
+        {"target":{"panel":11},"set":{"commands":"shared","edge":"line","identity":"chip","chip_radius":0}},
+        {"target":{"panel":12},"set":{"commands":"shared","identity":"grip","inset":10}}
+    ])).unwrap();
+    let mut h=open(b);
+    let first=|id|W::Surface(Target::Panel(id),Op::First);
+    work(&mut h,first(12));
+    assert_eq!(page(&h).work.route(12),1);
+    work(&mut h,W::Inspect(11,7));
+    assert!(!page(&h).hits.iter().any(|(a,_)|*a==A::Work(first(12))));
+    work(&mut h,first(11));
+    work(&mut h,first(11));
+    assert_eq!(page(&h).work.route(11),2);
+    assert_eq!(page(&h).work.route(12),1);
+}
+#[test]
+fn panel_editor_moves_the_same_interactive_model_and_shields_modals(){
+    use panels::{Op,Target};
+    use story::{Act,data::Command};
+    let mut packet=data_packet();
+    packet["blocks"].as_array_mut().unwrap().truncate(3);
+    packet["panel_editor"]=json!(true);
+    packet["surfaces"]=json!([{"target":{"block":2},"settings":{"commands":"joined","identity":"tab"}}]);
+    let mut h=open(Boring::open(Some(&packet.to_string())).unwrap());
+    let t=Target::Block(2);
+    let ui=|op|W::Surface(t,op);
+    work(&mut h,W::Story(Act::Data(2,false,Command::Row(2))));
+    work(&mut h,ui(Op::Second));
+    for (j,host) in [(3,"right"),(4,"dock"),(5,"window"),(6,"popover"),(7,"modal")]{
+        work(&mut h,ui(Op::Menu(2)));
+        work(&mut h,ui(Op::Choose(2,j)));
+        let state=page(&h).surface_state();
+        assert_eq!(state["items"][0]["settings"]["container"],host);
+        assert!(state["items"][0]["body"].is_object()||state["items"][0]["body"].is_array());
+        let held=&page(&h).thread_state()["blocks"]["items"][1];
+        assert_eq!(held["selected"],2);
+        assert_eq!(held["trace"]["range_ms"],json!([2775,8325]));
+    }
+    assert!(!page(&h).hits.iter().any(|(a,_)|matches!(a,A::Work(W::Story(Act::Data(3,_,_))))));
+    let r=rect(&h,A::Work(ui(Op::Outside)));
+    click_at(&mut h,r.x+2.,r.y+2.);
+    assert_eq!(page(&h).work.doc.face(t).unwrap().container,panels::Host::Origin);
+}
 #[test]
 fn ade_data_rejects_bad_times_lanes_and_ragged_tables(){
     let msg=data_packet();

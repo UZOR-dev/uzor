@@ -186,13 +186,16 @@ impl Session{
 }
 impl Boring{
     pub(super) fn thread_visible(&self,id:Id)->bool{
+        if self.external_panel(id){return false}
         self.work.thread().is_none_or(|t|{
             let rt=&self.story.blocks;
             if t.side==id&&t.auto_side&&!t.blocks.is_empty(){return rt.summary||rt.at(Place::Side)&&!rt.drawer}
             !t.embeds(id)&&(t.widget!=id||t.place==Place::Dock||!t.blocks.is_empty()&&rt.at(Place::Dock))
         })
     }
+    pub(super) fn story_menu(&self)->bool{self.story.blocks.layout_menu.is_some()||self.story.menu||self.story.reader.is_some()}
     pub(super) fn reset_thread(&mut self){
+        self.panels=Default::default();
         self.story.blocks.clear();
         Self::discard_video();
         if self.story.web{Self::site(None,None);}
@@ -227,8 +230,8 @@ impl Boring{
         if self.work.thread().is_some()&&self.work.overlay==Overlay::None{
             let dy=cx.view.scroll().1;
             let s=&self.story;
-            if dy!=0.&&s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none(){
-                if !self.data_wheel(dy,cx.view.raw_pointer())&&!child{
+            if dy!=0.&&s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none()&&self.panels.menu.is_none(){
+                if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.surface_modal(){
                     let rt=&mut self.story.blocks;
                     if rt.full.is_some(){
                         rt.full_scroll=(rt.full_scroll-dy).clamp(0.,rt.full_max.get());

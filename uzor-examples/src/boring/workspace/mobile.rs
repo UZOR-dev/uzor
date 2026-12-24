@@ -4,9 +4,9 @@ use super::*;
 impl Boring{
     pub(super) fn phone_panels(&self,d:&mut Draw<'_>,r:Rect){
         let s=&self.work;
-        let views:Vec<_>=s.visible().collect();
-        let main=views[0];
-        let current=s.doc.get(s.focus).unwrap_or(main);
+        let views:Vec<_>=s.visible().filter(|p|!self.external_panel(p.id)).collect();
+        let Some(&main)=views.first()else{return};
+        let current=views.iter().find(|p|p.id==s.focus).copied().unwrap_or(main);
         let mode=s.doc.layout;
         let show=|d:&mut Draw<'_>,p:&Panel,area:Rect|{
             if area.height>58.{self.panel_body(d,p,area);}

@@ -507,6 +507,7 @@ impl Boring {
                     d.get(id).ok_or("unknown panel")?;
                     d.panels.retain(|p|p.id!=id);
                     d.overrides.remove(&id);
+                    d.surfaces.retain(|e|e.target!=panels::Target::Panel(id));
                     for p in &mut d.panels{if p.source==Some(id){p.source=None;}}
                     d.canvas.as_mut().unwrap().forget(id);
                     if focus==id{focus=d.panels.first().map_or(0,|p|p.id);}

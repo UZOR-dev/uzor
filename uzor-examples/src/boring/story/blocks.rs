@@ -20,12 +20,13 @@ pub(crate) enum Flow { #[default] Full, Left, Right }
 impl Flow {fn full(&self)->bool{*self==Self::Full}}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Message { format:String,heading:String,blocks:Vec<Block>,auto_side:Option<bool>,#[serde(default)] panels:Vec<LibraryPanel> }
+struct Message { format:String,heading:String,blocks:Vec<Block>,auto_side:Option<bool>,#[serde(default)] panels:Vec<LibraryPanel>,
+    #[serde(default)] surfaces:Vec<super::panels::Entry> }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LibraryPanel { id:Id,name:String,kind:String,#[serde(default)] from:Option<Id> }
 pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String>{
-    let Message{format,heading,blocks,auto_side,panels}=serde_json::from_value(source).map_err(|e|e.to_string())?;
+    let Message{format,heading,blocks,auto_side,panels,surfaces}=serde_json::from_value(source).map_err(|e|e.to_string())?;
     if format!="uzor.bs.ade/1"||blocks.is_empty()||heading.chars().any(char::is_control){
         return Err("invalid ADE message".into())
     }
@@ -44,6 +45,7 @@ pub(in crate::boring) fn open(work:&mut Workshop,source:Value)->Result<(),String
         c.dock(id,Some(chat),canvas::Edge::Tab)?;
         c.activate(chat);
     }
+    work.doc.surfaces=surfaces;
     work.doc=Document::parse(&work.doc.json())?;
     work.reconcile();
     Ok(())
@@ -367,6 +369,7 @@ impl Boring{
         t.blocks=items;
         if t.blocks.is_empty(){return Err("empty block list".into())}
         doc.canvas.as_ref().unwrap().thread.as_ref().unwrap().validate(&doc)?;
+        doc.prune_surfaces();
         let mut project=self.project();project["app"]=doc.json();
         if project.to_string().len()>131072{return Err("project exceeds 128 KiB".into())}
         let old=std::mem::replace(&mut self.work.doc,doc);

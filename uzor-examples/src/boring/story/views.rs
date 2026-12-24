@@ -55,14 +55,14 @@ impl Boring{
         };
         rt.full_scroll=(rt.full_scroll+delta).clamp(0.,rt.full_max.get());
     }
-    pub(super) fn view_control(&mut self,id:u16,op:Op){
+    pub(in crate::boring) fn view_control(&mut self,id:u16,op:Op){
         let Some(b)=self.work.thread().and_then(|t|t.blocks.iter().find(|b|b.id==id))else{return};
         let rt=&mut self.story.blocks;
         if let (Op::Candle(i),Content::Panel{panel,..})=(op,&b.content){
             self.apply_work(W::Inspect(*panel,i));
             return
         }
-        if rt.full!=Some(id){return}
+        if rt.full!=Some(id)&&self.work.doc.face(panels::Target::Block(id)).is_none(){return}
         if op==Op::Pin{
             let pinned=rt.side==Some(id)&&rt.spot==Place::Side;
             rt.exit_full();

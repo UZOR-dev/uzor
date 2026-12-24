@@ -390,6 +390,10 @@ impl Boring {
         let s=&self.work;
         let tabs:Vec<_>=tabs.iter().filter(|id|!s.hidden.contains(id)&&self.thread_visible(**id)).filter_map(|id|s.doc.get(*id)).collect();
         let Some(p)=tabs.iter().find(|p|p.id==active).or(tabs.first())else{return};
+        if tabs.len()==1&&self.origin_surface(d,p.id,r){
+            g.groups.push((p.id,global(d,r)));
+            return
+        }
         let f=c.frames.get(&p.id).unwrap_or(&c.frame);
         let border=(f.border as f64).min(r.width.min(r.height)*0.2);
         let radius=(f.radius as f64).min(r.width.min(r.height)*0.5);
@@ -413,13 +417,14 @@ impl Boring {
         if header{body.y+=height;body.height-=height;}
         let start=d.hits.len();
         if body.height>=40.&&body.width>=80.{
-            if f.local&&body.height>=115.{
+            let styled=s.doc.face(panels::Target::Panel(p.id)).is_some();
+            if !styled&&f.local&&body.height>=115.{
                 self.panel_commands(d,p,Rect::new(body.x,body.y,body.width,37.),false);
                 body.y+=37.;body.height-=37.;
             }
             d.c.save();d.c.clip_rect(body.x,body.y,body.width,body.height);
             let inside=d.hits.len();
-            self.work_widget(d,p,body);
+            if !self.origin_surface(d,p.id,body){self.work_widget(d,p,body);}
             crop_hits(d,inside,body);
             d.c.restore();
         }

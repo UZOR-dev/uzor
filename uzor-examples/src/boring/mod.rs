@@ -4,6 +4,7 @@ mod chrome;
 mod measure;
 pub(crate) mod story;
 mod collection;
+pub(crate) mod panels;
 mod canvas;
 pub(crate) mod atlas;
 pub(crate) mod pointer;
@@ -40,6 +41,7 @@ pub(crate) struct Presentation{
 }
 
 pub struct Boring{
+    panels:panels::Session,
     story:story::Session,
     meter:measure::Meter,
     browsing:Option<collection::Browse>,
@@ -73,10 +75,14 @@ impl Boring{
 
     pub(crate) fn load(source:Option<&str>)->Result<(Self,Recipe,bool),String>{
         let mut study_only=false;
+        let mut panel_editor=false;
         let mut work=Workshop::default();
         let (document,recipe,jobs)=if let Some(source)=source{
             if source.len()>131072{return Err("project exceeds 128 KiB".into());}
-            let root:Value=serde_json::from_str(source).map_err(|e|e.to_string())?;
+            let mut root:Value=serde_json::from_str(source).map_err(|e|e.to_string())?;
+            if root["format"]=="uzor.bs.ade/1"||root["format"]=="uzor.bs.app/1"{
+                if let Some(flag)=root.as_object_mut().unwrap().remove("panel_editor"){panel_editor=flag.as_bool().ok_or("panel_editor must be boolean")?;}
+            }
             if root["format"]=="uzor.bs.ade/1"{
                 story::blocks::open(&mut work,root)?;
                 let parsed=Recipe::parse(None)?;
@@ -101,6 +107,7 @@ impl Boring{
         work.active=true;
         work.standalone=true;
         Ok((Self{
+            panels:panels::Session{editor:panel_editor,..Default::default()},
             #[cfg(feature="boring-inspection")]
             desk:None,
             meter:measure::Meter::default(),story:story::Session::default(),browsing:None,work,document,jobs,mount:None,clock:0,notice_at:0,take:take::Take::default(),
@@ -128,6 +135,7 @@ impl Boring{
     }
 
     pub(crate) fn apply_work(&mut self,op:W){
+        if let W::Surface(key,action)=op{self.surface_action(key,action);return}
         let op=if matches!(op,W::Outside(_)){W::Close}else{op};
         if op==W::Measure{self.toggle_meter();return}
         if let W::Story(act)=op{self.story_action(act);return}
@@ -198,6 +206,8 @@ impl Scene for Boring{
     }
     fn label(&self,a:A)->String{
         match a{
+            A::Work(W::Surface(t,op @ (panels::Op::First|panels::Op::Second)))=>
+                self.surface_tools(t).get(usize::from(op==panels::Op::Second)).map_or(op.label(),|v|v.0).into(),
             A::Work(op)=>op.label(&self.work),
             A::Console=>"Закрыть терминал".into(),A::Wipe=>"Очистить".into(),A::Pause=>"Пауза".into(),
             A::Channel(i)=>["Все","Экран","Задача","Система"][i].into(),
@@ -208,6 +218,7 @@ impl Scene for Boring{
     fn icon(&self,a:A,pressed:bool)->uzor::CursorIcon{self.app_icon(a,pressed)}
     fn pointer_snapshot(&self)->Value{self.app_pointer()}
     fn cancel_drag(&mut self){
+        self.panels.drag=None;
         self.story.drag=None;self.story.target=None;
         self.story.blocks.lifting=None;
         self.work.canvas.reset_gesture();
@@ -218,6 +229,7 @@ impl Scene for Boring{
         self.trackers.clear();
     }
     fn activate(&mut self,a:A){
+        if let Some(target)=self.panels.owner(a){self.panels.focus=Some(target);}
         self.cancel_drag();
         match a{
             #[cfg(feature="boring-inspection")]
@@ -261,7 +273,7 @@ impl Page for Boring{
     fn show_chrome(&self)->bool{false}
     fn size(&self)->(u32,u32){(1360,860)}
     fn report(&self)->Option<String>{Some(self.state().to_string())}
-    fn queries(&self)->&'static [&'static str]{&["bs-measure","bs-thread","bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
+    fn queries(&self)->&'static [&'static str]{&["bs-panels","bs-measure","bs-thread","bs-pointer","bs-atlas","bs-review","bs-canvas","bs-catalogue","bs-recipe","bs-controls","bs-log","bs-project","bs-take","bs-vision",
         #[cfg(feature="boring-inspection")] "bs-inspection"]}
     fn cursor(&self,frame:Option<uzor_framework::automation::CursorFrame>){self.take.pointer.set(frame);}
     fn query(&self,name:&str,params:&Value)->Option<Result<Value,String>>{
@@ -274,6 +286,7 @@ impl Page for Boring{
             "bs-review"=>Some(Ok(self.review())),
             "bs-canvas"=>Some(Ok(self.canvas_state())),
             "bs-catalogue"=>Some(Ok(collection::catalogue())),
+            "bs-panels"=>Some(Ok(self.surface_state())),
             "bs-recipe"=>Some(Ok(self.document.clone())),
             "bs-controls"=>Some(Ok(self.controls())),
             "bs-log"=>Some(Ok(self.log_json())),
@@ -290,6 +303,7 @@ impl Page for Boring{
             if self.trackers.iter().any(|(_,t)|t.active()){return Err("gesture in progress".into());}
             if c["id"]=="bs/work/canvas"{return self.edit_canvas(c)}
             if c["id"]=="bs/work/blocks"{return self.edit_blocks(c)}
+            if c["id"]=="bs/work/panels"{return self.edit_surfaces(c)}
             if c["id"]=="bs/work/compose"{
                 #[cfg(feature="boring-inspection")]
                 if self.desk.is_some(){return Err("close inspection first".into())}
@@ -302,6 +316,7 @@ impl Page for Boring{
                 return Ok(self.review())
             }
             let (a,_)=self.hits.iter().copied().find(|(a,_)|c["id"]==a.id(self)).ok_or("unavailable target")?;
+            if matches!(a,A::Work(W::Surface(_,panels::Op::Move|panels::Op::Grip))){return Err("use pointer input".into())}
             if matches!(a,A::Work(W::Story(op)) if op.drag())||matches!(a,A::Work(W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Scrub(_)|W::Brush(_)|W::Ratio(_)|W::Slide(_)|W::Scroll(_))){return Err("use pointer input".into());}
             self.activate(a);
             self.hits.clear();
@@ -333,6 +348,10 @@ impl Page for Boring{
         if self.console{
             if key.code==KeyCode::Escape{self.activate(A::Console);return true;}
             return false;
+        }
+        if self.panel_key(key){return true}
+        if (self.surface_modal()||self.panels.menu.is_some())&&self.work.typing.is_none()&&self.work.overlay==Overlay::None{
+            return true
         }
         if self.work.thread().is_some()&&self.work.overlay==Overlay::None&&self.work.typing.is_none(){
             if self.data_key(key){return true}
@@ -455,6 +474,8 @@ impl Boring{
         self.record(a);
     }
     pub(crate) fn work_drag(&mut self,a:A,r:Rect,ev:Drag){
+        if let Some(target)=self.panels.owner(a){self.panels.focus=Some(target);}
+        if let A::Work(W::Surface(target,op))=a{self.surface_drag(target,op,ev);return;}
         if let A::Work(W::Story(act))=a{self.story_drag(act,r,ev);return;}
         if a==A::Work(W::Ink){
             if let Drag::Start{origin,..}=ev{self.work_pointer(a,r,origin,false);return}

@@ -26,6 +26,7 @@ pub(super) type Id=u32;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Command{
+    Surface(panels::Target,panels::Op),
     Measure,Fitting(usize,usize),LayoutStyle,Outside(u8),Story(super::story::Act),
     Split(u32,bool),Cross(u32),Rail(u32),Band(usize),ToolAction(usize,usize),Ink,Pen,Erase,Canvas,
     #[cfg(feature="boring-inspection")]
@@ -49,6 +50,7 @@ use Command as W;
 impl Command{
     pub fn path(self)->String{
         let key=match self{
+            W::Surface(t,op)=>format!("surface/{}/{}",t.path(),op.path()),
             W::Fitting(i,v)=>format!("canvas/style/{}/{v}",canvas::STYLE_ROWS[i].0),
             W::LayoutStyle=>"canvas/style".into(),
             W::Outside(i)=>format!("dismiss/{i}"),
@@ -118,7 +120,7 @@ impl Command{
         };
         format!("work/{key}")
     }
-    pub fn drag(self)->bool{matches!(self,W::Story(a) if a.drag())||matches!(self,W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
+    pub fn drag(self)->bool{matches!(self,W::Story(a) if a.drag())||matches!(self,W::Surface(_,panels::Op::Grip|panels::Op::Move)|W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
     pub fn label(self,w:&Workshop)->String{
         #[cfg(feature="boring-inspection")]
         if let W::Audit(i)=self{return super::inspection::label(i).to_owned()}
@@ -128,6 +130,7 @@ impl Command{
             W::Measure=>"Измерения".into(),
             W::Outside(_)=>"Закрыть по фону".into(),
             W::Story(a)=>a.label().into(),
+            W::Surface(_,op)=>op.label().into(),
             W::Split(path,_)=>format!("Изменить пропорцию · {path}"),
             W::Cross(path)=>format!("Изменить обе оси · {path}"),
             W::Rail(_)=>"Свернуть или раскрыть сайдбар".into(),
@@ -197,6 +200,7 @@ pub(crate) struct Panel{
 }
 #[derive(Clone,Debug,PartialEq)]
 pub(crate) struct Document{
+    pub surfaces:Vec<panels::Entry>,
     pub canvas:Option<canvas::Canvas>,
     pub chrome:Option<[usize;20]>,pub seams:[Option<bool>;3],pub case:Option<usize>,
     pub style:[usize;5],pub layout:usize,pub plane:usize,pub overrides:BTreeMap<Id,usize>,
@@ -204,7 +208,7 @@ pub(crate) struct Document{
 }
 impl Default for Document{
     fn default()->Self{
-        Self{canvas:None,case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:"Мой проект".into(),panels:Vec::new(),menu:true,dock:true,sizes:[24,26,32]}
+        Self{surfaces:vec![],canvas:None,case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:"Мой проект".into(),panels:Vec::new(),menu:true,dock:true,sizes:[24,26,32]}
     }
 }
 impl Document{
@@ -226,6 +230,7 @@ impl Document{
             "panels":self.panels.iter().map(|p|json!({"id":p.id,"name":p.name,"kind":KINDS[p.kind],
                 "zone":ZONES[p.zone],"from":p.source,"pin":p.pinned,"text":p.text,"level":p.level})).collect::<Vec<_>>()});
         if let Some(i)=self.case{out["study"]=json!(atlas::CASES[i].key);}
+        if !self.surfaces.is_empty(){out["surfaces"]=json!(self.surfaces);}
         if let Some(canvas)=&self.canvas{out["canvas"]=json!(canvas);}
         if let Some(strip)=self.chrome{out["bands"]=json!(strip.map(|i|chrome::KEYS[i]));}
         if self.seams!=[None;3]{out["lines"]=json!(self.seams);}
@@ -255,7 +260,7 @@ impl Document{
         let name=|q:&Value|q.as_str().filter(|s|!s.trim().is_empty()&&s.chars().count()<=28&&!s.chars().any(char::is_control))
             .map(str::to_owned).ok_or("invalid name");
         let mut doc=Self{canvas:None,case:None,chrome:None,seams:[None;3],style:[0;5],layout:0,plane:0,overrides:BTreeMap::new(),name:name(&v["name"])?,menu:v["menu"].as_bool().ok_or("menu")?,
-            dock:v["dock"].as_bool().ok_or("dock")?,panels:vec![],
+            dock:v["dock"].as_bool().ok_or("dock")?,panels:vec![],surfaces:vec![],
             sizes:serde_json::from_value(v["sizes"].clone()).map_err(|_|"invalid sizes")?};
         if doc.sizes.iter().any(|&s|!(17..=38).contains(&s)){return Err("invalid size".into());}
         let mut ids=BTreeSet::new();
@@ -304,6 +309,10 @@ impl Document{
             let canvas:canvas::Canvas=serde_json::from_value(model.clone()).map_err(|e|e.to_string())?;
             canvas.validate(&doc)?;
             doc.canvas=Some(canvas);
+        }
+        if let Some(list)=v.get("surfaces"){
+            doc.surfaces=serde_json::from_value(list.clone()).map_err(|e|e.to_string())?;
+            doc.check_surfaces()?;
         }
         let mut canonical=doc.json();
         if doc.canvas.is_some(){canonical["canvas"]=v["canvas"].clone();}
@@ -364,6 +373,7 @@ impl Workshop{
         old
     }
     pub fn reconcile(&mut self){
+        self.doc.prune_surfaces();
         self.hidden.retain(|i|self.doc.get(*i).is_some());
         if self.zoom.is_some_and(|i|self.doc.get(i).is_none()){self.zoom=None;}
         for p in &self.doc.panels{

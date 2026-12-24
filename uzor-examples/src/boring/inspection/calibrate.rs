@@ -253,6 +253,7 @@ fn render_case(c:&Case,dir:&Path,root:&Path,seq:&mut usize,rows:&mut Vec<Value>)
         frame["windows"]=json!(session.host.snapshot().windows.iter().map(|w|w.id.0).collect::<Vec<_>>());
         frame["canvas"]=p.canvas_state();
         frame["thread"]=p.thread_state();
+        frame["surfaces"]=p.surface_state();
         frame["state"]=p.state();
         frame["name"]=json!(c.name);
         frame["step"]=json!(s.id);

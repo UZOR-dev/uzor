@@ -30,6 +30,25 @@ fn rows<'a>(spans:&'a[Span],state:&'a State)->impl Iterator<Item=(usize,&'a Span
     spans.iter().enumerate().filter(|(i,s)|*i==0||(!state.folded&&state.visible(s)))
 }
 
+pub(super) fn surface(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,titled:bool){
+    if titled{
+        hit(d,action(b.id,Op::Body),r);
+        let detail=match &b.content{
+            Content::Trace{..}=>rt.controls.get(&b.id).map(|c|{
+                let [lo,hi]=c.data.window;
+                format!("Интервал  {:.0}–{:.0} %",lo*100.,hi*100.)
+            }),
+            Content::Series{rows,columns,unit,..}=>Some(format!("{} × {}   ·   {}",rows.len(),columns.len(),unit)),
+            _=>None,
+        };
+        if let Some(text)=detail{d.label(&text,r.x,r.y+15.,12,MINT);}
+    }else{caption(d,rt,b,r,View::Inline);}
+    match b.content{
+        Content::Trace{..}=>trace(d,rt,b,r,View::Inline,true),
+        Content::Series{..}=>series(d,rt,b,r,View::Inline),
+        _=>{}
+    }
+}
 pub(super) fn figure(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let start=d.hits.len();
     d.c.save();
@@ -37,7 +56,7 @@ pub(super) fn figure(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     caption(d,rt,b,r,view);
     if r.width>=140.&&r.height>66.{
         match &b.content{
-            Content::Trace{..}=>trace(d,rt,b,r,view),
+            Content::Trace{..}=>trace(d,rt,b,r,view,false),
             Content::Series{..}=>series(d,rt,b,r,view),
             _=>{}
         }
@@ -102,7 +121,7 @@ fn tool(d:&mut Draw<'_>,a:Act,cmd:Command,r:Rect,alerts:bool){
         }
 }
 
-fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
+fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View,custom:bool){
     let Content::Trace{subtitle,lanes,spans,..}=&b.content else{return};
     let Some(c)=rt.controls.get(&b.id)else{return};
     let st=&c.data;
@@ -111,14 +130,14 @@ fn trace(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,view:View){
     let end=spans.iter().map(Span::end).max().unwrap_or(1);
     let stamp=|u:f64|ms((u*end as f64).round() as u32);
     let full=view==View::Full;
-    let style=(view==View::Inline&&layout::style(b).is_some()).then_some(c.layout.style);
+    let style=(!custom&&view==View::Inline&&layout::style(b).is_some()).then_some(c.layout.style);
     let embedded=style==Some(layout::Style::Embedded);
     let list=style==Some(layout::Style::Tabs)&&c.layout.list;
     let detail=matches!(view,View::Detail|View::Full);
     let target=|cmd|Act::Data(b.id,detail,cmd);
     // Budget all hit strips before drawing the table. A short dock first
     // sacrifices the subtitle and legend, then falls back to the overview.
-    let child=style==Some(layout::Style::Child);
+    let child=custom||style==Some(layout::Style::Child);
     let row_count=rows(spans,st).count();
     let short=(view==View::Detail||child)&&r.height<215.+row_count as f64*20.;
     let micro=r.height<222.||view==View::Phantom||short&&r.height<142.+row_count as f64*16.;

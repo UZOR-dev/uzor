@@ -135,7 +135,7 @@ impl Boring{
             }
         }
         let mut left=left;
-        if let Some(owner)=s.owner().and_then(|i|s.doc.get(i)).filter(|_|s.doc.canvas.is_none()&&bottom-top>195.){
+        if let Some(owner)=s.owner().and_then(|i|s.doc.get(i)).filter(|p|s.doc.canvas.is_none()&&bottom-top>195.&&s.doc.face(panels::Target::Panel(p.id)).is_none()){
             if s.policy(owner.id)==6&&w-left>=525.{
                 let dark=s.doc.style[0]==1;
                 let width=if w-left<710.{76.}else{99.};
@@ -151,14 +151,16 @@ impl Boring{
             }
         }
         let pad=if s.doc.style[3]==1{0.}else if flat{8.}else{6.};
-        let b=Rect::new(left+pad,top+pad,w-left-2.*pad,bottom-top-2.*pad);
+        let plan=self.prepare_surfaces(d,Rect::new(left,top,w-left,bottom-top));
+        let b=plan.body.inset(pad);
         s.viewport.set(Rect::new(d.x+b.x*d.scale,d.y+b.y*d.scale,b.width*d.scale,b.height*d.scale));
         if let Some(model)=&s.doc.canvas{
-            self.canvas_view(d,Rect::new(left,top,w-left,bottom-top),model);
+            self.canvas_view(d,plan.body,model);
         }else{
             s.canvas.layout.replace(Default::default());
             self.work_panels(d,b);
         }
+        self.finish_surfaces(d,plan);
         if let Some((_,zone))=s.drag{
             let (x,y,w,h)=match zone{
                 1=>(b.x,b.y,b.width*0.24,b.height*0.72),
@@ -224,7 +226,7 @@ impl Boring{
             self.arrangement(d,b);
             return;
         }
-        let present=|i:usize|s.tabs[i]!=0;
+        let present=|i:usize|s.tabs[i]!=0&&s.visible().any(|p|p.zone==i&&!self.external_panel(p.id));
         let n=(0..3).filter(|&z|present(z)).count();
         let lower=present(3)&&n>0;
         let compact=b.width<205.*n as f64+12.||b.width<475.||lower&&b.height<288.;
@@ -291,7 +293,7 @@ impl Boring{
 
     fn work_group(&self,d:&mut Draw<'_>,r:Rect,z:Option<usize>,active:Id){
         let s=&self.work;
-        let tabs:Vec<_>=s.visible().filter(|p|z.is_none_or(|v|p.zone==v)).collect();
+        let tabs:Vec<_>=s.visible().filter(|p|!self.external_panel(p.id)&&z.is_none_or(|v|p.zone==v)).collect();
         if let Some(zone)=z.filter(|v|*v!=0&&s.tabs.iter().filter(|i|**i!=0).count()>1){
             if r.width<=41.||r.height<=35.{
                 d.rect(if !s.edit&&s.doc.style[0]==3{"#24252e"}else{"#eef1f7"},r.x,r.y,r.width,r.height,0.);
@@ -308,7 +310,9 @@ impl Boring{
     fn group_tabs(&self,d:&mut Draw<'_>,r:Rect,tabs:&[&Panel],active:Id){
         let s=&self.work;
         if tabs.is_empty()||r.height<35.{return;}
-        let Some(p)=s.doc.get(active)else{return;};
+        let p=tabs.iter().find(|p|p.id==active).copied().unwrap_or(tabs[0]);
+        let active=p.id;
+        if tabs.len()==1&&self.origin_surface(d,p.id,r){return}
         let focused=p.id==s.focus;
         let bare=s.doc.style[2]==1&&!s.edit;
         let zone=p.zone;
@@ -349,6 +353,7 @@ impl Boring{
     }
 
     fn panel_body(&self,d:&mut Draw<'_>,p:&Panel,mut body:Rect){
+        if self.origin_surface(d,p.id,body){return}
         let s=&self.work;
         if body.height<21.{return;}
         let framed=s.doc.style[0]==3&&!s.edit;
@@ -394,8 +399,12 @@ impl Boring{
         d.c.restore();
     }
 
-    pub(super) fn work_widget(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
+    pub(super) fn work_widget(&self,d:&mut Draw<'_>,p:&Panel,r:Rect){
         self.meter.panel(d,&self.work.doc,p,r);
+        self.widget_content(d,p,r);
+    }
+
+    pub(super) fn widget_content(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
         if self.thread_widget(d,p,r){return;}
         let s=&self.work;
         let Some(live)=s.live.get(&p.id)else{return;};
@@ -809,7 +818,7 @@ impl Boring{
 
     fn arrangement(&self,d:&mut Draw<'_>,b:Rect){
         let s=&self.work;
-        let all:Vec<_>=s.visible().collect();
+        let all:Vec<_>=s.visible().filter(|p|!self.external_panel(p.id)).collect();
         let n=all.len();
         if n==0{return;}
         let group=|d:&mut Draw<'_>,r:Rect,tabs:&[&Panel]|{
@@ -818,7 +827,7 @@ impl Boring{
                 .or_else(||tabs.iter().find(|p|s.tabs[p.zone]==p.id)).copied().unwrap_or(tabs[0]);
             self.group_tabs(d,r,tabs,active.id);
         };
-        if let Some(p)=s.zoom.and_then(|id|s.doc.get(id)){
+        if let Some(p)=s.zoom.filter(|&id|!self.external_panel(id)).and_then(|id|s.doc.get(id)){
             group(d,b,&[p]);return;
         }
         let (x,y,w,h)=(b.x,b.y,b.width,b.height);
