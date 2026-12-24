@@ -1,12 +1,11 @@
-//! Paint path through `uzor-render-canvas2d` (design §2.4, §5.5).
-//!
-//! `uzor-render-hub` does not build for `wasm32-unknown-unknown` (verdict in
-//! `host/native/mod.rs`). Canvas2d is immediate-mode: it has no retained
-//! cache, so [`FrameRequest::invalidations`] are not forwarded. The kernel
-//! still decides which frames are due; this function only draws the ones it
-//! is given.
+//! The kernel schedules frames. Each browser host owns its choice of painter.
 
+#[cfg(feature = "web-urx")]
+use uzor::render::Painter;
+use uzor::render::RenderContext;
 use uzor_render_canvas2d::Canvas2dRenderContext;
+#[cfg(feature = "web-urx")]
+use uzor_render_urx::{offscreen, UrxRenderContext};
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
@@ -15,12 +14,28 @@ use crate::runtime::Runtime;
 use crate::types::frame::FrameRequest;
 use crate::{App, Spec};
 
-/// Paint one [`FrameRequest`] into `canvas` and present it (the 2D context
-/// draws directly; there is no separate submit).
-pub fn paint_frame<S, A>(
+pub(super) enum WebPainter {
+    Canvas2d,
+    #[cfg(feature = "web-urx")]
+    UrxCpu(Box<UrxRenderContext>),
+}
+
+impl WebPainter {
+    pub(super) fn new(_opts: &super::WebOptions) -> Self {
+        #[cfg(feature = "web-urx")]
+        if _opts.urx_cpu {
+            return Self::UrxCpu(Box::new(UrxRenderContext::new(1.0)));
+        }
+        Self::Canvas2d
+    }
+}
+
+/// Paint one [`FrameRequest`] into `canvas` and present it.
+pub(super) fn paint_frame<S, A>(
     runtime: &mut Runtime<S, A>,
     canvas: &HtmlCanvasElement,
     req: &FrameRequest,
+    painter: &mut WebPainter,
 ) -> Result<(), WebHostError>
 where
     S: Spec,
@@ -37,6 +52,33 @@ where
     // DOM page gets; on a transparent canvas text is greyscale-antialiased and looks soft.
     let a = req.background & 0xff;
     let ctx = context_2d(canvas, a == 0 || a == 0xff)?;
+    match painter {
+        WebPainter::Canvas2d => {}
+        #[cfg(feature = "web-urx")]
+        WebPainter::UrxCpu(urx) => {
+            // Retain the scene allocation and image cache across RAF ticks.
+            let (w, h) = (canvas.width(), canvas.height());
+            urx.begin_frame_at_dpr(w, h, dpr);
+            urx.save();
+            urx.scale(dpr, dpr);
+            paint_regions(runtime, req, urx.as_mut());
+            urx.restore();
+
+            let mut background = req.background.to_be_bytes();
+            if background[3] == 0 {
+                background[3] = 255;
+            }
+            let mut frame = offscreen::rasterize(urx, background).map_err(WebHostError::new)?;
+            offscreen::unpremultiply(frame.pixels_mut());
+            // ImageData takes straight RGBA. putImageData ignores the canvas
+            // transform, clip and global alpha, so DPR is applied only above.
+            let image = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
+                wasm_bindgen::Clamped(frame.pixels()), w, h,
+            ).map_err(|e| WebHostError::new(format!("ImageData: {e:?}")))?;
+            return ctx.put_image_data(&image, 0.0, 0.0)
+                .map_err(|e| WebHostError::new(format!("putImageData: {e:?}")));
+        }
+    }
     let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
     // The 2D context keeps its state between frames: a leaked alpha, blend or
     // shadow from the last frame must not reach the background fill.
@@ -47,17 +89,22 @@ where
     ctx.set_fill_style_str(&css_rgba(req.background));
     ctx.fill_rect(0.0, 0.0, css_w, css_h);
 
-    let mut rctx = Canvas2dRenderContext::new(ctx, dpr);
+    paint_regions(runtime, req, &mut Canvas2dRenderContext::new(ctx, dpr));
+    Ok(())
+}
+
+fn paint_regions<S: Spec, A: App<Spec = S>>(
+    runtime: &mut Runtime<S, A>, req: &FrameRequest, ctx: &mut dyn RenderContext,
+) {
     if req.regions.is_empty() {
-        runtime.paint(req, &mut rctx);
+        runtime.paint(req, ctx);
     } else {
         for region in &req.regions {
             let mut region_req = req.clone();
             region_req.regions = smallvec::smallvec![*region];
-            runtime.paint(&region_req, &mut rctx);
+            runtime.paint(&region_req, ctx);
         }
     }
-    Ok(())
 }
 
 /// The canvas' 2D context. Its attributes are fixed by the first `getContext` call on the

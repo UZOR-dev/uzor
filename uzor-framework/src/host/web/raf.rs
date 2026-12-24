@@ -14,7 +14,7 @@ use web_sys::{Document, Element, HtmlCanvasElement, HtmlElement};
 
 use super::executor::{self, WebFollowUp, WebSurface};
 use super::listeners::{self, device_pixel_ratio, Queue, RafWake};
-use super::paint::paint_frame;
+use super::paint::{paint_frame, WebPainter};
 use super::translate::physical_size;
 use super::WEB_CAPS;
 use crate::runtime::{Runtime, RuntimeConfig};
@@ -44,6 +44,7 @@ struct RafDriver<S: Spec, A: App<Spec = S>> {
     _handle: Handle<S>,
     queue: Queue,
     canvas: HtmlCanvasElement,
+    painter: WebPainter,
     document: Document,
     wake: Option<RafWake>,
     raf_cb: Option<Closure<dyn FnMut(f64)>>,
@@ -71,6 +72,9 @@ struct RafDriver<S: Spec, A: App<Spec = S>> {
 pub struct WebOptions {
     /// Additional key combinations claimed by this app instead of browser defaults.
     pub reserved_shortcuts: Vec<KeyboardShortcut>,
+    /// Rasterize this host with URX CPU. See [`Self::urx_cpu()`].
+    #[cfg(feature = "web-urx")]
+    pub urx_cpu: bool,
     /// The dev-control bridge, installed when the page URL has `?dev=1`
     /// (feature `dev-control`; see [`WebDevControl`](super::WebDevControl)).
     #[cfg(feature = "dev-control")]
@@ -83,6 +87,15 @@ impl WebOptions {
     /// both Ctrl and Cmd. Leave the clipboard shortcuts free for DOM paste/copy.
     pub fn reserve_shortcuts(mut self, shortcuts: impl IntoIterator<Item = KeyboardShortcut>) -> Self {
         self.reserved_shortcuts.extend(shortcuts);
+        self
+    }
+
+    /// Select URX CPU for this canvas only (feature `web-urx`).
+    /// The host applies DPR once and presents a physical RGBA bitmap.
+    /// Input, shortcuts and the optional dev bridge remain on the same runtime.
+    #[cfg(feature = "web-urx")]
+    pub fn urx_cpu(mut self) -> Self {
+        self.urx_cpu = true;
         self
     }
 
@@ -165,6 +178,7 @@ where
         _handle: handle,
         queue: queue.clone(),
         canvas: canvas.clone(),
+        painter: WebPainter::new(&opts),
         document,
         wake: None,
         raf_cb: None,
@@ -244,7 +258,7 @@ where
     Ok(())
 }
 
-/// Same as [`run_web`]. The demo entry (brief F11) calls this name.
+/// Same as [`run_web`].
 pub fn start_web<S, A>(canvas_id: &str, app: A, cfg: RuntimeConfig) -> Result<(), FrameworkError>
 where
     S: Spec,
@@ -281,9 +295,10 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         let screenshots = self.execute_all(out.window_commands);
         let mut paint_failed = false;
         for req in &out.frames {
-            if let Err(err) = paint_frame(&mut self.runtime, &self.canvas, req) {
+            if let Err(err) = paint_frame(&mut self.runtime, &self.canvas, req, &mut self.painter) {
                 paint_failed = true;
                 log::warn!("paint: {err}");
+                continue;
             }
             #[cfg(feature = "dev-control")]
             if let Some(b) = self.dev.as_mut() {

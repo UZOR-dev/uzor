@@ -38,8 +38,7 @@ log = { version = "0.4", optional = true }
 # `SubmitParams::base_color` type (same as hub).
 color = { version = "0.3", optional = true }
 
-# Web host (feature `web`) — F10. Paint is canvas2d: uzor-render-hub does
-# not build for wasm32 (see host/native/mod.rs).
+# Web host. Both painters use the same DOM adapters and RAF driver.
 wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", optional = true, features = [
@@ -162,7 +161,7 @@ native-core = [
 # its `AndroidApp` in `NativeOptions::android_app`.
 android-native-activity = ["native-lean", "winit/android-native-activity"]
 android-game-activity = ["native-lean", "winit/android-game-activity"]
-# Web (browser RAF) host — brief F10. Canvas2d paint, not the render hub.
+# Web (browser RAF) host. Keep the existing default for web-only clients.
 web = [
     "dep:wasm-bindgen",
     "dep:js-sys",
@@ -171,6 +170,8 @@ web = [
     "dep:uzor-window-web",
     "dep:log",
 ]
+# Enable WebOptions::urx_cpu per canvas without changing other hosts in the graph.
+web-urx = ["web", "dep:uzor-render-urx", "web-sys/ImageData"]
 # Automation port (`automation`): a tool drives the app through the
 # accessibility tree, injected input and screenshots. Off by default; a build
 # without it carries none of that code. The live-loop paint target is URX

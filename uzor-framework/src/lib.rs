@@ -31,7 +31,7 @@
 //! headless host in [`host`]. F8: [`widgets`] convenience functions over the
 //! hook contexts, [`flex`] and [`profiler`]. F9: native host behind feature
 //! `native` (`host::native`). F10: web host behind feature `web`
-//! (`host::web`: listeners, RAF, executor, canvas2d paint). F11: the demo
+//! (`host::web`: listeners, RAF, executor, Canvas2D or URX CPU). F11: the demo
 //! (`examples/demo`, one `DemoApp`, native and web entries) and the §9.4
 //! goldens. M1: [`view!`] retargets onto [`widgets`] / [`flex`].
 //!
@@ -75,7 +75,7 @@ pub use handle::{
 };
 pub use host::HeadlessHost;
 /// URX CPU rasterization and PNG encoding shared with automation and the tray.
-#[cfg(any(feature = "native-core", feature = "automation"))]
+#[cfg(any(feature = "native-core", feature = "automation", feature = "web-urx"))]
 pub use uzor_render_urx::offscreen;
 pub use runtime::{Runtime, RuntimeConfig, TickOutput, MAX_SETTLE};
 
