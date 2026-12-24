@@ -288,7 +288,10 @@ impl Viewer {
                 }
             } else { button(d,A::First,w-179.,y+12.,158.,"К расхождению",true); }
         } else {
-            let text = if s.report["interactive"]==true { "Ручной ввод   /   Для чистой проверки нажмите «Повторить»".into() }
+            let text = if let Some(why)=super::guest::missing_reason(&s.report) {
+                    format!("Нет данных   {}",short(&why,78))
+                }
+                else if s.report["interactive"]==true { "Ручной ввод   /   Для чистой проверки нажмите «Повторить»".into() }
                 else if s.report["status"]=="pass" { "Все проверки пройдены".into() }
                 else if s.position()==s.total() { format!("Нет данных   {}",show(&s.report["missing"],78)) }
                 else { format!("Дальше    {}   /   {}",show(&s.case["steps"][s.position()]["id"],28),

@@ -49,6 +49,7 @@ impl Bundle<'_> {
         let s=&app.session;
         let r=&s.report;
         let i=self.frames.len();
+        if let Some(reason)=guest::missing_reason(r) {return Err(reason);}
         if s.position()!=i { return Err("guest did not advance one step".into()); }
         if !r["missing"].as_array().is_some_and(Vec::is_empty) || r["truncated"]==true
             || ["a","b"].iter().any(|side| !r[*side]["state"].is_object()
@@ -162,7 +163,8 @@ pub fn replay(open:Mount, source:Source, dir:&Path) -> Result<Value,String> {
     if let Err(message)=result {
         report["status"]="incomplete".into();
         if !report["missing"].is_array() {report["missing"]=json!([]);}
-        report["missing"].as_array_mut().unwrap().push(message.into());
+        let missing=report["missing"].as_array_mut().unwrap();
+        if !missing.iter().any(|m|m==message.as_str()) {missing.push(message.into());}
     }
     report["frames"]=bundle.frames.into();
     save(dir,"report.json",&serde_json::to_vec_pretty(&report).map_err(|e|e.to_string())?)?;

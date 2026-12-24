@@ -5,6 +5,7 @@ mod device;
 mod export;
 pub use export::replay;
 mod input;
+mod right;
 mod view;
 #[cfg(test)]
 mod tests;
@@ -112,6 +113,12 @@ impl Session {
         cmd["version"] = 1.into();
         if self.ids_only { cmd["images"]=false.into(); }
         let reset = matches!(cmd["op"].as_str(),Some("reset"|"replay"));
+        if let Err(why)=self.require_right(&cmd) {
+            // No dispatch. Keep the previous position and planes inspectable.
+            self.report["status"]="incomplete".into();
+            self.report["missing"]=json!([why]);
+            return Ok(());
+        }
         let reply = self.guest.request(cmd)?;
         if reply["status"]=="incomplete" && !reply["a"].is_object() {
             return Err(format!("guest rejected command: {}",reply["missing"]));
@@ -119,10 +126,17 @@ impl Session {
         let total = self.case["steps"].as_array().unwrap().len() as u64;
         if reply["version"] != 1 || reply["case_id"] != self.case["id"]
             || !reply["position"].as_u64().is_some_and(|at|at<=total) || reply["total"]!=total {
-            return Err("incompatible or rejected v1 report".into());
+            return Err(guest::missing_reason(&reply).unwrap_or_else(||"incompatible or rejected v1 report".into()));
         }
-        self.size = guest::dimensions(&reply)?;
+        self.size = guest::dimensions(&reply).map_err(|why|guest::missing_reason(&reply).unwrap_or(why))?;
         self.report = reply;
+        if guest::missing_reason(&self.report).is_some() {
+            self.report["status"]="incomplete".into();
+        }else if let Err(why)=right::verify(&self.case["steps"].as_array().unwrap()[..self.position()],
+                                              &self.report["events"]) {
+            self.report["status"]="incomplete".into();
+            self.report["missing"]=json!([why]);
+        }
         self.observe_difference(reset);
         if reset { self.manual = 0; self.next_delta_ms = 0; self.blurred = None; }
         Ok(())
@@ -282,7 +296,8 @@ impl Viewer {
         let at = self.session.position();
         self.session.execute(json!({"op":"step"}))?;
         self.offset = 0;
-        if self.session.position() <= at || self.session.position() >= self.session.total() {
+        if self.session.position() <= at || self.session.position() >= self.session.total()
+            || guest::missing_reason(&self.session.report).is_some() {
             self.playing = false;
         }
         Ok(())
@@ -309,7 +324,8 @@ impl Viewer {
                             self.session.execute(json!({"op":"reset"}))?;
                         }
                         self.advance()?;
-                        self.playing = self.session.position()<self.session.total();
+                        self.playing = self.session.position()<self.session.total()
+                            && guest::missing_reason(&self.session.report).is_none();
                     }
                     Pause => self.session.execute(json!({"op":"pause"}))?,
                     Replay => self.session.execute(json!({"op":"replay"}))?,
@@ -387,7 +403,7 @@ impl Viewer {
                     // A declared cell screen has no raster. An RGBA-only
                     // adapter can expose A and B without derived heatmaps.
                     if cells || (rgba && matches!(layer,"hits"|"pixels")) {continue;}
-                    return Err(format!("missing guest plane {layer}"));
+                    return Err(guest::missing_reason(&report).unwrap_or_else(||format!("missing guest plane {layer}")));
                 };
                 let png = fw::offscreen::encode_rgba_png(pixels,w,h)?;
                 size += png.len();

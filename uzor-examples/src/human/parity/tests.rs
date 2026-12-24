@@ -270,6 +270,100 @@ fn batch_cmd(h:&mut Host,cmd:serde_json::Value)->Result<serde_json::Value,String
 }
 
 #[test]
+fn right_click_needs_ordered_input_and_delivery_on_both_sides(){
+    let step=json!({"id":"context","mode":"spatial","method":"click","params":{"button":"right"}});
+    let check=|events:&serde_json::Value|super::right::verify(std::slice::from_ref(&step),events);
+    let mut trace=json!([]);
+    for phase in ["moved","down","up"] {
+        let mut input=json!({"kind":"pointer","phase":phase});
+        let mut route=json!({});
+        if phase!="moved" {
+            input["button"]="right".into();
+            route=json!({"button":"right","phase":phase});
+        }
+        trace.as_array_mut().unwrap().push(json!({"step_id":"context","input":{"a":input,"b":input},
+            "a":{"route":route},"b":{"route":route}}));
+    }
+    check(&trace).unwrap();
+    for side in ["a","b"] {
+        let mut moved=trace.clone();
+        moved[0]["input"][side]["button"]="right".into();
+        assert!(check(&moved).is_err());
+        for i in [1,2] {
+            for path in [format!("/{i}/input/{side}"),format!("/{i}/{side}/route")] {
+                for (key,value) in [("button",json!("left")),("phase",json!("moved")),("button",json!(null))] {
+                    let mut bad=trace.clone();
+                    bad.pointer_mut(&path).unwrap()[key]=value;
+                    let why=check(&bad).unwrap_err();
+                    assert!(why.contains("context") && why.contains(side) && why.contains("right"));
+                }
+                let mut missing=trace.clone();
+                *missing.pointer_mut(&path).unwrap()=json!(null);
+                assert!(check(&missing).is_err());
+            }
+        }
+    }
+    trace.as_array_mut().unwrap().pop();
+    assert!(check(&trace).unwrap_err().contains("up"));
+}
+
+#[test]
+fn right_batch_rejects_legacy_left_and_keeps_guest_reason_before_position_checks(){
+    // Deliberately ignore the button on load, as an older adapter might.
+    struct Legacy(fw::parity::Lab,&'static str);
+    impl guest::Guest for Legacy {
+        fn request(&mut self,mut cmd:serde_json::Value)->Result<serde_json::Value,String>{
+            if cmd["op"]=="capabilities" {
+                let mut r=json!({"version":1,"op":"capabilities",
+                    "a":{"capabilities":["pointer_right"]},"b":{"capabilities":["pointer_right"]}});
+                if self.1=="denied" {r["b"]["capabilities"]=json!([]);}
+                return Ok(r);
+            }
+            if cmd["op"]=="load" {
+                let p=&mut cmd["case"]["steps"][0]["params"];
+                assert_eq!(p["button"],"right");
+                p.as_object_mut().unwrap().remove("button");
+            }
+            if cmd["op"]=="step" {
+                assert_ne!(self.1,"denied","the unsupported side received input");
+                if self.1=="refused" {
+                    let mut r=self.0.command(json!({"version":1,"op":"inspect"}));
+                    r["status"]=json!("incomplete");
+                    r["missing"]=json!(["guest rejected pointer_right on b"]);
+                    return Ok(r);
+                }
+            }
+            Ok(self.0.command(cmd))
+        }
+        fn rgba(&self,layer:&str)->Option<&[u8]>{self.0.rgba(layer)}
+    }
+    let mut h=open();
+    let mut case=fw::parity::builtin("dialog_reload").unwrap();
+    case["steps"]=json!([{"id":"press","method":"down","mode":"spatial","dt_ms":1,
+        "params":{"button":"right","x":80,"y":74}}]);
+    for (mode,reason) in [("denied","guest b did not advertise pointer_right"),
+        ("refused","guest rejected pointer_right on b"),("ignored","button=right")] {
+        h.runtime_mut().app_mut().open=Box::new(move||Ok(Box::new(Legacy(Default::default(),mode))));
+        batch_cmd(&mut h,json!({"id":"hus-load","case":case})).unwrap();
+        let out=batch_cmd(&mut h,json!({"id":"hus-run-case","index":0,"case_id":"dialog_reload"})).unwrap();
+        assert_eq!(out["complete"],false);
+        assert_eq!(out["error"]["phase"],"step");
+        assert_eq!(out["error"]["position"],1);
+        assert!(out["missing"][0].as_str().unwrap().contains(reason),"{}",out["missing"]);
+        let report=&h.runtime().app().session.report;
+        assert_eq!(report["status"],"incomplete");
+        assert_eq!(out["missing"],report["missing"]);
+        assert_eq!(out["checkpoints"][1]["missing"],report["missing"]);
+        if mode=="ignored" {
+            assert_eq!(report["events"][0]["input"]["a"]["button"],"left");
+        }else{
+            assert_eq!(report["position"],0);
+            assert_eq!(report["events"],json!([]));
+        }
+    }
+}
+
+#[test]
 fn batch_keeps_checkpoints_replayed_planes_and_atomic_identity(){
     let mut h=open();
     let before=h.runtime().app().evidence();

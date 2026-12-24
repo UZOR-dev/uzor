@@ -34,6 +34,7 @@ fn checkpoint(s:&Session,pos:usize)->Value {
 fn validate(s:&Session,pos:usize,previous:usize)->Result<(),String>{
     let r=&s.report;
     let pixels=&r["pixels"];
+    if let Some(reason)=guest::missing_reason(r) {return Err(reason);}
     if r["case_id"]!=s.case["id"] || r["position"]!=pos {return Err("unexpected case or position".into());}
     if r["missing"]!=json!([]) || r["interactive"]==true || r["truncated"]==true
         || ["a","b"].iter().any(|side|!r[*side]["state"].is_object() || !r[*side]["interaction"].is_object()
@@ -86,9 +87,8 @@ fn mismatch(a:&Value,b:&Value,path:String)->Option<String>{
 }
 
 impl Run {
-    fn start(v:&Viewer,started:Instant)->Self{
-        let s=&v.session;
-        let info=json!({"version":1,"case_id":s.case["id"],"index":v.index,"total":s.total(),
+    fn start(v:&Viewer,index:usize,s:&Session,started:Instant)->Self{
+        let info=json!({"version":1,"case_id":s.case["id"],"index":index,"total":s.total(),
             "session_id":s.id,"window_id":v.evidence()["window_id"],"process_id":std::process::id(),
             "checkpoints":[],"first_failure":s.load_failure,"error":null,"missing":[],
             "pending":false,"complete":false,"continuation":null,
@@ -257,12 +257,22 @@ impl Viewer{
                 self.generation+=1;
             }else{
                 let staged=Session::mount(&self.open,case,true)?;
+                if let Some(reason)=guest::missing_reason(&staged.report) {
+                    // Report the rejected mount without replacing the live pair.
+                    let mut r=Run::start(self,index,&staged,start);
+                    r.fail(&reason);
+                    r.info["calls"]=1.into();
+                    r.info["elapsed_ms"]=json!(start.elapsed().as_millis());
+                    r.info["reused_mount"]=false.into();
+                    self.last_batch=r.info;
+                    return Ok(self.last_batch.clone());
+                }
                 if !(1..=512).contains(&staged.total()) || staged.report["missing"]!=json!([]){
                     return Err("invalid case length or missing load evidence".into());
                 }
                 self.install(index,staged);
             }
-            let mut r=Run::start(self,start);
+            let mut r=Run::start(self,index,&self.session,start);
             r.info["reused_mount"]=reuse.into();
             r
         };

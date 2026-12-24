@@ -39,6 +39,18 @@ impl Guest for Lab {
 
 pub fn local() -> Mount { Box::new(|| Ok(Box::new(Lab::default()))) }
 
+// Unsupported input can stop before the requested position or even before
+// a frame exists. Prefer the guest's reason to those secondary symptoms.
+pub(super) fn missing_reason(report:&Value)->Option<String> {
+    for (prefix,part) in [("",report),("a ",&report["a"]),("b ",&report["b"])] {
+        if let Some(reason)=part["missing"].as_array().and_then(|v|v.first()) {
+            let text=reason.as_str().map(str::to_owned).unwrap_or_else(||reason.to_string());
+            if !text.is_empty() {return Some(format!("{prefix}{text}"));}
+        }
+    }
+    None
+}
+
 pub fn dimensions(report: &Value) -> Result<(u32, u32), String> {
     let side = |key: &str| report[key].as_u64().filter(|n| (1..=8192).contains(n))
         .map(|n| n as u32).ok_or_else(|| format!("invalid {key}"));
@@ -72,7 +84,8 @@ struct Wire {
 impl Guest for Wire {
     fn transport(&self) -> &'static str { "loopback-v1" }
     fn request(&mut self, mut command: Value) -> Result<Value,String> {
-        if command.get("images").is_none(){command["images"] = true.into();}
+        let capabilities=command["op"]=="capabilities";
+        if !capabilities && command.get("images").is_none(){command["images"] = true.into();}
         let stream = self.stream.get_mut();
         let warm = std::mem::take(&mut self.cold) && command["op"]=="load";
         if warm {
@@ -87,8 +100,10 @@ impl Guest for Wire {
         if warm {
             self.stream.get_ref().set_read_timeout(Some(Duration::from_secs(3))).map_err(|e|e.to_string())?;
         }
-        if report["ready"]==false { return Err("guest is not ready".into()); }
-        let size = dimensions(&report)?;
+        if report["ready"]==false { return Err(missing_reason(&report).unwrap_or_else(||"guest is not ready".into())); }
+        // A capabilities reply has no dimensions or PNGs. Keep the last frame.
+        if capabilities {return Ok(report);}
+        let size = dimensions(&report).map_err(|why|missing_reason(&report).unwrap_or(why))?;
         let images = report.as_object_mut().and_then(|r| r.remove("images")).unwrap_or_default();
         let mut frames: [Option<Vec<u8>>;4] = Default::default();
         for (frame, layer) in frames.iter_mut().zip(LAYERS) {
