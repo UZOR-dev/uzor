@@ -51,6 +51,7 @@ struct RafDriver<S: Spec, A: App<Spec = S>> {
     timeout_cb: Option<Closure<dyn FnMut()>>,
     raf: Option<i32>,
     timeout: Option<(Seconds, i32)>,
+    timers: Timers,
     stopped: bool,
     needs_tick: bool,
     in_frame: Arc<AtomicBool>,
@@ -116,14 +117,83 @@ pub(super) fn now_seconds() -> Seconds {
     Seconds(if ms.is_finite() { ms / 1000.0 } else { 0.0 })
 }
 
-/// RAF and a stationary finger's timeout can be armed together. Only
-/// ordinary cadence wakes that are already due turn into an immediate RAF.
-pub(super) fn schedule(wake: Wake, hold: Option<Seconds>, now: Seconds) -> (bool, Option<Seconds>) {
-    match wake {
-        Wake::Idle => (false, hold),
-        Wake::Immediate => (true, hold),
-        Wake::At(t) if t <= now => (true, hold),
-        Wake::At(t) => (false, Some(hold.filter(|at| *at < t).unwrap_or(t))),
+// A slow paint may span an entire short tap. A zero-delay callback can
+// then run before the browser dispatches Up, even with no pending-input
+// hint. Require an on-time task after a real turn of the event loop.
+// These intervals govern recovery only. The recognizer owns the deadline.
+const HOLD_RECHECK: Seconds = Seconds(0.100);
+const MAX_TIMER_LAG: Seconds = Seconds(0.050);
+
+#[derive(Clone, Copy)]
+struct Hold {
+    deadline: Seconds,
+    check: Seconds,
+}
+
+/// One browser timeout serves two clocks. An overdue app timer still
+/// needs a tick even when the finger has not been confirmed stationary.
+#[derive(Default)]
+pub(super) struct Timers {
+    cadence: Option<Seconds>,
+    hold: Option<Hold>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TimeoutAction {
+    /// Confirmed timer echo, consumed after queued touch edges.
+    Deliver,
+    /// Run app timers without advancing the stationary gesture.
+    Tick,
+    /// Return control to the browser without requesting another paint.
+    Wait,
+}
+
+impl Timers {
+    /// Update the next timeout after painting. Return whether the host
+    /// should also schedule an animation frame.
+    pub(super) fn schedule(&mut self, wake: Wake, deadline: Option<Seconds>, now: Seconds) -> bool {
+        self.hold = deadline.map(|deadline| {
+            let previous = self.hold.filter(|h| h.deadline == deadline);
+            let check = match previous {
+                Some(h) if now.since(h.check) <= MAX_TIMER_LAG => h.check,
+                _ if deadline > now => deadline,
+                _ => now.after(HOLD_RECHECK),
+            };
+            Hold { deadline, check }
+        });
+        self.cadence = match wake {
+            Wake::At(t) if t > now => Some(t),
+            _ => None,
+        };
+        self.cadence.is_none() && !matches!(wake, Wake::Idle)
+    }
+
+    pub(super) fn next(&self) -> Option<Seconds> {
+        match (self.cadence, self.hold) {
+            (Some(t), Some(h)) if t < h.check => Some(t),
+            (_, Some(h)) => Some(h.check),
+            (app, None) => app,
+        }
+    }
+
+    pub(super) fn fire(&mut self, now: Seconds, input_pending: impl FnOnce() -> bool) -> TimeoutAction {
+        let app_due = self.cadence.is_some_and(|at| at <= now);
+        if app_due {
+            self.cadence = None;
+        }
+        if let Some(h) = &mut self.hold {
+            if now >= h.check {
+                if now.since(h.check) <= MAX_TIMER_LAG && !input_pending() {
+                    self.hold = None;
+                    return TimeoutAction::Deliver;
+                }
+                h.check = now.after(HOLD_RECHECK);
+            }
+            if app_due && now >= h.deadline {
+                return TimeoutAction::Tick;
+            }
+        }
+        if app_due { TimeoutAction::Deliver } else { TimeoutAction::Wait }
     }
 }
 
@@ -209,6 +279,7 @@ where
         timeout_cb: None,
         raf: None,
         timeout: None,
+        timers: Timers::default(),
         stopped: false,
         needs_tick: false,
         in_frame: Arc::clone(&in_frame),
@@ -240,13 +311,14 @@ where
             if let Ok(mut guard) = d.try_borrow_mut() {
                 let now = now_seconds();
                 guard.timeout = None;
-                // Yield to input still waiting outside the Rust queue. App
-                // timers drain on the tick itself, even without the echo.
-                let due = guard.runtime.kernel().hold_deadline().is_some_and(|at| at <= now);
-                if !due || !input_pending() {
-                    guard.queue.push_raw(InputEvent::Timer(crate::types::bus::TimerWake { now }));
+                match guard.timers.fire(now, input_pending) {
+                    TimeoutAction::Wait => guard.sync_timeout(),
+                    TimeoutAction::Tick => guard.ensure_scheduled(),
+                    TimeoutAction::Deliver => {
+                        guard.queue.push_raw(InputEvent::Timer(crate::types::bus::TimerWake { now }));
+                        guard.ensure_scheduled();
+                    }
                 }
-                guard.ensure_scheduled();
             }
         }) as Box<dyn FnMut()>);
         driver.borrow_mut().timeout_cb = Some(cb);
@@ -369,14 +441,11 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         let force = self.needs_tick || kicked || dev_busy || self.runtime.take_paint_wants_tick();
         self.needs_tick = false;
         let wake = if force { Wake::Immediate } else { out.wake };
-        let (raf, timeout) = schedule(wake, self.runtime.kernel().hold_deadline(), now_seconds());
-        if raf {
+        let hold = self.runtime.kernel().hold_deadline();
+        if self.timers.schedule(wake, hold, now_seconds()) {
             self.ensure_scheduled();
         }
-        match timeout {
-            Some(at) => self.arm_timeout(at),
-            None => self.cancel_timeout(),
-        }
+        self.sync_timeout();
     }
 
     fn execute_all(&mut self, cmds: Vec<(WindowId, WindowCommand)>) -> Vec<Ticket> {
@@ -559,14 +628,16 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         }
     }
 
-    fn arm_timeout(&mut self, at: Seconds) {
+    fn sync_timeout(&mut self) {
+        let Some(at) = self.timers.next() else {
+            self.cancel_timeout();
+            return;
+        };
         if self.stopped || self.timeout.is_some_and(|(armed, _)| armed == at) {
             return;
         }
-        // Even an overdue hold must yield to the browser event loop.
-        // Repeated RAFs must neither consume nor postpone this timeout.
         let delay = (at.get() - now_seconds().get()) * 1000.0;
-        let delay_ms = delay.clamp(0.0, 60_000_000.0).ceil() as i32;
+        let delay_ms = delay.clamp(1.0, 60_000_000.0).ceil() as i32;
         self.cancel_timeout();
         let Some(window) = web_sys::window() else {
             return;

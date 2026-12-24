@@ -191,6 +191,17 @@ fn queue_preserves_pre_bind_times_and_falls_back_for_bad_dom_stamps() {
     }
 }
 
+// EndFrame resolves clicks for the following compose. A release arriving
+// inside the frame interval may not itself have produced a paint.
+fn finish_release(h: &mut Host, dt: f64) {
+    let release = h.advance(dt);
+    if release.frames.is_empty() {
+        assert_ne!(release.wake, crate::Wake::Idle);
+        assert!(!h.advance(0.017).frames.is_empty());
+    }
+    assert!(!h.advance(0.017).frames.is_empty());
+}
+
 // DOM timestamps use a nonzero page origin. Replay the RAF stamps separately
 // from dispatch. The browser may paint several times before delivering Up.
 fn delayed_release(p: (f64, f64), contact: f64, down: f64, up: f64, frames: &[f64]) -> Host {
@@ -203,8 +214,7 @@ fn delayed_release(p: (f64, f64), contact: f64, down: f64, up: f64, frames: &[f6
         last = origin + stamp;
     }
     edge(&mut h, "touchend", 1, p, origin + contact, origin + up);
-    h.advance((origin + up - last) / 1000.);
-    h.advance(0.017);
+    finish_release(&mut h, (origin + up - last) / 1000.);
     h
 }
 
@@ -235,6 +245,9 @@ fn late_segment_and_reset_releases_survive_an_unrelated_frame() {
 #[test]
 fn physical_hold_across_empty_frames_still_opens_context_once() {
     let p = (45.833332, 71.);
+    let stalled = delayed_release(p, 626.8, 5.6, 3320.6, &[5.5, 1402.6]);
+    assert!(stalled.runtime().app().clicks.is_empty());
+    assert_eq!(stalled.runtime().app().contexts, [p]);
     let h = delayed_release(p, 622.2, 0.9, 1101.7, &[1.8, 368.7, 731.5]);
     let app = h.runtime().app();
     assert_eq!(app.contexts, [p], "clicks {:?}, gestures {:?}", app.clicks, app.gestures);
@@ -249,6 +262,9 @@ fn short_taps_survive_a_slow_second_paint() {
     let second = (224.833328, 71.);
     for (p, contact, down, up, frames) in [
         (second, 4.8, 4.3, 1804.9, &[5.6, 756.3][..]),
+        (second, 4.8, 4.2, 2182.7, &[6.9, 1049.7]),
+        (first, 6.6, 1.4, 2408.5, &[0.5, 1097.3]),
+        (second, 25.1, 8.6, 2688., &[10.9, 1041.1, 2680.2]),
         (second, 4.3, 3.8, 1790.4, &[6.4, 919.8]),
         (second, 4.9, 4.3, 1510.5, &[7.4, 703.9]),
         (second, 5.1, 4.5, 1120.1, &[7.4]),
@@ -274,31 +290,127 @@ fn wake(h: &mut Host, t: f64) {
 
 #[test]
 fn timer_opens_context_while_still_down_even_with_continuous_frames() {
-    use super::raf::schedule;
+    use super::raf::{TimeoutAction, Timers};
     use crate::Wake;
     let mut h = host();
-    let p = (40., 70.);
-    edge(&mut h, "touchstart", 1, p, 100., 101.);
-    h.advance(0.101);
+    let mut timers = Timers::default();
+    let p = (45.833332, 71.);
+    edge(&mut h, "touchstart", 1, p, 1000., 1005.9);
+    h.advance(1.0079);
     let at = h.runtime().kernel().hold_deadline();
-    assert_eq!(at, Some(Seconds(0.6)));
-    let late = Seconds(0.81);
-    assert_eq!(schedule(Wake::Idle, at, late), (false, at));
-    assert_eq!(schedule(Wake::Immediate, at, late), (true, at));
-    assert_eq!(schedule(Wake::At(Seconds(0.5)), at, late), (true, at));
-    assert_eq!(schedule(Wake::At(Seconds(1.)), at, late), (false, at));
-    let early = Seconds(0.3);
-    assert_eq!(schedule(Wake::At(early), at, Seconds(0.2)), (false, Some(early)));
-    wake(&mut h, 0.3);
-    h.advance(0.709);
+    assert_eq!(at, Some(Seconds(1.5)));
+    assert!(timers.schedule(Wake::Immediate, at, Seconds(1.0496)));
+    assert_eq!(timers.next(), at);
+    h.advance(0.0376);
+    assert!(timers.schedule(Wake::Immediate, at, Seconds(1.082)));
+    assert_eq!(timers.next(), at);
+    h.advance(0.0333);
+    assert!(!timers.schedule(Wake::Idle, at, Seconds(1.0822)));
     assert!(h.runtime().app().contexts.is_empty());
-    wake(&mut h, 0.811);
-    h.advance(0.017);
+    assert_eq!(timers.fire(Seconds(1.5023), || false), TimeoutAction::Deliver);
+    wake(&mut h, 1.5023);
+    h.advance(0.4214);
     assert_eq!(h.runtime().app().contexts, [p]);
     assert_eq!(h.runtime().kernel().hold_deadline(), None);
-    wake(&mut h, 0.85);
-    edge(&mut h, "touchend", 1, p, 980., 990.);
-    h.advance(0.163);
+    edge(&mut h, "touchend", 1, p, 1626.5, 1627.2);
+    h.advance(0.127);
+    assert_eq!(h.runtime().app().contexts, [p]);
+    assert!(h.runtime().app().clicks.is_empty());
+}
+
+#[test]
+fn overdue_arm_cannot_turn_a_delayed_release_into_a_hold_even_when_pending_is_false() {
+    use super::raf::{TimeoutAction, Timers};
+    use crate::Wake;
+    let first = (45.833332, 71.);
+    let second = (224.833328, 71.);
+    // The recorded zero-delay callback sometimes ran between paints.
+    // The browser's pending-input hint was false even for a queued Up.
+    let reset = (360., 23.5);
+    for (p, down, contact, up, frame, arm, between) in [
+        (second, 18., 18.9, 1369.2, 20.1, 1355.2, None),
+        (first, 15.3, 16., 2228.1, 14.1, 1020.2, Some((1027.6, 1023.4, 2215.1))),
+        (first, 31.9, 33., 1241.7, 34.3, 1232.9, None),
+        (second, 21.1, 22., 2126.4, 18.2, 1177.1, Some((1187.8, 1177.6, 2118.3))),
+        (second, 19.2, 19.8, 980.7, 20.9, 968.8, None),
+        (first, 26.1, 27.1, 2783.2, 23.6, 938.6, Some((949.3, 945.2, 2770.8))),
+        (first, 115.6, 117.4, 3922.5, 119.0, 2373.6, Some((2387.5, 2375.5, 3903.6))),
+        (reset, 35.4, 36.6, 2860.2, 36.4, 1458.8, Some((1471.6, 1463.0, 2834.6))),
+        (first, 24.6, 25.1, 1997.9, 21.8, 1025.4, Some((1036.0, 1026.9, 1988.2))),
+    ] {
+        let mut h = host();
+        let mut timers = Timers::default();
+        let at = |ms| Seconds::from_millis(1000. + ms);
+        edge(&mut h, "touchstart", 1, p, 1000., 1000. + down);
+        h.advance(at(frame).get());
+        let deadline = h.runtime().kernel().hold_deadline();
+        assert_eq!(deadline, Some(at(500.)));
+        assert!(!timers.schedule(Wake::Idle, deadline, at(arm)));
+        assert!(timers.next().unwrap() > at(arm + 50.));
+        let mut last = frame;
+        if let Some((fire, stamp, end)) = between {
+            // Neither the old callback nor a check blocked behind another
+            // long application frame is evidence of a stationary finger.
+            assert_eq!(timers.fire(at(fire), || false), TimeoutAction::Wait);
+            h.advance((stamp - frame) / 1000.);
+            last = stamp;
+            assert_eq!(timers.fire(at(end), || false), TimeoutAction::Wait);
+            assert!(timers.next().unwrap() > at(up));
+        }
+        edge(&mut h, "touchend", 1, p, 1000. + contact, 1000. + up);
+        finish_release(&mut h, (up - last) / 1000.);
+        timers.schedule(Wake::Idle, h.runtime().kernel().hold_deadline(), at(up + 17.));
+        assert_eq!(timers.next(), None);
+        let app = h.runtime().app();
+        let expected = if p == reset { "nav:reset" } else if p == first { "mode:0" } else { "mode:1" };
+        assert_eq!(app.clicks, [expected], "contact {contact}, frames {frame} {between:?}");
+        assert!(app.contexts.is_empty());
+    }
+}
+
+#[test]
+fn stale_and_pending_callbacks_yield_without_starving_app_deadlines() {
+    use super::raf::{TimeoutAction, Timers};
+    use crate::Wake;
+    let mut timers = Timers::default();
+    let deadline = Some(Seconds(0.5));
+    assert!(!timers.schedule(Wake::At(Seconds(0.3)), deadline, Seconds(0.1)));
+    assert_eq!(timers.next(), Some(Seconds(0.3)));
+    assert_eq!(timers.fire(Seconds(0.301), || false), TimeoutAction::Deliver);
+    assert!(!timers.schedule(Wake::At(Seconds(0.94)), deadline, Seconds(0.32)));
+    assert_eq!(timers.next(), deadline);
+    // Initially on time, the callback itself was delayed behind a paint.
+    assert_eq!(timers.fire(Seconds(0.90), || false), TimeoutAction::Wait);
+    assert_eq!(timers.next(), Some(Seconds(0.94)));
+    assert_eq!(timers.fire(Seconds(0.94), || false), TimeoutAction::Tick);
+    assert!(timers.schedule(Wake::Immediate, deadline, Seconds(0.95)));
+    assert_eq!(timers.next(), Some(Seconds(1.0)));
+    assert_eq!(timers.fire(Seconds(1.001), || true), TimeoutAction::Wait);
+    let check = timers.next().unwrap();
+    // Frequent frames must not keep pushing a fresh confirmation out.
+    assert!(timers.schedule(Wake::Immediate, deadline, Seconds(1.080)));
+    assert_eq!(timers.next(), Some(check));
+    assert_eq!(timers.fire(check, || false), TimeoutAction::Deliver);
+    assert_eq!(timers.next(), None);
+}
+
+#[test]
+fn a_still_down_finger_recovers_after_a_blocked_first_frame() {
+    use super::raf::{TimeoutAction, Timers};
+    let mut h = host();
+    let mut timers = Timers::default();
+    let p = (40., 70.);
+    edge(&mut h, "touchstart", 1, p, 100., 101.);
+    h.advance(0.11);
+    assert!(!timers.schedule(crate::Wake::Idle, h.runtime().kernel().hold_deadline(), Seconds(1.1)));
+    let check = timers.next().unwrap();
+    assert!(check > Seconds(1.1));
+    assert_eq!(timers.fire(check, || false), TimeoutAction::Deliver);
+    wake(&mut h, check.get());
+    h.advance(check.get() - 0.11);
+    assert_eq!(h.runtime().app().contexts, [p]);
+    edge(&mut h, "touchend", 1, p, 1400., 1410.);
+    h.advance(0.25);
     assert_eq!(h.runtime().app().contexts, [p]);
     assert!(h.runtime().app().clicks.is_empty());
 }
