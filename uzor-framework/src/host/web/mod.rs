@@ -20,6 +20,9 @@ mod paint;
 mod raf;
 mod translate;
 
+#[cfg(all(test, feature = "automation"))]
+mod touch_tests;
+
 pub use raf::{run_web, run_web_with, start_web, WebOptions};
 #[cfg(feature = "dev-control")]
 pub use dev_bridge::{dev_requested, WebDevControl};

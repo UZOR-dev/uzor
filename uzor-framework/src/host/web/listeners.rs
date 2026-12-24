@@ -97,7 +97,20 @@ impl Queue {
 
     /// Enqueue one event. Unbound windows buffer it.
     pub fn push_raw(&self, event: InputEvent) {
-        let t = now_seconds();
+        self.push_at(event, now_seconds());
+    }
+
+    /// The main thread can spend an entire long-press interval painting
+    /// between two listeners for a short tap. Preserve the DOM capture
+    /// time on the page clock. Missing or epoch-based stamps fall back
+    /// to receipt rather than advancing the gesture into the future.
+    pub(super) fn push_touch(&self, event: InputEvent, stamp_ms: f64, received: Seconds) {
+        let at = Seconds::from_millis(stamp_ms);
+        let t = if at > Seconds::ZERO && at <= received { at } else { received };
+        self.push_at(event, t);
+    }
+
+    fn push_at(&self, event: InputEvent, t: Seconds) {
         if let Some(window) = self.window.get() {
             self.events
                 .borrow_mut()
@@ -329,7 +342,11 @@ fn install_pointers(
                 )
             };
             if let Some(input) = input {
-                q.push_raw(input);
+                if finger {
+                    q.push_touch(input, ev.time_stamp(), now_seconds());
+                } else {
+                    q.push_raw(input);
+                }
                 wake.request();
             }
         }) as Box<dyn FnMut(Event)>);
@@ -530,6 +547,8 @@ fn install_touch(
             };
             let rect = canvas.get_bounding_client_rect();
             let touches = ev.changed_touches();
+            let stamp = ev.time_stamp();
+            let received = now_seconds();
             let mut any = false;
             for i in 0..touches.length() {
                 let Some(t) = touches.item(i) else { continue };
@@ -542,7 +561,7 @@ fn install_touch(
                 if let Some(input) =
                     touch_from_local(&kind_owned, t.identifier() as u64, pos.x, pos.y)
                 {
-                    q.push_raw(input);
+                    q.push_touch(input, stamp, received);
                     any = true;
                 }
             }

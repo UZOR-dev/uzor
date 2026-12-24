@@ -83,7 +83,14 @@ impl<S: Spec> Kernel<S> {
     /// Each event starts a fresh `RouteTrace`; the longest one is kept for
     /// the hop-count assertion (design §4.4).
     pub(super) fn route(&mut self, now: Seconds, inputs: &mut Vec<InputEnvelope>) {
-        self.touch_tick(now);
+        // A frame can run long after a queued finger lifted. Let the
+        // contact stream reach each edge on its own clock before consulting
+        // the frame clock. Zero-input settle passes share this same tick.
+        let first_pass = self.touch_clock.replace(now.get()) != Some(now.get());
+        if first_pass {
+            self.step_fling(now);
+        }
+        let mut had_touch = false;
         for env in inputs.drain(..) {
             self.trace.clear();
             let win = env.window;
@@ -130,7 +137,10 @@ impl<S: Spec> Kernel<S> {
                 // Lifecycle and host facts are phase 2's; the wheel drains
                 // by clock in phase 4a regardless of the wake echo.
                 InputEvent::Window(_) | InputEvent::Host(_) | InputEvent::Timer(_) => {}
-                InputEvent::Touch(t) => self.route_touch(now, win, t),
+                InputEvent::Touch(t) => {
+                    had_touch = true;
+                    self.route_touch(now, win, env.t, t);
+                }
             }
             #[cfg(feature = "parity")]
             if let Some(record) = &mut self.evidence {
@@ -139,6 +149,9 @@ impl<S: Spec> Kernel<S> {
             #[cfg(feature = "parity")]
             self.finish_input(win, diagnostic);
             self.trace_max = self.trace_max.max(self.trace.len());
+        }
+        if first_pass && !had_touch {
+            self.poll_long_press(now, now.get());
         }
     }
 
@@ -149,7 +162,7 @@ impl<S: Spec> Kernel<S> {
     /// - on a text field it scrolls like anywhere else (the selection drag ends);
     /// - anywhere else the press is cancelled (no click) and the motion scrolls
     ///   1:1 as pixel wheel steps marked as touch; on lift a fast finger flings
-    ///   (`types::gesture::Fling`, stepped every tick in `touch_tick`).
+    ///   (`types::gesture::Fling`, stepped every tick in `step_fling`).
     /// Holding still for 0.5 s is a long-press: the press is cancelled and a
     /// secondary click is delivered (context menus open as on a right click).
     /// A second finger cancels the press; the fingers' mean motion scrolls and
@@ -162,7 +175,7 @@ impl<S: Spec> Kernel<S> {
     /// gestures (pan, pinch and its two-finger pan, long-press drag, double-tap) go
     /// to `VisualView::captured_gestures` for that widget, and a tap still clicks it.
     /// Two fingers turn into wheel steps only outside such a widget.
-    fn route_touch(&mut self, now: Seconds, win: WindowId, t: crate::types::bus::TouchInput) {
+    fn route_touch(&mut self, now: Seconds, win: WindowId, at: Seconds, t: crate::types::bus::TouchInput) {
         use crate::types::bus::TouchInput as T;
         use crate::types::gesture::Gesture;
         let mods = uzor::input::ModifierKeys::default();
@@ -170,12 +183,19 @@ impl<S: Spec> Kernel<S> {
             let n = v.len().max(1) as f64;
             crate::types::window::Point::new(v.iter().map(|c| c.1.x).sum::<f64>() / n, v.iter().map(|c| c.1.y).sum::<f64>() / n)
         };
-        let ts = now.get();
+        let ts = if at.get().is_finite() && at >= Seconds::ZERO { at.get() } else { now.get() };
         if let Some(other) = self.touch_win.filter(|w| *w != win) {
             // A sequence belongs to one window. A release arriving elsewhere
             // retires it without forwarding a tap into that window.
             self.cancel_pointer_on_blur(now, other);
             if !matches!(t, T::Start { .. }) { return; }
+        }
+        // A real hold can start and end in the same batch. Cancellation
+        // never opens a context menu. Ignore stray edges from other fingers.
+        match t {
+            T::Cancel { .. } => {}
+            T::Move { id, .. } | T::End { id, .. } if !self.touches.iter().any(|c| c.0 == id) => return,
+            _ => self.poll_long_press(now, ts),
         }
         match t {
             T::Start { id, pos } => {
@@ -281,7 +301,6 @@ impl<S: Spec> Kernel<S> {
                 }
             }
             T::End { id, pos } => {
-                if !self.touches.iter().any(|c| c.0 == id) { return; }
                 let primary = self.touches.first().map(|c| c.0) == Some(id);
                 self.touches.retain(|c| c.0 != id);
                 let owner = self.input.view().coordinator(win).and_then(|c| c.pointer_registration_at(pos.x, pos.y));
@@ -312,7 +331,7 @@ impl<S: Spec> Kernel<S> {
                     }
                     TouchMode::Scroll if primary => {
                         if let Some(v) = release {
-                            self.fling = crate::types::gesture::Fling::new(v, ts, self.gesture.config()).map(|f| (win, pos, f));
+                            self.fling = crate::types::gesture::Fling::new(v, now.get(), self.gesture.config()).map(|f| (win, pos, f));
                         }
                     }
                     _ => {}
@@ -343,16 +362,10 @@ impl<S: Spec> Kernel<S> {
         }
     }
 
-    /// Clock-driven touch work, run at the start of every route phase: the
-    /// long-press deadline and one fling step.
-    pub(super) fn touch_tick(&mut self, now: Seconds) {
-        // Settle passes of the same tick re-run the route phase with the same
-        // clock: the fling steps once per tick.
-        if self.touch_clock == Some(now.get()) {
-            return;
-        }
-        self.touch_clock = Some(now.get());
-        if let (Some(win), Some(g)) = (self.touch_win, self.gesture.poll(now.get())) {
+    /// Advance the recogniser to a contact edge, or to the current time
+    /// when a stationary finger has supplied no new input this tick.
+    fn poll_long_press(&mut self, now: Seconds, ts: f64) {
+        if let (Some(win), Some(g)) = (self.touch_win, self.gesture.poll(ts)) {
             self.push_gestures(win, vec![g]);
             if self.touch_mode == TouchMode::Press {
                 // A long-press is the touch context request: drop the press (no
@@ -369,6 +382,11 @@ impl<S: Spec> Kernel<S> {
                 self.touch_mode = TouchMode::Held;
             }
         }
+    }
+
+    /// Use the frame clock for inertia. A delayed release must not skip
+    /// the first part of the animation or advance it twice during settle.
+    fn step_fling(&mut self, now: Seconds) {
         if let Some((win, pos, mut f)) = self.fling.take() {
             if let Some((dx, dy)) = f.step(now.get()) {
                 if dx != 0.0 || dy != 0.0 {

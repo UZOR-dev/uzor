@@ -147,7 +147,7 @@ pub(crate) struct Kernel<S: Spec> {
     fling: Option<(WindowId, crate::types::window::Point, crate::types::gesture::Fling)>,
     /// The wheel step being routed comes from a finger.
     touch_wheel: bool,
-    /// Clock of the last `touch_tick` (settle passes share their tick's clock).
+    /// Last frame clock for idle holds and inertia, shared by settle passes.
     touch_clock: Option<f64>,
     /// The last pointer input came from a finger (CSS `pointer: coarse`); a mouse
     /// move turns it off again. Starts on for iOS / Android builds.
