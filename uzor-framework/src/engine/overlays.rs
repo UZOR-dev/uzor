@@ -10,9 +10,13 @@
 //!
 //! Each window's stack is kept sorted bottom → top by one key:
 //!
+//! Toasts and tooltips occupy a shared tier above every modal band.
+//! Only the kind's z value and insertion order sort this tier.
+//! Other kinds use the following order.
+//!
 //! 1. **modal band** — a modal starts a new band above everything open when
 //!    it opened; an overlay opened while `k` modals are open joins band `k`.
-//!    So whatever a modal opens (its dropdowns, context menus, tooltips) is
+//!    So whatever a modal opens (its dropdowns and context menus) is
 //!    above it, and whatever was open before it is below it and shielded;
 //! 2. inside a band the band's modal is the base, then
 //!    [`ZLayerTable::z_for`] of the kind (the library table);
@@ -22,11 +26,13 @@
 //! front", no index. The only questions they can ask are
 //! [`OverlayEngine::hit`] / [`OverlayEngine::topmost_at`] and the verdicts
 //! of [`OverlayOp::Intercept`], which share one private walk. Closing a
-//! modal first closes everything above it (newest first), so bands stay
-//! contiguous and a modal's children never outlive it.
+//! modal first closes the layers it owns (newest first), so bands stay
+//! contiguous. Independent toasts survive the closing of a modal.
 //!
-//! Tooltips are pointer- and key-transparent: they are drawn in the stack
-//! but are never hit, never "the top overlay", open no focus scope.
+//! Tooltips and ordinary toasts are transparent. An embedded host can opt
+//! individual toasts into pointer input and Escape without a focus scope.
+//! They take precedence at their own points only. Outside dismissal and
+//! ordinary key routing still use the foreground of the modal bands.
 //!
 //! ## Pointer (routing step 3, design §4.3)
 //!
@@ -38,7 +44,8 @@
 //!   modal that does not contain it stops the walk with
 //!   [`PointerRoute::Consumed`] — nothing below the modal (lower overlays,
 //!   dock, chrome, splitters, content) sees it.
-//! - **Outside dismiss.** Only the TOP overlay is considered. A press
+//! - **Outside dismiss.** Only the foreground below the floating tier
+//!   is considered, and only for presses outside all interactive toasts. A press
 //!   outside it, when its policy has `dismiss_on_outside`, is consumed and
 //!   remembered; the release of that same press, still outside and with the
 //!   same overlay on top, closes it ([`CloseCause::Outside`]) and is
@@ -49,7 +56,9 @@
 //!   outside that is released inside does not dismiss either.
 //! - Any button counts (a right press outside a context menu closes it
 //!   like a left one).
-//! - Moves and wheel steps follow the hit walk. `Entered`, `Left`,
+//! - A toast retains motion and release until cancellation or button up,
+//!   consuming them if its slot closes. Other moves and wheel steps follow
+//!   the hit walk. `Entered`, `Left`,
 //!   `Cancelled` and `RawDelta` carry no position and pass (`Cancelled`
 //!   forgets the press).
 //!
@@ -112,7 +121,7 @@ use crate::types::vecmap::VecMap;
 use std::fmt;
 
 use smallvec::SmallVec;
-use uzor::input::KeyCode;
+use uzor::input::{KeyCode, MouseButton};
 use uzor::layout::{
     ClickDispatcher, ContextMenuHandle, DispatchEvent, DropdownHandle, ModalHandle, OverlayKind,
     OverlayStack, PopupHandle, ZLayerTable,
@@ -213,14 +222,26 @@ impl OverlayBody {
 /// is the comparison order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct ZKey {
-    /// `1` for the pointer-transparent kinds (toasts, tooltips): a top tier
-    /// above every modal band, like a global `z-index` in the DOM.
-    tier: u8,
-    band: u32,
+    /// Above every modal band. The opening depth of a floating entry
+    /// determines tooltip lifetime only and must never sort toasts.
+    floating: bool,
+    sort_band: u32,
     /// `false` for the band's modal base, `true` for everything above it.
     raised: bool,
     z: i32,
     seq: u64,
+}
+
+/// Explicit placement and input are opt-in per opening, independent of
+/// dismissal policy. Ordinary commands can never opt in by accident.
+enum Opening {
+    Standard {
+        kind: OverlayKind,
+        anchor: Option<Rect>,
+        size: OverlaySize,
+        policy: Option<OverlayPolicy>,
+    },
+    InteractiveToast { rect: Rect, auto_close_after: Option<Seconds> },
 }
 
 /// One open overlay instance.
@@ -231,6 +252,9 @@ struct Entry<O> {
     id: O,
     slot: OverlaySlot,
     kind: OverlayKind,
+    interactive_toast: bool,
+    /// Modal depth at open, including this entry if it is a modal.
+    band: u32,
     key: ZKey,
     rect: Rect,
     anchor: Option<Rect>,
@@ -242,13 +266,13 @@ struct Entry<O> {
 }
 
 impl<O> Entry<O> {
-    /// Never hit, never the top overlay, no focus scope.
+    /// Paint only. This entry cannot claim a pointer or a focus scope.
     fn transparent(&self) -> bool {
-        matches!(self.kind, OverlayKind::Tooltip | OverlayKind::Toast)
+        self.key.floating && !self.interactive_toast
     }
 
     fn scope(&self) -> Option<ScopeOwner> {
-        (!self.transparent()).then_some(ScopeOwner::Overlay(self.slot))
+        (!self.key.floating).then_some(ScopeOwner::Overlay(self.slot))
     }
 
     fn contains(&self, p: Point) -> bool {
@@ -271,6 +295,8 @@ enum Press {
     Outside(OverlaySlot),
     /// Inside this overlay.
     Inside(OverlaySlot),
+    /// A toast retains the sequence even after its slot disappears.
+    Toast(OverlaySlot, MouseButton),
 }
 
 /// One window's stack.
@@ -281,6 +307,7 @@ struct Stack<O> {
     viewport: Option<Rect>,
     dispatch: ClickDispatcher,
     press: Option<Press>,
+    escape_held: bool,
 }
 
 impl<O> Default for Stack<O> {
@@ -290,6 +317,7 @@ impl<O> Default for Stack<O> {
             viewport: None,
             dispatch: ClickDispatcher::new(),
             press: None,
+            escape_held: false,
         }
     }
 }
@@ -376,7 +404,25 @@ impl<O> OverlayEngine<O> {
 }
 
 impl<O: Copy + Eq> OverlayEngine<O> {
-    /// The only mutation door. Bumps the revision iff state changed.
+    /// Open a movable toast in the shared top tier, replacing only the same id.
+    pub(crate) fn open_interactive_toast(
+        &mut self, win: WindowId, id: O, rect: Rect, auto_close_after: Option<Seconds>, now: Seconds,
+    ) -> OverlayEffects<O> {
+        let mut fx = OverlayEffects::new();
+        self.open(win, id, Opening::InteractiveToast { rect, auto_close_after }, now, &mut fx);
+        self.rev.bump();
+        fx
+    }
+
+    /// Embedded hosts also retain Escape for ordinary dismissals. A host
+    /// that loses focus may never receive the corresponding key release.
+    pub(crate) fn set_escape_held(&mut self, win: WindowId, held: bool) {
+        if let Some(s) = self.windows.get_mut(&win) {
+            s.escape_held = held;
+        }
+    }
+
+    /// Apply a runtime operation. Bumps the revision iff state changed.
     pub fn apply(&mut self, op: OverlayOp<O>) -> OverlayEffects<O> {
         let mut fx = OverlayEffects::new();
         let changed = match op {
@@ -484,7 +530,7 @@ impl<O: Copy + Eq> OverlayEngine<O> {
                 size,
                 policy,
             } => {
-                self.open(win, id, kind, anchor, size, policy, now, fx);
+                self.open(win, id, Opening::Standard { kind, anchor, size, policy }, now, fx);
                 true
             }
             OverlayCmd::Close { win, id } => self.close_id(win, id, CloseCause::Command, fx),
@@ -508,7 +554,7 @@ impl<O: Copy + Eq> OverlayEngine<O> {
                 policy,
             } => {
                 if !self.close_id(win, id, CloseCause::Command, fx) {
-                    self.open(win, id, kind, anchor, size, policy, now, fx);
+                    self.open(win, id, Opening::Standard { kind, anchor, size, policy }, now, fx);
                 }
                 true
             }
@@ -526,20 +572,29 @@ impl<O: Copy + Eq> OverlayEngine<O> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn open(
-        &mut self,
-        win: WindowId,
-        id: O,
-        kind: OverlayKind,
-        anchor: Option<Rect>,
-        size: OverlaySize,
-        policy: Option<OverlayPolicy>,
-        now: Seconds,
-        fx: &mut OverlayEffects<O>,
+        &mut self, win: WindowId, id: O, opening: Opening, now: Seconds, fx: &mut OverlayEffects<O>,
     ) {
-        let policy = policy.unwrap_or(OverlayPolicy::for_kind(kind));
         let s = self.windows.entry(win).or_default();
+        let interactive_toast = matches!(opening, Opening::InteractiveToast { .. });
+        let (kind, anchor, size, policy, rect) = match opening {
+            Opening::Standard { kind, anchor, size, policy } => {
+                let policy = policy.unwrap_or(OverlayPolicy::for_kind(kind));
+                (kind, anchor, size, policy, place(anchor, size, s.viewport))
+            }
+            Opening::InteractiveToast { rect, auto_close_after } => {
+                let kind = OverlayKind::Toast;
+                let policy = OverlayPolicy {
+                    dismiss_on_escape: true,
+                    auto_close_after,
+                    ..OverlayPolicy::for_kind(kind)
+                };
+                let (width, height) = (finite(rect.width), finite(rect.height));
+                let r = Rect::new(rect.x, rect.y, width, height);
+                let r = s.viewport.map_or(r, |v| OverlayStack::clamp_to_viewport(r, v));
+                (kind, None, OverlaySize::Fixed { width, height }, policy, r)
+            }
+        };
         if let Some(i) = s.entries.iter().position(|e| e.id == id) {
             close_at(win, s, i, CloseCause::Replaced, fx);
         }
@@ -549,21 +604,23 @@ impl<O: Copy + Eq> OverlayEngine<O> {
         } else {
             (modals, true)
         };
+        let floating = matches!(kind, OverlayKind::Toast | OverlayKind::Tooltip);
         let key = ZKey {
-            tier: u8::from(matches!(kind, OverlayKind::Toast | OverlayKind::Tooltip)),
-            band,
-            raised,
+            floating,
+            sort_band: if floating { 0 } else { band },
+            raised: floating || raised,
             z: self.z.z_for(kind),
             seq: self.next_seq,
         };
         self.next_seq += 1;
         let slot = OverlaySlot(self.next_slot);
         self.next_slot += 1;
-        let rect = place(anchor, size, s.viewport);
         let entry = Entry {
             id,
             slot,
             kind,
+            interactive_toast,
+            band,
             key,
             rect,
             anchor,
@@ -678,6 +735,13 @@ impl<O: Copy + Eq> OverlayEngine<O> {
                 false
             }
             Intercepted::Key(k) => {
+                if k.code == KeyCode::Escape && s.escape_held {
+                    if k.state == KeyState::Up {
+                        s.escape_held = false;
+                    }
+                    fx.push(OverlayEffect::Key { win, route: KeyRoute::Consumed });
+                    return false;
+                }
                 let changed = escape(win, s, &k, fx);
                 let route = if changed {
                     KeyRoute::Consumed
@@ -897,26 +961,41 @@ fn pointer<O: Copy + Eq>(
     fx: &mut OverlayEffects<O>,
 ) -> (PointerRoute<O>, bool) {
     match input {
-        PointerInput::Down { pos, .. } => {
+        PointerInput::Down { pos, button, .. } => {
+            if matches!(s.press, Some(Press::Toast(..))) {
+                return (PointerRoute::Consumed, false);
+            }
             s.press = None;
-            if let Some(t) = top_index(s) {
+            let hit = hit_walk(s, pos);
+            if let OverlayHit::Overlay { slot, kind: OverlayKind::Toast, .. } = hit {
+                s.press = Some(Press::Toast(slot, button));
+                return (hit.route(), false);
+            }
+            if let Some(t) = foreground_index(s) {
                 let e = &s.entries[t];
                 if e.policy.dismiss_on_outside && !e.contains(pos) {
                     s.press = Some(Press::Outside(e.slot));
                     return (PointerRoute::Consumed, false);
                 }
             }
-            let hit = hit_walk(s, pos);
             if let OverlayHit::Overlay { slot, .. } = hit {
                 s.press = Some(Press::Inside(slot));
             }
             (hit.route(), false)
         }
-        PointerInput::Up { pos, .. } => match s.press.take() {
+        PointerInput::Up { pos, button, .. } => match s.press.take() {
+            Some(Press::Toast(slot, held)) => {
+                if held != button {
+                    s.press = Some(Press::Toast(slot, held));
+                    return (PointerRoute::Consumed, false);
+                }
+                (toast_capture(s, slot), false)
+            }
             Some(Press::Outside(slot)) => {
-                let dismiss = top_index(s).filter(|&t| {
+                let dismiss = foreground_index(s).filter(|&t| {
                     let e = &s.entries[t];
                     e.slot == slot && !e.contains(pos)
+                        && !matches!(hit_walk(s, pos), OverlayHit::Overlay { kind: OverlayKind::Toast, .. })
                 });
                 match dismiss {
                     Some(t) => {
@@ -932,7 +1011,10 @@ fn pointer<O: Copy + Eq>(
             },
             None => (hit_walk(s, pos).route(), false),
         },
-        PointerInput::Moved { pos, .. } => (hit_walk(s, pos).route(), false),
+        PointerInput::Moved { pos, .. } => match s.press {
+            Some(Press::Toast(slot, _)) => (toast_capture(s, slot), false),
+            _ => (hit_walk(s, pos).route(), false),
+        },
         PointerInput::Cancelled => {
             s.press = None;
             (PointerRoute::Pass, false)
@@ -943,7 +1025,17 @@ fn pointer<O: Copy + Eq>(
     }
 }
 
-/// Escape step: closes the first overlay (top → bottom) with
+/// Closing a captured toast leaves a consumed sequence until its matching
+/// release. Neither a replacement with the same id nor a parent inherits it.
+fn toast_capture<O: Copy>(s: &Stack<O>, slot: OverlaySlot) -> PointerRoute<O> {
+    match s.entries.iter().find(|e| e.slot == slot) {
+        Some(e) => PointerRoute::Overlay { id: e.id, slot },
+        None => PointerRoute::Consumed,
+    }
+}
+
+/// Escape step: dismiss the top interactive toast, then on a new press
+/// close the first ordinary overlay (top → bottom) with
 /// `dismiss_on_escape`, stopping at a modal without it. `true` if one closed.
 fn escape<O: Copy + Eq>(
     win: WindowId,
@@ -954,18 +1046,15 @@ fn escape<O: Copy + Eq>(
     if k.code != KeyCode::Escape || k.state != KeyState::Down {
         return false;
     }
-    let mut target = None;
-    for (i, e) in s.entries.iter().enumerate().rev() {
-        if e.policy.dismiss_on_escape {
-            target = Some(i);
-            break;
-        }
-        if e.policy.modal {
-            break;
-        }
-    }
+    // An interactive toast takes Escape first. Otherwise preserve explicit
+    // policy overrides and the modal barrier of the ordinary stack.
+    let target = s.entries.iter().rposition(|e| e.interactive_toast).or_else(|| {
+        let i = s.entries.iter().rposition(|e| e.policy.dismiss_on_escape || e.policy.modal)?;
+        s.entries[i].policy.dismiss_on_escape.then_some(i)
+    });
     match target {
         Some(i) => {
+            s.escape_held = s.entries[i].interactive_toast;
             close_at(win, s, i, CloseCause::Escape, fx);
             true
         }
@@ -976,7 +1065,7 @@ fn escape<O: Copy + Eq>(
 /// The keymap context of a window: top overlay (with a keymap scope) and
 /// the modal flag.
 fn key_pass<O: Copy>(s: &Stack<O>) -> KeyRoute<O> {
-    let top_overlay = top_index(s)
+    let top_overlay = foreground_index(s)
         .map(|i| &s.entries[i])
         .filter(|e| e.policy.keymap_scope)
         .map(|e| e.id);
@@ -1007,6 +1096,12 @@ fn hit_walk<O: Copy>(s: &Stack<O>, p: Point) -> OverlayHit<O> {
     OverlayHit::None
 }
 
+/// The underlying modal band owns ordinary keys and outside dismissal.
+/// Floating notifications never become the outside-dismiss candidate.
+fn foreground_index<O>(s: &Stack<O>) -> Option<usize> {
+    s.entries.iter().rposition(|e| !e.key.floating)
+}
+
 /// Index of the top overlay (topmost non-transparent entry).
 fn top_index<O>(s: &Stack<O>) -> Option<usize> {
     s.entries.iter().rposition(|e| !e.transparent())
@@ -1023,11 +1118,13 @@ fn close_at<O: Copy>(
     fx: &mut OverlayEffects<O>,
 ) {
     if s.entries[i].policy.modal {
-        let band = s.entries[i].key.band;
+        let band = s.entries[i].band;
         let mut above = s.entries.split_off(i + 1);
         // The top tier sits above every band: a toast outlives the modal, and so
         // does a tooltip opened before it; the modal's own tooltips close with it.
-        let (keep, mut above): (Vec<_>, Vec<_>) = above.drain(..).partition(|e| e.key.tier == 1 && (e.kind == OverlayKind::Toast || e.key.band < band));
+        let (keep, mut above): (Vec<_>, Vec<_>) = above.drain(..).partition(|e| {
+            e.key.floating && (e.kind == OverlayKind::Toast || e.band < band)
+        });
         uzor::sort::sort_by_key(&mut above, |e| std::cmp::Reverse(e.key.seq));
         for e in above {
             forget_press(s, e.slot);
@@ -1239,7 +1336,7 @@ impl<'a, O: Copy + Eq> OverlayEngineView<'a, O> {
         let mut scoped: Vec<(u64, OverlaySlot)> = s
             .entries
             .iter()
-            .filter(|e| !e.transparent())
+            .filter(|e| e.scope().is_some())
             .map(|e| (e.key.seq, e.slot))
             .collect();
         uzor::sort::sort(&mut scoped);
@@ -1251,7 +1348,7 @@ impl<'a, O: Copy + Eq> OverlayEngineView<'a, O> {
                 kind: e.kind,
                 rect: e.rect,
                 modal: e.policy.modal,
-                scope_depth: if e.transparent() {
+                scope_depth: if e.scope().is_none() {
                     0
                 } else {
                     scoped
@@ -1339,12 +1436,17 @@ impl<'a, O: Copy> OverlayEntryView<'a, O> {
         self.e.key.z
     }
 
-    /// Its modal band (number of modals at or below it).
+    /// Modal depth at opening. Floating toasts may outlive that modal.
     pub fn band(&self) -> u32 {
-        self.e.key.band
+        self.e.band
     }
 
-    /// Pointer / key transparent (tooltips).
+    /// True only for a toast explicitly opened for interaction.
+    pub fn is_interactive_toast(&self) -> bool {
+        self.e.interactive_toast
+    }
+
+    /// Pointer transparent (tooltips and ordinary toasts).
     pub fn is_transparent(&self) -> bool {
         self.e.transparent()
     }

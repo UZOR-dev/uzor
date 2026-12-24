@@ -3,6 +3,8 @@
 //! way the kernel will drive it: `Intercept` after cook, `Click` in phase 6,
 //! and the key verdict feeds `KeymapEngine::resolve`.
 
+mod toast;
+
 use super::*;
 use crate::engine::input::InputEngine;
 use crate::engine::keymap::KeymapEngine;
