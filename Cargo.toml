@@ -113,7 +113,8 @@ categories = ["gui", "rendering", "graphics"]
 # (`shaper`, `serde`, `framework-png`, `testing`), so no member silently
 # builds `image` just because it sits in this workspace.
 uzor = { version = "1.5.60", path = "./uzor", default-features = false }
-uzor-fonts = { version = "1.5.60", path = "./uzor-fonts" }
+# The registry already carries these assets. Use the same files from Git in local builds.
+uzor-fonts = { version = "=1.5.59", path = "./uzor-fonts" }
 # Keep X11, Wayland and raw handles. The built-in Wayland frame provides
 # window controls without Adwaita's tiny-skia renderer. Cargo unifies
 # features, so every host and example must use the same winit selection.

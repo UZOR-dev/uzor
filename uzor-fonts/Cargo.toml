@@ -1,7 +1,9 @@
 [package]
 name = "uzor-fonts"
 authors.workspace = true
-version.workspace = true
+# Keep this asset snapshot in Git independently of library releases.
+version = "1.5.59"
+publish = false
 edition.workspace = true
 license.workspace = true
 description = "Bundled font assets for uzor (Roboto, Inter, JetBrains Mono, Noto Emoji, …); Noto Color Emoji and Noto Sans CJK SC opt-in"
