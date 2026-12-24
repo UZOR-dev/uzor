@@ -279,7 +279,7 @@ fn web_body(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,view:View){
     let paired=rt.controls.get(&b.id).is_some_and(|c|c.paired);
     let elsewhere=rt.side==Some(b.id)&&!side&&!paired;
     let ready=rt.controls.get(&b.id).is_some_and(|c|c.active);
-    let host=cfg!(target_arch="wasm32")||url.is_empty()&&super::super::blocks::available();
+    let host=super::super::blocks::available();
     let frame=Rect::new(r.x,r.y+36.,r.width,(r.height-36.).max(1.));
     d.c.save();d.c.clip_rect(frame.x,frame.y,frame.width,frame.height);
     if rt.controls.get(&b.id).is_some_and(|c|c.status=="uzor"){
@@ -309,7 +309,7 @@ fn web_body(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,view:View){
             d.rect(PAPER,r.x,by-2.,r.width,38.,0.);
             let hot=hit(d,action(b.id,Op::Start),button);
             d.rect(if hot{"#454348"}else{"#323135"},button.x,button.y,button.width,button.height,16.);
-            d.mid(if *scripts{"Запустить виджет"}else{"Загрузить сайт"},button.center_x(),button.center_y(),13,TEXT);
+            d.mid(if *scripts{"Запустить виджет"}else{"Открыть страницу"},button.center_x(),button.center_y(),13,TEXT);
             if html.is_empty()&&r.width>310.{
                 let domain=fit(d,url,r.width-216.,12);d.label(&domain,r.x+214.,button.center_y(),12,QUIET);
             }
@@ -357,7 +357,7 @@ impl Boring{
     pub(in crate::boring) fn surface_figure(&self,d:&mut Draw<'_>,block:&Block,r:Rect,preview:bool,titled:bool,host:panels::Host){
         let rt=&self.story.blocks;
         match block.content{
-            Content::Video{..}|Content::Web{..}=>self.media_figure(d,block,r,preview,host),
+            Content::Video{..}|Content::Web{..}|Content::Audio{..}|Content::App{..}=>self.media_figure(d,block,r,preview,host),
             Content::Trace{..}|Content::Series{..} if preview=>data_view::figure(d,rt,block,r,View::Phantom),
             Content::Trace{..}|Content::Series{..}=>data_view::surface(d,rt,block,r,titled),
             Content::Plot{..}=>chart_area(d,rt,block,r,if preview{View::Phantom}else{View::Inline}),
@@ -409,7 +409,7 @@ impl Boring{
                 &&t.blocks.get(index+1).is_some_and(|next|matches!(next.content,Content::Text{..}));
             let w=if !flow{measure}else{match block.content{
                 Content::Image{..}=>measure.min(242.),
-                Content::Video{..}=>measure*0.49,
+                Content::Video{..}|Content::Audio{..}|Content::App{..}=>measure*0.49,
                 _=>(measure*0.46).min(321.),
             }};
             let x=if flow&&placement==Flow::Right{left+measure-w}else{left};
@@ -418,6 +418,8 @@ impl Boring{
                     Content::Panel{height,..}=>height as f64,
                     Content::Plot{..}=>if narrow{155.}else{184.},
                     Content::Video{..}=>w*9./16.+66.,
+                    Content::Audio{..}=>142.,
+                    Content::App{..}=>w*9./16.+108.,
                     Content::Web{height,..}=>36.+rt.controls.get(&id).and_then(|c|c.intrinsic).unwrap_or(height) as f64,
                     _=>data_view::height(rt,block),
                 };
@@ -491,6 +493,7 @@ impl Boring{
                     let h=36.+measured as f64;
                     web(d,rt,block,Rect::new(x,y,w,h),scroll,View::Inline);y+=h;
                 }
+                Content::App{..}|Content::Audio{..}=>unreachable!("always a block surface"),
             }
             let bounds=Rect::new(x,base,w,y-base);
             rt.boxes.borrow_mut().insert(id,global(d,bounds));

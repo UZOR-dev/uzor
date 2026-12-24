@@ -22,13 +22,14 @@ struct Case{
 }
 #[derive(Default,Copy,Clone,Deserialize,PartialEq,Debug)]
 #[serde(rename_all="snake_case")]
-enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release,Type}
+enum Action{#[default] Inspect,Hover,Tap,DoubleTap,Grab,Move,Release,Type,Wheel}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step{
     id:String,#[serde(default)] action:Action,target:Option<String>,point:Option<[f64;2]>,
     drop:Option<String>,#[serde(default)] child:bool,#[serde(default)] wait_ms:u32,
     text:Option<String>,
+    pixels:Option<i32>,
     reference:Option<String>,#[serde(default)] checks:Vec<Rule>,
 }
 
@@ -85,6 +86,9 @@ impl Plan{
                     return Err("invalid step id or plan budget".into())
                 }
                 let destinations=usize::from(s.point.is_some())+usize::from(s.target.is_some())+usize::from(s.drop.is_some());
+                if (s.action==Action::Wheel)!=s.pixels.is_some()||s.pixels.is_some_and(|x|x==0||x.unsigned_abs()>1600){
+                    return Err("wheel expects a nonzero signed distance of up to 1600 pixels".into())
+                }
                 if (s.action==Action::Type)!=s.text.is_some()||s.text.as_ref().is_some_and(|t|
                     t.is_empty()||t.chars().count()>96||t.chars().any(char::is_control)){
                     return Err("type expects 1..96 printable characters".into())
@@ -197,6 +201,17 @@ impl Session{
             return Ok([at(0)+at(2)/2.,at(1)+at(3)/2.])
         }
         let name=s.target.as_ref().ok_or("missing target")?;
+        // Resolve against this document, never a cached element index from before a reflow.
+        let owned;
+        let name=if let Some((id,key))=name.strip_prefix("guest/").and_then(|v|v.split_once('/')){
+            let id=id.parse::<u16>().map_err(|_|"invalid guest id")?;
+            let state=self.page().thread_state();
+            let item=array(&state["blocks"]["items"]).iter().find(|row|row["id"]==id).ok_or("unknown guest")?;
+            let matches=array(&item["media"]["targets"]).iter().filter(|row|row["key"]==key).collect::<Vec<_>>();
+            if matches.len()!=1{return Err(format!("missing or ambiguous guest target {name}"))}
+            owned=matches[0]["id"].as_str().ok_or("bad guest target")?.to_owned();
+            &owned
+        }else{name};
         let source=self.page().meter.get(s.child)?;
         let t=array(&source["targets"]).iter().find(|t|t["id"]==*name).ok_or_else(||format!("missing target {name}"))?;
         if t["duplicate"]==true||t["aim"].is_null(){return Err(format!("ambiguous or fully covered target {name}"))}
@@ -242,6 +257,20 @@ impl Session{
                     if s.action==Action::Release{self.pointer(win,"up",p)?;self.held=None;}
                 }
                 Action::Hover=>self.pointer(win,"moved",p)?,
+                Action::Wheel=>{
+                    use uzor_framework::{WheelInput,WheelDelta};
+                    if self.held.is_some(){return Err("finish the active drag first".into())}
+                    self.pointer(win,"moved",p)?;
+                    let delta=s.pixels.ok_or("missing wheel distance")?;
+                    let ev=WheelInput{pos:Point::new(p[0],p[1]),mods:ModifierKeys::default(),
+                        delta:WheelDelta::Pixels{x:0.,y:-f64::from(delta)}};
+                    match self.call(AutoCmd::Input{win:Some(win),events:vec![InputEvent::Wheel(ev)]})?{
+                        AutoReply::InputDone{window,..} if window==win=>{
+                            self.events.push(json!({"window":win.0,"kind":"wheel","pixels":delta,"point":p}));
+                        }
+                        _=>return Err("wheel delivery failed".into())
+                    }
+                }
                 Action::Inspect|Action::Type=>unreachable!()
             }
         }
@@ -255,7 +284,7 @@ impl Session{
 fn render_case(c:&Case,dir:&Path,root:&Path,seq:&mut usize,rows:&mut Vec<Value>)->Result<(),String>{
     let mut session=Session::open(c)?;
     // Populate the measured hit map using the CPU font metrics, before parameter lookup.
-    if c.steps[0].target.is_some()&&!c.steps[0].child{session.layout(session.main)?;}
+    if !c.steps[0].child{session.layout(session.main)?;}
     let study=c.study.as_ref().and_then(|k|atlas::CASES.iter().find(|row|row.key==k));
     for (index,s) in c.steps.iter().enumerate(){
         let win=if s.child{session.page().story.child.ok_or("no child surface")?}else{session.main};

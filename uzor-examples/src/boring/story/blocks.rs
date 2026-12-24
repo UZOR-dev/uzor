@@ -6,6 +6,7 @@ use base64::{Engine,engine::general_purpose::STANDARD};
 #[cfg(not(target_arch="wasm32"))]
 mod native;
 mod media;
+mod application;
 pub(in crate::boring) use media::available;
 #[cfg(target_arch="wasm32")]
 use wasm_bindgen::prelude::*;
@@ -65,6 +66,8 @@ pub(crate) enum Content {
     Plot { title:String, unit:String, values:Vec<i32>, x:Vec<String>, initial:usize },
     Image { title:String, src:String },
     Video { title:String, src:String },
+    Audio { title:String, src:String, #[serde(default)] peaks:Vec<u8> },
+    App { title:String, app:String },
     Web { title:String, height:u16, #[serde(default)] html:String, #[serde(default)] url:String,
         #[serde(default)] scripts:bool, fallback:String },
 }
@@ -77,13 +80,15 @@ impl Content {
         match self {
             Self::Text{..}=>"Текст",
             Self::Trace{title,..}|Self::Series{title,..}=>title,
-            Self::Panel{title,..}|Self::Plot{title,..}|Self::Image{title,..}|Self::Video{title,..}|Self::Web{title,..}=>title,
+            Self::Panel{title,..}|Self::Plot{title,..}|Self::Image{title,..}|Self::Video{title,..}|
+            Self::Audio{title,..}|Self::App{title,..}|Self::Web{title,..}=>title,
         }
     }
     pub fn kind(&self)->&'static str {
         match self {
             Self::Panel{..}=>"panel",Self::Text{..}=>"text",Self::Plot{..}=>"plot",Self::Image{..}=>"image",
             Self::Video{..}=>"video",Self::Web{..}=>"web",
+            Self::Audio{..}=>"audio",Self::App{..}=>"app",
             Self::Trace{..}=>"trace",Self::Series{..}=>"series",
         }
     }
@@ -142,6 +147,10 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
             Plot{unit,x,values,initial,..}=>plain(unit,32)&&(2..=256).contains(&x.len())&&x.len()==values.len()
                 &&*initial<x.len()&&x.iter().all(|v|plain(v,48)),
             Image{src,..}=>matches!(src.as_str(),"uzor:ridge"|"local")||decode(src).is_some_and(|im|{bytes+=im.pixels.len();bytes<=32*1024*1024}),
+            Audio{src,peaks,..}=>peaks.len()<=512&&(src=="local"||
+                ["data:audio/ogg;base64,","data:audio/wav;base64,","data:audio/mpeg;base64,","data:audio/webm;base64,"]
+                    .iter().any(|prefix|src.strip_prefix(prefix).is_some_and(|v|!v.is_empty()&&STANDARD.decode(v).is_ok()))),
+            App{app,..}=>application::known(app),
             Video{src,..}=>matches!(src.as_str(),"uzor:ridge"|"local")||
                 ["data:video/mp4;base64,","data:video/webm;base64,"].iter().any(|prefix|
                     src.strip_prefix(prefix).is_some_and(|v|!v.is_empty()&&STANDARD.decode(v).is_ok())),
@@ -160,11 +169,14 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Op { Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Element(usize),Play,Jump,Pick,Panel,Attach,
+    HistoryBack,HistoryNext,Reload,AppOpen,StepBack,StepNext,Mark,ClearMark,
     Body,Companion,Pin,ResetView,Numbers,RowScale,Previous,Peak,Next,FocusRange,Candle(usize),
     Lift,Shift,Detail,Trace,FloatBody,Pace,PaceDetail,Rest,Point(usize) }
 impl Op{
     pub fn key(self)->&'static str{
         match self{Self::Pace=>"pace",Self::PaceDetail=>"detail-pace",Self::Rest=>"rest",Self::Point(_)=>"point",
+            Self::HistoryBack=>"history-back",Self::HistoryNext=>"history-forward",Self::Reload=>"reload",
+            Self::AppOpen=>"app-open",Self::StepBack=>"step-back",Self::StepNext=>"step-next",Self::Mark=>"mark",Self::ClearMark=>"clear-mark",
             Self::Body=>"body-inline",Self::Companion=>"body-detail",Self::Candle(_)=>"candle",
             Self::Pin=>"full/pin",Self::ResetView=>"full/reset",Self::Numbers=>"full/numbers",
             Self::RowScale=>"full/scale",Self::Previous=>"full/previous",Self::Peak=>"full/peak",
@@ -176,6 +188,9 @@ impl Op{
     }
     pub fn label(self)->&'static str{
         match self{Self::Element(_)=>"Элемент страницы",Self::Pace|Self::PaceDetail=>"Сменить скорость",Self::Rest=>"Остановка на перевале",Self::Point(_)=>"Выбрать точку",
+            Self::HistoryBack=>"Назад",Self::HistoryNext=>"Вперёд",Self::Reload=>"Обновить",
+            Self::AppOpen=>"Открыть приложение",Self::StepBack=>"Предыдущий кадр",Self::StepNext=>"Следующий кадр",
+            Self::Mark=>"Выделить фрагмент",Self::ClearMark=>"Снять выделение",
             Self::Body|Self::Companion|Self::Lift=>"Перетащить или открыть двойным щелчком",
             Self::Pin=>"Закрепить или убрать боковой вид",Self::ResetView=>"Сбросить вид",
             Self::Numbers=>"Показать или скрыть числа",Self::RowScale=>"Изменить шкалу по строкам",
@@ -197,6 +212,7 @@ pub(super) struct Control{
     pub selected:Option<usize>,pub active:bool,pub started:Option<u64>,pub offset:u64,
     pub duration:u64,pub status:String,pub guest:Value,pub intrinsic:Option<u16>,pub paired:bool,
     pub targets:Vec<media::Target>,
+    application:Option<application::Instance>,
     #[cfg(target_arch="wasm32")]
     instance:u64,
     #[cfg(not(target_arch="wasm32"))]
@@ -342,7 +358,7 @@ impl Runtime{
             json!({"id":b.id,"kind":b.content.kind(),"rect":self.boxes.borrow().get(&b.id).copied().map(rect_json),
                 "trace":trace,"lines":self.lines.borrow().get(&b.id),
                 "layout":layout::style(b).and(state).map(|c|c.layout.snapshot(self.layout_menu==Some(b.id))),
-                "views":if matches!(b.content,Content::Video{..}|Content::Web{..}){Some(["inline","sidebar","modal"])}
+                "views":if matches!(b.content,Content::Video{..}|Content::Web{..}|Content::Audio{..}|Content::App{..}){Some(["inline","sidebar","modal"])}
                     else{b.supports_views(work).then_some(["inline","companion","full"])},
                 "media":state.and_then(|c|c.media_state(b)),
                 "candles":if let Content::Panel{panel,..}=b.content{
@@ -442,7 +458,8 @@ impl Boring{
         let Some(block)=rt.model.iter().find(|b|b.id==id)else{return};
         match &block.content{
             Content::Plot{values,..}=>c.selected=Some((u*(values.len()-1) as f64).round() as usize),
-            Content::Video{src,..}=>{
+            Content::App{..}=>rt.app_input(id,Op::Scrub,u),
+            Content::Video{src,..}|Content::Audio{src,..}=>{
                 c.offset=((u*c.duration as f64).round() as u64).min(c.duration.saturating_sub(1));
                 c.started=None;
                 if src!="uzor:ridge"{c.media_event(id,json!(["seek",c.offset]));}
@@ -480,6 +497,13 @@ impl Boring{
                 }
             }
             Op::Shift|Op::FloatBody=>{}
+            Op::AppOpen|Op::StepBack|Op::StepNext|Op::Mark|Op::ClearMark=>rt.app_input(id,op,0.),
+            Op::HistoryBack|Op::HistoryNext|Op::Reload=>{
+                if let Some(c)=rt.controls.get_mut(&id){
+                    c.targets.clear();
+                    c.media_event(id,json!(["nav",match op{Op::HistoryBack=>-1,Op::HistoryNext=>1,_=>0}]));
+                }
+            }
             Op::Panel=>{
                 if narrow{let open=!rt.drawer;rt.dismiss();rt.drawer=open;}
                 else if self.work.thread().is_some_and(|t|t.auto_side){

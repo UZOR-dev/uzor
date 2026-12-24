@@ -49,8 +49,9 @@ pub(super) struct Media{
     last:Option<Instant>,id:u64,painted:[u32;2],
 }
 fn extent(rect:&Value)->[u32;2]{
-    [rect[2].as_f64().unwrap_or(1.).round().clamp(64.,1600.) as u32,
-        rect[3].as_f64().unwrap_or(1.).round().clamp(48.,1024.) as u32]
+    // Keep layout and input in logical pixels. Only the renderer scales the raster.
+    [rect[2].as_f64().unwrap_or(1.).round().clamp(1.,4096.) as u32,
+        rect[3].as_f64().unwrap_or(1.).round().clamp(1.,4096.) as u32]
 }
 impl Media{
     pub fn enabled()->bool{
@@ -117,7 +118,8 @@ impl Runtime{
             let Some(c)=self.controls.get_mut(&b.id)else{continue};
             match &b.content{
                 Content::Video{src,..} if src.starts_with("data:video/")=>{},
-                Content::Web{url,..} if url.is_empty()&&c.active&&c.status!="uzor"=>{},
+                Content::Audio{src,..} if src.starts_with("data:audio/")=>{},
+                Content::Web{..} if c.active&&c.status!="uzor"=>{},
                 _=>continue,
             }
             if !c.media.live()&&live>=4{
@@ -128,8 +130,9 @@ impl Runtime{
             let start=!c.media.live();
             match c.media.update(&b.content,rect,c.started.is_some()){
                 Ok(Some(row))=>{
-                    if let Some(im)=row["png"].as_str().and_then(|v|decode(&format!("data:image/png;base64,{v}"))){
-                        self.images.borrow_mut().insert(b.id,im);
+                    let im=row["png"].as_str().and_then(|v|decode(&format!("data:image/png;base64,{v}")));
+                    if im.is_some()||matches!(b.content,Content::Audio{..}){
+                        if let Some(im)=im{self.images.borrow_mut().insert(b.id,im);}
                         c.status="ready".into();
                         c.targets=serde_json::from_value(row["targets"].clone()).unwrap_or_default();
                         c.guest=row["state"].clone();

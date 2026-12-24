@@ -31,6 +31,14 @@ impl Boring{
             // Keep the seek bar next to the picture on tall surfaces.
             let h=r.height.min(r.width*9./16.+66.);
             motion(d,rt,b,Rect::new(r.x,r.y,r.width,h),clip,self.clock);
+        }else if matches!(b.content,Content::Audio{..}){
+            sound(d,rt,b,r,clip,self.clock);
+        }else if matches!(b.content,Content::App{..}){
+            application(d,rt,b,r);
+        }else if matches!(&b.content,Content::Web{url,..} if !url.is_empty())&&
+            rt.controls.get(&b.id).is_some_and(|c|c.active)&&!cfg!(target_arch="wasm32"){
+            navigation(d,rt,b,r);
+            web_body(d,rt,b,r,clip,View::Inline);
         }else{
             icon(d,"web",r.x,r.y+15.,QUIET);
             title(d,b.content.title(),r.x+23.,r.y+15.,r.width-101.,14);
@@ -61,4 +69,117 @@ impl Boring{
             }
         }
     }
+}
+
+fn navigation(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect){
+    let c=&rt.controls[&b.id];
+    let g=&c.guest;
+    let y=r.y+15.;
+    for (i,(op,enabled)) in [(Op::HistoryBack,g["back"]==true),(Op::HistoryNext,g["forward"]==true),(Op::Reload,c.status=="ready")].into_iter().enumerate(){
+        let x=r.x+14.+i as f64*30.;
+        let hot=enabled&&hit(d,action(b.id,op),Rect::new(x-14.,y-14.,28.,28.));
+        if hot{d.rect("#393a3d",x-14.,y-14.,28.,28.,4.);}
+        let ink=if !enabled{"#5f6063"}else if hot{MINT}else{TEXT};
+        if i==2{
+            let points=(0..23).map(|j|{
+                let a=0.1+j as f64*0.24;(x+6.*a.cos(),y+6.*a.sin())
+            }).collect::<Vec<_>>();
+            d.path(ink,&points,1.3);
+            d.path(ink,&[(x+5.,y-9.),(x+5.,y-4.),(x,y-4.)],1.2);
+        }else{
+            let k=if i==0{-1.}else{1.};
+            d.path(ink,&[(x-2.*k,y-5.),(x+3.*k,y),(x-2.*k,y+5.)],1.6);
+        }
+    }
+    let url=g["url"].as_str().unwrap_or("Загрузка…").trim_start_matches("https://");
+    let (label,color)=if g["blocked"]==true{("Сайт вне списка", "#ffc374")}
+        else if c.status=="renderer-error"{("Страница недоступна", "#ffc374")}
+        else{(url,MINT)};
+    let name=fit(d,label,(r.width-171.).max(1.),13);
+    d.label(&name,r.x+94.,y,13,color);
+}
+
+fn sound(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect,clip:Rect,now:u64){
+    let Content::Audio{peaks,src,..}=&b.content else{return};
+    let c=&rt.controls[&b.id];
+    let local=src=="local";
+    let len=c.duration;
+    let t=c.time(now);
+    let pos=t as f64/len.max(1) as f64;
+    let r=Rect::new(r.x,r.y,r.width,r.height.min(200.));
+    title(d,b.content.title(),r.x+3.,r.y+15.,r.width-if local{150.}else{75.},14);
+    if local&&cfg!(target_arch="wasm32"){
+        key(d,action(b.id,Op::Pick),Rect::new(r.right()-137.,r.y,67.,29.),"Файл…",false);
+    }
+    let track=Rect::new(r.x+51.,r.y+33.,(r.width-54.).max(10.),(r.height-65.).max(19.));
+    if cfg!(target_arch="wasm32")||src.starts_with("data:audio/")&&super::super::blocks::available(){
+        place(d,rt,b.id,track,clip,false,false);
+    }
+    if len==0{
+        let text=match c.status.as_str(){
+            "renderer-error"|"decode-error"|"error"=>"Ошибка декодирования",
+            "renderer-limit"=>"Уже открыто четыре источника",
+            "empty"=>"Выбери запись",_ if !super::super::blocks::available()||local&&!cfg!(target_arch="wasm32")=>"Требуется аудиоплеер",
+            _=>"Чтение записи…"
+        };
+        d.mid(text,r.center_x(),track.center_y(),13,QUIET);return
+    }
+    let (x,y)=(r.x+21.,track.center_y());
+    let over=hit(d,action(b.id,Op::Play),Rect::new(x-20.,y-20.,40.,40.));
+    d.dot(if over{TEXT}else{MINT},x,y,18.);
+    if c.started.is_some(){
+        for u in [-5.,2.]{d.rect(PAPER,x+u,y-6.,3.,12.,1.);}
+    }else{d.path(PAPER,&[(x-4.,y-7.),(x+7.,y),(x-4.,y+7.)],0.);}
+    rt.tracks.borrow_mut().insert(b.id,global(d,track));
+    let hot=hit(d,action(b.id,Op::Scrub),track);
+    let count=(track.width/3.).floor().max(1.) as usize;
+    for i in 0..count{
+        let peak=peaks.get(i*peaks.len()/count).map_or(0.,|p|*p as f64/255.);
+        let h=3.+peak*(track.height-6.);
+        let u=i as f64/count as f64;
+        d.rect(if u<pos{MINT}else{"#798187"},track.x+u*track.width,y-h/2.,2.,h,1.);
+    }
+    d.rect(if hot{TEXT}else{MINT},track.x+pos*track.width-1.,track.y,2.,track.height,1.);
+    let fmt=|t:u64|format!("{}:{:02}",t/60000,t/1000%60);
+    d.label(&fmt(t),track.x,track.bottom()+15.,12,MINT);
+    d.end(&fmt(len),track.right(),track.bottom()+15.,12,QUIET);
+}
+
+fn application(d:&mut Draw<'_>,rt:&Runtime,b:&Block,r:Rect){
+    let c=&rt.controls[&b.id];
+    let g=&c.guest;
+    title(d,b.content.title(),r.x+3.,r.y+15.,r.width-75.,14);
+    if !c.active{
+        if cfg!(all(feature="studio",not(target_arch="wasm32"))){
+            key(d,action(b.id,Op::AppOpen),Rect::new(r.x,r.y+49.,r.width.min(212.),34.),"Открыть в сообщении",true);
+            if c.status=="app-error"{d.label("Проверь проект Studio",r.x,r.y+101.,13,QUIET);}
+        }else{d.label("Монитор доступен в EXE со Studio",r.x+2.,r.y+50.,13,QUIET);}
+        return
+    }
+    let h=(r.height-106.).min(r.width*9./16.).max(12.);
+    let art=picture(d,rt,b.id,Rect::new(r.x,r.y+32.,r.width,h));
+    let track=Rect::new(r.x+3.,art.bottom()+5.,r.width-6.,22.);
+    let frames=g["frames"].as_u64().unwrap_or(1).max(1);
+    let at=g["frame"].as_u64().unwrap_or_default();
+    let x=|n:u64|track.x+n as f64/frames as f64*track.width;
+    rt.tracks.borrow_mut().insert(b.id,global(d,track));
+    let hot=hit(d,action(b.id,Op::Scrub),track);
+    let range=&g["selection"]["span"];
+    d.rect("#36383a",track.x,track.y+6.,track.width,10.,2.);
+    if let (Some(a),Some(z))=(range[0].as_u64(),range[1].as_u64()){
+        d.rect("#278474",x(a),track.y+6.,x(z)-x(a),10.,2.);
+    }
+    for n in (0..frames).step_by((frames/24).max(1) as usize){
+        d.rect("#abb6b8",x(n),track.y+6.,1.,4.,0.);
+    }
+    d.rect(if hot{TEXT}else{"#ffc374"},x(at),track.y,2.,22.,1.);
+    let y=track.bottom()+5.;
+    for (i,(op,text)) in [(Op::StepBack,"−1"),(Op::StepNext,"+1")].into_iter().enumerate(){
+        key(d,action(b.id,op),Rect::new(r.x+38.*i as f64,y,36.,29.),text,false);
+    }
+    let marked=range.is_array();
+    let w=(r.width-156.).clamp(54.,128.);
+    key(d,action(b.id,if marked{Op::ClearMark}else{Op::Mark}),Rect::new(r.x+78.,y,w,29.),
+        if marked{"Снять"}else if w<98.{"1 с"}else{"Выделить 1 с"},marked);
+    d.end(&format!("{} / {}",at+1,frames),r.right()-3.,y+14.,12,MINT);
 }

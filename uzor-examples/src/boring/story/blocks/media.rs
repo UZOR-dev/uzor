@@ -21,7 +21,10 @@ pub(in crate::boring) fn available()->bool{
 }
 impl Control{
     pub(super) fn media_state(&self,b:&Block)->Option<Value>{
-        if !matches!(b.content,Content::Video{..}|Content::Web{..}){return None}
+        if let Content::App{app,..}=&b.content{
+            return Some(json!({"engine":app,"session":self.application.as_ref().map(|p|p.id),"targets":[]}))
+        }
+        if !matches!(b.content,Content::Video{..}|Content::Web{..}|Content::Audio{..}){return None}
         let mut engine="unavailable";
         let mut session=0;
         if self.status=="uzor"||matches!(&b.content,Content::Video{src,..} if src=="uzor:ridge"){engine="uzor";}

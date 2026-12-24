@@ -30,7 +30,7 @@ window.uzorADE=(()=>{
     }
     function attach(id){
         const file=document.createElement('input');
-        file.type='file';file.accept='image/png,image/jpeg,image/webp,image/gif,video/*,.html,.htm,.txt,.md';
+        file.type='file';file.accept='image/png,image/jpeg,image/webp,image/gif,video/*,audio/*,.html,.htm,.txt,.md';
         inbox='pending';
         file.oncancel=()=>{inbox='';wake()};
         file.onchange=async()=>{
@@ -39,8 +39,8 @@ window.uzorADE=(()=>{
             const title=Array.from(f.name).slice(0,35).join('');
             let content;
             try{
-                if(f.type.startsWith('video/')||['image/png','image/jpeg','image/webp','image/gif'].includes(f.type)){
-                    content={kind:f.type.startsWith('video/')?'video':'image',title,src:'local'};
+                if(f.type.startsWith('video/')||f.type.startsWith('audio/')||['image/png','image/jpeg','image/webp','image/gif'].includes(f.type)){
+                    content={kind:f.type.split('/')[0],title,src:'local'};
                     attachment={id,file:f};
                 }else if(f.size<=96000&&/\.html?$/i.test(f.name)){
                     content={kind:'web',title,height:296,scripts:true,html:await f.text(),fallback:'Локальный HTML · '+title};
@@ -191,7 +191,7 @@ window.uzorADE=(()=>{
             node.onload=wake;
             node.onerror=()=>{h.error=true;wake()};
         }else{
-            node=document.createElement('video');node.playsInline=true;node.muted=true;
+            node=document.createElement(c.kind==='audio'?'audio':'video');node.playsInline=true;node.muted=c.kind!=='audio';
             node.preload='metadata';node.loop=true;
             node.style.objectFit='contain';
             for(const event of ['loadedmetadata','durationchange','play','pause','seeked'])node.addEventListener(event,wake);
@@ -207,7 +207,7 @@ window.uzorADE=(()=>{
     }
     function post(h,data){h.node?.contentWindow?.postMessage(data,'*')}
     function pick(h){
-        const input=document.createElement('input');input.type='file';input.accept=h.c.kind==='image'?'image/png,image/jpeg,image/webp,image/gif':'video/*';
+        const input=document.createElement('input');input.type='file';input.accept=h.c.kind==='image'?'image/png,image/jpeg,image/webp,image/gif':h.c.kind+'/*';
         h.pending=true;
         input.oncancel=()=>{h.pending=false;wake()};
         input.onchange=()=>{
@@ -293,7 +293,7 @@ window.uzorADE=(()=>{
             }
             const duration=Number.isFinite(el.duration)?Math.round(el.duration*1000):0;
             const status=h.pending?'pending':h.error?'error':duration?'ready':el.src?'loading':'empty';
-            if(!duration)el.style.display='none';
+            if(!duration||el.tagName==='AUDIO')el.style.display='none';
             rows.push([h.id,status,Math.round(el.currentTime*1000)||0,duration,!el.paused,null,null,false,[],h.instance]);
         }
         return JSON.stringify(rows);
@@ -309,7 +309,7 @@ window.uzorADE=(()=>{
             pointerScript=data.cursor;targetScript=data.bridge;
             const next=new Set();
             for(const {id,content:c} of data.blocks){
-                if(c.kind!=='web'&&!(c.kind==='image'&&c.src==='local')&&!(c.kind==='video'&&c.src!=='uzor:ridge'))continue;
+                if(c.kind!=='web'&&c.kind!=='audio'&&!(c.kind==='image'&&c.src==='local')&&!(c.kind==='video'&&c.src!=='uzor:ridge'))continue;
                 next.add(id);
                 const old=hosts.get(id);
                 if(old&&JSON.stringify(old.c)===JSON.stringify(c))continue;
@@ -328,7 +328,7 @@ window.uzorADE=(()=>{
                 if(h.c.kind==='web'&&h.c.scripts){
                     const v=data[1][4]&&h.paired?h.detail:h;
                     if(v&&v.node.style.display!=='none')post(v,{type:'ade-input',value:data[1]});
-                }else if(h.node.tagName==='VIDEO'){
+                }else if(h.node.tagName==='VIDEO'||h.node.tagName==='AUDIO'){
                     if(kind==='play'){if(arg)h.node.play().catch(()=>{h.error=true;wake()});else h.node.pause()}
                     if(kind==='seek'){h.node.pause();h.node.currentTime=arg/1000}
                 }

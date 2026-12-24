@@ -1,5 +1,6 @@
 //! Single-guest stdio adapter for the native Boring host.
-//! The child owns one isolated, offline target. No system input or user profile.
+//! The child owns one isolated target. No system input or user profile.
+mod site;
 use dig2browser::cdp::{CdpClient,CdpSession};
 use serde_json::{json,Value};
 use std::{io,process::Stdio,path::PathBuf,time::{Duration,SystemTime}};
@@ -8,7 +9,7 @@ use tokio::{io::{AsyncBufReadExt,AsyncWriteExt,BufReader},process::{Child,Comman
 type Result<T> = std::result::Result<T,Box<dyn std::error::Error>>;
 const TIMEOUT:Duration=Duration::from_secs(12);
 
-async fn launch()->Result<(Child,CdpSession)>{
+async fn launch(remote:bool,sound:bool)->Result<(Child,CdpSession)>{
     let shell=PathBuf::from(std::env::var_os("UZOR_BORING_MEDIA_SHELL").ok_or("media shell missing")?);
     if !shell.is_absolute()||!matches!(shell.file_name().and_then(|s|s.to_str()),Some("chrome-headless-shell.exe"|"chrome-headless-shell")){
         return Err("select a dedicated headless shell".into())
@@ -20,9 +21,13 @@ async fn launch()->Result<(Child,CdpSession)>{
     let mut command=Command::new(shell);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
+    let mut resolver="--host-resolver-rules=MAP * ~NOTFOUND".to_owned();
+    if remote{for host in site::sites(){resolver.push_str(&format!(", EXCLUDE {host}"));}}
+    if !sound||std::env::var_os("UZOR_BORING_MEDIA_SILENT").is_some(){command.arg("--mute-audio");}
     let mut child=command.args(["--headless","--disable-gpu","--disable-background-networking",
-        "--no-first-run","--disable-sync","--mute-audio","--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=0","--host-resolver-rules=MAP * ~NOTFOUND"])
+        "--no-first-run","--disable-sync","--remote-debugging-address=127.0.0.1",
+        "--remote-debugging-port=0","--disable-quic","--disable-notifications","--disable-extensions",
+        "--autoplay-policy=no-user-gesture-required"]).arg(resolver)
         .arg(format!("--user-data-dir={}",profile.display())).arg("about:blank")
         .kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     let mut log=BufReader::new(child.stderr.take().ok_or("missing browser pipe")?).lines();
@@ -50,18 +55,29 @@ async fn js(page:&CdpSession,expression:&str)->Result<Value>{
     Ok(reply["result"]["value"].clone())
 }
 
-async fn update(page:&CdpSession,init:&mut bool,request:&Value)->Result<Value>{
-    let w=request["w"].as_u64().ok_or("width")?.clamp(64,1600);
-    let h=request["h"].as_u64().ok_or("height")?.clamp(48,1024);
-    page.call("Emulation.setDeviceMetricsOverride",Some(json!({"width":w,"height":h,"deviceScaleFactor":1,"mobile":false}))).await?;
-    if !*init{
-        let model=request.get("source").ok_or("no content")?;
-        js(page,&format!("({})({model})",include_str!("host.js"))).await?;
-        *init=true;
+async fn update(page:&CdpSession,remote:bool,audio:bool,request:&Value)->Result<Value>{
+    let w=request["w"].as_u64().ok_or("width")?.clamp(1,4096);
+    let h=request["h"].as_u64().ok_or("height")?.clamp(1,4096);
+    // A tall sidebar needs its full layout height. Limit the backing store instead.
+    let scale=(1600./w.max(h) as f64).min(1.);
+    page.call("Emulation.setDeviceMetricsOverride",Some(json!({"width":w,"height":h,"deviceScaleFactor":scale,"mobile":false}))).await?;
+    let mut settle=false;
+    if let Some(model)=request.get("source"){
+        if remote{
+            site::open(page,model["url"].as_str().ok_or("no url")?,site::sites()).await?;
+            settle=true;
+        }else{
+            js(page,&format!("({})({model})",include_str!("host.js"))).await?;
+        }
     }
     for ev in request["events"].as_array().into_iter().flatten().take(128){
         match ev[0].as_str().unwrap_or_default(){
+            "nav" if remote=>{
+                site::navigate(page,ev[1].as_i64().ok_or("history direction")?).await?;
+                settle=true;
+            }
             kind @ ("tap"|"move"|"down"|"up"|"wheel")=>{
+                settle|=remote&&matches!(kind,"tap"|"up");
                 let x=ev[1].as_f64().ok_or("x")?.clamp(0.,1.)*(w-1) as f64;
                 let y=ev[2].as_f64().ok_or("y")?.clamp(0.,1.)*(h-1) as f64;
                 let phases:&[&str]=match kind{
@@ -80,17 +96,26 @@ async fn update(page:&CdpSession,init:&mut bool,request:&Value)->Result<Value>{
                 page.call("Input.insertText",Some(json!({"text":text}))).await?;
             }
             "key"=>if let Some(key)=ev[1].as_str().filter(|v|matches!(*v,"Enter"|"Backspace"|"Tab"|"ArrowRight"|"ArrowLeft"|"ArrowUp"|"ArrowDown")){
+                let vk=match key{
+                    "Backspace"=>8,"Tab"=>9,"Enter"=>13,"ArrowLeft"=>37,"ArrowUp"=>38,
+                    "ArrowRight"=>39,"ArrowDown"=>40,_=>unreachable!(),
+                };
+                settle|=remote&&key=="Enter";
                 for event in ["keyDown","keyUp"]{
-                    page.call("Input.dispatchKeyEvent",Some(json!({"type":event,"key":key,"code":key}))).await?;
+                    let mut params=json!({"type":event,"key":key,"code":key,"windowsVirtualKeyCode":vk});
+                    if key=="Enter"&&event=="keyDown"{params["text"]=json!("\r");}
+                    page.call("Input.dispatchKeyEvent",Some(params)).await?;
                 }
             }
-            "seek"|"play"=>{js(page,&format!("window.control({ev})")).await?;}
+            "seek"|"play" if !remote=>{js(page,&format!("window.control({ev})")).await?;}
             _=>return Err("unsupported input".into())
         }
     }
-    let mut info=js(page,"window.observe()").await?;
-    let pixels=page.call("Page.captureScreenshot",Some(json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}))).await?;
-    info["png"]=pixels["data"].clone();
+    let mut info=if remote{site::observe(page,settle).await?}else{js(page,"window.observe()").await?};
+    if !audio{
+        let pixels=page.call("Page.captureScreenshot",Some(json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}))).await?;
+        info["png"]=pixels["data"].clone();
+    }
     info["engine"]=json!("dig2browser");
     info["viewport"]=json!([w,h]);
     Ok(info)
@@ -100,14 +125,18 @@ async fn update(page:&CdpSession,init:&mut bool,request:&Value)->Result<Value>{
 async fn main()->Result<()>{
     let mut lines=BufReader::new(tokio::io::stdin()).lines();
     let mut out=tokio::io::stdout();
-    let (mut child,page)=timeout(TIMEOUT,launch()).await??;
-    let mut init=false;
-    while let Some(line)=lines.next_line().await?{
+    let mut next=lines.next_line().await?;
+    let first:Value=serde_json::from_str(next.as_deref().ok_or("empty media request")?)?;
+    let remote=first["source"]["url"].as_str().is_some_and(|s|!s.is_empty());
+    let audio=first["source"]["kind"]=="audio";
+    let (mut child,page)=timeout(TIMEOUT,launch(remote,audio)).await??;
+    while let Some(line)=next{
         if line.len()>850000{return Err(io::Error::other("oversize request").into())}
         let request:Value=serde_json::from_str(&line)?;
-        let result=timeout(TIMEOUT,update(&page,&mut init,&request)).await??;
+        let result=timeout(TIMEOUT,update(&page,remote,audio,&request)).await??;
         out.write_all(format!("{result}\n").as_bytes()).await?;
         out.flush().await?;
+        next=lines.next_line().await?;
     }
     let _=timeout(Duration::from_secs(1),page.client().root_session().call("Browser.close",None)).await;
     if timeout(Duration::from_secs(2),child.wait()).await.is_err(){let _=child.kill().await;}

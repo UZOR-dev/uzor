@@ -231,7 +231,11 @@ impl Scene for Boring{
         self.trackers.clear();
     }
     fn activate(&mut self,a:A){
-        if !matches!(a,A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Element(_)|story::blocks::Op::Detail)))){
+        // Moving the focused guest must not force another click into its text field.
+        let moving=matches!(a,A::Work(W::Surface(panels::Target::Block(id),
+            panels::Op::SideView|panels::Op::FullView|panels::Op::Back|panels::Op::Home|panels::Op::Outside))
+            if self.story.blocks.web_focus==Some(id));
+        if !moving&&!matches!(a,A::Work(W::Story(story::Act::Block(_,story::blocks::Op::Guest|story::blocks::Op::Element(_)|story::blocks::Op::Detail)))){
             self.story.blocks.web_focus=None;
         }
         if let Some(target)=self.panels.owner(a){self.panels.focus=Some(target);}

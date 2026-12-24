@@ -500,6 +500,47 @@ fn ade_escape_aborts_projection_before_a_late_release(){
     assert_eq!(t["blocks"]["items"][5]["guest"]["arrival"],"08:54");
 }
 #[test]
+fn media_contract_accepts_only_known_apps_and_bounded_audio(){
+    let open=|content:Value|Boring::open(Some(&json!({"format":"uzor.bs.ade/1","heading":"Review",
+        "blocks":[{"id":2,"content":content}]}).to_string()));
+    assert!(open(json!({"kind":"app","app":"studio","title":"Monitor"})).is_ok());
+    assert!(open(json!({"kind":"app","app":"file:///x","title":"Monitor"})).is_err());
+    assert!(open(json!({"kind":"web","url":"https://docs.rs/","title":"A","height":280,"fallback":"Open"})).is_ok());
+    assert!(open(json!({"kind":"web","url":"file:///bad","title":"A","height":280,"fallback":"Open"})).is_err());
+    assert!(open(json!({"kind":"audio","title":"Calls","src":"local","peaks":[0,32,255]})).is_ok());
+    assert!(open(json!({"kind":"audio","title":"Calls","src":"local","peaks":vec![5;513]})).is_err());
+    assert!(open(json!({"kind":"audio","title":"Calls","src":"data:text/plain;base64,eA=="})).is_err());
+}
+#[test]
+fn keyboard_follows_only_the_focused_guest_across_views(){
+    use panels::{Op,Target};
+    let raw=json!({"format":"uzor.bs.ade/1","heading":"Read",
+        "blocks":[{"id":8,"content":{"kind":"web","title":"A","html":"<input>","height":180,"fallback":"A"}},
+            {"id":9,"content":{"kind":"web","title":"B","html":"<input>","height":180,"fallback":"B"}}]});
+    let b=Boring::open(Some(&raw.to_string())).unwrap();
+    let mut h=open(b);
+    h.runtime_mut().app_mut().page.story.blocks.web_focus=Some(8);
+    for op in [Op::SideView,Op::FullView,Op::Back,Op::SideView]{
+        work(&mut h,W::Surface(Target::Block(8),op));
+        assert_eq!(page(&h).story.blocks.web_focus,Some(8));
+    }
+    work(&mut h,W::Surface(Target::Block(9),Op::SideView));
+    assert_eq!(page(&h).story.blocks.web_focus,None);
+}
+#[test]
+fn presentation_changes_keep_the_web_session_and_input_disabled_until_start(){
+    use panels::Op;
+    let raw=json!({"format":"uzor.bs.ade/1","heading":"Read",
+        "blocks":[{"id":8,"content":{"kind":"web","title":"Site","url":"https://docs.rs/","height":250,"fallback":"Load manually"}}]});
+    let mut h=open(Boring::open(Some(&raw.to_string())).unwrap());
+    for op in [Op::SideView,Op::FullView,Op::Back,Op::SideView]{
+        work(&mut h,W::Surface(panels::Target::Block(8),op));
+        let item=&page(&h).thread_state()["blocks"]["items"][0];
+        assert_eq!(item["active"],false);
+        assert_eq!(item["media"]["session"],0);
+    }
+}
+#[test]
 fn ade_media_views_keep_seek_and_return_to_the_previous_container(){
     use panels::{Op,Target,Host as Place};
     use story::{Act,blocks::Op as Block};

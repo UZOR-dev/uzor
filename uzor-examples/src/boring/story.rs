@@ -235,7 +235,7 @@ impl Boring{
             if dy!=0.&&s.reader.is_none()&&!s.preview&&!s.menu&&s.drag.is_none()&&self.panels.menu.is_none(){
                 let guest=cx.view.raw_pointer().and_then(|p|self.over(p).map(|a|(p,a)));
                 if let Some((pos,A::Work(W::Story(Act::Block(id,op @ (blocks::Op::Guest|blocks::Op::Element(_)|blocks::Op::Detail))))))=guest{
-                    self.story.blocks.guest_pointer(id,pos,"wheel",json!(-dy),op==blocks::Op::Detail);
+                    self.story.blocks.guest_pointer(id,pos,"wheel",json!((-dy*20.).clamp(-1600.,1600.)),op==blocks::Op::Detail);
                 }else if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.surface_modal(){
                     let rt=&mut self.story.blocks;
                     if rt.full.is_some(){

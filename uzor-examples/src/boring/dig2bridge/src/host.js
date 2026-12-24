@@ -1,17 +1,18 @@
 async function host(source) {
     // All guest script runs inside an opaque sandbox. Only this wrapper is inspected.
-    const el = document.createElement(source.kind === 'video' ? 'video' : 'iframe')
+    const audio = source.kind === 'audio'
+    const el = document.createElement(audio ? 'audio' : source.kind === 'video' ? 'video' : 'iframe')
     document.body.style.cssText = 'background:#191819;margin:0;overflow:hidden'
     el.style.cssText = 'width:100%;height:100%;position:fixed;inset:0;border:0;object-fit:contain'
     let state = null, targets = []
-    const video = el.tagName === 'VIDEO'
+    const video = audio || el.tagName === 'VIDEO'
     const ready = new Promise((ok,fail) => {
         el.addEventListener(video ? 'loadeddata' : 'load',ok,{once:true})
         el.addEventListener('error',fail,{once:true})
     })
     if (video) {
-        if (!/^data:video\/(webm|mp4);base64,/.test(source.src)) throw Error('Local video only')
-        el.muted = true
+        if (!/^data:(video\/(webm|mp4)|audio\/(ogg|mpeg|wav|webm));base64,/.test(source.src)) throw Error('Local media only')
+        el.muted = !audio
         el.loop = true
         el.src = source.src
     } else {

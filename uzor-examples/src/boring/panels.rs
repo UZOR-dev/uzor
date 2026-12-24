@@ -19,7 +19,8 @@ impl Target{
     pub fn block(b:&Block)->Option<Self>{
         match b.content{
             Content::Panel{panel,..}=>Some(Self::Panel(panel)),
-            Content::Plot{..}|Content::Series{..}|Content::Trace{..}|Content::Web{..}|Content::Video{..}=>Some(Self::Block(b.id)),
+            Content::Plot{..}|Content::Series{..}|Content::Trace{..}|Content::Web{..}|Content::Video{..}|
+            Content::App{..}|Content::Audio{..}=>Some(Self::Block(b.id)),
             _=>None,
         }
     }

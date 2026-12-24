@@ -51,7 +51,8 @@ impl Boring{
                 let block=|op|W::Story(Act::Block(i,op));
                 let data=|cmd|W::Story(Act::Data(i,false,cmd));
                 match t.kind(&w.doc){
-                    "video"=>vec![("Пуск / пауза",block(BlockOp::Play))],
+                    "video"|"audio"=>vec![("Пуск / пауза",block(BlockOp::Play))],
+                    "app"=>vec![("Назад",block(BlockOp::StepBack)),("Вперёд",block(BlockOp::StepNext))],
                     "web"=>vec![("Сбоку",W::Surface(t,SideView)),("Раскрыть",W::Surface(t,FullView))],
                     "trace"=>vec![("Сигналы",data(Data::Alerts)),("Приблизить",data(Data::In))],
                     "series"=>vec![("Числа",block(BlockOp::Numbers)),("По строкам",block(BlockOp::RowScale))],
@@ -87,7 +88,7 @@ impl Boring{
             First|Second=>{
                 if let Some((_,a))=self.surface_tools(t).get(usize::from(op==Second)){
                     match *a{
-                        W::Story(Act::Block(id,BlockOp::Play))=>self.apply_work(W::Story(Act::Block(id,BlockOp::Play))),
+                        W::Story(Act::Block(id,b @ (BlockOp::Play|BlockOp::StepBack|BlockOp::StepNext)))=>self.apply_work(W::Story(Act::Block(id,b))),
                         W::Story(Act::Block(id,b))=>self.view_control(id,b),
                         _=>self.apply_work(*a),
                     }

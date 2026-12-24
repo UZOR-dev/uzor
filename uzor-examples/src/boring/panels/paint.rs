@@ -141,7 +141,7 @@ impl Boring{
     pub(in crate::boring) fn block_surface(&self,b:&Block)->Option<(Target,Spec)>{
         let t=Target::block(b)?;
         let spec=self.work.doc.face(t).or_else(||{
-            (matches!(b.content,Content::Video{..}|Content::Web{..})&&!b.content.builtin_guide()).then(Spec::default)
+            (matches!(b.content,Content::Video{..}|Content::Audio{..}|Content::App{..}|Content::Web{..})&&!b.content.builtin_guide()).then(Spec::default)
         })?;
         Some((t,spec))
     }
@@ -231,10 +231,11 @@ impl Boring{
         };
         let w=width.min(area.width-16.);
         let kind=t.kind(&self.work.doc);
-        let media=modal&&matches!(kind,"video"|"web");
+        let media=modal&&matches!(kind,"video"|"web"|"app"|"audio");
         let height=if media&&kind=="video"{
             height.min(w*9./16.+66.+decorations(s,w)+12.)
-        }else{height};
+        }else if media&&kind=="audio"{height.min(218.+decorations(s,w))}
+        else if media&&kind=="web"{height.max(602.)}else{height};
         let h=if s.collapsed{42.}else{height.min(area.height-16.)};
         let mut x=area.center_x()-w/2.;let mut y=area.center_y()-h/2.;
         if modal||pop{
@@ -431,7 +432,7 @@ impl Boring{
         let z=match s.size{Size::Mini=>0.73,Size::Inline=>1.,Size::Expanded=>1.10,Size::Full=>1.20};
         let kind=t.kind(&self.work.doc);
         let min=match kind{"trace"=>if s.size==Size::Mini{165.}else{258.},"series"=>134.,"plot"=>114.,"pocket"=>240.,"video"=>156.,_=>110.};
-        let scale=if matches!(kind,"video"|"web")&&body.width>=235.&&body.height>=min{1.}
+        let scale=if matches!(kind,"video"|"web"|"audio"|"app")&&body.width>=235.&&body.height>=min{1.}
             else{(body.height/min).min(body.width/235.).min(z).max(0.25)};
         let pos=global(d,body);
         d.c.save();d.c.clip_rect(body.x,body.y,body.width,body.height);d.c.translate(body.x,body.y);d.c.scale(scale,scale);
