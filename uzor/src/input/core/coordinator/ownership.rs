@@ -19,6 +19,12 @@ pub struct PointerRegistration {
 }
 
 impl PointerRegistration {
+    /// Check the sense of the actual hit on this coordinator's layer.
+    /// A sibling surface can register the same local id with another sense.
+    pub fn is_click_target_on(&self, id: &WidgetId, layer: &LayerId) -> bool {
+        self.scopes.is_empty() && self.sense.click && &self.id == id && &self.layer == layer
+    }
+
     /// Fully qualified recipient of touch gestures, if this widget takes them.
     pub fn touch_capture(&self) -> Option<WidgetId> {
         if !self.sense.touch { return None; }
