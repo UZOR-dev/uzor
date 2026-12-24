@@ -2,6 +2,22 @@
 
 All crates in the workspace share one version.
 
+## 1.5.60
+
+- Embed Framework overlays into an existing input coordinator with `EmbeddedOverlays`.
+  Interactive toasts can capture input, dismiss on Escape and report validated clicks.
+  Ordinary notifications remain transparent to input.
+- Preserve the pressed widget across relayout, release and capture. Use
+  `InputCoordinator::with_clip` for nested scroll viewports while retaining full layout bounds.
+  Complete `PointerState` literals now need `pressed_at` and `released_at` or a default tail.
+- Use URX for native presentation, offscreen PNGs and CPU fallback. The render hub exposes
+  its own surface and wgpu types. Legacy comparison backends require explicit features.
+  Screenshot consumers should check the outcome before saving a failed request.
+- Enable `web-urx` and select `WebOptions::urx_cpu()` for browser rendering. CPU frame
+  timing supports WebAssembly and an idle host reacts to device scale changes.
+- Add paired v1 replay, inspection and delivery evidence under the optional `parity`
+  feature. Guests can opt into spatial right-button clicks and separate down and up events.
+
 ## 1.5.59
 
 - Finish the hybrid layout in `uzor_typography::hybrid`, the engine for a document of freely placed objects:
