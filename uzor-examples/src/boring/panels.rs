@@ -206,7 +206,7 @@ impl Boring{
         #[cfg(feature="boring-inspection")]
         if self.desk.is_some(){return Err("close inspection first".into())}
         if self.console||self.down||self.work.overlay!=Overlay::None||self.work.typing.is_some()||
-            self.story.in_child||self.story.blocks.full.is_some()||self.story.detached||self.surface_blocked(){
+            self.story.in_child||self.story.blocks.full.is_some()||self.inline_full()||self.story.detached||self.surface_blocked(){
             return Err("finish the active interaction first".into())
         }
         let ops=c["ops"].as_array().filter(|v|v.len()<=64).ok_or("expected up to 64 operations")?;

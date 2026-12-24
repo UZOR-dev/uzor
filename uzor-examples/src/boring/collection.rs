@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;19]=[
+pub(super) const SAMPLES:[Sample;22]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -28,6 +28,9 @@ pub(super) const SAMPLES:[Sample;19]=[
     Sample{key:"thread-ade",name:"Лента ADE",pattern:None,hint:"Потяни точку на профиле. Увеличь рисунок или открой страницу справа."},
     Sample{key:"thread-trace",name:"Время и нагрузка",pattern:None,hint:"Выбери событие. Двойной щелчок откроет инструменты. Потяни заголовок вправо, чтобы закрепить."},
     Sample{key:"thread-layout",name:"Атлас панелей",pattern:None,hint:"Выбери событие и меняй оформление стрелками над сообщением. Щелчок по названию откроет весь список."},
+    Sample{key:"mini",name:"Тренд в строке",pattern:None,hint:"Выбери месяц на линии. Перетащи её к краю для сравнения или открой двойным щелчком."},
+    Sample{key:"events",name:"Событие на оси",pattern:None,hint:"Веди по графику, чтобы выбрать момент. Потяни подпись к краю. Двойной щелчок откроет журнал."},
+    Sample{key:"inline-value",name:"Расчёт в тексте",pattern:None,hint:"Измени число порций. Потяни синюю величину к краю или открой двойным щелчком."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -40,6 +43,9 @@ pub(super) fn catalogue()->Value{
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
         "canvas":canvas::spec(),
         "surfaces":panels::catalogue(),
+        "inline":{"query":"bs-inline","templates":["mini","events","inline-value"],
+            "origins":["trend/{row}","annotation","weight/{ingredient}"],"prefix":"bs/work/panel/inline/",
+            "click":"select","double_tap":"expand","drag":"drop","dismiss":["escape","backdrop","close"]},
         "blocks":{"id":"bs/work/blocks","template":"thread-ade","requires":["revision","blocks"],
             "panel_study":story::layout::catalogue(),
             "presentations":{"template":"thread-trace","kinds":["plot","trace","series","panel:candles"],
@@ -71,6 +77,9 @@ impl Boring{
             })?;
         let panel=|kind|s.doc.panels.iter().find(|p|p.kind==kind).map(|p|p.id);
         Some(match SAMPLES[index].key{
+            "mini"=>("Закрепи график из строки",s.in_place()?.pinned),
+            "events"=>("Закрепи подпись события",s.in_place()?.pinned),
+            "inline-value"=>("Приготовь кофе на три порции",s.in_place()?.cups==3),
             "thread-feed"=>("Останови запись на 11-м шаге",self.feed_stopped_at(11)),
             "thread-ade"=>("Открой страницу в боковой панели",self.story.blocks.side.is_some()),
             "thread-trace"|"thread-layout"=>("Выбери задачу B",self.thread_state()["blocks"]["items"][1]["selected"]==2),

@@ -34,7 +34,8 @@ impl Boring{
     }
     pub(crate) fn app_layer(&self,a:A)->&'static str{
         use story::{blocks::Op,Place};
-        if self.story.blocks.full.is_some()&&!self.story.in_child{return "modal"}
+        if (self.inline_full()||self.story.blocks.full.is_some())&&!self.story.in_child{return "modal"}
+        if let A::Work(W::Inline(op))=a{return self.inline_layer(op)}
         if matches!(a,A::Work(W::Surface(_,panels::Op::Menu(_)|panels::Op::Choose(..)|panels::Op::ToggleEditor|
             panels::Op::Cancel|panels::Op::Defaults))){return "editor"}
         if matches!(a,A::Work(W::Story(story::Act::Block(_,Op::Guest|Op::Element(_)|Op::Detail)))){return "web"}
@@ -64,6 +65,11 @@ impl Boring{
     pub(crate) fn app_icon(&self,a:A,pressed:bool)->Icon{
         match a{
             A::Work(W::Activate(id)) if self.work.thread().is_some_and(|t|t.owns(id))=>Icon::Default,
+            A::Work(W::Inline(inplace::Op::Resize(false)))=>Icon::ResizeHorizontal,
+            A::Work(W::Inline(inplace::Op::Resize(true)))=>Icon::ResizeVertical,
+            A::Work(W::Inline(inplace::Op::Plot))=>Icon::Crosshair,
+            A::Work(W::Inline(inplace::Op::Backdrop(_)))=>Icon::Default,
+            A::Work(W::Inline(op)) if op.drag()=>if pressed{Icon::Grabbing}else{Icon::Grab},
             A::Work(W::Split(_,true))=>Icon::ResizeHorizontal,
             A::Work(W::Cross(_))=>Icon::Move,
             A::Work(W::Surface(_,panels::Op::Move))=>Icon::Move,

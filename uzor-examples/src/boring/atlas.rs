@@ -30,7 +30,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"bank",group:3,title:"Денежный поток",panes:b"t-im",style:[3,0,1,0,2],gap:"Исключение категории"},
     Case{key:"daily-payments",group:3,title:"Платежи по дням",panes:b"t--m",style:[2,0,1,1,2],gap:"Настройка групп"},
     Case{key:"payment-details",group:3,title:"Реквизиты платежа",panes:b"m-i-",style:[1,0,0,1,1],gap:"Боковая подсказка"},
-    Case{key:"mini",group:3,title:"Динамика расходов",panes:b"m-ft",style:[0,0,1,1,1],gap:"Раскрытие мини-графика"},
+    Case{key:"mini",group:3,title:"Динамика расходов",panes:b"m-ft",style:[0,0,1,1,1],gap:"Импорт выписки"},
     Case{key:"report",group:3,title:"Срезы отчёта",panes:b"tm-i",style:[1,1,0,1,1],gap:"Правило распределения"},
     Case{key:"construct",group:3,title:"Сборка отчёта",panes:b"fm-t",style:[2,1,0,0,2],gap:"Добавление блока"},
     Case{key:"stock-detail",group:4,title:"Партии на складе",panes:b"m-ig",style:[1,0,1,1,2],gap:"Партии и группировка"},
@@ -52,7 +52,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"path",group:7,title:"Поиск маршрута",panes:b"gmi-",style:[2,1,1,1,2],gap:"Кратчайший путь"},
     Case{key:"timeline",group:7,title:"Сеть по датам",panes:b"g-it",style:[2,0,1,0,2],gap:"Выбор интервала"},
     Case{key:"dual",group:7,title:"Сеть и события",panes:b"g-mt",style:[3,1,0,1,2],gap:"Три проекции"},
-    Case{key:"events",group:7,title:"Аннотации",panes:b"t-im",style:[1,0,1,1,2],gap:"Текстовая аннотация"},
+    Case{key:"events",group:7,title:"Аннотации",panes:b"t-im",style:[1,0,1,1,2],gap:"Произвольный текст события"},
     Case{key:"replay",group:7,title:"Повтор движения",panes:b"tc-i",style:[2,1,0,1,1],gap:"Скорость повтора"},
     Case{key:"overlays",group:7,title:"Сигнал и релизы",panes:b"t--m",style:[3,0,1,0,2],gap:"Слой изменений"},
     Case{key:"field-pair",group:8,title:"Проверка документа",panes:b"m-d-",style:[2,0,1,1,2],gap:"Пакетный импорт"},
@@ -68,7 +68,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"object-properties",group:10,title:"Свойства объекта",panes:b"g-if",style:[2,0,1,0,2],gap:"Свойства фигуры"},
     Case{key:"sketch",group:10,title:"График и схема",panes:b"gf-t",style:[2,1,0,0,2],gap:"Рисование кривой"},
     Case{key:"draw",group:10,title:"Визуальные признаки",panes:b"g-nm",style:[0,0,0,1,2],gap:"Ввод пером"},
-    Case{key:"inline-value",group:10,title:"Значение в тексте",panes:b"f-n-",style:[2,0,1,1,2],gap:"Значение внутри текста"},
+    Case{key:"inline-value",group:10,title:"Значение в тексте",panes:b"f-i-",style:[2,0,1,1,2],gap:"Поиск по единицам измерения"},
     Case{key:"notebook",group:10,title:"Запись расчёта",panes:b"fn-i",style:[1,0,0,1,1],gap:"Обратное решение"},
     Case{key:"slope",group:10,title:"Параметр кривой",panes:b"pf--",style:[2,0,1,1,2],gap:"Несколько выражений"},
     Case{key:"budget-model",group:11,title:"Модель бюджета",panes:b"gf-i",style:[2,1,0,1,1],gap:"Связь с показателем"},
@@ -131,6 +131,7 @@ pub(super) fn migrate(doc:&mut Value){
 impl Case{
     pub fn exercise(&self)->&'static str{
         match self.key{
+            "mini"=>"Тренд в строке","events"=>"Аннотация на оси","inline-value"=>"Вычисления в тексте",
             "daily-payments"=>"График над выпиской","field-pair"=>"Проверка полей","slope"=>"Наклон прямой",
             _=>match self.panes[0]{
                 b'b'=>"Перенос карточек", b'g'=>"Связи узлов", b't'=>"Прокрутка времени",
@@ -168,6 +169,13 @@ impl Workshop{
                 p.name=match case.group{0=>"Позиции",1=>"Проводки",2|8=>"Поля",4=>"Остатки",5=>"Сделки",9=>"Карточки",_=>"Операции"}.into();
             }
         }
+        let parts:&[&str]=match case.key{
+            "mini"=>&["Статьи","Тренд","По месяцам"],
+            "events"=>&["Запросы к серверу","Аннотация","Журнал событий"],
+            "inline-value"=>&["Запись","Расчёт"],
+            _=>&[],
+        };
+        for (p,name) in self.doc.panels.iter_mut().zip(parts){p.name=(*name).into();}
         match case.key{
             "field-pair"=>self.doc.sizes[1]=38,
             "daily-payments"=>self.doc.sizes[2]=38,

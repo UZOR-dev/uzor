@@ -38,6 +38,8 @@ fn collection_plan()->Value{
     let mut cases=Vec::new();
     for sample in &collection::SAMPLES{
         let handle=match sample.key{
+            "mini"=>"panel/inline/trend/0","events"=>"panel/inline/annotation",
+            "inline-value"=>"panel/inline/weight/1",
             "field-pair"=>"panel/1/mismatch","queue"=>"panel/1/object/0",
             "daily-payments"=>"panel/1/scrub","slope"=>"panel/1/slope",
             "stream"=>"panel/1/pause","inbox"=>"panel/1/compose",

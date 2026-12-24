@@ -14,6 +14,22 @@ fn ribbon(d:&mut Draw<'_>,x:f64,y:f64){
 }
 
 fn thumb(d:&mut Draw<'_>,k:usize,r:Rect){
+    if k>=19{
+        let (x,y,w,h)=(r.x,r.y,r.width,r.height);
+        d.rect(if k==20{"#1d211e"}else{"#f4f7fb"},x,y,w,h,3.);
+        if k==20{
+            d.path("#597157",&[(x+2.,y+h*0.4),(x+18.,y+2.),(x+26.,y+h*0.6),(x+w-2.,y+3.),(x+w-2.,y+h-2.),(x+2.,y+h-2.)],0.);
+            d.rect("#48d2e7",x+w*0.46,y+1.,1.,h-2.,0.);
+        }else{
+            for j in 0..3{
+                let u=y+h*(0.2+0.29*j as f64);
+                d.rect("#8b9aac",x+4.,u,w-9.,1.,0.);
+                if k==19{d.path("#009da9",&[(x+17.,u),(x+22.,u-2.),(x+27.,u+1.),(x+32.,u-1.)],1.3);}
+                else{d.rect("#2185e7",x+9.+j as f64*7.,u-1.,9.,2.,0.);}
+            }
+        }
+        return
+    }
     if k>=8{
         let (x,y,w,h)=(r.x,r.y,r.width,r.height);
         d.rect(if k==9||k==10{"#d3d8e6"}else{"#101216"},x,y,w,h,4.);
@@ -79,7 +95,7 @@ impl Boring{
     pub(in crate::boring) fn collection_view(&self,d:&mut Draw<'_>,w:f64,h:f64,index:usize){
         let s=&self.work;
         let sample=&SAMPLES[index];
-        let wide=w>=840.&&h>=482.;
+        let wide=w>=840.&&h>=563.;
         let small=w<545.;
         let side=if wide{222.}else{0.};
         d.rect("#edf0f5",0.,0.,w,h,0.);
@@ -92,12 +108,13 @@ impl Boring{
             ribbon(d,20.,24.);
             d.label("Uzor Boring",55.,33.,21,PAPER);
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
-            let line=((h-228.)/SAMPLES.len() as f64).clamp(18.,48.);
+            let headings=h>=660.;
+            let line=((h-if headings{247.}else{157.})/SAMPLES.len() as f64).clamp(18.,48.);
             let mut y=111.;
-            for i in [8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
+            for i in [19,20,21,8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
                 let item=&SAMPLES[i];
-                let heading=match i{8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
-                if !heading.is_empty(){
+                let heading=match i{19=>"ВСТРОЕННЫЕ ВИДЖЕТЫ",8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
+                if headings&&!heading.is_empty(){
                     d.label(heading,21.,y+10.,11,MUTED);y+=18.;
                 }
                 let hot=d.hit(A::Work(W::Pick(i)),9.,y,side-18.,line-1.);
@@ -149,7 +166,12 @@ impl Boring{
             let y=h-foot;
             let tx=x+if wide{0.}else{11.};
             if small{
-                let hint=sample.hint;
+                let hint=match sample.key{
+                    "mini"=>"Тяни тренд вниз. Дважды нажми для деталей.",
+                    "events"=>"Тяни подпись вниз или нажми дважды.",
+                    "inline-value"=>"Тяни вес вниз или нажми дважды.",
+                    _=>sample.hint,
+                };
                 d.label(&short(hint,w-18.,13.),tx,y+17.,13,INK);
                 if let Some((goal,met))=self.check_sample(){
                     d.label(if met{"Проверка пройдена"}else{goal},tx,y+39.,12,if met{JADE}else{BLUE});

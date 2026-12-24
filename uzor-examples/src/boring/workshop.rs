@@ -26,7 +26,7 @@ pub(super) type Id=u32;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Command{
-    Surface(panels::Target,panels::Op),
+    Inline(super::inplace::Op),Surface(panels::Target,panels::Op),
     Measure,Fitting(usize,usize),LayoutStyle,Outside(u8),Story(super::story::Act),
     Split(u32,bool),Cross(u32),Rail(u32),Band(usize),ToolAction(usize,usize),Ink,Pen,Erase,Canvas,
     #[cfg(feature="boring-inspection")]
@@ -54,6 +54,7 @@ impl Command{
             W::Fitting(i,v)=>format!("canvas/style/{}/{v}",canvas::STYLE_ROWS[i].0),
             W::LayoutStyle=>"canvas/style".into(),
             W::Outside(i)=>format!("dismiss/{i}"),
+            W::Inline(op)=>format!("panel/inline/{}",op.path()),
             W::Story(a)=>format!("panel/thread/{}",a.path()),
             W::Split(path,_)=>format!("canvas/split/{path}"),
             W::Cross(path)=>format!("canvas/cross/{path}"),
@@ -120,7 +121,7 @@ impl Command{
         };
         format!("work/{key}")
     }
-    pub fn drag(self)->bool{matches!(self,W::Story(a) if a.drag())||matches!(self,W::Surface(_,panels::Op::Grip|panels::Op::Move)|W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
+    pub fn drag(self)->bool{matches!(self,W::Inline(op) if op.drag())||matches!(self,W::Story(a) if a.drag())||matches!(self,W::Surface(_,panels::Op::Grip|panels::Op::Move)|W::Split(..)|W::Cross(_)|W::Ink|W::Adjust(_)|W::Object(..)|W::Scrub(_)|W::Tool(_)|W::Slot(_)|W::Pull|W::Scroll(_)|W::Brush(_)|W::Add(_)|W::Move(_)|W::Ratio(_)|W::Slide(_))}
     pub fn label(self,w:&Workshop)->String{
         #[cfg(feature="boring-inspection")]
         if let W::Audit(i)=self{return super::inspection::label(i).to_owned()}
@@ -129,6 +130,7 @@ impl Command{
             W::LayoutStyle=>"Стыки и панели".into(),
             W::Measure=>"Измерения".into(),
             W::Outside(_)=>"Закрыть по фону".into(),
+            W::Inline(op)=>op.label().into(),
             W::Story(a)=>a.label().into(),
             W::Surface(_,op)=>op.label().into(),
             W::Split(path,_)=>format!("Изменить пропорцию · {path}"),
@@ -323,6 +325,7 @@ impl Document{
 
 #[derive(Default)]
 pub(crate) struct Live{
+    pub in_place:super::inplace::Model,
     pub board:std::cell::Cell<Option<Rect>>,pub stage:[Option<usize>;6],pub nodes:[Option<[f64;2]>;6],
     pub route:usize,pub sheet:usize,pub enabled:bool,pub inspect:Option<usize>,pub draft:String,
     pub messages:Vec<(usize,String)>,pub scroll_max:std::cell::Cell<usize>,

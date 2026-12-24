@@ -69,6 +69,11 @@ impl Boring{
         let s=&self.work;
         let edit=s.edit;
         s.phone.set(w<475.);
+        if s.folded_study(){
+            self.composed_view(d,Rect::new(0.,y,w,h-y));
+            if s.overlay!=Overlay::None&&self.browsing.is_none(){self.work_popup(d,w,h,y);}
+            return
+        }
         let integrated=!embedded&&self.custom_title();
         let preview=self.browsing.is_some()&&!embedded;
         let flat=s.doc.style[0]==3&&!edit;
@@ -405,7 +410,7 @@ impl Boring{
     }
 
     pub(super) fn widget_content(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
-        if self.thread_widget(d,p,r){return;}
+        if self.inline_widget(d,p,r)||self.thread_widget(d,p,r){return;}
         let s=&self.work;
         let Some(live)=s.live.get(&p.id)else{return;};
         let id=p.id;

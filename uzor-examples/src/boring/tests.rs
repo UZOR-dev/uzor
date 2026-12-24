@@ -711,6 +711,97 @@ fn work(h:&mut Host<Boring>,op:W){
     if page(h).work.transition.is_some(){h.advance(0.21);h.advance(0.02);}
 }
 #[test]
+fn inline_studies_share_one_owner_through_pin_modal_and_rebuild(){
+    use inplace::Op::*;
+    for (key,origin,edit) in [("mini",Trend(1),Next),("events",Annotation,Note),("inline-value",Weight(0),Increase)]{
+        let mut b=Boring::open(None).unwrap();
+        b.browse(key).unwrap();
+        let mut h=open(b);
+        let state=|h:&Host<Boring>|page(h).inline_state();
+        let a=A::Work(W::Inline(origin));
+        assert_eq!(state(&h)["embedded"],true,"{key}");
+        let r=rect(&h,a);
+        let zone=state(&h)["drop"].clone();
+        let dest=Point::new(zone[0].as_f64().unwrap()+14.,zone[1].as_f64().unwrap()+61.);
+        drag(&mut h,Point::new(r.center_x(),r.center_y()),dest);
+        assert_eq!(state(&h)["pinned"],true,"{key} {r:?} {dest:?}");
+        let before=state(&h)["data"].clone();
+        work(&mut h,W::Inline(edit));
+        let changed=state(&h)["data"].clone();
+        assert_ne!(before,changed);
+        rect(&h,a);
+        work(&mut h,W::Inline(Expand));
+        assert_eq!(state(&h)["full"],true);
+        assert!(!page(&h).hits.iter().any(|(op,_)|*op==a));
+        send(&mut h,[InputEvent::Key(KeyInput{code:KeyCode::Escape,text:None,
+            mods:ModifierKeys::default(),state:KeyState::Down})]);
+        h.advance(0.04);
+        assert_eq!(state(&h)["full"],false);
+        assert_eq!(state(&h)["pinned"],true);
+        work(&mut h,W::Inline(Unpin));
+        assert_eq!(state(&h)["pinned"],false);
+        assert_eq!(state(&h)["data"],changed);
+        work(&mut h,W::Breakdown);
+        work(&mut h,W::Rebuild);
+        work(&mut h,W::Run);
+        assert_eq!(state(&h)["embedded"],false);
+        assert_eq!(state(&h)["data"],changed);
+        work(&mut h,W::Run);
+        assert_eq!(state(&h)["embedded"],true);
+        assert_eq!(state(&h)["data"],changed);
+    }
+}
+#[test]
+fn inline_study_preserves_authored_surfaces_and_explicit_connections(){
+    let mut b=Boring::open(None).unwrap();b.browse("inline-value").unwrap();
+    b.apply_work(W::Run);
+    b.inline_command(inplace::Op::More);
+    let value=b.inline_state()["data"].clone();
+    assert_eq!(b.work.doc.panels[1].source,Some(1));
+    b.inline_command(inplace::Op::Expand);
+    assert!(patch_panels(&mut b,json!([{"target":{"panel":2},"reset":true}])).is_err());
+    b.inline_command(inplace::Op::Close);
+    patch_panels(&mut b,json!([{"target":{"panel":2},"set":{"identity":"title","edge":"line"}}])).unwrap();
+    b.apply_work(W::Run);
+    assert!(!b.work.folded_study());
+    assert_eq!(b.inline_state()["data"],value);
+    let mut restored=Boring::open(Some(&b.project().to_string())).unwrap();
+    restored.play();
+    assert!(!restored.work.folded_study());
+    assert_eq!(restored.work.doc.panels[1].source,Some(1));
+}
+#[test]
+fn inline_double_click_does_not_replace_the_month_selected_in_the_inspector(){
+    use inplace::Op::*;
+    let mut b=Boring::open(None).unwrap();b.browse("mini").unwrap();
+    let mut h=open(b);
+    for op in [Pin,Next]{work(&mut h,W::Inline(op));}
+    let prior=page(&h).inline_state();
+    assert_eq!(prior["data"]["period"],4);
+    let r=rect(&h,A::Work(W::Inline(Trend(0))));
+    for _ in 0..2{click_at(&mut h,r.center_x(),r.center_y());}
+    assert!(page(&h).inline_full());
+    assert_eq!(page(&h).inline_state()["data"],prior["data"]);
+    work(&mut h,W::Inline(Backdrop(0)));
+    assert_eq!(page(&h).inline_state(),prior);
+}
+#[test]
+fn inline_projection_respects_layout_edits_and_releases_outside(){
+    use inplace::Op::*;
+    let mut b=Boring::open(None).unwrap();b.browse("mini").unwrap();
+    let mut h=open(b);
+    let r=rect(&h,A::Work(W::Inline(Trend(0))));
+    drag(&mut h,Point::new(r.center_x(),r.center_y()),Point::new(1.,1.));
+    let state=page(&h).inline_state();
+    assert_eq!(state["ghost"],false);
+    assert_eq!(state["pinned"],false);
+    work(&mut h,W::Run);
+    work(&mut h,W::Add(6));
+    work(&mut h,W::Run);
+    assert_eq!(page(&h).inline_state()["embedded"],false);
+    assert!(page(&h).work.doc.panels.iter().any(|p|p.kind==6));
+}
+#[test]
 fn live_message_keeps_one_model_across_reparenting(){
     use story::{Act,Place};
     let mut app=Boring::open(None).unwrap();app.browse("thread").unwrap();
@@ -1052,7 +1143,7 @@ fn public_research_index_separates_sketches_and_portable_examples(){
     let index=atlas::index();
     let rows=index.as_array().unwrap();
     assert_eq!(rows.len(),67);
-    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),4);
+    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),7);
     assert!(rows.iter().all(|v|v.get("source").is_none()&&!v["gap"].as_str().unwrap().is_empty()));
     let mut b=Boring::open(None).unwrap();
     b.work.apply(W::Case(46),&b.jobs);
