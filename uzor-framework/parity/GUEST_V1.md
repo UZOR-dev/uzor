@@ -84,6 +84,54 @@ App::dev_rpc. A web guest must return inner observations from its document.
 External adapters are responsible for keeping raw text, secrets and private payloads
 out of state, effects, expectation fields, identifiers and error messages.
 
+## Spatial right button
+
+A spatial `click`, `down` or `up` may set `params.button` to `"right"`.
+Omission and `"left"` retain the original v1 payloads. Right-button semantic
+selectors, moves, scrolling and other button names are unsupported. To move
+during a press, use a plain move and specify the actual button again on up.
+A right click expands to a move without a button, then right down and right up
+at the same logical time. Separate edges may occur at different times.
+
+```json
+{"id":"shield","dt_ms":10,"mode":"spatial","method":"click",
+ "params":{"x":320,"y":156,"button":"right"},
+ "expect":{"route.blocker":"popup","route.button":"right","route.phase":"up","state.background":0}}
+```
+
+See [dialog_right_button.json](cases/dialog_right_button.json) for the complete
+case. Run `uzor-parity --case dialog_right_button --out DIR --artifacts` or pass
+the same JSON file to HUS with a v1 stdio guest. To reproduce a routing error on
+the press, set `b.defect` to `"leak"` and split the shield click into a spatial
+right down and a spatial right up with distinct IDs and matching expectations.
+The first difference is the down event at `route.target` (shield vs background).
+With a composite click the hover can already expose this fixture's defect.
+
+* A guest supporting both edges advertises `parity::POINTER_RIGHT` in
+  `Guest::capabilities()`. After load, `{"version":1,"op":"capabilities"}`
+  lists `"pointer_right"` under each supporting side's `capabilities`. This is
+  an input capability, independent of optional inspection and exploration.
+* In `Guest::input`, decode the resolved event with `parity::pointer_input(event)?`.
+  Dispatch that `PointerInput` on the virtual channel. An adapter with its own
+  dispatcher must preserve the typed button at both boundaries. Only enable
+  the capability once the adapter supports the real secondary action.
+* For each right edge, expose the delivered `button` and `phase` on that
+  observation's `route`. Read the receiver's typed event, or use
+  `Runtime::record_routes().pointer_edge(index)` with the original zero-based
+  delivery index. A right press gives `Some(("down", MouseButton::Right))`.
+  The resolved request alone is insufficient evidence of delivery.
+* For sides a and b, `events[n].input.a` and `events[n].input.b` carry the
+  requested button and phase. Compare each against `events[n].a.route` and
+  `events[n].b.route` on both down and up, including replay. A route can be
+  blocked or unhandled and still attest which edge the dispatcher received.
+  Clear the previous receipt on the next event.
+* Lab checks all selected guests before advancing a right step. A missing
+  capability, missing receipt, wrong phase or wrong button returns
+  `status="incomplete"` with a reason in `missing`. The step remains unfinished.
+  A recorded mismatched edge stays in the trace. Reset before retrying.
+  A confirmed right edge that reaches a different target is a behavioral
+  difference and can produce `fail` even with identical images.
+
 ## Replay and evidence
 
 Use `focus` to restore window focus after `blur`. A click expands to moved, down
@@ -98,7 +146,7 @@ for a clean verdict.
 
 A case may replace steps with a dev-control recording in `recording` and an exact
 selector map in `selectors`. The public `recorded_steps` helper accepts an array
-or JSONL. It supports left clicks, hover, pixel scrolling, typing and keys. Include
+or JSONL. It supports left clicks, spatial right clicks, hover, pixel scrolling, typing and keys. Include
 the focus click before field input. Masked text, IME and unsupported verbs are
 incomplete. The numeric draft in the synthetic settings fixture is public.
 For example, the following recording reproduces the divergent commit with the
@@ -136,6 +184,7 @@ evidence after the popup has closed.
 | dialog_shifted_hit | 1 | edge, route.target, save versus unhandled at logical (254, 260). |
 | dialog_capture_reset | 0 | Drag outside, release, repeat with focus loss, reopen and save. |
 | dialog_reload | 0 | The fixture and palette change in the same process. |
+| dialog_right_button | 0 | Right click and split right edges leave Save inactive, the popup blocks a right click and the final left click saves once. |
 
 A file run always writes report.json if its output directory is writable. With
 artifacts enabled or a failed comparison it writes a.png, b.png, hits.png,
@@ -146,5 +195,5 @@ for the divergent example. Exit 2 indicates incomplete evidence or invalid input
 A stdio process returns the status of the last response when input closes.
 
 The pilot covers a single logical viewport and a panel-owned popup. Touch,
-secondary buttons, IME, nested overlay stacks, docking, multiple windows,
+middle clicks, IME, nested overlay stacks, docking, multiple windows,
 per-component timings and GPU presentation remain outside these checks.
