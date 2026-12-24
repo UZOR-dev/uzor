@@ -5,6 +5,23 @@ use crate::page_app::Page;
 
 pub(super) fn known(app:&str)->bool{matches!(app,"studio")}
 
+/// No path or command is supplied by the saved chat. Only the preconfigured
+/// monitor can resume, and only for a matching timeline length and rate.
+#[derive(Clone,Copy,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cue{
+    frame:u64,frames:u64,fps:u64,mark:Option<u64>,
+}
+impl Cue{
+    pub(super) fn from_state(s:&Value)->Option<Self>{
+        Some(Self{frame:s["frame"].as_u64()?,frames:s["frames"].as_u64()?,fps:s["fps"].as_u64()?,
+            mark:s["selection"]["span"][0].as_u64()})
+    }
+    pub(super) fn valid(self)->bool{
+        self.frame<self.frames&&self.frames<=100_000_000&&self.fps>0&&self.fps<=1000&&self.mark.is_none_or(|m|m<self.frames)
+    }
+}
+
 pub(super) struct Instance{
     pub id:u64,
     page:Box<dyn Page>,
@@ -38,6 +55,16 @@ impl Instance{
         let s=self.page.report().ok_or("no report")?;
         serde_json::from_str(&s).map_err(|e|e.to_string())
     }
+    fn resume(&mut self,cue:Cue)->Result<(Value,Bitmap),String>{
+        let s=self.report()?;
+        if s["frames"]!=cue.frames||s["fps"]!=cue.fps{return Err("different Studio timeline".into())}
+        let seek=|frame:u64|frame as f64/(cue.frames-1).max(1) as f64;
+        if let Some(frame)=cue.mark{
+            self.change(Op::Scrub,seek(frame))?;
+            self.change(Op::Mark,0.)?;
+        }
+        self.change(Op::Scrub,seek(cue.frame))
+    }
     fn change(&mut self,op:Op,fraction:f64)->Result<(Value,Bitmap),String>{
         let state=self.report()?;
         let n=state["frames"].as_u64().filter(|n|*n>0).ok_or("empty reel")?;
@@ -70,7 +97,9 @@ impl Runtime{
         let Some(c)=self.controls.get_mut(&id)else{return};
         let effect=(||{
             if op==Op::AppOpen&&c.application.is_none(){c.application=Some(Instance::open(app)?);}
-            c.application.as_mut().ok_or("open the application first")?.change(op,fraction)
+            let guest=c.application.as_mut().ok_or("open the application first")?;
+            if let Some(cue)=c.cue{let frame=guest.resume(cue)?;c.cue=None;return Ok(frame)}
+            guest.change(op,fraction)
         })();
         match effect{
             Ok((state,pixels))=>{

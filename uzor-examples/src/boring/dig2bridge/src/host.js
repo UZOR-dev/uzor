@@ -1,10 +1,16 @@
-async function host(source) {
+async function host(source, slice) {
     // All guest script runs inside an opaque sandbox. Only this wrapper is inspected.
     const audio = source.kind === 'audio'
     const picker = document.querySelector('#transfer')
-    const file = picker?.files[0]
+    let file = picker?.files[0]
     picker?.remove()
     if(source.src==='local' && !file)throw Error('Missing media file')
+    if(slice){
+        const [start,size,ext]=slice
+        if(!file||start<16||size<=0||start+size>file.size)throw Error('Missing chat media')
+        const type=({jpg:'jpeg',mp3:'mpeg',m4a:'mp4',m4v:'mp4',oga:'ogg',ogv:'ogg'})[ext]||ext
+        file=new File([file.slice(start,start+size)],'clip.'+ext,{type:source.kind+'/'+type})
+    }
     const local=file&&URL.createObjectURL(file)
     if(source.kind==='image'){
         const im=new Image()

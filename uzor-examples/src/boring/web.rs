@@ -4,6 +4,14 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(target_arch="wasm32")]
 #[wasm_bindgen]
+pub fn chat_crc(previous:u32,chunk:&[u8])->u32{
+    let mut crc=crc32fast::Hasher::new_with_initial(previous);
+    crc.update(chunk);
+    crc.finalize()
+}
+
+#[cfg(target_arch="wasm32")]
+#[wasm_bindgen]
 pub fn open_boring(source:&str,example:bool,play:bool)->Result<(),JsValue>{
     open_boring_template(source,example,play,"")
 }

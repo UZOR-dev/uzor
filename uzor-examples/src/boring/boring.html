@@ -20,9 +20,102 @@ const canvas=document.getElementById('boring');
 // pixels, including clipping. Moving a guest never reparents its DOM node.
 window.uzorADE=(()=>{
     const hosts=new Map();
+    let chatModel=false;
     let pointerScript='',targetScript='',serial=0;
     let inbox='',attachment;
+    // Same UZCHAT01 byte stream as the native host. Keep File slices in
+    // browser storage. Only one 256 KiB checksum chunk enters WASM at a time.
+    let chatResult='',chatFiles=new Map();
+    const magic='UZCHAT01', textBytes=new TextEncoder(), textOf=new TextDecoder('utf-8',{fatal:true});
+    const number=n=>{const b=new DataView(new ArrayBuffer(4));b.setUint32(0,n,true);return b.buffer};
+    const crc=b=>wasm_bindgen.chat_crc(0,b);
+    async function checksum(blob){
+        let sum=0;
+        for(let i=0;i<blob.size;i+=262144)
+            sum=wasm_bindgen.chat_crc(sum,new Uint8Array(await blob.slice(i,i+262144).arrayBuffer()));
+        return sum;
+    }
+    function finishChat(result){chatResult=typeof result==='string'?result:JSON.stringify(result);wake()}
+    async function downloadChat(chat){
+        chatResult='pending';
+        try{
+            const blobs=[];
+            let total=0;
+            for(const view of chat.views){
+                const host=hosts.get(view.id),f=host?.file;
+                if(!f)continue;
+                const ext=f.name.split('.').pop().toLowerCase();
+                if(!/^[a-z0-9]{1,5}$/.test(ext)||!f.size||(total+=f.size)>8589934592)throw Error();
+                chat.assets.push({id:view.id,ext,size:f.size});
+                blobs.push(f);
+            }
+            const bytes=textBytes.encode(JSON.stringify(chat));
+            if(bytes.length>2097152)throw Error();
+            const parts=[magic,number(bytes.length),bytes,number(crc(bytes))];
+            for(const blob of blobs)parts.push(blob,number(await checksum(blob)));
+            const name='Chat-'+new Date().toISOString().replaceAll(':','').replace('T','-').replace('.','-')+'.uzchat';
+            save(new Blob(parts,{type:'application/octet-stream'}),name);
+            finishChat({name,saved:blobs.length});
+        }catch{finishChat({error:'Не удалось сохранить чат с вложениями'})}
+    }
+    async function uploadChat(file){
+        chatResult='pending';
+        chatFiles.clear();
+        try{
+            const head=new DataView(await file.slice(0,12).arrayBuffer());
+            const n=head.getUint32(8,true);
+            if(n>2097152||textOf.decode(new Uint8Array(head.buffer,0,8))!==magic||file.size>8589934592+2097376)throw Error();
+            const read32=async p=>new DataView(await file.slice(p,p+4).arrayBuffer()).getUint32(0,true);
+            const bytes=new Uint8Array(await file.slice(12,12+n).arrayBuffer());
+            if(crc(bytes)!==await read32(12+n))throw Error();
+            const chat=JSON.parse(textOf.decode(bytes));
+            if(chat.format!=='uzor.bs.chat/1'||!Array.isArray(chat.assets)||chat.assets.length>48)throw Error();
+            let start=n+16;
+            for(const {id,size,ext} of chat.assets){
+                if(!Number.isSafeInteger(size)||size<=0||start+size+4>file.size||!/^[a-z0-9]{1,5}$/.test(ext))throw Error();
+                const data=file.slice(start,start+size);
+                if(await checksum(data)!==await read32(start+size))throw Error();
+                chatFiles.set(id,data);
+                start+=size+4;
+            }
+            if(start!==file.size)throw Error();
+            finishChat({name:file.name,chat});
+        }catch{chatFiles.clear();finishChat({error:'Файл чата повреждён или имеет другой формат'})}
+    }
+    function chatOp(op,data){
+        if(op==='chat-save'){downloadChat(data);return 'pending'}
+        if(op==='chat-result')return chatResult;
+        if(op==='chat-reject'){chatFiles.clear();chatResult='';return ''}
+        if(op==='chat-pick'){
+            chatResult='pending';
+            const picker=document.createElement('input');
+            picker.type='file';picker.accept='.uzchat';
+            picker.oncancel=()=>finishChat('cancel');
+            picker.onchange=()=>picker.files[0]?uploadChat(picker.files[0]):finishChat('cancel');
+            picker.click();
+            return 'pending';
+        }
+        if(op==='chat-bind'){
+            const chat=JSON.parse(chatResult).chat;
+            for(const [id,ms,mark] of data){
+                const h=hosts.get(id);
+                if(!h)continue;
+                if(h.c.kind==='web'&&h.c.url&&mark)h.resumeUrl=mark.url;
+                if(ms)h.seek=ms;
+                const file=chatFiles.get(id);
+                if(!file)continue;
+                const ext=chat.assets.find(a=>a.id===id).ext;
+                const type=({jpg:'jpeg',mp3:'mpeg',m4a:'mp4',m4v:'mp4',oga:'ogg',ogv:'ogg'})[ext]||ext;
+                h.file=new File([file],'media.'+ext,{type:h.c.kind+'/'+type});
+            }
+            chatFiles.clear();chatResult='';
+        }
+        return '';
+    }
     const transfers=[];
+    window.addEventListener('keydown',e=>{
+        if((e.ctrlKey||e.metaKey)&&!e.altKey&&chatModel&&['KeyS','KeyO'].includes(e.code))e.preventDefault();
+    });
     // A File cannot travel in a JSON input envelope. Give the automation
     // client a single-use name for a File it already holds. Staging is inert.
     const staged=new Map();
@@ -204,7 +297,7 @@ window.uzorADE=(()=>{
             node.setAttribute('allow',"camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
             if(c.url){
                 let u;
-                try{u=new URL(c.url)}catch{return}
+                try{u=new URL(h.resumeUrl||c.url)}catch{return}
                 if(u.protocol!=='https:'||u.username||u.password||c.scripts)return;
                 node.src=u.href;
             }else{
@@ -220,6 +313,9 @@ window.uzorADE=(()=>{
         }else{
             node=document.createElement(c.kind==='audio'?'audio':'video');node.playsInline=true;node.muted=c.kind!=='audio';
             node.preload='metadata';node.loop=true;
+            if(h.seek)node.addEventListener('loadedmetadata',()=>{
+                node.pause();node.currentTime=Math.min(h.seek/1000,node.duration);h.seek=0;wake();
+            },{once:true});
             node.style.objectFit='contain';
             for(const event of ['loadedmetadata','durationchange','play','pause','seeked'])node.addEventListener(event,wake);
             node.onerror=()=>{h.error=true;wake()};
@@ -227,7 +323,7 @@ window.uzorADE=(()=>{
         }
         if(h.file){
             const file=h.file
-            h.blob=URL.createObjectURL(file);node.src=h.blob;h.file=null
+            h.blob=URL.createObjectURL(file);node.src=h.blob;
             if(c.kind==='audio'&&file.size<8000000){
                 node.addEventListener('loadedmetadata',async()=>{
                     if(!(node.duration<120))return;
@@ -261,7 +357,7 @@ window.uzorADE=(()=>{
             const v=h.node;
             v.pause?.();if(h.blob)URL.revokeObjectURL(h.blob);
             h.error=false;
-            h.blob=URL.createObjectURL(input.files[0]);
+            h.file=input.files[0];h.blob=URL.createObjectURL(h.file);
             v.src=h.blob;
         };
         input.click();
@@ -346,6 +442,7 @@ window.uzorADE=(()=>{
     }
     return (op,encoded)=>{
         const data=JSON.parse(encoded);
+        if(op.startsWith('chat-'))return chatOp(op,data);
         if(op==='attach')return attach(data);
         if(op==='deliver'){
             if(staged.has(data)&&transfers.length<48){
@@ -357,14 +454,16 @@ window.uzorADE=(()=>{
             const f=transfers.shift();
             if(!f)return '';
             if(typeof f==='string')return 'url:'+f;
+            if(/\.uzchat$/i.test(f.name)){uploadChat(f);return 'chat:'}
             attachment={id:data,file:f};
             return f.name;
         }
         if(op==='inbox')return inbox;
         if(op==='reject'){attachment=null;inbox='';return ''}
         if(op==='clear'){
-            hosts.forEach(detach);hosts.clear();inbox='';attachment=null;transfers.length=0;staged.clear();
+            chatModel=false;hosts.forEach(detach);hosts.clear();inbox='';attachment=null;transfers.length=0;staged.clear();
         }else if(op==='model'){
+            chatModel=data.blocks.length>0;
             pointerScript=data.cursor;targetScript=data.bridge;
             const next=new Set();
             for(const {id,content:c} of data.blocks){

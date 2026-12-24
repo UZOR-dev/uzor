@@ -63,6 +63,7 @@ async fn update(page:&CdpSession,remote:bool,audio:bool,request:&Value)->Result<
     let scale=(1600./w.max(h) as f64).min(1.);
     page.call("Emulation.setDeviceMetricsOverride",Some(json!({"width":w,"height":h,"deviceScaleFactor":scale,"mobile":false}))).await?;
     let mut settle=false;
+    let mut mark=request.get("resume");
     if let Some(model)=request.get("source"){
         if remote{
             site::open(page,model["url"].as_str().ok_or("no url")?,site::sites()).await?;
@@ -76,13 +77,18 @@ async fn update(page:&CdpSession,remote:bool,audio:bool,request:&Value)->Result<
             let doc=page.call("DOM.getDocument",None).await?;
             let el=page.call("DOM.querySelector",Some(json!({"nodeId":doc["root"]["nodeId"],"selector":"#transfer"}))).await?;
             page.call("DOM.setFileInputFiles",Some(json!({"nodeId":el["nodeId"],"files":[file]}))).await?;
-            js(page,&format!("({})({model})",include_str!("host.js"))).await?;
+            let slice=&request["slice"];
+            js(page,&format!("({})({model},{slice})",include_str!("host.js"))).await?;
         }else{
             js(page,&format!("({})({model})",include_str!("host.js"))).await?;
         }
     }
     for ev in request["events"].as_array().into_iter().flatten().take(128){
         match ev[0].as_str().unwrap_or_default(){
+            "visit" if remote=>{
+                site::visit(page,&ev[1]).await?;
+                mark=Some(&ev[1]);settle=true;
+            }
             "nav" if remote=>{
                 site::navigate(page,ev[1].as_i64().ok_or("history direction")?).await?;
                 settle=true;
@@ -123,6 +129,7 @@ async fn update(page:&CdpSession,remote:bool,audio:bool,request:&Value)->Result<
         }
     }
     let mut info=if remote{site::observe(page,settle).await?}else{js(page,"window.observe()").await?};
+    if let Some(mark)=mark.filter(|_|remote){info=site::restore(page,mark).await?;}
     if !audio&&info["png"].is_null(){
         let pixels=page.call("Page.captureScreenshot",Some(json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}))).await?;
         info["png"]=pixels["data"].clone();

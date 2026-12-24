@@ -234,6 +234,9 @@ impl Scene for Boring{
         self.trackers.clear();
     }
     fn activate(&mut self,a:A){
+        if !matches!(a,A::Work(W::Story(story::Act::Block(_,story::blocks::Op::OpenChat|story::blocks::Op::Recent)))){
+            self.story.blocks.library.recent.clear();
+        }
         // Moving the focused guest must not force another click into its text field.
         let moving=matches!(a,A::Work(W::Surface(panels::Target::Block(id),
             panels::Op::SideView|panels::Op::FullView|panels::Op::Back|panels::Op::Home|panels::Op::Outside))
@@ -340,6 +343,11 @@ impl Page for Boring{
     }
     fn on_key(&mut self,key:&KeyInput)->bool{
         if key.state!=KeyState::Down{return false;}
+        if (key.mods.ctrl||key.mods.meta)&&!key.mods.alt&&!self.console&&self.work.overlay==Overlay::None
+            &&self.work.thread().is_some_and(|t|!t.blocks.is_empty())&&!self.surface_modal()&&!self.story.blocks.shielded(){
+            let op=match key.code{KeyCode::S=>Some(story::blocks::Op::SaveChat),KeyCode::O=>Some(story::blocks::Op::OpenChat),_=>None};
+            if let Some(op)=op{self.activate(A::Work(W::Story(story::Act::Block(0,op))));return true}
+        }
         if self.story.blocks.full.is_some(){
             if key.code==KeyCode::Escape{self.story_escape();return true}
             if self.data_key(key){return true}

@@ -374,14 +374,39 @@ impl Boring{
         let w=(b.width-if narrow{34.}else{58.}).min(706.);
         let x=(b.center_x()-w/2.).round();
         let subject=t.blocks.iter().find(|block|layout::style(block).is_some()&&self.block_surface(block).is_none());
-        let top=b.y+subject.map_or(46.,|s|study::header_height(b.width,rt,s));
+        let header=subject.map_or(46.,|s|study::header_height(b.width,rt,s));
+        let rows=rt.library.recent.len().min(((b.height-header-116.).max(32.)/32.) as usize);
+        let top=b.y+header+rows as f64*32.;
         let foot=if narrow{64.}else{77.};
         d.rect(PAPER,b.x,b.y,b.width,b.height,0.);
         if let Some(subject)=subject{
             study::header(d,rt,subject,b,&t.heading);
         }else{
-            title(d,&t.heading,b.x+19.,b.y+22.,b.width-134.,14);
-            key(d,action(0,Op::Panel),Rect::new(b.right()-112.,b.y+6.,99.,32.),"Материалы",rt.drawer||rt.summary);
+            let compact=b.width<465.;
+            let scale=((b.width-12.)/212.).min(1.);
+            let mut x=b.right()-9.;
+            for (op,label,width,selected) in [
+                (Op::Panel,if compact{"Ещё"}else{"Материалы"},if compact{53.}else{99.},rt.drawer||rt.summary),
+                (Op::OpenChat,"Открыть",72.,rows>0),
+                (Op::SaveChat,"Сохранить",87.,rt.library.busy()),
+            ]{
+                let width=width*scale;
+                x-=width;
+                key(d,action(0,op),Rect::new(x,b.y+6.,width,32.),label,selected);
+            }
+            if x-b.x>80.{title(d,&t.heading,b.x+19.,b.y+22.,x-b.x-28.,14);}
+        }
+        for (i,name) in rt.library.recent.iter().take(rows).enumerate(){
+            let y=b.y+header+i as f64*32.;
+            let row=Rect::new(b.x+8.,y,b.width-16.,31.);
+            let hot=hit(d,action(i as u16,Op::Recent),row);
+            if hot{d.rect("#2a2a2d",row.x,y,row.width,31.,6.);}
+            if b.width>447.{d.label(if i==0{"Последнее"}else{"Сохранение"},b.x+19.,y+16.,13,if i==0{MINT}else{QUIET});}
+            let stamp=name.strip_prefix("Chat-").and_then(|v|v.strip_suffix("Z.uzchat"))
+                .filter(|s|s.len()==21&&s.is_ascii()).map(|s|format!("{}   {}:{}:{} UTC",&s[..10],&s[11..13],&s[13..15],&s[15..17]));
+            let name=fit(d,stamp.as_deref().unwrap_or(name),row.width-14.,13);
+            d.end(&name,row.right()-9.,y+16.,13,TEXT);
+            d.rect(RULE,row.x,y+31.,row.width,1.,0.);
         }
         let scroll=Rect::new(b.x,top,b.width,b.bottom()-foot-top);
         rt.view.set(Some(global(d,scroll)));
@@ -513,6 +538,11 @@ impl Boring{
             let text=fit(d,hint,w-30.,14);
             d.rect(if rt.dragging_file{"#16473f"}else{"#523228"},x,y,w,36.,8.);
             d.mid(&text,x+w/2.,y+18.,14,TEXT);
+        }else if let Some((hint,error))=rt.library.notice(self.clock){
+            let text=fit(d,hint,w-30.,13);
+            let y=scroll.bottom()-39.;
+            d.rect(if error{"#523228"}else{"#153d35"},x,y,w,34.,7.);
+            d.mid(&text,x+w/2.,y+17.,13,if error{TEXT}else{MINT});
         }
     }
 

@@ -147,6 +147,11 @@ impl Boring{
     }
     pub(in crate::boring) fn inline_surface(&self,d:&mut Draw<'_>,t:Target,s:Spec,r:Rect)->f64{
         if s.container!=Host::Origin{
+            if matches!(s.container,Host::Left|Host::Right)&&r.width>=200.&&
+                t.content(&self.work.doc).is_some_and(|b|self.pinned_preview(d,b,r)){
+                button(d,t,Home,Rect::new(r.right()-89.,r.y+12.,89.,34.),"Открепить",false);
+                return 58.
+            }
             let text=label(d,t.title(&self.work.doc),r.width-134.,13);
             d.label(&text,r.x,r.y+17.,13,DIM);
             button(d,t,Home,Rect::new(r.right()-122.,r.y+2.,122.,30.),"Вернуть в текст",false);

@@ -45,7 +45,9 @@ impl Worker{
 }
 #[derive(Default)]
 pub(super) struct Media{
-    pub(super) file:Option<std::path::PathBuf>,
+    pub(super) file:Option<archive::Source>,
+    pub(super) resume:Option<Value>,
+    pub(super) seek_on_start:Option<u64>,
     worker:Option<Worker>,events:Vec<Value>,busy:bool,failed:bool,extent:[u32;2],
     last:Option<Instant>,id:u64,painted:[u32;2],
 }
@@ -102,7 +104,15 @@ impl Media{
             let mut source=json!(content);
             source["bridge"]=json!(include_str!("guest.js"));
             msg["source"]=source;
-            if let Some(path)=&self.file{msg["file"]=json!(path);}
+            if let Some(source)=&self.file{
+                msg["file"]=json!(source.path);
+                msg["slice"]=source.slice();
+            }
+            if let Some(ms)=self.seek_on_start.take(){msg["events"].as_array_mut().unwrap().insert(0,json!(["seek",ms]));}
+            if let Some(resume)=self.resume.take(){
+                msg["source"]["url"]=resume["url"].clone();
+                msg["resume"]=resume;
+            }
             self.worker=Some(Worker::start()?);
             self.id=SERIAL.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
         }
@@ -113,7 +123,7 @@ impl Media{
 }
 impl Runtime{
     pub(in crate::boring) fn media_pending(&self)->bool{
-        self.controls.values().any(|c|c.media.pending())
+        self.library.busy()||self.controls.values().any(|c|c.media.pending())
     }
     pub(super) fn sync_native(&mut self,now:u64)->bool{
         if !Media::enabled(){return false}
@@ -129,6 +139,7 @@ impl Runtime{
                 Content::Web{..} if c.active&&c.status!="uzor"=>{},
                 _=>continue,
             }
+            if matches!(b.content,Content::Image{..})&&c.status=="ready"{continue}
             if !c.media.live()&&live>=4+usize::from(matches!(b.content,Content::Image{..})){
                 c.status="renderer-limit".into();continue
             }
@@ -139,7 +150,7 @@ impl Runtime{
                 slots.iter().find(|row|row["id"]==b.id&&row["ghost"]!=true).map(|row|&row["rect"])
             };
             let start=!c.media.live();
-            match c.media.update(&b.content,rect,c.started.is_some(),self.settling.get()){
+            match c.media.update(&b.content,rect,c.started.is_some(),self.settling.get()||self.library.busy()){
                 Ok(Some(row))=>{
                     let im=row["png"].as_str().and_then(|v|decode(&format!("data:image/png;base64,{v}")));
                     if im.is_some()||matches!(b.content,Content::Audio{..}){
@@ -147,8 +158,9 @@ impl Runtime{
                         c.status="ready".into();
                         c.targets=serde_json::from_value(row["targets"].clone()).unwrap_or_default();
                         c.guest=row["state"].clone();
+                        c.trail.observe(&row,&mut c.guest);
                         if image{
-                            c.media=Media::default();
+                            c.media=Media{file:c.media.file.take(),..Default::default()};
                             live=live.saturating_sub(1);
                         }
                         c.duration=row["duration"].as_u64().unwrap_or(0);

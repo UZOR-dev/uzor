@@ -1,5 +1,5 @@
 //! Ordered ADE message content. IDs are local to the document, never array indices.
-//! Only declarative input is persisted. Browsing, selection and playback belong to a session.
+//! Recipes carry declarations. A chat archive also records a portable reading position.
 use super::*;
 use std::collections::{BTreeMap,BTreeSet};
 use base64::{Engine,engine::general_purpose::STANDARD};
@@ -8,6 +8,7 @@ mod native;
 mod media;
 mod application;
 mod intake;
+mod archive;
 pub(in crate::boring) use media::available;
 #[cfg(target_arch="wasm32")]
 use wasm_bindgen::prelude::*;
@@ -168,13 +169,13 @@ pub(super) fn validate(items:&[Block])->Result<(),String>{
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum Op { Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Element(usize),Play,Jump,Pick,Panel,Attach,
+pub(crate) enum Op { SaveChat, OpenChat, Recent, Scrub,Expand,Back,Zoom,Close,Shield,Start,Guest,Element(usize),Play,Jump,Pick,Panel,Attach,
     HistoryBack,HistoryNext,Reload,AppOpen,StepBack,StepNext,Mark,ClearMark,
     Body,Companion,Pin,ResetView,Numbers,RowScale,Previous,Peak,Next,FocusRange,Candle(usize),
     Lift,Shift,Detail,Trace,FloatBody,Pace,PaceDetail,Rest,Point(usize) }
 impl Op{
     pub fn key(self)->&'static str{
-        match self{Self::Pace=>"pace",Self::PaceDetail=>"detail-pace",Self::Rest=>"rest",Self::Point(_)=>"point",
+        match self{Self::SaveChat=>"save-chat",Self::OpenChat=>"open-chat",Self::Recent=>"recent",Self::Pace=>"pace",Self::PaceDetail=>"detail-pace",Self::Rest=>"rest",Self::Point(_)=>"point",
             Self::HistoryBack=>"history-back",Self::HistoryNext=>"history-forward",Self::Reload=>"reload",
             Self::AppOpen=>"app-open",Self::StepBack=>"step-back",Self::StepNext=>"step-next",Self::Mark=>"mark",Self::ClearMark=>"clear-mark",
             Self::Body=>"body-inline",Self::Companion=>"body-detail",Self::Candle(_)=>"candle",
@@ -187,7 +188,7 @@ impl Op{
             Self::Play=>"play",Self::Jump=>"jump",Self::Pick=>"pick",Self::Panel=>"panel"}
     }
     pub fn label(self)->&'static str{
-        match self{Self::Element(_)=>"Элемент страницы",Self::Pace|Self::PaceDetail=>"Сменить скорость",Self::Rest=>"Остановка на перевале",Self::Point(_)=>"Выбрать точку",
+        match self{Self::SaveChat=>"Сохранить чат с вложениями",Self::OpenChat=>"Открыть чат",Self::Recent=>"Открыть сохранённый чат",Self::Element(_)=>"Элемент страницы",Self::Pace|Self::PaceDetail=>"Сменить скорость",Self::Rest=>"Остановка на перевале",Self::Point(_)=>"Выбрать точку",
             Self::HistoryBack=>"Назад",Self::HistoryNext=>"Вперёд",Self::Reload=>"Обновить",
             Self::AppOpen=>"Открыть приложение",Self::StepBack=>"Предыдущий кадр",Self::StepNext=>"Следующий кадр",
             Self::Mark=>"Выделить фрагмент",Self::ClearMark=>"Снять выделение",
@@ -207,12 +208,14 @@ impl Op{
 
 #[derive(Default)]
 pub(super) struct Control{
+    trail:archive::Trail,
     pub layout:layout::State,
     pub data:data::State,
     pub selected:Option<usize>,pub active:bool,pub started:Option<u64>,pub offset:u64,
     pub duration:u64,pub status:String,pub guest:Value,pub intrinsic:Option<u16>,pub paired:bool,
     pub targets:Vec<media::Target>,
     application:Option<application::Instance>,
+    cue:Option<application::Cue>,
     #[cfg(target_arch="wasm32")]
     instance:u64,
     #[cfg(not(target_arch="wasm32"))]
@@ -259,6 +262,7 @@ pub(crate) struct Runtime{
     pub(super) web_hover:Option<(u16,(f64,f64),bool)>,
     pub(super) tracks:RefCell<BTreeMap<u16,Rect>>,
     pub(super) view:Cell<Option<Rect>>,
+    pub(in crate::boring) library:archive::Library,
     model:Vec<Block>,
     importing:bool,
     pub(super) dragging_file:bool,
@@ -280,6 +284,7 @@ fn port(_action:&str,_data:Value)->String{
     {String::new()}
 }
 impl Runtime{
+    pub(super) fn has_blocks(&self)->bool{!self.model.is_empty()}
     pub fn at(&self,p:Place)->bool{self.side.is_some()&&self.spot==p}
     pub fn dismiss(&mut self){self.search=None;self.side=None;self.spot=Place::Text;self.drawer=false;self.reveal_origin=None;}
     pub fn shielded(&self)->bool{self.lightbox.is_some()||self.drawer||self.full.is_some()}
@@ -379,7 +384,7 @@ impl Runtime{
                 "flow":b.flow,"intrinsic":state.and_then(|c|c.intrinsic)})
         }).collect();
         json!({"items":rows,"side":self.side.filter(|_|self.spot==Place::Side),"drawer":self.drawer,"lightbox":self.lightbox,
-            "file_hover":self.dragging_file,"transfer_error":self.intake_error.as_ref().map(|(_,e)|e),
+            "archive":self.library.state(),"file_hover":self.dragging_file,"transfer_error":self.intake_error.as_ref().map(|(_,e)|e),
             "full":self.full.map(|id|json!({"id":id,"rect":self.full_rect.get().map(rect_json),
                 "track":self.full_track.get().map(rect_json),"scroll":self.full_scroll,"max_scroll":self.full_max.get()})),
             "detail":self.side.map(|id|json!({"id":id,"place":self.spot,"rect":self.detail_rect.get().map(rect_json),
@@ -478,6 +483,9 @@ impl Boring{
         let rt=&mut self.story.blocks;
         let p=self.work.pointer;
         match op{
+            Op::SaveChat=>self.save_chat(),
+            Op::OpenChat=>self.browse_chats(),
+            Op::Recent=>self.recent_chat(id as usize),
             Op::Attach=>{
                 if rt.model.len()>=48{self.work.notice="В ленте уже 48 блоков".into();self.notice_at=self.clock;return}
                 if let Some(key)=(1..=u16::MAX).find(|key|!rt.controls.contains_key(key)){
@@ -506,7 +514,9 @@ impl Boring{
             Op::HistoryBack|Op::HistoryNext|Op::Reload=>{
                 if let Some(c)=rt.controls.get_mut(&id){
                     c.targets.clear();
-                    c.media_event(id,json!(["nav",match op{Op::HistoryBack=>-1,Op::HistoryNext=>1,_=>0}]));
+                    let dir=match op{Op::HistoryBack=>-1,Op::HistoryNext=>1,_=>0};
+                    let event=c.trail.navigation(dir);
+                    c.media_event(id,event);
                 }
             }
             Op::Panel=>{

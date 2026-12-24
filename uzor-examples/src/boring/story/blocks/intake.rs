@@ -55,7 +55,7 @@ fn message(text:&str)->Vec<Content>{
     if !tail.is_empty(){list.push(Content::Text{body:tail.to_owned()});}
     list
 }
-fn attachment(name:&str)->Option<Content>{
+pub(super) fn attachment(name:&str)->Option<Content>{
     let title:String=std::path::Path::new(name).file_name()?.to_str()?.chars().filter(|c|!c.is_control()).take(36).collect();
     let src="local".to_owned();
     match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str(){
@@ -162,13 +162,16 @@ impl Boring{
         let Some(path)=file.path.as_ref().filter(|p|p.is_absolute()&&p.is_file())else{
             self.intake_issue("Недоступный файл");return
         };
+        if path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("uzchat")){
+            self.read_chat(path.clone());return
+        }
         let Some(part)=path.file_name().and_then(|n|n.to_str()).and_then(attachment)else{
             self.intake_issue("Подойдут изображение, аудио или видео");return
         };
         if !native::Media::enabled(){self.intake_issue("Медиаплеер не подключён");return}
         if let Some(id)=self.append_feed(vec![part]){
             let c=self.story.blocks.controls.get_mut(&id).unwrap();
-            c.media.file=Some(path.clone());
+            c.media.file=Some(archive::Source::from_file(path.clone()));
             c.status="loading".into();
         }
     }
@@ -197,12 +200,13 @@ impl Boring{
     }
     #[cfg(target_arch="wasm32")]
     pub(super) fn drain_transfers(&mut self)->bool{
-        if self.feed_chat().is_none()||self.story.blocks.importing{return false}
+        if self.feed_chat().is_none()||self.story.blocks.importing||self.story.blocks.library.busy(){return false}
         let Some(id)=(1..=u16::MAX).find(|i|!self.story.blocks.controls.contains_key(i))else{return false};
         let raw=port("drop",json!(id));
         if raw.is_empty(){return false}
         self.story.blocks.dragging_file=false;
-        if let Some(link)=raw.strip_prefix("url:"){
+        if raw=="chat:"{self.receive_chat();}
+        else if let Some(link)=raw.strip_prefix("url:"){
             if let Some(url)=address(link){self.append_feed(vec![site(url)]);}
         }else if let Some(part)=attachment(&raw){
             if self.append_feed(vec![part]).is_none(){port("reject",Value::Null);}

@@ -139,6 +139,47 @@ async fn inspect(page:&CdpSession)->Result<Value>{
     Ok(reply["result"]["value"].clone())
 }
 
+/// Revisit only the chosen page. Replaying a whole history can repeat effects.
+pub async fn visit(page:&CdpSession,mark:&Value)->Result<()>{
+    let url=mark["url"].as_str().filter(|s|permitted(s,&sites())).ok_or("invalid bookmark")?;
+    let receipt=page.call("Page.navigate",Some(json!({"url":url}))).await?;
+    if receipt["errorText"].is_string(){return Err("page unavailable".into())}
+    Ok(())
+}
+pub async fn restore(page:&CdpSession,mark:&Value)->Result<Value>{
+    let x=mark["x"].as_u64().unwrap_or(0).min(u32::MAX as u64);
+    let y=mark["y"].as_u64().unwrap_or(0).min(u32::MAX as u64);
+    // The initial observation has already waited for the document. Allow
+    // delayed fonts and images to lay out before clamping to the final size.
+    let tree=page.call("Page.getFrameTree",None).await?;
+    let frame=&tree["frameTree"]["frame"];
+    if !frame["url"].as_str().is_some_and(|s|permitted(s,&sites())){return Err("unavailable page".into())}
+    let world=page.call("Page.createIsolatedWorld",Some(json!({"frameId":frame["id"],"worldName":"uzor-map"}))).await?;
+    let script=format!(r#"(async()=>{{
+        const wait=t=>new Promise(resolve=>setTimeout(resolve,t));
+        const layout=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        await Promise.race([wait(1200),new Promise(resolve=>{{
+            if(document.readyState==='complete')resolve();
+            else addEventListener('load',resolve,{{once:true}});
+        }})]);
+        await Promise.race([wait(1200),document.fonts.ready]);
+        let stable=0;
+        for(let i=0;i<24 && stable<3;i++){{
+            const before=document.documentElement.scrollHeight;
+            window.scrollTo({{left:{x},top:{y},behavior:'instant'}});
+            await layout();
+            await wait(35);
+            if(Math.round(scrollY)==={y}&&Math.round(scrollX)==={x}&&
+               before===document.documentElement.scrollHeight&&document.fonts.status==='loaded')stable++;
+            else stable=0;
+        }}
+        window.scrollTo({{left:{x},top:{y},behavior:'instant'}});
+    }})()"#);
+    page.call("Runtime.evaluate",Some(json!({"contextId":world["executionContextId"],
+        "expression":script,"awaitPromise":true}))).await?;
+    observe(page,false).await
+}
+
 pub async fn observe(page:&CdpSession,after_navigation:bool)->Result<Value>{
     if after_navigation{sleep(Duration::from_millis(220)).await;}
     let mut last=None;
@@ -158,5 +199,7 @@ pub async fn observe(page:&CdpSession,after_navigation:bool)->Result<Value>{
     row["state"]["back"]=json!(i>0&&valid(i-1));
     row["state"]["forward"]=json!(valid(i+1));
     row["state"]["index"]=json!(i);
+    // Private to the native host. Telemetry still reports origin and path only.
+    if valid(i){row["address"]=h["entries"][i]["url"].clone();}
     Ok(row)
 }

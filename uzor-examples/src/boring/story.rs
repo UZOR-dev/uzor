@@ -204,6 +204,7 @@ impl Boring{
         self.story=Session{main:self.story.main,child:self.story.child,..Session::default()};
     }
     pub(super) fn story_escape(&mut self)->bool{
+        if !self.story.blocks.library.recent.is_empty(){self.story.blocks.library.recent.clear();return true}
         if self.story.blocks.layout_menu.take().is_some(){return true}
         if self.close_block(){return true}
         if self.story.drag.take().is_some(){
@@ -238,6 +239,8 @@ impl Boring{
                     self.story.blocks.guest_pointer(id,pos,"wheel",json!((-dy*20.).clamp(-1600.,1600.)),op==blocks::Op::Detail);
                 }else if !self.data_wheel(dy,cx.view.raw_pointer())&&!child&&!self.surface_modal(){
                     let rt=&mut self.story.blocks;
+                    // Framework wheel input is in lines, both reading offsets are in pixels.
+                    let dy=if rt.has_blocks(){dy*20.}else{dy};
                     if rt.full.is_some(){
                         rt.full_scroll=(rt.full_scroll-dy).clamp(0.,rt.full_max.get());
                     }else if !rt.shielded(){
@@ -262,6 +265,7 @@ impl Boring{
             }
         }
         if !child{
+            if self.poll_chat(){cx.out.request_frame();}
             let rt=&mut self.story.blocks;
             rt.reconcile(self.work.thread().map(|t|t.blocks.as_slice()).unwrap_or_default());
             if rt.side.is_some(){rt.drawer=rt.at(Place::Side)&&(self.work.viewport.get().width<700.||self.work.thread().is_some_and(|t|t.mobile));}

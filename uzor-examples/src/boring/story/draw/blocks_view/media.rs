@@ -10,6 +10,56 @@ pub(super) fn targets(d:&mut Draw<'_>,rt:&Runtime,id:u16,r:Rect){
     }
 }
 impl Boring{
+    // A pin shares the existing pixels and player. Only the expanded copy
+    // receives guest input, so it never creates a second tab or decoder.
+    pub(in crate::boring) fn pinned_preview(&self,d:&mut Draw<'_>,b:&Block,r:Rect)->bool{
+        let rt=&self.story.blocks;
+        let Some(c)=rt.controls.get(&b.id)else{return false};
+        let (w,h)=(88.,50.);
+        let image=Rect::new(r.x,r.y+4.,w,h);
+        let at=c.time(self.clock);
+        let text=match &b.content{
+            Content::Web{url,..}=>c.guest["title"].as_str().unwrap_or(url).to_owned(),
+            Content::Audio{..}|Content::Video{..}=>format!("{}:{:02} / {}:{:02}",at/60000,at/1000%60,c.duration/60000,c.duration/1000%60),
+            Content::App{..} if c.active=>format!("Кадр {} / {}",c.guest["frame"].as_u64().unwrap_or(0)+1,c.guest["frames"]),
+            _=>return false,
+        };
+        let draw=r.width>=304.;
+        let mut x=r.x;
+        if draw{
+            if matches!(b.content,Content::Audio{..}){
+                if let Some(peaks)=c.guest["peaks"].as_array().filter(|v|!v.is_empty()){
+                    for i in 0..29{
+                        let p=peaks[peaks.len()*i/29].as_f64().unwrap_or(0.);
+                        let h=2.+p/255.*34.;
+                        d.rect(if i as u64*c.duration<at*29{MINT}else{QUIET},r.x+3.*i as f64,image.center_y()-h/2.,2.,h,1.);
+                    }
+                }else{icon(d,"audio",r.x+34.,image.center_y(),MINT);}
+            }else if rt.images.borrow().contains_key(&b.id){
+                // Use the leading lines of a tall page instead of scaling a
+                // whole portrait document into a postage stamp.
+                if matches!(b.content,Content::Web{..}){
+                    let cache=rt.images.borrow();
+                    let im=&cache[&b.id];
+                    let width=w.max(h*im.w as f64/im.h as f64);
+                    d.c.save();d.c.clip_rect(image.x,image.y,w,h);
+                    if let Some(p)=d.c.image_painter(){
+                        p.draw_image_rgba(&im.pixels,im.w,im.h,image.x,image.y,width,width*im.h as f64/im.w as f64);
+                    }
+                    d.c.restore();
+                }else{picture(d,rt,b.id,image);}
+            }else if matches!(&b.content,Content::Video{src,..} if src=="uzor:ridge"){
+                ridge(d,image,at as f64/12000.);
+            }else{icon(d,b.content.kind(),r.x+37.,image.center_y(),MINT);}
+            x+=w+12.;
+        }
+        let max=(r.right()-x-98.).max(20.);
+        let name=fit(d,b.content.title(),max,13);
+        let sub=fit(d,&text,max,12);
+        d.label(&name,x,r.y+19.,13,TEXT);
+        d.label(&sub,x,r.y+40.,12,QUIET);
+        true
+    }
     pub(super) fn media_figure(&self,d:&mut Draw<'_>,b:&Block,r:Rect,preview:bool,host:panels::Host){
         use panels::{Op as Tool,Host};
         let rt=&self.story.blocks;

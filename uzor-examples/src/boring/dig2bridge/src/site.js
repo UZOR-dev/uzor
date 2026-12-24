@@ -5,7 +5,7 @@
     const path=location.origin+location.pathname
     const a=document.activeElement
     const state={url:path.slice(0,512),title:document.title.slice(0,90),ready:document.readyState!=='loading',
-        scroll:Math.round(scrollY),height:document.documentElement.scrollHeight,width:W,viewport:H,
+        scroll:Math.round(scrollY),scroll_x:Math.round(scrollX),height:document.documentElement.scrollHeight,width:W,viewport:H,
         blocked:window.uzorDenied===true,focus:a?.localName||null}
     if(a?.matches('input[type="search"],input[name="q"],input[name="query"]')&&a.type!=='password'){
         state.characters=a.value.length
