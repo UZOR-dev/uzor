@@ -111,7 +111,11 @@ impl Masking for Trace<'_>{
         self.clip_to(self.state.bounds(x,y,w,h));self.ctx.clip_rect(x,y,w,h);
     }
 }
-impl GradientPainter for Trace<'_>{}
+impl GradientPainter for Trace<'_>{
+    fn fill_linear_gradient(&mut self,stops:&[(f32,&str)],x:f64,y:f64,u:f64,v:f64){
+        self.ctx.fill_linear_gradient(stops,x,y,u,v);
+    }
+}
 impl BatchPainter for Trace<'_>{}
 impl Effects for Trace<'_>{}
 impl UiEffectHelpers for Trace<'_>{}

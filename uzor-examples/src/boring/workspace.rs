@@ -69,6 +69,11 @@ impl Boring{
         let s=&self.work;
         let edit=s.edit;
         s.phone.set(w<475.);
+        if s.scene().is_some()&&s.stock_study(){
+            self.scene_view(d,Rect::new(0.,y,w,h-y));
+            if s.overlay!=Overlay::None&&self.browsing.is_none(){self.work_popup(d,w,h,y);}
+            return
+        }
         if s.folded_study(){
             self.composed_view(d,Rect::new(0.,y,w,h-y));
             if s.overlay!=Overlay::None&&self.browsing.is_none(){self.work_popup(d,w,h,y);}
@@ -410,7 +415,7 @@ impl Boring{
     }
 
     pub(super) fn widget_content(&self,d:&mut Draw<'_>,p:&Panel,mut r:Rect){
-        if self.inline_widget(d,p,r)||self.thread_widget(d,p,r){return;}
+        if self.scene_widget(d,p,r)||self.inline_widget(d,p,r)||self.thread_widget(d,p,r){return;}
         let s=&self.work;
         let Some(live)=s.live.get(&p.id)else{return;};
         let id=p.id;

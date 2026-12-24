@@ -14,6 +14,21 @@ fn ribbon(d:&mut Draw<'_>,x:f64,y:f64){
 }
 
 fn thumb(d:&mut Draw<'_>,k:usize,r:Rect){
+    if k>=22{
+        let (x,y,w,h)=(r.x,r.y,r.width,r.height);
+        d.rect(if k==24{"#35363c"}else{"#f4f4fa"},x,y,w,h,3.);
+        if k==22{
+            d.rect(JADE,x,y,w,h*0.25,2.);
+            d.rect("#a5e5d2",x+5.,y+h*0.38,w-10.,h*0.4,1.);
+        }else{
+            for i in [0.,1.]{
+                let u=x+w*(0.1+i*0.5);
+                d.rect(if k==23{BLUE}else if i==0.{"#cb4c45"}else{"#9296a2"},u,y+h*0.27,w*0.3,h*0.46,if k==23{h*0.23}else{1.});
+            }
+            d.rect(if k==23{BLUE}else{PAPER},x+w*0.4,y+h*0.5,w*0.2,1.,0.);
+        }
+        return
+    }
     if k>=19{
         let (x,y,w,h)=(r.x,r.y,r.width,r.height);
         d.rect(if k==20{"#1d211e"}else{"#f4f7fb"},x,y,w,h,3.);
@@ -95,7 +110,7 @@ impl Boring{
     pub(in crate::boring) fn collection_view(&self,d:&mut Draw<'_>,w:f64,h:f64,index:usize){
         let s=&self.work;
         let sample=&SAMPLES[index];
-        let wide=w>=840.&&h>=563.;
+        let wide=w>=840.&&h>=620.;
         let small=w<545.;
         let side=if wide{222.}else{0.};
         d.rect("#edf0f5",0.,0.,w,h,0.);
@@ -108,12 +123,12 @@ impl Boring{
             ribbon(d,20.,24.);
             d.label("Uzor Boring",55.,33.,21,PAPER);
             btn(d,W::New,Rect::new(15.,65.,side-30.,39.),"+  Собрать с нуля","#353846",PAPER);
-            let headings=h>=660.;
-            let line=((h-if headings{247.}else{157.})/SAMPLES.len() as f64).clamp(18.,48.);
+            let headings=h>=720.;
+            let line=((h-if headings{265.}else{157.})/SAMPLES.len() as f64).clamp(18.,48.);
             let mut y=111.;
-            for i in [19,20,21,8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
+            for i in [22,23,24,19,20,21,8,18,17,16,15,13,14,9,10,11,12,4,5,6,7,0,1,2,3]{
                 let item=&SAMPLES[i];
-                let heading=match i{19=>"ВСТРОЕННЫЕ ВИДЖЕТЫ",8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
+                let heading=match i{22=>"ЖИВЫЕ МАКЕТЫ",19=>"ВСТРОЕННЫЕ ВИДЖЕТЫ",8=>"ВЗАИМОДЕЙСТВИЕ",11=>"МОБИЛЬНЫЕ",4=>"ПРИЛОЖЕНИЯ",0=>"ИЗ ИССЛЕДОВАНИЯ",_=>""};
                 if headings&&!heading.is_empty(){
                     d.label(heading,21.,y+10.,11,MUTED);y+=18.;
                 }
@@ -137,6 +152,10 @@ impl Boring{
                 d.dot(if met{JADE}else{BLUE},side+pad+4.,51.,4.);
                 d.label(&short(&status,w-side-369.,12.),side+pad+15.,51.,12,if met{JADE}else{DIM});
             }
+            if let Some(scene)=s.scene().filter(|_|w>=994.){
+                btn(d,W::Scene(scenes::Op::Preview),Rect::new(w-460.,17.,131.,37.),
+                    if scene.phone{"По ширине"}else{"На телефоне"},PAPER,INK);
+            }
             btn(d,W::Breakdown,Rect::new(w-320.,17.,99.,37.),"Разбор",PAPER,INK);
             btn(d,W::Run,Rect::new(w-212.,17.,137.,37.),"В мастерскую",BLUE,PAPER);
             btn(d,W::Close,Rect::new(w-66.,17.,44.,37.),"×",PAPER,INK);
@@ -156,10 +175,19 @@ impl Boring{
         let (x,y)=(side+pad,head);
         let (pw,ph)=(w-x-pad,h-y-foot);
         d.c.save();
-        d.c.clip_rect(x,y,pw,ph);
-        d.c.translate(x,y);
-        let mut view:Draw=Surface{c:d.c,x:d.x+d.scale*x,y:d.y+d.scale*y,scale:d.scale,hot:d.hot,hits:vec![],geometry:None};
-        self.work_view(&mut view,pw,ph,0.,false);
+        let portrait=wide&&w>=994.&&s.scene().is_some_and(|scene|scene.phone);
+        let (left,top,vw,vh)=if portrait{
+            let vw=390.;
+            let vh=ph.min(844.);
+            let u=(x+(pw-vw)*0.5).round();
+            let v=(y+(ph-vh)*0.5).round();
+            d.rect("#1c263311",u-2.,v-1.,vw+4.,vh+4.,3.);
+            (u,v,vw,vh)
+        }else{(x,y,pw,ph)};
+        d.c.clip_rect(left,top,vw,vh);
+        d.c.translate(left,top);
+        let mut view:Draw=Surface{c:d.c,x:d.x+d.scale*left,y:d.y+d.scale*top,scale:d.scale,hot:d.hot,hits:vec![],geometry:None};
+        self.work_view(&mut view,vw,vh,0.,false);
         view.c.restore();
         d.hits.extend(view.hits);
         if foot>0.{

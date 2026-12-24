@@ -38,6 +38,7 @@ fn collection_plan()->Value{
     let mut cases=Vec::new();
     for sample in &collection::SAMPLES{
         let handle=match sample.key{
+            "touch"|"mind"|"execution"=>"panel/scene/menu",
             "mini"=>"panel/inline/trend/0","events"=>"panel/inline/annotation",
             "inline-value"=>"panel/inline/weight/1",
             "field-pair"=>"panel/1/mismatch","queue"=>"panel/1/object/0",

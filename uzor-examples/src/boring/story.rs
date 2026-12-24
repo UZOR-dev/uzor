@@ -226,7 +226,7 @@ impl Boring{
             self.swap_child();
         }
         self.story.touch=cx.view.coarse_pointer();
-        if !child{self.figure_clicks(cx);}
+        if !child{self.figure_clicks(cx);self.scene_frame(cx,now);}
         if !self.down&&cx.view.button_down(){
             self.story.blocks.search=None;
         }
@@ -309,7 +309,8 @@ impl Boring{
         }
         if self.story.drag.is_some()||self.story.picking||self.story.playing&&self.work.thread().is_some(){cx.out.request_frame();}
         if child{self.swap_child();}
-        let detached=self.work.thread().is_some_and(|t|t.place==Place::Window||self.story.blocks.at(Place::Window))&&self.story.detached;
+        let detached=(self.work.thread().is_some_and(|t|t.place==Place::Window||self.story.blocks.at(Place::Window))
+            ||self.work.scene().is_some_and(|s|s.window))&&self.story.detached;
         // DevControl finishes a pointer batch with a settling tick on the same window.
         // Leave the returning surface addressable through that tick.
         if detached{self.story.closing_at=None;}

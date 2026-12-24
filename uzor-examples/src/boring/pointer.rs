@@ -35,6 +35,7 @@ impl Boring{
     pub(crate) fn app_layer(&self,a:A)->&'static str{
         use story::{blocks::Op,Place};
         if (self.inline_full()||self.story.blocks.full.is_some())&&!self.story.in_child{return "modal"}
+        if let A::Work(W::Scene(op))=a{return self.scene_layer(op)}
         if let A::Work(W::Inline(op))=a{return self.inline_layer(op)}
         if matches!(a,A::Work(W::Surface(_,panels::Op::Menu(_)|panels::Op::Choose(..)|panels::Op::ToggleEditor|
             panels::Op::Cancel|panels::Op::Defaults))){return "editor"}
@@ -65,6 +66,9 @@ impl Boring{
     pub(crate) fn app_icon(&self,a:A,pressed:bool)->Icon{
         match a{
             A::Work(W::Activate(id)) if self.work.thread().is_some_and(|t|t.owns(id))=>Icon::Default,
+            A::Work(W::Scene(scenes::Op::Resize(_)|scenes::Op::Track(_)))=>Icon::ResizeHorizontal,
+            A::Work(W::Scene(scenes::Op::Outside(_)))=>Icon::Default,
+            A::Work(W::Scene(op)) if op.drag()=>if pressed{Icon::Grabbing}else{Icon::Grab},
             A::Work(W::Inline(inplace::Op::Resize(false)))=>Icon::ResizeHorizontal,
             A::Work(W::Inline(inplace::Op::Resize(true)))=>Icon::ResizeVertical,
             A::Work(W::Inline(inplace::Op::Plot))=>Icon::Crosshair,

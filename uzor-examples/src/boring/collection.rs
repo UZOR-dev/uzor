@@ -8,7 +8,7 @@ pub(super) struct Sample{
     pub hint:&'static str,
     pattern:Option<usize>,
 }
-pub(super) const SAMPLES:[Sample;22]=[
+pub(super) const SAMPLES:[Sample;25]=[
     Sample{key:"field-pair",name:"Сверка полей",pattern:None,hint:"Выбери строку слева или сумму на листе справа. Обе стороны следуют за выбором."},
     Sample{key:"queue",name:"Доска сделок",pattern:None,hint:"Перетащи карточку в другой столбец. Сравни суммы и число сделок по стадиям."},
     Sample{key:"daily-payments",name:"Выписка",pattern:None,hint:"Протяни указатель по графику. Скрой график и верни его, сохранив выбранную запись."},
@@ -31,6 +31,9 @@ pub(super) const SAMPLES:[Sample;22]=[
     Sample{key:"mini",name:"Тренд в строке",pattern:None,hint:"Выбери месяц на линии. Перетащи её к краю для сравнения или открой двойным щелчком."},
     Sample{key:"events",name:"Событие на оси",pattern:None,hint:"Веди по графику, чтобы выбрать момент. Потяни подпись к краю. Двойной щелчок откроет журнал."},
     Sample{key:"inline-value",name:"Расчёт в тексте",pattern:None,hint:"Измени число порций. Потяни синюю величину к краю или открой двойным щелчком."},
+    Sample{key:"touch",name:"Расчёт на телефоне",pattern:None,hint:"Потяни ползунок. Коснись слагаемого для расшифровки. Меню открывается снизу."},
+    Sample{key:"mind",name:"Ветви идеи",pattern:None,hint:"Добавь ветку плюсом. Перетащи её к другой идее или к правому краю. Двойной щелчок откроет детали."},
+    Sample{key:"execution",name:"Граф команд",pattern:None,hint:"Выбери узел в дереве или на сетке. Сделай шаг. Меню справа меняет заголовки, стыки и фон."},
 ];
 pub(super) fn sample(key:&str)->Option<usize>{SAMPLES.iter().position(|s|s.key==key)}
 
@@ -43,6 +46,9 @@ pub(super) fn catalogue()->Value{
         "compose":{"id":"bs/work/compose","requires":["revision","app"],"editor_only":true},
         "canvas":canvas::spec(),
         "surfaces":panels::catalogue(),
+        "scenes":{"query":"bs-scene","templates":["touch","mind","execution"],
+            "prefix":"bs/work/panel/scene/","skins":scenes::SKINS,"bounds":["hairline","islands"],
+            "entry":"menu","double_tap":"expand","drop":["sidebar","window"]},
         "inline":{"query":"bs-inline","templates":["mini","events","inline-value"],
             "origins":["trend/{row}","annotation","weight/{ingredient}"],"prefix":"bs/work/panel/inline/",
             "click":"select","double_tap":"expand","drag":"drop","dismiss":["escape","backdrop","close"]},
@@ -77,6 +83,9 @@ impl Boring{
             })?;
         let panel=|kind|s.doc.panels.iter().find(|p|p.kind==kind).map(|p|p.id);
         Some(match SAMPLES[index].key{
+            "touch"=>("Измени условия сделки",s.scene()?.changed()),
+            "mind"=>("Добавь ветку",s.scene()?.changed()),
+            "execution"=>("Сделай шаг по графу",s.scene()?.changed()),
             "mini"=>("Закрепи график из строки",s.in_place()?.pinned),
             "events"=>("Закрепи подпись события",s.in_place()?.pinned),
             "inline-value"=>("Приготовь кофе на три порции",s.in_place()?.cups==3),

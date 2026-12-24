@@ -711,6 +711,65 @@ fn work(h:&mut Host<Boring>,op:W){
     if page(h).work.transition.is_some(){h.advance(0.21);h.advance(0.02);}
 }
 #[test]
+fn scene_widgets_share_the_owner_when_rebuilt(){
+    use scenes::Op::*;
+    for (key,edit) in [("touch",Bump(0,true)),("mind",Add),("execution",Step)]{
+        let mut b=Boring::open(None).unwrap();b.browse(key).unwrap();
+        let mut h=open(b);
+        assert_eq!(page(&h).scene_state()["embedded"],true);
+        work(&mut h,W::Scene(edit));
+        let state=page(&h).scene_state();
+        assert!(page(&h).work.scene().unwrap().changed());
+        for cmd in [Menu,Sub(0),Sub(1),Skin(3)]{work(&mut h,W::Scene(cmd));}
+        assert_eq!(page(&h).scene_state()["skin"],"graphite");
+        for cmd in [W::Breakdown,W::Rebuild,W::Run,W::Run]{work(&mut h,cmd);}
+        assert_eq!(page(&h).scene_state()["data"],state["data"]);
+        assert_eq!(page(&h).scene_state()["owner"],state["owner"]);
+        assert_eq!(page(&h).scene_state()["skin"],"graphite");
+    }
+}
+#[test]
+fn scene_map_drops_respect_ancestry_and_restore_visible_siblings(){
+    use scenes::Op::*;
+    let mut b=Boring::open(None).unwrap();b.browse("mind").unwrap();
+    let mut h=open(b);
+    work(&mut h,W::Scene(Sprout));
+    let reparent=|h:&mut Host<Boring>,i,j|{
+        let get=|k|{let r=rect(h,A::Work(W::Scene(Node(k))));Point::new(r.center_x(),r.center_y())};
+        let (a,b)=(get(i),get(j));drag(h,a,b);
+    };
+    reparent(&mut h,1,2);
+    assert_eq!(page(&h).scene_state()["data"]["nodes"][1]["parent"],0);
+    reparent(&mut h,2,0);
+    assert_eq!(page(&h).scene_state()["data"]["nodes"][2]["parent"],0);
+    let sibling=rect(&h,A::Work(W::Scene(Node(1))));
+    let point=(sibling.center_x(),sibling.center_y());
+    assert_eq!(page(&h).over(point),Some(A::Work(W::Scene(Node(1)))));
+    for (op,parent) in [(Undo,1),(Redo,0)]{
+        work(&mut h,W::Scene(op));
+        assert_eq!(page(&h).scene_state()["data"]["nodes"][2]["parent"],parent);
+    }
+}
+#[test]
+fn scene_menu_and_two_dialogs_have_exclusive_input(){
+    use scenes::Op::*;
+    let mut b=Boring::open(None).unwrap();b.browse("execution").unwrap();
+    let mut h=open(b);
+    for cmd in [Step,Menu,Sub(0),Sub(1)]{work(&mut h,W::Scene(cmd));}
+    for depth in (1..=3).rev(){
+        assert_eq!(page(&h).scene_state()["menu"].as_array().unwrap().len(),depth);
+        work(&mut h,W::Scene(Outside(1)));
+    }
+    for cmd in [Expand,Reset]{work(&mut h,W::Scene(cmd));}
+    for depth in [2,1]{
+        assert_eq!(page(&h).scene_state()["modal"],depth);
+        assert!(!page(&h).hits.iter().any(|(op,_)|*op==A::Work(W::Scene(Step))));
+        work(&mut h,W::Scene(Outside(0)));
+    }
+    assert_eq!(page(&h).scene_state()["data"]["steps"],1);
+    assert_eq!(page(&h).scene_state()["modal"],0);
+}
+#[test]
 fn inline_studies_share_one_owner_through_pin_modal_and_rebuild(){
     use inplace::Op::*;
     for (key,origin,edit) in [("mini",Trend(1),Next),("events",Annotation,Note),("inline-value",Weight(0),Increase)]{
@@ -1143,7 +1202,7 @@ fn public_research_index_separates_sketches_and_portable_examples(){
     let index=atlas::index();
     let rows=index.as_array().unwrap();
     assert_eq!(rows.len(),67);
-    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),7);
+    assert_eq!(rows.iter().filter(|v|v["status"]=="partial").count(),10);
     assert!(rows.iter().all(|v|v.get("source").is_none()&&!v["gap"].as_str().unwrap().is_empty()));
     let mut b=Boring::open(None).unwrap();
     b.work.apply(W::Case(46),&b.jobs);

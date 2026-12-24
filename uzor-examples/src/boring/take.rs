@@ -107,10 +107,12 @@ impl Workshop{
     pub(super) fn projected<R>(&self,draw:impl FnOnce()->R)->R{
         let layout=(self.viewport.get(),self.compact.get(),self.phone.get());
         let canvas=self.canvas.layout.take();
+        let scene=self.scene().map(|s|(&s.layout,s.layout.get()));
         let panels:Vec<_>=self.live.values().map(|p|(p,p.board.get(),p.scroll_max.get())).collect();
         let result=draw();
         self.viewport.set(layout.0);
         self.canvas.layout.replace(canvas);
+        if let Some((cell,saved))=scene{cell.set(saved);}
         self.compact.set(layout.1);
         self.phone.set(layout.2);
         for (panel,board,max) in panels{

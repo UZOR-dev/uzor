@@ -148,7 +148,10 @@ impl Workshop{
     // A changed layout is authoritative. Never cover additional panels,
     // a user's surfaces or overrides with a stock composed view.
     pub(super) fn folded_study(&self)->bool{
-        if self.study_model().is_none()||self.edit{return false}
+        self.study_model().is_some()&&self.stock_study()
+    }
+    pub(super) fn stock_study(&self)->bool{
+        if self.doc.case.is_none()||self.edit||self.doc.canvas.is_some(){return false}
         let doc=&self.doc;
         let c=&atlas::CASES[doc.case.unwrap()];
         let shape=c.panes.iter().enumerate().filter_map(|(z,k)|atlas::kind(*k).map(|k|(z,k)));

@@ -20,7 +20,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"trace",group:1,title:"Путь до операции",panes:b"g-id",style:[2,1,0,0,2],gap:"Трасса к поставке"},
     Case{key:"formula",group:1,title:"Формула из проводок",panes:b"f-mi",style:[0,1,0,1,1],gap:"Состав знаменателя"},
     Case{key:"public",group:1,title:"Годовая форма",panes:b"d-m-",style:[1,0,0,1,2],gap:"Смена организации"},
-    Case{key:"touch",group:1,title:"Мобильный разбор",panes:b"m-i-",style:[2,0,1,1,2],gap:"Мобильный стек экранов"},
+    Case{key:"touch",group:1,title:"Мобильный разбор",panes:b"m-i-",style:[2,0,1,1,2],gap:"Импорт внешней книги"},
     Case{key:"audit",group:2,title:"Сверка итогов",panes:b"m-dt",style:[0,1,0,1,1],gap:"Обратный расчёт"},
     Case{key:"source",group:2,title:"Основание суммы",panes:b"d-mi",style:[1,1,0,1,1],gap:"Связь с номером страницы"},
     Case{key:"conflict",group:2,title:"Сравнение версий",panes:b"m-dn",style:[0,0,0,0,1],gap:"Сравнение версий"},
@@ -61,7 +61,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"ink",group:9,title:"Запись на холсте",panes:b"g--n",style:[2,1,1,0,2],gap:"Перо и привязка"},
     Case{key:"note-map",group:9,title:"Связанные заметки",panes:b"g-n-",style:[0,0,1,1,2],gap:"Локальная карта"},
     Case{key:"shared-note",group:9,title:"Общая карточка",panes:b"gm-n",style:[3,0,1,0,2],gap:"Общий экземпляр"},
-    Case{key:"mind",group:9,title:"Ветви идеи",panes:b"g-i-",style:[2,0,0,0,2],gap:"Сворачивание ветви"},
+    Case{key:"mind",group:9,title:"Ветви идеи",panes:b"g-i-",style:[2,0,0,0,2],gap:"Совместная правка"},
     Case{key:"reroute",group:9,title:"Маршрут связи",panes:b"g-if",style:[1,1,0,1,2],gap:"Перенос конца линии"},
     Case{key:"elbows",group:9,title:"Угловые линии",panes:b"g--i",style:[0,0,1,0,2],gap:"Обход препятствий"},
     Case{key:"margin",group:9,title:"Конспект на полях",panes:b"d-ng",style:[2,0,1,1,2],gap:"Рукописные пометки"},
@@ -75,7 +75,7 @@ pub(crate) const CASES:[Case;67]=[
     Case{key:"subset",group:11,title:"Выборка в графе",panes:b"gm-t",style:[0,0,1,1,2],gap:"Два выхода выборки"},
     Case{key:"patching",group:11,title:"Коммутация",panes:b"g-ft",style:[1,0,1,0,2],gap:"Групповой перенос"},
     Case{key:"ports",group:11,title:"Цепочка операций",panes:b"g--f",style:[2,0,1,1,2],gap:"Подключение портов"},
-    Case{key:"execution",group:11,title:"Исполнение",panes:b"g-im",style:[1,1,0,1,2],gap:"Исполнение графа"},
+    Case{key:"execution",group:11,title:"Исполнение",panes:b"g-im",style:[1,1,0,1,2],gap:"Произвольные программы"},
 ];
 
 // Support old saves without carrying private source labels in the public catalogue.
@@ -131,6 +131,7 @@ pub(super) fn migrate(doc:&mut Value){
 impl Case{
     pub fn exercise(&self)->&'static str{
         match self.key{
+            "touch"=>"Сценарий и расшифровка","mind"=>"Управление ветвями","execution"=>"Узел и инспектор",
             "mini"=>"Тренд в строке","events"=>"Аннотация на оси","inline-value"=>"Вычисления в тексте",
             "daily-payments"=>"График над выпиской","field-pair"=>"Проверка полей","slope"=>"Наклон прямой",
             _=>match self.panes[0]{
@@ -170,6 +171,8 @@ impl Workshop{
             }
         }
         let parts:&[&str]=match case.key{
+            "touch"=>&["Сценарий","Условия"],"mind"=>&["Карта","Ветка"],
+            "execution"=>&["Схема","Свойства","Дерево"],
             "mini"=>&["Статьи","Тренд","По месяцам"],
             "events"=>&["Запросы к серверу","Аннотация","Журнал событий"],
             "inline-value"=>&["Запись","Расчёт"],
