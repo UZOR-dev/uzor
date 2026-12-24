@@ -26,6 +26,8 @@ pub fn start_web() {
     let opts = opts.urx_cpu();
     #[cfg(feature = "dev-control")]
     let opts = opts.dev_control(uzor_framework::host::WebDevControl::new("uzor-demo"));
-    run_web_with(CANVAS_ID, DemoApp::new(), DemoApp::runtime_config(), opts)
-        .expect("start demo web host");
+    // Keep this example event-driven. A display scale change must wake an idle host.
+    let mut config = DemoApp::runtime_config();
+    config.tick = uzor::render::TickRate::Dirty;
+    run_web_with(CANVAS_ID, DemoApp::new(), config, opts).expect("start demo web host");
 }

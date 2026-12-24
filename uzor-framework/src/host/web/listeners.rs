@@ -138,6 +138,7 @@ pub struct Listeners {
     _closures: Vec<Closure<dyn FnMut(Event)>>,
     _resize: Option<web_sys::ResizeObserver>,
     _media: Vec<web_sys::MediaQueryList>,
+    pub(super) scale: Option<ScaleWatch>,
 }
 
 /// Install the DOM listeners. Failures forget already-registered closures so
@@ -189,7 +190,8 @@ pub fn install(
         forget_all(closures);
         return Err(err);
     }
-    let resize = match install_resize(canvas, window_target, &q, &wake, &mut closures) {
+    let last = Rc::new(Cell::new(None));
+    let resize = match install_resize(canvas, window_target, &q, &wake, &mut closures, &last) {
         Ok(obs) => obs,
         Err(err) => {
             forget_all(closures);
@@ -198,7 +200,7 @@ pub fn install(
     };
     // Soft-keyboard and safe-area insets (phones): never fatal, older browsers lack them.
     install_insets(&window, &document, &q, &wake, &mut closures);
-    let media = match install_theme_and_dpr(&window, &q, &wake, &mut closures, canvas) {
+    let media = match install_theme(&window, &q, &wake, &mut closures) {
         Ok(list) => list,
         Err(err) => {
             forget_all(closures);
@@ -226,6 +228,7 @@ pub fn install(
         _closures: closures,
         _resize: resize,
         _media: media,
+        scale: Some(ScaleWatch::new(window, wake, last)),
     })
 }
 
@@ -578,21 +581,25 @@ fn install_focus(
     Ok(())
 }
 
+type LastSize = Rc<Cell<Option<(u32, u32, u64)>>>;
+
 fn install_resize(
     canvas: &HtmlCanvasElement,
     window_target: &EventTarget,
     q: &Queue,
     wake: &RafWake,
     out: &mut Vec<Closure<dyn FnMut(Event)>>,
+    last: &LastSize,
 ) -> Result<Option<web_sys::ResizeObserver>, WebHostError> {
-    let last: Rc<Cell<Option<(u32, u32, u64)>>> = Rc::new(Cell::new(None));
 
     let q1 = q.clone();
     let wake1 = wake.clone();
     let canvas1 = canvas.clone();
-    let last1 = Rc::clone(&last);
+    let last1 = Rc::clone(last);
     let on_window = Closure::wrap(Box::new(move |_raw: Event| {
-        maybe_resize(&canvas1, &last1, &q1, &wake1);
+        if enqueue_resize(&canvas1, &last1, &q1, device_pixel_ratio()) {
+            wake1.request();
+        }
     }) as Box<dyn FnMut(Event)>);
     listen(window_target, "resize", &on_window, true)?;
     out.push(on_window);
@@ -600,10 +607,12 @@ fn install_resize(
     let q2 = q.clone();
     let wake2 = wake.clone();
     let canvas2 = canvas.clone();
-    let last2 = Rc::clone(&last);
+    let last2 = Rc::clone(last);
     let cb = Closure::wrap(Box::new(
         move |_entries: js_sys::Array, _obs: web_sys::ResizeObserver| {
-            maybe_resize(&canvas2, &last2, &q2, &wake2);
+            if enqueue_resize(&canvas2, &last2, &q2, device_pixel_ratio()) {
+                wake2.request();
+            }
         },
     )
         as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
@@ -701,41 +710,101 @@ fn install_insets(
     let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(first.unchecked_ref(), 0);
 }
 
-fn maybe_resize(
-    canvas: &HtmlCanvasElement,
-    last: &Cell<Option<(u32, u32, u64)>>,
-    q: &Queue,
-    wake: &RafWake,
-) {
+fn enqueue_resize(canvas: &HtmlCanvasElement, last: &LastSize, q: &Queue, dpr: f64) -> bool {
     if q.window().is_none() {
-        return;
+        return false;
     }
-    let (size, dpr) = physical_size(
-        canvas.client_width(),
-        canvas.client_height(),
-        device_pixel_ratio(),
-    );
+    let (size, dpr) = physical_size(canvas.client_width(), canvas.client_height(), dpr);
     let key = (size.width, size.height, dpr.to_bits());
     if last.get() == Some(key) {
-        return;
+        return false;
     }
     last.set(Some(key));
     q.push_raw(InputEvent::Window(WindowInput::Resized { size, dpr }));
-    wake.request();
+    true
 }
 
 pub(super) fn device_pixel_ratio() -> f64 {
     web_sys::window()
         .map(|w| w.device_pixel_ratio())
+        .filter(|s| s.is_finite() && *s > 0.0)
         .unwrap_or(1.0)
 }
 
-fn install_theme_and_dpr(
+/// An exact resolution query only reports transitions into or out of
+/// that resolution. Replace it on every scale change. Some browser hosts
+/// change devicePixelRatio silently, even with a ResizeObserver installed.
+pub(super) struct ScaleWatch {
+    window: web_sys::Window,
+    current: Rc<Cell<f64>>,
+    last: LastSize,
+    query: Option<web_sys::MediaQueryList>,
+    notify: Closure<dyn FnMut()>,
+    timer: Option<i32>,
+}
+
+impl ScaleWatch {
+    fn new(window: web_sys::Window, wake: RafWake, last: LastSize) -> Self {
+        let current = Rc::new(Cell::new(device_pixel_ratio()));
+        let seen = current.clone();
+        let notify = Closure::wrap(Box::new(move || {
+            // Idle fallback reads only the scale. Never touch layout, queue
+            // an event or request a frame while the scale is unchanged.
+            if device_pixel_ratio() != seen.get() {
+                wake.request();
+            }
+        }) as Box<dyn FnMut()>);
+        let timer = window.set_interval_with_callback_and_timeout_and_arguments_0(
+            notify.as_ref().unchecked_ref(), 250,
+        ).ok();
+        let mut watch = Self { window, current, last, query: None, notify, timer };
+        watch.arm();
+        watch
+    }
+
+    fn detach(&mut self) {
+        if let Some(query) = self.query.take() {
+            let _ = query.remove_event_listener_with_callback("change", self.notify.as_ref().unchecked_ref());
+        }
+    }
+
+    fn arm(&mut self) {
+        self.detach();
+        let query = format!("(resolution: {}dppx)", self.current.get());
+        if let Some(media) = match_media(&self.window, &query) {
+            if media.add_event_listener_with_callback("change", self.notify.as_ref().unchecked_ref()).is_ok() {
+                self.query = Some(media);
+            }
+        }
+    }
+
+    /// Check before input and DevControl, even when another event woke us
+    /// before the media callback. Share the size key with both resize sources.
+    pub(super) fn sync(&mut self, canvas: &HtmlCanvasElement, q: &Queue, dpr: f64) {
+        let changed = self.current.replace(dpr) != dpr;
+        if changed {
+            self.arm();
+        }
+        if changed || self.last.get().is_some_and(|(_, _, bits)| bits != dpr.to_bits()) {
+            enqueue_resize(canvas, &self.last, q, dpr);
+        }
+    }
+}
+
+impl Drop for ScaleWatch {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            self.window.clear_interval_with_handle(timer);
+        }
+        self.detach();
+    }
+}
+
+fn install_theme(
     window: &web_sys::Window,
     q: &Queue,
     wake: &RafWake,
     out: &mut Vec<Closure<dyn FnMut(Event)>>,
-    canvas: &HtmlCanvasElement,
 ) -> Result<Vec<web_sys::MediaQueryList>, WebHostError> {
     let mut held = Vec::new();
     if let Some(mql) = match_media(window, "(prefers-color-scheme: dark)") {
@@ -764,20 +833,6 @@ fn install_theme_and_dpr(
                 .is_some_and(|m| m.matches());
             q.push_raw(InputEvent::Window(WindowInput::ReducedMotion { reduced }));
             wake.request();
-        }) as Box<dyn FnMut(Event)>);
-        listen(mql.unchecked_ref(), "change", &closure, true)?;
-        out.push(closure);
-        held.push(mql);
-    }
-    let dpr = device_pixel_ratio();
-    let query = format!("(resolution: {dpr}dppx)");
-    if let Some(mql) = match_media(window, &query) {
-        let q = q.clone();
-        let wake = wake.clone();
-        let canvas = canvas.clone();
-        let last = Rc::new(Cell::new(None));
-        let closure = Closure::wrap(Box::new(move |_raw: Event| {
-            maybe_resize(&canvas, &last, &q, &wake);
         }) as Box<dyn FnMut(Event)>);
         listen(mql.unchecked_ref(), "change", &closure, true)?;
         out.push(closure);

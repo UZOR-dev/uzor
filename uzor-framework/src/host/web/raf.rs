@@ -63,7 +63,7 @@ struct RafDriver<S: Spec, A: App<Spec = S>> {
     /// The `?dev=1` bridge (feature `dev-control`).
     #[cfg(feature = "dev-control")]
     dev: Option<super::dev_bridge::Bridge>,
-    _listeners: Option<listeners::Listeners>,
+    listeners: Option<listeners::Listeners>,
 }
 
 /// Options for [`run_web_with`].
@@ -196,7 +196,7 @@ where
         aria,
         #[cfg(feature = "dev-control")]
         dev: None,
-        _listeners: None,
+        listeners: None,
     }));
 
     {
@@ -253,7 +253,7 @@ where
     }
 
     let listeners = listeners::install(&canvas, queue, wake, opts.reserved_shortcuts).map_err(FrameworkError::from)?;
-    driver.borrow_mut()._listeners = Some(listeners);
+    driver.borrow_mut().listeners = Some(listeners);
     driver.borrow_mut().ensure_scheduled();
     Ok(())
 }
@@ -274,6 +274,10 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
             return;
         }
         self.in_frame.store(true, Ordering::Release);
+        let dpr = device_pixel_ratio();
+        if let Some(scale) = self.listeners.as_mut().and_then(|l| l.scale.as_mut()) {
+            scale.sync(&self.canvas, &self.queue, dpr);
+        }
         let now = if now_ms.is_finite() {
             Seconds(now_ms / 1000.0)
         } else {
@@ -317,7 +321,7 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
         #[cfg(feature = "dev-control")]
         let dev_busy = match self.dev.as_mut() {
             Some(b) => {
-                b.answer(&mut self.runtime, device_pixel_ratio());
+                b.answer(&mut self.runtime, dpr);
                 b.poll();
                 b.busy()
             }
@@ -563,6 +567,9 @@ impl<S: Spec, A: App<Spec = S>> RafDriver<S, A> {
     fn stop(&mut self) {
         self.stopped = true;
         self.disarm();
+        if let Some(listeners) = self.listeners.as_mut() {
+            listeners.scale = None;
+        }
     }
 
     fn cancel_raf(&mut self) {
