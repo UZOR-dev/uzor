@@ -10,11 +10,11 @@ No sample library, camera, media files or network connection are required.
 | [DEEP-50](deep-50.json) | Rally house | 125 | Analog | Optical |
 | [ION-54](ion-54.json) | Phase acid | 135 | FM | FET |
 
-Run these commands from Flint with the installed development executable
+Run these commands from the workspace root with the installed development executable
 and a fresh output directory for each export.
 
 ~~~powershell
-$studio = './bin\uzor-studio-dev.exe'
+$studio = Join-Path $env:UZOR_BIN 'uzor-studio-dev.exe'
 $base = 'uzor/uzor-examples/src/studio/presets/live'
 & $studio --score "$base/prism-64.json" --dev
 & $studio --score "$base/prism-64.json" --feed stage --movie runtime/promo/prism-film 0 720
@@ -55,7 +55,7 @@ the project on the machine with the analog kit and optical compressor.
 Gesture timing depends on the host. Use the beat schedule for precise cuts.
 
 ~~~powershell
-$dev = './bin\uzor-dev-dev.exe'
+$dev = Join-Path $env:UZOR_BIN 'uzor-dev-dev.exe'
 $bind = @('--app','uzor-studio','--pid',"$studioPid")
 & $dev @bind replay uzor/uzor-examples/src/studio/presets/live/flyby.jsonl
 & $dev @bind studio-live

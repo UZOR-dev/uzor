@@ -14,8 +14,6 @@
 //!       a second door into on-screen state (the old layout façade / framework::* paths).
 //!
 //! Module roles: types | engine/* | kernel | handle | runtime (shell) | host/* (shell).
-//! Gate: CICD/uzor/scripts/gate-next.sh --crates uzor-framework  (release profile; never
-//!       --workspace --all-targets).  Bans F1-F10 live in CICD/uzor/scripts/forbidden-deps.toml.
 //! ```
 //!
 //! ## Status

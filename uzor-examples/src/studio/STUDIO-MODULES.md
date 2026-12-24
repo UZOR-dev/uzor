@@ -20,11 +20,11 @@ analysis revisions and jobs can use Tesserax. An offline review requires no daem
 
 ## Inspect an input
 
-From the Flint root, use a fresh destination on the media drive for each scan.
+From the workspace root, use a fresh destination on the media drive for each scan.
 
 ~~~powershell
-python -B -P cicd/uzor/scripts/studio_inspect.py $source $speechDir --start 0 --duration 10 --lang ru
-python -B -P cicd/uzor/scripts/studio_inspect.py $source $musicDir --start 0 --duration 10 --mode music
+python -B -P $env:UZOR_INSPECT_LAUNCHER $source $speechDir --start 0 --duration 10 --lang ru
+python -B -P $env:UZOR_INSPECT_LAUNCHER $source $musicDir --start 0 --duration 10 --mode music
 ~~~
 
 The workstation launcher supplies the local Vosk model for Russian or English

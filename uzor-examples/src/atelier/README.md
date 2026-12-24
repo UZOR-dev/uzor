@@ -16,11 +16,11 @@ The [allocation](../../../uzor-office/src/allocation.rs) and [flow](../../../uzo
 From the workspace, run one build at a time. On a standalone checkout use the equivalent Cargo arguments after the runner separator. The native binary accepts `poster` or `budget`. Use the wasm-bindgen version matching the workspace lockfile. Set `$wasm` to the release example `atelier_web.wasm` and `$out` to a local staging directory. The shared packer still uses the binding name `garden`. Its page argument selects the Rust entry point. The browser only needs WebAssembly and gzip DecompressionStream.
 
 ```powershell
-python ../cicd/cargo.py uzor test -- test --offline -p uzor-office --features figures
-python ../cicd/cargo.py uzor test -- test --offline -p uzor-framework --lib
-python ../cicd/cargo.py uzor test -- test --offline -p uzor-examples --lib --features office
-python ../cicd/cargo.py uzor dev -- build --offline -p uzor-examples --bin atelier --features native,office
-python ../cicd/cargo.py uzor release -- build --offline --release --target wasm32-unknown-unknown -p uzor-examples --example atelier_web --features office-web
+cargo test --offline -p uzor-office --features figures
+cargo test --offline -p uzor-framework --lib
+cargo test --offline -p uzor-examples --lib --features office
+cargo build --offline -p uzor-examples --bin atelier --features native,office
+cargo build --offline --release --target wasm32-unknown-unknown -p uzor-examples --example atelier_web --features office-web
 wasm-bindgen $wasm --target web --no-typescript --out-dir "$out/bind" --out-name garden
 python uzor-examples/src/live_spread/pack.py "$out/bind" "$out/poster.html" --page poster
 python uzor-examples/src/live_spread/pack.py "$out/bind" "$out/budget.html" --page budget

@@ -36,7 +36,7 @@ Uzor Dev, the native take recorder, isolated tracks and storyboard export.
 | Short scores, sets and proof pairs | `composer/miniatures.rs`, `cards.rs`, `daylight.rs`, `midnight.rs`, `delivery.rs`, `proofs.py` |
 | Reference bindings, creation and offline catalogue | `presets/venues/`, `venues.py`, `catalogue.py`, `pack.py`, `venues.html` |
 
-On Flint, use the captain's Cargo runner, lanes and materialized run copy.
+Use the following features for the native and WebAssembly builds.
 Native executable features are `native,studio-urx` on `uzor-examples`, binary
 `uzor-studio`. The portable build uses `studio-web`, example `studio_web`.
 The WebAssembly forge uses software rendering. A native URX error falls back to
@@ -93,11 +93,7 @@ monitor can differ. The app ID is `uzor-studio`.
 
 ## Evidence and coverage
 
-On this workstation the research root is
-`docs/plans/uzor-toolkit`. See `studio-content/REMOTE-STORYBOARD.md`,
-`studio-search/packs/S*.json`, and the corresponding frames and plates.
-Media, large outputs and review files belong under
-`./media`. Outside Flint use explicit paths.
+Keep reference material, media, large outputs and review files outside the source tree. Use explicit paths.
 
 * Read the style, music source, relation and edit window. A genre statistic
   and a measured pulse in a short reference are different observations.

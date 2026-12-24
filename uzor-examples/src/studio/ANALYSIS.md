@@ -6,7 +6,7 @@ PowerShell, `$inputFile` is a local audio or video path and `$root` is an
 existing output directory.
 
 ~~~powershell
-$studio = './bin\uzor-studio-dev.exe'
+$studio = Join-Path $env:UZOR_BIN 'uzor-studio-dev.exe'
 $session = Join-Path $root 'Analysis'
 & $studio --analyze $session $inputFile
 & $studio --project $session --feed desk/analysis --library $root --dev --headless

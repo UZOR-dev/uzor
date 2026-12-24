@@ -1,0 +1,392 @@
+{
+  "version": 1,
+  "cases": [
+    {"name":"Перенос виджета","template":"thread","viewport":[1026,944],
+     "steps": [
+       {"id":"Чат", "checks": [
+         {"in":"seams","by":{"path":1},"label":"Ширина линии","at":"/paint_px","is":1},
+         {"in":"seams","by":{"path":1},"label":"Зазор","at":"/gap","is":1},
+         {"in":"seams","by":{"path":1},"label":"Зона перетаскивания","at":"/hit_px","is":12},
+         {"in":"panels","by":{"id":1},"label":"Путь к чату","at":"/parents","is":[1,2]},
+         {"in":"panels","by":{"id":2},"label":"Вложенность материалов","at":"/depth","is":1},
+         {"in":"text","by":{"text":"Производительность"},"label":"Шрифт заголовка","at":"/font","is":"bold 16px Inter"},
+         {"in":"text","by":{"text":"Производительность"},"label":"Без обрезки справа","at":"/clip_x","is":0},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/grip"},"label":"Ручка виджета доступна целиком","at":"/visible_fraction","is":1}
+       ]},
+       {"id":"Размер кадра","action":"tap","target":"bs/work/panel/thread/period", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Изменение размера кадра","at":"/thread/model/period","is":1}
+       ]},
+       {"id":"Захват · сайдбар","action":"grab","target":"bs/work/panel/thread/grip", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"}
+       ]},
+       {"id":"Фантом · сайдбар","action":"move","drop":"side", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"},
+         {"label":"Цель переноса","at":"/thread/target","is":"side"}
+       ]},
+       {"id":"Перенос · сайдбар","action":"release","drop":"side", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Новое место","at":"/thread/model/place","is":"side"},
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null}
+       ]},
+       {"id":"Показатель","action":"tap","target":"bs/work/panel/thread/metric", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Смена показателя из сайдбара","at":"/thread/model/metric","is":1}
+       ]},
+       {"id":"Захват · док","action":"grab","target":"bs/work/panel/thread/grip", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"}
+       ]},
+       {"id":"Фантом · док","action":"move","drop":"dock", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"},
+         {"label":"Цель переноса","at":"/thread/target","is":"dock"}
+       ]},
+       {"id":"Перенос · док","action":"release","drop":"dock", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Новое место","at":"/thread/model/place","is":"dock"},
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null},
+         {"in":"panels","by":{"id":3},"label":"Путь к виджету в доке","at":"/parents","is":[1,2]},
+         {"in":"panels","by":{"id":3},"label":"Путь в дереве","at":"/path","is":5}
+       ]},
+       {"id":"Захват · окно","action":"grab","target":"bs/work/panel/thread/grip", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"}
+       ]},
+       {"id":"Фантом · окно","action":"move","drop":"window", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"},
+         {"label":"Цель переноса","at":"/thread/target","is":"window"}
+       ]},
+       {"id":"Перенос · окно","action":"release","drop":"window", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Новое место","at":"/thread/model/place","is":"window"},
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null},
+         {"label":"Открыто второе окно","at":"/windows","is":[1,2]},
+         {"label":"Отсоединение","at":"/thread/detached","is":true}
+       ]},
+       {"id":"Изменение в окне","action":"tap","child":true,"target":"bs/work/panel/thread/period", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Ввод во втором окне","at":"/child","is":true},
+         {"label":"Период обновился","at":"/thread/model/period","is":2}
+       ]},
+       {"id":"Захват · текст","action":"grab","child":true,"target":"bs/work/panel/thread/grip", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"}
+       ]},
+       {"id":"Фантом · текст","action":"move","child":true,"drop":"text", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Захвачен виджет","at":"/pointer/capture","is":"bs/work/panel/thread/grip"},
+         {"label":"Курсор при переносе","at":"/pointer/cursor","is":"grabbing"},
+         {"label":"Цель переноса","at":"/thread/target","is":"text"}
+       ]},
+       {"id":"Перенос · текст","action":"release","child":true,"drop":"text", "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Новое место","at":"/thread/model/place","is":"text"},
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null}
+       ]},
+       {"id":"Возврат и закрытие окна","wait_ms":500, "checks": [
+         {"label":"Тот же виджет","at":"/thread/model/widget","is":3},
+         {"label":"Исходное место","at":"/thread/model/place","is":"text"},
+         {"label":"Сохранён размер","at":"/thread/model/period","is":2},
+         {"label":"Сохранён показатель","at":"/thread/model/metric","is":1},
+         {"label":"Ручка окна освобождена","at":"/thread/child","is":null},
+         {"label":"Осталось главное окно","at":"/windows","is":[1]},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/grip"},"label":"Одна ручка виджета","at":"","is":1,"count":true}
+       ]}
+     ]},
+    {"name":"Стык · линия 1 px","template":"thin","viewport":[1200,820],
+     "steps": [
+       {"id":"В покое", "checks": [
+         {"in":"seams","by":{"path":1},"label":"Видимая линия","at":"/paint_px","is":1},
+         {"in":"seams","by":{"path":1},"label":"Зазор","at":"/gap","is":1},
+         {"in":"seams","by":{"path":1},"label":"Захват","at":"/hit_px","is":12}
+       ]},
+       {"id":"Наведение","action":"hover","target":"bs/work/canvas/split/1", "checks": [
+         {"label":"Курсор изменения ширины","at":"/pointer/cursor","is":"ew-resize"},
+         {"in":"seams","by":{"path":1},"label":"Толщина при наведении","at":"/paint_px","is":3}
+       ]},
+       {"id":"Начало захвата","action":"grab","target":"bs/work/canvas/split/1", "checks": [
+         {"label":"Захвачен стык","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"К краю","action":"move","point":[3,400], "checks": [
+         {"label":"Удержание за пределами стыка","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"Свёрнуто","action":"release","point":[3,400], "checks": [
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null},
+         {"in":"seams","by":{"path":1},"label":"Панель свёрнута","at":"/mode","is":"collapsed"},
+         {"in":"seams","by":{"path":1},"label":"Захват у края сохранён","at":"/hit_px","is":12}
+       ]},
+       {"id":"Повторный захват","action":"grab","target":"bs/work/canvas/split/1", "checks": [
+         {"label":"Повторный захват от края","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"От края","action":"move","point":[250,400], "checks": [
+         {"label":"Раскрытие в процессе","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"Открыто","action":"release","point":[250,400], "checks": [
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null},
+         {"in":"seams","by":{"path":1},"label":"Панель закреплена","at":"/mode","is":"pinned"},
+         {"in":"seams","by":{"path":1},"label":"Панель видна","at":"/open","is":true},
+         {"label":"Новая доля","at":"/canvas/model/root/percent","is":21}
+       ]}
+     ]},
+    {"name":"Стык · без зазора","template":"flush","viewport":[1200,820],
+     "steps": [
+       {"id":"В покое", "checks": [
+         {"in":"seams","by":{"path":1},"label":"Видимая линия","at":"/paint_px","is":0},
+         {"in":"seams","by":{"path":1},"label":"Зазор","at":"/gap","is":0},
+         {"in":"seams","by":{"path":1},"label":"Захват","at":"/hit_px","is":12}
+       ]},
+       {"id":"Наведение","action":"hover","target":"bs/work/canvas/split/1", "checks": [
+         {"label":"Курсор изменения ширины","at":"/pointer/cursor","is":"ew-resize"},
+         {"in":"seams","by":{"path":1},"label":"Толщина при наведении","at":"/paint_px","is":3}
+       ]},
+       {"id":"Начало захвата","action":"grab","target":"bs/work/canvas/split/1", "checks": [
+         {"label":"Захвачен стык","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"К краю","action":"move","point":[3,400], "checks": [
+         {"label":"Удержание за пределами стыка","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"Свёрнуто","action":"release","point":[3,400], "checks": [
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null},
+         {"in":"seams","by":{"path":1},"label":"Панель свёрнута","at":"/mode","is":"collapsed"},
+         {"in":"seams","by":{"path":1},"label":"Захват у края сохранён","at":"/hit_px","is":12}
+       ]},
+       {"id":"Повторный захват","action":"grab","target":"bs/work/canvas/split/1", "checks": [
+         {"label":"Повторный захват от края","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"От края","action":"move","point":[250,400], "checks": [
+         {"label":"Раскрытие в процессе","at":"/pointer/capture","is":"bs/work/canvas/split/1"}
+       ]},
+       {"id":"Открыто","action":"release","point":[250,400], "checks": [
+         {"label":"Захват отпущен","at":"/pointer/capture","is":null},
+         {"in":"seams","by":{"path":1},"label":"Панель закреплена","at":"/mode","is":"pinned"},
+         {"in":"seams","by":{"path":1},"label":"Панель видна","at":"/open","is":true},
+         {"label":"Новая доля","at":"/canvas/model/root/percent","is":21}
+       ]}
+     ]},
+    {"name":"Телефон · боковая панель","template":"thread-phone","viewport":[390,844],
+     "steps": [
+       {"id":"Сообщение", "checks": [
+         {"label":"Мобильный режим","at":"/thread/model/mobile","is":true},
+         {"label":"Нижняя шторка","at":"/thread/model/sheet","is":false},
+         {"in":"panels","by":{"id":2},"label":"Скрытые материалы","at":"","is":0,"count":true}
+       ]},
+       {"id":"Материалы","action":"tap","target":"bs/work/panel/thread/panel", "checks": [
+         {"in":"panels","by":{"id":2},"label":"Область материалов","at":"/rect","is":[39,0,351,844]},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/dismiss"},"label":"Возврат по фону","at":"","is":1,"count":true}
+       ]},
+       {"id":"Закрытие по фону","action":"tap","target":"bs/work/panel/thread/dismiss", "checks": [
+         {"in":"panels","by":{"id":2},"label":"Материалы закрыты","at":"","is":0,"count":true},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/grip"},"label":"Виджет снова доступен","at":"","is":1,"count":true}
+       ]}
+     ]},
+    {"name":"Телефон · нижняя шторка","template":"thread-sheet","viewport":[390,844],
+     "steps": [
+       {"id":"Сообщение", "checks": [
+         {"label":"Мобильный режим","at":"/thread/model/mobile","is":true},
+         {"label":"Нижняя шторка","at":"/thread/model/sheet","is":true},
+         {"in":"panels","by":{"id":2},"label":"Скрытые материалы","at":"","is":0,"count":true}
+       ]},
+       {"id":"Материалы","action":"tap","target":"bs/work/panel/thread/panel", "checks": [
+         {"in":"panels","by":{"id":2},"label":"Область материалов","at":"/rect","is":[0,244,390,600]},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/dismiss"},"label":"Возврат по фону","at":"","is":1,"count":true}
+       ]},
+       {"id":"Закрытие по фону","action":"tap","target":"bs/work/panel/thread/dismiss", "checks": [
+         {"in":"panels","by":{"id":2},"label":"Материалы закрыты","at":"","is":0,"count":true},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/grip"},"label":"Виджет снова доступен","at":"","is":1,"count":true}
+       ]}
+     ]},
+    {"name":"Мастерская","template":"queue","editor":true,"viewport":[1200,820],
+     "steps": [
+       {"id":"Открыто","action":"tap","target":"bs/work/style", "checks": [
+         {"label":"Состояние настроек","at":"/state/work/overlay","is":"Style"},
+         {"label":"Режим измерений","at":"/overlay","is":false}
+       ]},
+       {"id":"Закрытие по фону","action":"tap","target":"bs/work/dismiss/1", "checks": [
+         {"label":"Состояние настроек","at":"/state/work/overlay","is":"None"},
+         {"label":"Режим измерений","at":"/overlay","is":false}
+       ]},
+       {"id":"Разбор","action":"tap","target":"bs/work/review", "checks": [
+         {"label":"Состояние настроек","at":"/state/work/overlay","is":"Breakdown"},
+         {"label":"Режим измерений","at":"/overlay","is":false}
+       ]},
+       {"id":"Измерения","action":"tap","target":"bs/work/measure", "checks": [
+         {"label":"Состояние настроек","at":"/state/work/overlay","is":"None"},
+         {"label":"Режим измерений","at":"/overlay","is":true}
+       ]}
+     ]},
+    {"name":"Таблица и иллюстрация","template":"thread-report","viewport":[755,648],
+     "steps": [
+       {"id":"Миниатюра", "checks": [
+         {"in":"targets","by":{"id":"bs/work/panel/thread/preview"},"label":"Размер и положение на исходнике","at":"/rect","is":[26,164,234,158],"tolerance":1},
+         {"label":"Просмотр листа","at":"/thread/preview","is":false}
+       ]},
+       {"id":"Раскрыть","action":"tap","target":"bs/work/panel/thread/preview", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true}
+       ]},
+       {"id":"Закрыть по фону","action":"tap","target":"bs/work/panel/thread/dismiss", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":false},
+         {"label":"Позиция в сообщении","at":"/thread/scroll","is":0},
+         {"label":"Указатель отпущен","at":"/pointer/capture","is":null}
+       ]}
+     ]},
+    {"name":"Просмотр отчёта","template":"thread-report","viewport":[1259,925],
+     "steps": [
+       {"id":"Общий лист","action":"tap","target":"bs/work/panel/thread/preview", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true},
+         {"label":"Поля и размер листа","at":"/thread/sheet_bounds","is":[51,60,1160,784],"tolerance":1},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/preview"},"at":"","absent":true,"label":"Прежняя миниатюра недоступна"},
+         {"in":"text","by":{"text":"Как передаётся движение?","scope":"sheet"},"label":"Кегль заголовка","at":"/px","is":34},
+         {"in":"text","by":{"scope":"thumbnail","text":"Как передаётся движение?"},"label":"Кегль на миниатюре","at":"/px","is":6.86,"tolerance":0.02}
+       ]},
+       {"id":"Диаграмма крупно","action":"tap","target":"bs/work/panel/thread/section/1", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true},
+         {"label":"Выбран векторный фрагмент","at":"/thread/section","is":1}
+       ]},
+       {"id":"Весь лист","action":"tap","target":"bs/work/panel/thread/fit", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true},
+         {"label":"Общий масштаб","at":"/thread/section","is":null}
+       ]},
+       {"id":"Закрыть по фону","action":"tap","target":"bs/work/panel/thread/dismiss", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":false},
+         {"label":"Позиция в сообщении","at":"/thread/scroll","is":0},
+         {"label":"Указатель отпущен","at":"/pointer/capture","is":null}
+       ]}
+     ]},
+    {"name":"Раскадровка в сообщении","template":"thread-board","viewport":[744,953],
+     "steps": [
+       {"id":"Текст и ссылки", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":false},
+         {"in":"targets","by":{"id":"bs/work/panel/thread/preview"},"label":"Область шести кадров","at":"/rect","is":[21,162,180,159],"tolerance":1}
+       ]},
+       {"id":"Лист целиком","action":"tap","target":"bs/work/panel/thread/preview", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true}
+       ]},
+       {"id":"Шестой кадр","action":"tap","target":"bs/work/panel/thread/section/5", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true},
+         {"label":"Выбран последний кадр","at":"/thread/section","is":5}
+       ]},
+       {"id":"Закрыть по фону","action":"tap","target":"bs/work/panel/thread/dismiss", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":false},
+         {"label":"Позиция в сообщении","at":"/thread/scroll","is":0},
+         {"label":"Указатель отпущен","at":"/pointer/capture","is":null}
+       ]},
+       {"id":"Переход по ссылке","action":"tap","target":"bs/work/panel/thread/section/0", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true},
+         {"label":"Первый кадр","at":"/thread/section","is":0}
+       ]},
+       {"id":"Возврат к тексту","action":"tap","target":"bs/work/panel/thread/dismiss", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":false},
+         {"label":"Позиция в сообщении","at":"/thread/scroll","is":0},
+         {"label":"Указатель отпущен","at":"/pointer/capture","is":null}
+       ]}
+     ]},
+    {"name":"Телефон · вложение","template":"thread-board","viewport":[390,844],
+     "steps": [
+       {"id":"Коснуться миниатюры","action":"tap","target":"bs/work/panel/thread/preview", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":true},
+         {"label":"Лист помещается по ширине","at":"/thread/sheet_bounds/2","is":366,"tolerance":0.01}
+       ]},
+       {"id":"Закрыть","action":"tap","target":"bs/work/panel/thread/close", "checks": [
+         {"label":"Просмотр листа","at":"/thread/preview","is":false},
+         {"label":"Позиция в сообщении","at":"/thread/scroll","is":0},
+         {"label":"Указатель отпущен","at":"/pointer/capture","is":null}
+       ]}
+     ]},
+    {"name":"Проигрыватель событий","template":"thread-feed","viewport":[732,674],
+     "steps": [
+       {"id":"Шаг 37", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":37},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Ось ползунка","at":"/thread/feed/track","is":[40,313,656,32],"tolerance":1},
+         {"label":"Стрелка вперёд отключена","in":"targets","by":{"id":"bs/work/panel/thread/next"},"at":"","absent":true},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[696,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 1","action":"tap","target":"bs/work/panel/thread/playback", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":1},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Шаг назад отключён","in":"targets","by":{"id":"bs/work/panel/thread/previous"},"at":"","absent":true},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[40,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 2","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":2},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[58,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 9","wait_ms":7660, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":9},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[186,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 10","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":10},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[204,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 11","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":11},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,157],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[222,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 12","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":12},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[240,329],"tolerance":1}
+       ]},
+       {"id":"Шаг 13","wait_ms":1060, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":true},
+         {"label":"Область ответа","at":"/thread/feed/response","is":[30,388,676,116],"tolerance":1},
+         {"label":"Центр ползунка в записи","at":"/thread/feed/knob","is":[259,329],"tolerance":1}
+       ]},
+       {"id":"Остановить","action":"tap","target":"bs/work/panel/thread/playback", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"Через две секунды","wait_ms":2000, "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"На шаг назад","action":"tap","target":"bs/work/panel/thread/previous", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":12},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"На шаг вперёд","action":"tap","target":"bs/work/panel/thread/next", "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":13},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"Захват ползунка","action":"grab","target":"bs/work/panel/thread/timeline", "checks": [
+         {"label":"Захват","at":"/pointer/capture","is":"bs/work/panel/thread/timeline"}
+       ]},
+       {"id":"Шаг 11 по координате","action":"move","point":[222,329], "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":11},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false}
+       ]},
+       {"id":"Отпустить","action":"release","point":[222,329], "checks": [
+         {"label":"Шаг","at":"/thread/feed/step","is":11},
+         {"label":"Воспроизведение","at":"/thread/feed/playing","is":false},
+         {"label":"Захват снят","at":"/pointer/capture","is":null}
+       ]},
+       {"id":"Сведения","action":"tap","target":"bs/work/panel/thread/info", "checks": [
+         {"label":"Открыта строка настроек","at":"/thread/feed/info","is":true}
+       ]}
+     ]}
+  ]
+}

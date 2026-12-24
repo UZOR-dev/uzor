@@ -49,16 +49,16 @@ The [native binary](../bin/uzor_studio.rs) selects local assets and destinations
 
 ## Run
 
-Build the example with the `native,studio` features. Use Flint's lane runner on workspace. Materialize the development binaries through binstore before running them. The optional CLI and review example are separate programs.
+Build from the workspace root. Set `UZOR_BIN` to your installed binaries. The CLI and the optional external review program are separate builds.
 
 ```powershell
-python cicd/cargo.py uzor dev -- build --locked -p uzor-examples --features native,studio --bin uzor-studio
-python cicd/cargo.py uzor dev -- build --locked -p uzor-devtools --bin uzor-dev
-python cicd/cargo.py tesserax dev -- build --locked -p tesserax-framework --example render_job
+cargo build --locked -p uzor-examples --features native,studio --bin uzor-studio
+cargo build --locked -p uzor-devtools --bin uzor-dev
+# Supply the external render_job program separately for review.
 
-$studio = "./bin\uzor-studio-dev.exe"
-$client = "./bin\uzor-dev-dev.exe"
-$verify = "./bin\render_job-dev.exe"
+$studio = Join-Path $env:UZOR_BIN 'uzor-studio-dev.exe'
+$client = Join-Path $env:UZOR_BIN 'uzor-dev-dev.exe'
+$verify = Join-Path $env:UZOR_BIN 'render_job-dev.exe'
 $root = (New-Item -ItemType Directory -Force runtime/promo/native).FullName
 & $studio --library $root
 ```

@@ -1,0 +1,17 @@
+[package]
+name = "uzor-boring-dig2"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keep the browser's native dependency graph out of the kit and WASM builds.
+[workspace]
+
+[dependencies]
+dig2browser = { path = "../../../../../../haddock/dig2browser", version = "0.5.6", default-features = false }
+serde_json = "1"
+url = "2"
+tokio = { version = "1", features = ["rt", "macros", "time", "process", "io-util", "io-std"] }
+
+[profile.dev]
+debug = 0

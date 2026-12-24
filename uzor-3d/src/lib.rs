@@ -3,7 +3,8 @@
 //! All axes point along +Z. Their centres are fixed in the XY plane until an
 //! explicit edit. Both gears in a pair have the same module and zero profile
 //! shift. A ratio is conditional on ideal engagement, even on a conflict row.
-//! There is no global motion solve, tooth contact, dynamics or print check.
+//! The nominal report excludes contact, dynamics and printability. Separate
+//! experiments carry their own input revision, assumptions and sampling domain.
 //!
 //! Construct an [Assembly] from a [Design]. Keep the [Report] or its [Revision]
 //! as the base for an edit. Treat deserialized reports as untrusted until
@@ -13,6 +14,18 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(feature = "gpu-proof")]
+pub mod capture;
+pub mod contact;
+#[cfg(feature = "controls")]
+pub mod controls;
+pub mod editor;
+pub mod motion;
+pub mod plate;
+pub mod rolling;
+#[cfg(feature = "urx")]
+pub mod urx;
 
 /// Stable namespace assigned by the caller. Local IDs are never array indices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -188,6 +201,20 @@ pub enum Error {
     RevisionOverflow,
     EmptyEdit,
     ReportMismatch,
+    MissingMesh(MeshId),
+    InvalidProfile(PartId),
+    InvalidExperiment,
+    InvalidMotion,
+    ConflictingMesh(MeshId),
+    InconsistentLoop(MeshId),
+    UnreachableLinkage(OccurrenceId),
+    UnresolvedStep(u32),
+    InitialInterference { mesh: MeshId, teeth: [u32; 2], depth_mm: f64 },
+    ExcessPenetration { step: u32, mesh: MeshId, teeth: [u32; 2], depth_mm: f64 },
+    ContactNotConverged { step: u32, residual: f64 },
+    InvalidProjection,
+    NothingToUndo,
+    AmbiguousAxis(OccurrenceId),
 }
 
 /// Validated current state. Only construction and an atomic edit can replace it.
@@ -201,6 +228,29 @@ impl Assembly {
 
     pub fn report(&self) -> &Report {
         &self.0
+    }
+
+    pub fn revision(&self) -> &Revision {
+        &self.0.revision
+    }
+
+    pub fn axis(&self, id: OccurrenceId) -> Result<(&Occurrence, &SpurGear), Error> {
+        let d = &self.revision().design;
+        id.check_owner(d.assembly)?;
+        let i = d.occurrences.binary_search_by_key(&id, |o| o.id)
+            .map_err(|_| Error::MissingOccurrence(id))?;
+        let axis = &d.occurrences[i];
+        let j = d.parts.binary_search_by_key(&axis.part, |p| p.id)
+            .map_err(|_| Error::MissingPart(axis.part))?;
+        Ok((axis, &d.parts[j]))
+    }
+
+    pub fn mesh(&self, id: MeshId) -> Result<(&ExternalMesh, &MeshCheck), Error> {
+        let d = &self.revision().design;
+        id.check_owner(d.assembly)?;
+        let i = d.meshes.binary_search_by_key(&id, |m| m.id)
+            .map_err(|_| Error::MissingMesh(id))?;
+        Ok((&d.meshes[i], &self.0.checks[i]))
     }
 
     /// Compare all inputs, coverage, identities and measurements to the locally

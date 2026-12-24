@@ -11,12 +11,7 @@ selected output. The same action must work through the native gesture,
 a revision-checked command and a replay at a known project time.
 
 Use [Short cuts](presets/cuts/README.md) to reproduce the first four scenes.
-The local research workspace has the programme, package IDs and coverage
-register under `docs/plans/uzor-toolkit/` in Flint. Its entry points are
-`STUDIO-PROGRAM.md`, `STUDIO-COVERAGE.csv`, `studio-plan/PLAN.md`,
-`studio-content/index.html` and `studio-search/catalog.sqlite`. A standalone
-Studio checkout can compose and render the four main projects without this
-research tree. It needs the database to regenerate the research inventory.
+A standalone Studio checkout can compose and render the four main projects. Rebuilding the research inventory requires a separate set of source materials.
 
 ## Evidence and selection
 
@@ -88,8 +83,7 @@ Reserve authored status for an individually staged and reviewed sequence.
 Extend the editor recording in `capture.rs` and the named scene outputs in
 `deck.rs`. Today `--live-feed` emits raw RGBA to a reader. Screen and webcam
 ingest, a preview/programme switcher and encoded network delivery remain
-separate implementation milestones. See **Live production and staged
-broadcasts** in Flint's `docs/plans/uzor-toolkit/STUDIO-PROGRAM.md`.
+separate implementation milestones.
 
 1. Rehearse offline with `desk/ride/clean` in a simulated desktop, a staged
    webcam and a voice-driven avatar. Keep a second interactive ride view

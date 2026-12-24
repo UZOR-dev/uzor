@@ -14,9 +14,9 @@
 Use the repository's build runner where available. On a standalone checkout run the equivalent Cargo arguments after the runner separator `--`. The examples are outside the published packages.
 
 ```powershell
-python ../cicd/cargo.py uzor test -- test -p uzor-examples --lib --features office
-python ../cicd/cargo.py uzor dev -- build -p uzor-examples --bin live-spread --features native,office
-python ../cicd/cargo.py uzor release -- build --release --target wasm32-unknown-unknown -p uzor-examples --example live_spread_web --features office-web
+cargo test -p uzor-examples --lib --features office
+cargo build -p uzor-examples --bin live-spread --features native,office
+cargo build --release --target wasm32-unknown-unknown -p uzor-examples --example live_spread_web --features office-web
 ```
 
 Set `$wasm` to the example's `wasm32-unknown-unknown/release/examples/live_spread_web.wasm` in the release lane. Choose a separate output directory `$out`. Use the wasm-bindgen CLI matching this workspace's lockfile. The [packer](pack.py) needs Python 3 and the two unmodified fonts in this checkout. Only bindings, font loading and startup use JavaScript. The browser needs WebAssembly and gzip DecompressionStream.

@@ -53,6 +53,10 @@ impl Studio {
         let win=self.deck.window(self);
         let mut label=name.trim_start_matches("studio/").split('@').next().unwrap_or("").replace('/'," ");
         let (kind,cursor,value,input)=match a{
+            Sound(super::sound_desk::Knob::Seek)=>(K::Slider,C::ResizeHorizontal,json!(self.sample() as f64/self.length() as f64),"normalized 0..1"),
+            Sound(k) if k.slider()=>(K::Slider,C::ResizeHorizontal,k.value(&self.score),"normalized 0..1"),
+            Sound(k) if k.toggle()=>(K::Toggle,C::PointingHand,k.value(&self.score),"toggle | bool"),
+            Sound(k)=>(K::Button,C::PointingHand,k.value(&self.score),"press"),
             Fader(i)|Knob(i)=>(K::Slider,C::ResizeVertical,json!(shot.trims[i]),"gain:0..2"),
             Seek=>(K::Slider,C::ResizeHorizontal,json!(frame),"frame"),
             Clip(i)=>(K::Slider,C::ResizeHorizontal,json!(self.score["film"]["clips"][i]["span"]),"select | clip patch"),

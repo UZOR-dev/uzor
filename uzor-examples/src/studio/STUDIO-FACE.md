@@ -13,7 +13,7 @@ uzor-studio --project review/Project --feed desk/avatar/pair --movie pair 0 300
 uzor-studio --score review/Face/score.json --feed desk/avatar/scene --movie portrait 0 300
 ```
 
-All output directories must be new. For a service archive already recorded to a local window use `--inspect VOD_URL review --attach window.mov --origin ORIGINAL_SECONDS --start ABSOLUTE_SECONDS ...`. The start and origin use seconds on the same source clock. Online inspection requires explicit network permission. The optional Flint wrapper `cicd/uzor/scripts/studio_inspect.py` accepts `--face` to resolve the prepared model and scoped Python dependencies. Use `--lang en` or `--lang ru` with that wrapper for an optional local draft transcript. Recognition text does not drive phonemes.
+All output directories must be new. For a service archive already recorded to a local window use `--inspect VOD_URL review --attach window.mov --origin ORIGINAL_SECONDS --start ABSOLUTE_SECONDS ...`. The start and origin use seconds on the same source clock. Online inspection requires explicit network permission. The optional launcher `$env:UZOR_INSPECT_LAUNCHER` accepts `--face` to resolve the prepared model and scoped Python dependencies. Use `--lang en` or `--lang ru` with that wrapper for an optional local draft transcript. Recognition text does not drive phonemes.
 
 Use Python 3.11+ with NumPy and Pillow, FFmpeg and ffprobe. The optional face pass was exercised on Windows with Python 3.12 and MediaPipe 0.10.32, using the [float16 task bundle, version 1](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task). The native binary embeds the Python scripts. The model and runtime libraries are external. Inference is CPU video mode, one face per tile. The loader records the task SHA-256. Keep video, model weights, voice, landmarks, labels, output and generated scores in the local media library, outside Git.
 
@@ -48,7 +48,7 @@ Rows store lock (0 or 1), yaw, pitch, roll, lookX, lookY, smile, brow, blinkL, b
 
 ## Upper body, arms and articulated fingers
 
-Pass `--pose-model pose_landmarker_full.task --hand-model hand_landmarker.task` with `--face-model` for the whole upper-body pass. The Flint wrapper has a `--body` alias for all three models. Select a camera region wide enough for both wrists. Use an unmirrored tile with one performer. The analysis uses the same frames, crop, square padding and time origin as the face. The camera view in the report is a local reference input.
+Pass `--pose-model pose_landmarker_full.task --hand-model hand_landmarker.task` with `--face-model` for the whole upper-body pass. The optional launcher has a `--body` alias for all three models. Select a camera region wide enough for both wrists. Use an unmirrored tile with one performer. The analysis uses the same frames, crop, square padding and time origin as the face. The camera view in the report is a local reference input.
 
 ```powershell
 uzor-studio --inspect interview.mp4 review --start 10 --duration 10 --face-model face_landmarker.task --pose-model pose_landmarker_full.task --hand-model hand_landmarker.task --face-box 0,0,0.23,0.32

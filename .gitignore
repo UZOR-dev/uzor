@@ -62,3 +62,6 @@ screenshot*.webp
 *.actual.png
 /uzor-devtools/tools/capture-stage/*.exe
 /uzor-devtools/tools/capture-stage/*.obj
+
+# Supply local illustration packs to the example at runtime.
+/uzor-examples/examples/oasis_art/art/

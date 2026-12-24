@@ -51,7 +51,7 @@ impl Pocket {
         true
     }
 
-    fn draw(&self,d:&mut Surface<Action>,phone:bool) {
+    pub(crate) fn draw(&self,d:&mut Surface<Action>,phone:bool) {
         let (dark,ivory,mint)=("#132f31","#fbf6e5","#9cdbc4");
         let (x,y)=(29.,91.);
         d.rect("#e9e2d2",9.,12.,360.,494.,26.);

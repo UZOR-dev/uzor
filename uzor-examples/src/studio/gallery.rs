@@ -431,7 +431,7 @@ fn steps(d:&mut Canvas<'_>,s:&Studio,shot:&Shot){
 mod tests{
     use super::*;
     use serde_json::json;
-    use uzor_render_tiny_skia::TinySkiaCpuRenderContext;
+    use crate::studio::frame_output;
 
     #[test]
     fn nested_performance_panels_share_live_controls_and_seek_safe_art(){
@@ -444,9 +444,7 @@ mod tests{
         assert_eq!(hits.iter().filter(|(a,_)|matches!(a,Action::Pad(..))).count(),64);
         assert!(hits.iter().all(|(_,r)|r.x>=0.&&r.y>=0.&&r.right()<=1404.&&r.bottom()<=720.));
         let render=|s:&Studio,id|{
-            let mut c=TinySkiaCpuRenderContext::new(788,408,1.);
-            s.feed_draw(&mut c,id);
-            c.pixmap().data().to_vec()
+            frame_output::draw(788,408,|c|{s.feed_draw(c,id);}).unwrap().pixels().to_vec()
         };
         let before=s.mix.wave(0,24000);
         let color=render(&s,FIELD_ART);

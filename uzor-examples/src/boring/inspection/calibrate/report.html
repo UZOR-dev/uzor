@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Измерения интерфейса · Uzor Boring</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#212732;background:#fbfbfa;font:14px/1.45 'Segoe UI',sans-serif;--line:#dfe3e4;--ink:#15272d;--teal:#086756}
+h1,h2,p{margin:0}header,nav,.line,.row,footer{display:flex;align-items:center;gap:12px}header{padding:16px 23px;background:var(--ink);color:#e8f4f4}header b{font-size:18px}header span{color:#ade4d7}
+header a{color:#cdede9}.spacer{flex:1}a{color:var(--teal);text-underline-offset:3px}aside{width:242px;position:sticky;top:0;height:100vh;flex:none;border-right:1px solid var(--line);background:#f1f3f3;display:flex;flex-direction:column}
+main{display:flex}article{min-width:0;flex:1;padding:20px 2.4vw 40px}h1{font-size:25px;line-height:1.28;letter-spacing:-.03em}h2{font-size:15px}p,small,figcaption{color:#627079}small{font-size:12px}code{font:12px Consolas,monospace}
+input,button,select{font:inherit;color:inherit}button,select{cursor:pointer}button{border:none;background:none;border-radius:5px;text-align:left;padding:7px 11px}button:hover{background:#e2e8e8}button.on{color:white;background:var(--teal)}input,select{padding:8px 10px;border:1px solid #ccd3d5;border-radius:5px;background:white;min-width:0}input[type=range]{accent-color:#147461;padding:0;width:150px}
+#filters{display:grid;gap:6px;padding:13px;border-bottom:1px solid var(--line)}#list{overflow:auto;padding:6px}#list button{width:100%;display:block;padding:9px 10px;margin-bottom:2px}#list .on small{color:#cff4eb}#list b,#list small{display:block;word-break:break-word}#list .on i{border:1px solid #fff}
+i{border-radius:50%;height:8px;width:8px;display:inline-block;margin:1px 6px 1px 0;background:#98a3b2}.pass{background:#d6f1e7;color:#106240}.fail{background:#ffdfdb;color:#a93628}.incomplete{background:#ffedc8;color:#81560e}.observed{background:#e5e9f1;color:#566578}i.pass{background:#2baa78}i.fail{background:#e25e53}i.incomplete{background:#dd9e1a}i.observed{background:#8193a6}
+.badge{font-size:12px;font-weight:600;white-space:nowrap;border-radius:5px;padding:4px 8px}nav{gap:4px;flex-wrap:wrap;margin:15px 0 11px}nav button{font-size:13px;font-weight:600}nav button:disabled{opacity:.36;cursor:default}
+#stage{display:grid;gap:15px;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr))}#stage.single{grid-template-columns:1fr}figure{margin:0;min-width:0}figcaption{display:flex;justify-content:space-between;font-size:12px;margin:0 0 6px}
+.screen{background:#eceeed;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;min-height:100px;border:1px solid #c8cdd0;border-radius:7px;overflow:hidden;padding:7px}.view{min-width:0;max-width:100%;position:relative}.screen.zoom{overflow:auto;align-items:start;justify-items:start;max-height:80vh}.zoom .view{max-width:none}#related:empty{display:none}#co{min-height:15px}.view>img{width:100%;display:block}.view svg,.top{position:absolute;inset:0;width:100%;height:100%}.view svg{pointer-events:none}.top{pointer-events:none}
+#note{margin:11px 0;font-size:13px;white-space:pre-line}#tabs{border-top:1px solid var(--line);padding-top:12px;gap:4px}#details{max-height:450px;overflow:auto}#details button{width:100%;border-radius:0;border-bottom:1px solid var(--line)}.row{display:grid;grid-template-columns:minmax(160px,1.3fr) minmax(96px,1fr) minmax(115px,1fr) auto;overflow-wrap:anywhere;gap:9px;padding:9px 6px}.row:hover,.row.picked{background:#e4f0ef}.row b{font-weight:600}.row.head{position:sticky;top:0;z-index:2;background:#f0f3f3;font-size:12px;color:#58626c}
+footer{padding-top:13px;color:#657582;font-size:12px}#co{margin-top:5px;font:12px Consolas;color:#5a6674}#stats{font-size:13px}
+@media(max-width:850px){main{display:block}aside{position:static;width:auto;height:auto}#filters{grid-template-columns:1fr 1fr;padding:6px}#list{display:flex;height:88px}#list button{flex:none;width:195px;overflow:hidden}header{padding:13px;flex-wrap:wrap}#stage{grid-template-columns:1fr}.row{font-size:12px;grid-template-columns:1fr 1fr}.line{flex-wrap:wrap}.row.head{display:none}#tabs button{padding:5px}h1{font-size:20px}}
+</style>
+<header><b>Uzor Boring</b><span>Измерения</span><div class="spacer"></div><div id="stats"></div><a href="index.json">JSON</a></header>
+<main><aside><div id="filters"><input id="query" placeholder="Поиск по сценарию" aria-label="Поиск"><select id="filter" aria-label="Результат"><option value="">Все кадры</option><option value="fail">Расхождения</option><option value="incomplete">Нет данных</option><option value="pass">Проверены условия</option><option value="observed">Без условий</option><option value="warn">С замечаниями</option><option value="related">Повторы компоновки</option></select></div><div id="list"></div></aside>
+<article><div class="line"><h1 id="title"></h1><span id="badge"></span><span class="spacer"></span><a id="raw">Снимок данных</a></div>
+<nav id="modes"></nav><div id="stage"></div><div id="co"></div><p id="note"></p>
+<nav id="related"></nav><nav id="tabs"></nav><div id="details"></div>
+<footer>Ширина текста измерена движком. Высота рамки соответствует кеглю. Линии на исходнике определены по контрасту пикселей. Статус относится к заданным условиям.</footer>
+</article></main>
+<script type="application/json" id="data">@PAYLOAD@</script>
+<script>
+const $=i=>document.getElementById(i),{index:{frames,summary},metrics}=JSON.parse($('data').textContent)
+const labels={observed:'Наблюдение',pass:'Условия выполнены',fail:'Расхождение',incomplete:'Нет данных'}
+const el=(tag,txt,c)=>{const a=document.createElement(tag);if(txt!=null)a.textContent=txt;if(c)a.className=c;return a}
+const button=(txt,fn,on=false)=>{const a=el('button',txt,on?'on':'');a.onclick=fn;return a}
+const size=v=>v?.join(' × ')||'—',round=n=>typeof n==='number'?Math.round(n*100)/100:n
+const val=v=>v===undefined?'—':typeof v==='string'?v:Array.isArray(v)?v.map(round).join(' · '):typeof v==='number'?round(v):JSON.stringify(v)
+const box=r=>r?round(r[2])+' × '+round(r[3])+' px':'—'
+let pos=Number(location.hash.slice(1))||0,mode='pair',tab='checks',overlay='off',zoom=false
+if(!frames[pos])pos=0
+$('stats').textContent='Сценарии '+summary.cases+'   /   Кадры '+summary.frames+'   /   С исходником '+summary.references+'   /   Условия '+summary.checks+(summary.shared_layouts?'   /   Группы повторов '+summary.shared_layouts:'')
+function options(){
+  $('list').replaceChildren()
+  frames.forEach((f,i)=>{
+    const test=$('filter').value
+    if(test&&(test==='warn'?!f.warnings:test==='related'?!f.related?.length:test!==f.status))return
+    if(!(f.name+' '+f.id+' '+f.study+' '+f.template).toLowerCase().includes($('query').value.toLowerCase()))return
+    const a=button(null,()=>{pos=i;location.hash=String(i);show()},i===pos)
+    const t=el('b',f.name);t.prepend(el('i','',f.status));a.append(t,el('small',(i+1)+' · '+f.id));$('list').append(a)
+  })
+  const list=$('list'),active=list.querySelector('.on')
+  if(active){
+    list.scrollTop=Math.max(0,active.offsetTop-list.offsetTop-list.clientHeight/2)
+    if(list.scrollWidth>list.clientWidth)list.scrollLeft=active.offsetLeft-list.offsetLeft
+  }
+  if(!$('list').childElementCount)$('list').append(el('p','Нет совпадений'))
+}
+$('query').oninput=options;$('filter').onchange=options
+function mark(svg,r,color,selected=false){
+  if(!r)return
+  const tag=document.createElementNS(svg.namespaceURI,'rect')
+  const [x,y,w,h]=r
+  for(const [k,v] of Object.entries({x,y,width:Math.max(w,1),height:Math.max(h,1),stroke:color,fill:color,'fill-opacity':selected ? .2 : .035,'stroke-width':selected?2:1,'vector-effect':'non-scaling-stroke'}))tag.setAttribute(k,v)
+  if(selected)tag.classList.add('current')
+  svg.append(tag)
+}
+function figure(head,url,dims,front=null,top=null){
+  const fig=el('figure'),cap=el('figcaption',head),link=el('a',size(dims)+' ↗');link.href=url;cap.append(link)
+  const screen=el('div','','screen'),view=el('div','','view'),img=el('img');img.src=url;img.alt=head
+  const [w,h]=dims;view.style.width=zoom?w+'px':Math.min(w,Math.round(515*w/h))+'px';if(zoom)screen.classList.add('zoom')
+  view.append(img)
+  if(top){const ref=el('img','','top');ref.src=top;ref.id='top';ref.style.opacity='.5';view.append(ref)}
+  if(overlay==='map'&&frames[pos].comparison){
+    const c=frames[pos].comparison,heat=document.createElementNS('http://www.w3.org/2000/svg','svg')
+    heat.setAttribute('viewBox','0 0 '+w+' '+h)
+    const peak=Math.max(...c.delta.map(Math.abs),.001)
+    c.delta.forEach((v,i)=>{
+      if(Math.abs(v)<peak*.08)return
+      const cell=document.createElementNS(heat.namespaceURI,'rect')
+      for(const [k,q] of Object.entries({x:(i%c.cols)*w/c.cols,y:Math.floor(i/c.cols)*h/c.rows,
+        width:w/c.cols,height:h/c.rows,fill:v<0?'#1e93fa':'#f35929',opacity:.67*Math.sqrt(Math.abs(v)/peak)}))cell.setAttribute(k,q)
+      heat.append(cell)
+    })
+    view.append(heat)
+  }
+  if(front){
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+    svg.id="surface";svg.setAttribute('viewBox','0 0 '+w+' '+h);view.append(svg)
+    if(overlay==='hits')front.targets.forEach(t=>mark(svg,t.rect,t.aim?(t.draggable?'#ff8b23':'#2094fa'):'#fb3333'))
+    if(overlay==='type')front.text.forEach(t=>mark(svg,t.visible,t.clip_x>1?'#ff5252':'#f3a90c'))
+    if(overlay==='panes'){front.panels.forEach(p=>mark(svg,p.rect,'#9b69f8'));front.seams.forEach(s=>mark(svg,s.hit||s.line,'#f28a2f'))}
+  }
+  view.onpointermove=e=>{const b=view.getBoundingClientRect();$('co').textContent=head+'  ·  x '+Math.floor((e.clientX-b.x)*w/b.width)+'   y '+Math.floor((e.clientY-b.y)*h/b.height)}
+  screen.append(view);fig.append(cap,screen);$('stage').append(fig)
+}
+function row(values,r,head=false){
+  const out=el(head?'div':'button',null,'row'+(head?' head':''))
+  values.forEach((v,i)=>out.append(typeof v==='object'&&v?.nodeType?v:el(i===0?'b':'span',v)))
+  if(r)out.onclick=()=>{
+    document.querySelectorAll('.picked,.current').forEach(x=>{if(x.classList.contains('current'))x.remove();else x.classList.remove('picked')})
+    out.classList.add('picked')
+    if($('surface'))mark($('surface'),r,'#ef476f',true)
+  }
+  $('details').append(out)
+}
+function details(f,m){
+  const titles={checks:'Проверки',events:'Действие',panes:'Вложенность и стыки',hits:'Зоны захвата',type:'Текст',paint:'Заливки',notes:'Замечания',lines:'Линии на снимках'}
+  $('tabs').replaceChildren();$('details').replaceChildren()
+  Object.entries(titles).forEach(([key,label])=>$('tabs').append(button(label,()=>{tab=key;details(f,m)},tab===key)))
+  if(tab==='checks'){
+    if(f.checks.length)row(['Условие','Ожидание','Получено','Результат'],null,true)
+    f.checks.forEach(t=>row([t.name,val(t.expected)+(t.tolerance?' ± '+t.tolerance:''),t.reason||val(t.actual),el('span',labels[t.status],'badge '+t.status)],t.rect))
+  }
+  if(tab==='events'){
+    row(['Действие','Поверхность','Окно','Время'],null,true)
+    row([m.action,m.pointer.surface,'№ '+m.window,m.clock+' мс'])
+    row(['Курсор',m.pointer.cursor,val(m.pointer.xy),m.pointer.down?'Нажат':'Отпущен'])
+    for(const [label,k] of [['Под курсором','hit'],['Захват','capture']]){
+      const t=m.targets.find(t=>t.id===m.pointer[k])
+      row([label,m.pointer[k]||'—',t?box(t.rect):'',t?val(t.aim):''],t?.rect)
+    }
+    if(m.feed){
+      row(['Шаг '+m.feed.step+' из '+m.feed.total,m.feed.playing?'Воспроизведение':'Остановлено','Ползунок',val(m.feed.knob)],m.feed.track)
+      row(['Ответ',box(m.feed.response),'Строк',m.feed.event.reply.length],m.feed.response)
+    }else if(m.thread)row(['Виджет № '+m.thread.widget,m.thread.place,'Период '+m.thread.period,'Режим '+m.thread.metric])
+    for(const e of m.events)row([e.phase||e.op,'Окно № '+e.window,e.x==null?'':round(e.x),e.y==null?'':round(e.y)])
+  }
+  if(tab==='hits'){
+    row(['Идентификатор','Размер','Точка захвата','Доступно'],null,true)
+    m.targets.forEach(t=>row([t.id,box(t.rect),val(t.aim),round(t.visible_fraction*100)+'%'],t.rect))
+  }
+  if(tab==='panes'){
+    m.panels.forEach(t=>row(['#'+t.id+'  '+t.kind,box(t.rect),t.path?'Путь '+[...t.parents,t.path].filter(Boolean).join(' → '):'Зона '+t.zone,t.depth==null?'':'Уровень '+t.depth],t.rect))
+    m.seams.forEach(s=>row(['Стык '+s.path+' · '+s.axis,(s.gap>3?'Метка ':'Линия ')+s.paint_px+' · зазор '+s.gap,'Захват '+(s.hit_px??'—'),s.open?'Развёрнут':'Свёрнут'],s.hit||s.line))
+    m.chips.forEach(t=>row(['Вкладка '+(t.id??''),box(t.rect),val(t.title),val(t.active)],t.rect))
+  }
+  if(tab==='type'){
+    row(['Текст','Шрифт и слой','Размер и кегль','Срезано по X'],null,true)
+    const scopes={app:'Экран',thumbnail:'Миниатюра',sheet:'Лист',detail:'Фрагмент',player:'Проигрыватель'}
+    m.text.forEach(t=>row([t.text,t.font+' · '+(scopes[t.scope]||'Экран'),box(t.rect)+' · '+round(t.px)+' px',round(t.clip_x)+' px'],t.rect))
+  }
+  if(tab==='paint'){
+    row(['Цвет','Область','Радиус',''],null,true)
+    m.boxes.forEach(t=>row([t.fill,box(t.rect),round(t.radius)+' px',''],t.visible))
+  }
+  if(tab==='notes'){
+    m.warnings.forEach(t=>row([t.kind,t.id||m.text[t.run]?.text,'',''],m.text[t.run]?.visible||m.targets.find(h=>h.id===t.id)?.rect))
+  }
+  if(tab==='lines'){
+    for(const [name,img] of [['Исходник',m.reference],['Uzor',m.image]]){
+      if(!img)continue
+      if(img.light_rect)row([name,'Светлая область',val(img.light_rect),'px'],name==='Uzor'?img.light_rect:null)
+      for(const axis of ['x','y'])img[axis].forEach(t=>row([name,axis+' = '+t.position,'Покрытие '+round(t.coverage*100)+'%',''],name==='Uzor'?(axis==='x'?[t.position,0,1,f.size[1]]:[0,t.position,f.size[0],1]):null))
+    }
+  }
+  if(!$('details').childElementCount)$('details').append(el('p',tab==='checks'?'Условия для этого кадра не заданы. Измерения доступны на соседних вкладках.':'Нет записей.'))
+}
+function show(){
+  const f=frames[pos],m=metrics[pos];options()
+  $('title').textContent=f.name+'   /   '+f.id;$('badge').textContent=labels[f.status];$('badge').className='badge '+f.status
+  $('raw').hidden=!f.frame;$('raw').href=f.frame+'.json'
+  $('co').textContent='';$('modes').replaceChildren();$('stage').replaceChildren()
+  $('note').textContent=[f.gap?'Осталось проверить — '+f.gap:'',...f.missing,!f.reference?'Исходный кадр не привязан.':'',m?.omitted?'Пропущено при измерении отрисовки — '+m.omitted:''].filter(Boolean).join('\n')
+  $('related').replaceChildren()
+  if(f.related?.length){
+    $('related').append(el('span','Похожий состав и порядок панелей'))
+    for(const i of f.related)$('related').append(button(frames[i].name,()=>{location.hash=String(i)}))
+  }
+  if(!m){$('tabs').replaceChildren();$('details').replaceChildren();return}
+  const same=m.reference&&size(m.reference.size)===size(f.size)
+  if(overlay==='map'&&!f.comparison)overlay='off'
+  const how=!f.reference?'solo':mode==='blend'&&!same?'pair':mode
+  for(const [k,label] of [['pair','Рядом'],['blend','Наложение'],['solo','Только Uzor']]){
+    const b=button(label,()=>{mode=k;show()},how===k);b.disabled=k==='blend'?!same:k==='pair'&&!m.reference;$('modes').append(b)
+  }
+  if(how==='blend'){
+    const a=el('input');a.type='range';a.value=50;a.ariaLabel='Непрозрачность исходника';a.oninput=()=>$('top').style.opacity=String(a.value/100);$('modes').append(a)
+  }
+  $('modes').append(el('span','','spacer'))
+  for(const [k,label] of [['hits','Захват'],['panes','Границы'],['type','Текст']])$('modes').append(button(label,()=>{overlay=overlay===k?'off':k;tab=k;show()},overlay===k))
+  if(f.comparison){
+    $('modes').append(button('Карта',()=>{overlay=overlay==='map'?'off':'map';show()},overlay==='map'))
+    if(overlay==='map')$('note').textContent='Синим выделены области, где в исходнике больше контрастных краёв, оранжевым — где их больше в Boring. Сетка 16 × 12. Учитывается и содержимое.\n'+$('note').textContent
+  }
+  $('modes').append(button('Масштаб',()=>{zoom=!zoom;show()},zoom))
+  $('stage').className=how==='pair'?'':'single'
+  if(how==='pair')figure('Исходник',f.reference,m.reference.size)
+  figure('Uzor Boring',f.frame+'.png',f.size,m,how==='blend'?f.reference:null)
+  details(f,m)
+}
+window.onhashchange=()=>{const v=Number(location.hash.slice(1));if(frames[v]&&pos!==v){pos=v;show()}}
+window.onkeydown=e=>{if(e.target.matches('input,select'))return;const i=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(i&&frames[pos+i]){pos+=i;location.hash=String(pos);show()}}
+show()
+</script></html>

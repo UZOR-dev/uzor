@@ -1,6 +1,6 @@
 """Clear, bounded public live and VOD windows for Studio's media desk.
 
-Based on Flint's studio_kick importer. Signed media URLs are ephemeral.
+Signed media URLs are ephemeral.
 Only a canonical public link, segment checksums and clocks leave the adapter.
 """
 from datetime import datetime

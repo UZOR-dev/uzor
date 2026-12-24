@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uzor Sound · 01</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101419;color:#edf1f1;font:15px/1.44 'Segoe UI',sans-serif}
+main{width:min(1200px,96%);margin:2vh auto}header,.bar,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{margin-bottom:20px;justify-content:space-between}h1{font-size:23px;margin:0;font-weight:600;letter-spacing:-.4px}
+small,.hint,footer{color:#afbbc5}small{font-size:12px}strong{font-weight:600}b{color:#7ce6ce;font-weight:600}
+.panel{border:1px solid #36414a;background:#1a2028;border-radius:12px;padding:14px;margin:10px 0}
+button,input,select{font:inherit;background:#262f39;color:inherit;border:1px solid #43505c;border-radius:7px;min-height:33px;padding:4px 11px}
+button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #ffe4a0}
+button:hover{background:#374451}button.active,#play{background:#81ead2;color:#10352f;border-color:#81ead2}
+button.warn{background:#fab389;color:#331d16;border-color:#fab389}
+input[type=range]{accent-color:#7ce6ce;width:100%;margin:0;padding:0}
+input[type=number]{font:14px Consolas,monospace;width:120px}#meter{margin-left:auto;font:14px Consolas,monospace}
+#spec,#pitch{display:block;width:100%;height:174px;background:#10141e;border-radius:6px;margin-top:8px}
+#pitch{height:129px}#plot{position:relative}#head{pointer-events:none;position:absolute;inset:0 auto 0 0;width:1px;background:white}
+.lane{display:grid;grid-template-columns:158px minmax(100px,1fr) 44px 44px 114px 74px;align-items:center;gap:9px;padding:6px 0;border-top:1px solid #374049}
+.lane canvas{width:100%;height:47px}output{font:13px Consolas,monospace;text-align:right}
+#words{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}#words button{font-size:14px}#words button b{display:block;font:13px Consolas,monospace}
+#words button.active b{color:#10352f}
+#timing{font:13px Consolas,monospace;white-space:pre-wrap;color:#bfd0d9;margin-top:10px;min-height:22px}
+#lanes{margin-top:12px}#catalog{margin-top:8px}#catalog button{margin:2px;font:13px Consolas,monospace}
+#catalog span{color:#9db0bd;font-size:12px}footer{font-size:13px;margin:14px 0}
+@media(max-width:730px){.lane{grid-template-columns:1fr 40px 40px 90px 64px;gap:5px}.lane canvas{display:none}.panel{padding:10px}h1{font-size:20px}button{padding:4px 8px}#meter{margin:0}}
+</style></head>
+<body><main>
+<header><div><h1><b>Uzor</b> Sound &nbsp; / &nbsp; 01</h1><small>48 000 Гц · стерео · PCM16 · локальная проверка</small></div>
+<select id="case" aria-label="Запись"></select></header>
+<section class="panel">
+<div class="bar"><button id="play">▶ Слушать</button><button id="dry">Оригинал</button><button id="loop">Повтор</button>
+<button id="all">Весь фрагмент</button><button id="focus">Пересечение</button><button id="reset">Сброс</button>
+<div id="meter"></div></div>
+<div class="bar" style="margin-top:12px"><small>Сэмплы [a,b)</small><input type="number" id="a" aria-label="Начало"><input type="number" id="b" aria-label="Конец">
+<button id="wav">Сохранить WAV</button><button id="recipe">Сохранить правки</button><small id="clip"></small></div>
+<div id="plot"><canvas id="spec" width="1450" height="224"></canvas><div id="head"></div></div>
+<div class="bar"><small>Спектр исходника · 90 Гц – 9 кГц · логарифмическая шкала</small>
+<small style="margin-left:auto">Выдели интервал на спектре или задай сэмплы</small></div>
+<div id="lanes"></div>
+<div class="hint" id="note"></div><div id="timing"></div></section>
+<section class="panel" id="intonation">
+<div class="bar"><strong>Интонация</strong><small>F0 относительно 106,14 Гц · полутоны</small><b>до</b><span style="color:#ffb378">после</span></div>
+<canvas id="pitch" width="1450" height="155"></canvas><div id="words"></div>
+<small>Точки обозначают вероятные ядра гласных. Выбери слово для прослушивания. Пробелы контура означают отсутствие уверенной оценки.</small>
+</section>
+<section class="panel"><div class="bar"><strong>Банк Studio</strong><small>Восемь локальных звуков · прослушивание без изменения микса</small></div><div id="catalog"></div></section>
+<footer>Все операции остаются на устройстве. Имена дорожек локальны. Остаток может содержать речь. Материал VOD доступен только для внутренней проверки.</footer>
+</main>
+<script>
+"use strict";
+const D = __INLINE_DATA__;
+const $=id=>document.getElementById(id),R=48000;
+const raw=s=>new Int16Array(Uint8Array.from(atob(s),x=>x.charCodeAt(0)).buffer);
+let ctx,src,anim,now,which=0,selection,playing=false,loop=false,bypass=false,base,orig,lanes,heat;
+const color=['#80e3ce','#ffa872','#adabff','#f2d368','#92a7bb'];
+const rf=(x,n=3)=>Number(x).toFixed(n);
+function render(dry=false){
+ const [a,b]=selection,n=(b-a)*2,offset=a*2,out=new Int16Array(n);
+ const live=lanes.filter(l=>!l.mute&&(!lanes.some(l=>l.solo)||l.solo));
+ const factors=live.map(l=>10**(l.gainDb/20));
+ let clips=0;
+ if(dry||bypass)out.set((base.speech?lanes[0].pcm:orig).subarray(offset,offset+n));
+ else for(let j=0;j<n;j++){
+    let sum=0;
+    for(let i=0;i<live.length;i++)sum+=live[i].pcm[j+offset]*factors[i];
+    const v=Math.sign(sum)*Math.round(Math.abs(sum));
+    if(v>32767||v< -32768)clips++;
+    out[j]=Math.min(32767,Math.max(-32768,v));
+ }
+ $('clip').textContent=clips?'Перегрузка · '+clips:'Без перегрузки';
+ return out;
+}
+function stop(){
+ if(src){src.onended=null;src.stop();src.disconnect();src=null}
+ playing=false;cancelAnimationFrame(anim);$('play').textContent='▶ Слушать';
+}
+function audio(pcm,preview=false){
+ stop();ctx??=new AudioContext({sampleRate:R});
+ ctx.resume();const buffer=ctx.createBuffer(2,pcm.length/2,R);
+ for(let c=0;c<2;c++){let a=buffer.getChannelData(c);for(let i=0;i<a.length;i++)a[i]=pcm[2*i+c]/32768}
+ src=ctx.createBufferSource();src.buffer=buffer;src.loop=loop&&!preview;src.connect(ctx.destination);
+ src.onended=()=>{src=null;stop()};now=ctx.currentTime;src.start();playing=!preview;
+ $('play').textContent='■ Стоп';
+ function position(){
+  if(!playing)return;
+  let p=selection[0]+Math.floor(((ctx.currentTime-now)%buffer.duration)*R);
+  $('head').style.left=100*p/base.size+'%';$('meter').textContent=rf((p+base.origin)/R)+' с';
+  anim=requestAnimationFrame(position)
+ }
+ position()
+}
+function replay(){if(playing)audio(render());else $('clip').textContent=''}
+function change(){
+ let [a,b]=selection;
+ $('a').value=base.origin+a;$('b').value=base.origin+b;
+ $('meter').textContent=rf((a+base.origin)/R)+' – '+rf((b+base.origin)/R)+' с';
+ $('head').style.left=a/base.size*100+'%';
+ $('timing').textContent=base.markers.filter(m=>m.b>a&&m.a<b).map(m=>m.label+'  '+rf(m.a/R)+'–'+rf(m.b/R)+' с').join('   ·   ');
+ drawSpec();
+}
+function select(a,b){
+ stop();selection=[Math.max(0,Math.min(base.size-1,Math.round(a))),Math.min(base.size,Math.round(b))];
+ if(selection[1]<=selection[0])selection=[0,base.size];
+ change();
+}
+function drawSpec(){
+ const el=$('spec'),g=el.getContext('2d'),w=el.width,h=el.height;
+ if(!heat)return;
+ g.drawImage(heat,0,0,w,h);
+ g.fillStyle='rgba(0,0,10,.63)';
+ const u=w*selection[0]/base.size,v=w*selection[1]/base.size;
+ g.fillRect(0,0,u,h);g.fillRect(v,0,w-v,h);g.strokeStyle='#7ce6ce';g.strokeRect(u,1,v-u,h-2);
+ g.font='15px Consolas';g.fillStyle='white';
+ for(let i=0;i<base.size/R;i+=Math.ceil(base.size/(14*R))){
+  const x=i*R*w/base.size;g.fillText(i+'s',x+5,h-7);g.fillRect(x,0,1,6)
+ }
+ for(const m of base.markers){
+   const x=m.a/base.size*w;g.fillStyle=m.color;g.fillRect(x,0,(m.b-m.a)/base.size*w,6)
+ }
+}
+function drawLane(el,p,c){
+ let g=el.getContext('2d'),w=el.width,h=el.height;
+ let max=1;for(let i=0;i<p.length;i++)max=Math.max(max,Math.abs(p[i]));
+ g.fillStyle=c;
+ for(let i=0;i<w;i++){
+   let peak=0;for(let j=Math.floor(i*p.length/w);j<(i+1)*p.length/w;j++)peak=Math.max(peak,Math.abs(p[j]));
+   g.fillRect(i,(1-peak/max)*h/2,1,Math.max(.7,peak/max*h))
+ }
+}
+function laneRow(l,i){
+ let box=document.createElement('div');box.className='lane';
+ box.innerHTML='<div><strong></strong><br><small></small></div><canvas width="1320" height="90"></canvas><button title="Соло">S</button><button title="Выключить">M</button><input type="range" min="-36" max="9" value="0" step="0.5"><output>0 дБ</output>';
+ let [label,canvas,solo,mute,gain,output]=box.children;
+ label.firstChild.textContent=l.title;label.firstChild.style.color=color[i];label.lastChild.textContent=l.caption;
+ gain.setAttribute('aria-label',l.title+' дБ');
+ function update(){mute.classList.toggle('warn',l.mute);solo.classList.toggle('active',l.solo);output.textContent=l.gainDb+' дБ';replay()}
+ solo.onclick=()=>{l.solo=!l.solo;update()};mute.onclick=()=>{l.mute=!l.mute;update()};
+ gain.oninput=()=>{l.gainDb=+gain.value;output.textContent=l.gainDb+' дБ'};gain.onchange=update;
+ $('lanes').append(box);drawLane(canvas,l.pcm,color[i]);
+}
+function pitch(){
+ const {before,after}=D.speech,g=$('pitch').getContext('2d'),w=g.canvas.width,h=g.canvas.height;
+ const x=s=>s*w/base.size,y=v=>(14-v)*h/25;
+ g.clearRect(0,0,w,h);g.font='14px Consolas';g.fillStyle='#8495a5';
+ for(let i=-6;i<13;i+=6){g.fillText(i,4,y(i));g.fillRect(30,y(i),w,1)}
+ for(let [data,c] of [[before,color[0]],[after,color[1]]]){
+   g.strokeStyle=c;g.lineWidth=2;g.beginPath();let start=true;
+   for(const [sample,st] of data){if(st==null){start=true;continue}
+     if(start)g.moveTo(x(sample),y(st));else g.lineTo(x(sample),y(st));start=false
+   }g.stroke()
+ }
+ for(let p of D.speech.nuclei){g.fillStyle=color[0];g.beginPath();g.arc(x(p.sample),y(p.semitones),4,0,Math.PI*2);g.fill()}
+ $('words').replaceChildren();
+ for(const w of D.speech.words){
+  const el=document.createElement('button');el.textContent=w.text;
+  let [a,b]=w.source_samples;
+  let pts=D.speech.nuclei.filter(p=>p.sample>=a&&p.sample<b);
+  let tag=document.createElement('b');tag.textContent=pts.length?pts.map(p=>rf(p.semitones,1)).join(' / '):'·';
+  el.append(tag);el.onclick=()=>{select(a-1440,b+1440);audio(render())};$('words').append(el);
+ }
+}
+function load(k){
+ stop();which=k;base=D.cases[k];bypass=false;$('dry').classList.remove('active');orig=raw(base.original);$('dry').textContent=base.speech?'До правки':'Оригинал';
+ lanes=base.layers.map(l=>({...l,pcm:raw(l.pcm),solo:false,mute:false,gainDb:0}));
+ $('lanes').replaceChildren();lanes.forEach(laneRow);$('note').textContent=base.note;
+ heat=null;
+ const temp=document.createElement('canvas');temp.width=base.columns;temp.height=128;
+ const g=temp.getContext('2d'),d=g.createImageData(temp.width,temp.height),z=atob(base.spectrum);
+ for(let i=0;i<z.length;i++){
+   let f=z.charCodeAt(i)/255;
+   d.data.set([12+220*f**2,19+205*f,35+195*Math.sin(f*2.7),255],4*i)
+ }
+ g.putImageData(d,0,0);heat=temp;
+ $('focus').textContent=base.focusText;$('intonation').hidden=!base.speech;
+ if(base.speech)pitch();
+ select(0,base.size);
+}
+function download(data,name,type){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+function wave(p){
+ const buffer=new ArrayBuffer(44+p.byteLength),d=new DataView(buffer);
+ function put(i,s){for(let j=0;j<s.length;j++)d.setUint8(i+j,s.charCodeAt(j))}
+ put(0,'RIFF');put(8,'WAVEfmt ');put(36,'data');
+ for(let [i,v] of [[4,36+p.byteLength],[16,16],[24,R],[28,R*4],[40,p.byteLength]])d.setUint32(i,v,true);
+ for(let [i,v] of [[20,1],[22,2],[32,4],[34,16]])d.setUint16(i,v,true);
+ new Int16Array(buffer,44).set(p);return buffer
+}
+$('wav').onclick=()=>download(wave(render()),'uzor-'+base.id+'.wav','audio/wav');
+$('recipe').onclick=()=>download(JSON.stringify({version:1,id:base.id,sha256:base.hash,rate:R,
+ sourceSample:selection[0]+base.origin,endSample:selection[1]+base.origin,bypass,
+ layers:lanes.map(({id,mute,solo,gainDb})=>({id,mute,solo,gainDb}))},null,2),'uzor-'+base.id+'.json','application/json');
+$('play').onclick=()=>src?stop():audio(render());
+$('dry').onclick=()=>{bypass=!bypass;$('dry').classList.toggle('active',bypass);replay()};
+$('loop').onclick=()=>{loop=!loop;if(playing)src.loop=loop;$('loop').classList.toggle('active',loop)};
+$('all').onclick=()=>select(0,base.size);$('focus').onclick=()=>select(...base.focus);
+$('reset').onclick=()=>load(which);
+$('a').onchange=$('b').onchange=()=>select(+$('a').value-base.origin,+$('b').value-base.origin);
+let anchor;
+function sample(e){return Math.round(e.offsetX*base.size/$('spec').clientWidth)}
+$('spec').onpointerdown=e=>{anchor=sample(e)};
+$('spec').onpointerleave=()=>{anchor=null};
+$('spec').onpointerup=e=>{if(anchor==null)return;const b=sample(e);select(Math.min(anchor,b),Math.abs(anchor-b)<480?base.size:Math.max(anchor,b));anchor=null};
+D.cases.forEach((v,i)=>$('case').add(new Option(v.title,i)));
+$('case').onchange=()=>load(+$('case').value);
+for(let f of D.catalog){
+ let el=document.createElement('button');el.textContent=f.name+' · '+rf(f.frames/R,2)+' с';
+ el.title=f.info;el.onclick=()=>audio(raw(f.pcm),true);$('catalog').append(el)
+}
+load(0)
+</script></body></html>

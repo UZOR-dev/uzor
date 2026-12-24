@@ -19,15 +19,24 @@ uzor-typography = { workspace = true, optional = true }
 uzor-export = { workspace = true, optional = true }
 uzor = { workspace = true, features = ["flow-flex", "flow-grid", "dom-image"] }
 uzor-framework = { workspace = true }
+uzor-simulation = { workspace = true, optional = true }
+uzor-render-urx = { workspace = true, features = ["offscreen"], optional = true }
+uzor-urx-cpu = { workspace = true, optional = true, features = ["glyph"] }
 env_logger = { version = "0.11", optional = true }
 uzor-render-tiny-skia = { workspace = true, optional = true }
 uzor-render-svg = { workspace = true, optional = true }
 base64 = { version = "0.22", optional = true }
+crc32fast = { version = "1", optional = true }
 zip = { version = "2.6", default-features = false, optional = true }
 # The hatchery monitor (`monitor_web` example) reads observe frames as JSON.
 serde_json = { version = "1", optional = true }
+serde = { workspace = true, optional = true }
+
+png = { version = "0.17", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+resvg = { version = "0.45", optional = true, default-features = false }
+uzor-urx-core = { workspace = true, optional = true }
 uzor-urx-3d = { workspace = true, optional = true }
 wgpu = { version = "29", optional = true }
 pollster = { version = "0.4", optional = true }
@@ -39,6 +48,8 @@ miniz_oxide = { version = "0.8", optional = true }
 uzor-render-canvas2d = { workspace = true, optional = true }
 
 [features]
+oasis-plates = ["oasis-art", "dep:resvg"]
+oasis-art = ["page-dev", "dep:base64", "dep:uzor-render-urx", "dep:uzor-urx-core", "dep:uzor-urx-cpu", "dep:png"]
 office = ["dep:uzor-office", "dep:uzor-typography", "dep:uzor-export", "dep:serde_json"]
 office-web = ["office", "uzor-framework/web", "dep:wasm-bindgen"]
 # Native host for the dashboard bin. Not a default feature: `cargo test`
@@ -46,11 +57,47 @@ office-web = ["office", "uzor-framework/web", "dep:wasm-bindgen"]
 native = ["uzor-framework/native", "dep:env_logger"]
 # The `dom-gallery-frames` bin: renders the DOM gallery to PNG frames on the CPU.
 png = ["dep:uzor-render-tiny-skia"]
-studio = ["png", "dep:serde_json", "uzor-framework/dev-control", "uzor/testing", "dep:uzor-render-svg", "dep:base64", "dep:zip"]
+page-dev = ["dep:serde_json", "uzor-framework/dev-control"]
+boring = ["dep:crc32fast", "page-dev", "dep:uzor-office", "dep:uzor-export", "dep:serde", "dep:png", "dep:base64"]
+boring-inspection = ["boring", "native", "uzor-framework/parity", "dep:base64", "dep:png"]
+boring-web = ["boring", "uzor-framework/web", "dep:wasm-bindgen", "dep:zip"]
+human = ["boring"]
+human-web = ["human", "boring-web"]
+# A development-only HUS surface, independent of the product workspace.
+hus-parity = ["page-dev", "uzor-framework/native-urx", "uzor-framework/parity", "dep:base64", "dep:png"]
+studio = ["page-dev", "uzor/testing", "dep:uzor-render-svg", "dep:base64", "dep:zip"]
 studio-urx = ["studio", "dep:uzor-urx-3d", "dep:wgpu", "dep:pollster"]
 studio-web = ["studio", "uzor-framework/web", "dep:wasm-bindgen", "dep:miniz_oxide", "dep:uzor-render-canvas2d"]
 # The hatchery monitor as a web page (the `monitor_web` example, wasm32 only).
 monitor = ["uzor-framework/web", "dep:wasm-bindgen", "dep:serde_json"]
+simulation = ["dep:base64", "dep:serde_json", "dep:serde", "uzor-framework/dev-control", "dep:uzor-simulation", "dep:uzor-render-urx", "dep:uzor-urx-cpu"]
+simulation-urx = ["simulation", "uzor-simulation/urx"]
+
+[[example]]
+name = "uzor-relay"
+required-features = ["simulation"]
+
+[[example]]
+name = "uzor-scene"
+required-features = ["simulation"]
+
+[[example]]
+name = "uzor-grove"
+required-features = ["simulation"]
+
+[[example]]
+name = "uzor-simulation"
+required-features = ["simulation"]
+
+[[example]]
+name = "oasis-art"
+path = "examples/oasis_art/main.rs"
+required-features = ["oasis-art"]
+
+[[bin]]
+name = "uzor-hus-parity"
+path = "src/human/parity/main.rs"
+required-features = ["hus-parity"]
 
 [[bin]]
 name = "uzor-studio"
@@ -159,4 +206,15 @@ required-features = ["native", "office"]
 name = "atelier_web"
 path = "src/atelier/web.rs"
 required-features = ["office-web"]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "uzor-boring"
+path = "src/bin/uzor_boring.rs"
+required-features = ["native", "boring"]
+
+[[example]]
+name = "boring_web"
+path = "src/boring/web.rs"
+required-features = ["boring-web"]
 crate-type = ["cdylib"]

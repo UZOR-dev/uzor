@@ -118,6 +118,18 @@ fn roofline(d:&mut Canvas<'_>,layer:usize,shift:f64){
     }
 }
 
+// Keep only successful straight-alpha images. A failed pass can be
+// retried next frame while the caller draws the original vectors.
+fn cached(slot:&std::cell::OnceCell<Vec<u8>>,w:u32,h:u32,paint:impl FnOnce(&mut Canvas<'_>))->Option<&[u8]>{
+    if slot.get().is_none(){
+        let frame=crate::studio::frame_output::draw(w,h,|c|{
+            paint(&mut Canvas{c,x:0.,y:0.,scale:1.,hot:None,hits:vec![],geometry:None});
+        }).ok()?;
+        let _=slot.set(uzor_framework::offscreen::straight_rgba(&frame));
+    }
+    slot.get().map(Vec::as_slice)
+}
+
 fn skyline(d:&mut Canvas<'_>,layer:usize,shift:f64){
     if d.scale>1.01||d.c.image_painter().is_none(){return roofline(d,layer,shift);}
     // Each skyline is constant in its own coordinate system. Draw only the
@@ -128,18 +140,10 @@ fn skyline(d:&mut Canvas<'_>,layer:usize,shift:f64){
     let top=112+layer as u32*88;
     let height=454-top;
     LAYERS.with(|layers|{
-        let bytes=layers[layer].get_or_init(||{
-            use uzor::render::Painter;
-            let mut ctx=uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(1264,height,1.);
-            ctx.translate(0.,-(top as f64));
-            roofline(&mut Canvas{c:&mut ctx,x:0.,y:0.,scale:1.,hot:None,hits:vec![],geometry:None},layer,0.);
-            let mut rgba=ctx.pixmap().data().to_vec();
-            for px in rgba.chunks_exact_mut(4){
-                let a=px[3] as u32;
-                if a>0 && a<255{for c in &mut px[..3]{*c=((255*(*c as u32)+a/2)/a).min(255) as u8;}}
-            }
-            rgba
-        });
+        let Some(bytes)=cached(&layers[layer],1264,height,|sub|{
+            sub.c.translate(0.,-(top as f64));
+            roofline(sub,layer,0.);
+        }) else{return roofline(d,layer,shift);};
         if let Some(t)=d.c.image_painter(){t.draw_image_rgba(bytes,1264,height,shift,top as f64,1264.,height as f64);}
     });
 }
@@ -284,11 +288,7 @@ fn background(d:&mut Canvas<'_>){
         static PLATE:std::cell::OnceCell<Vec<u8>>=const{std::cell::OnceCell::new()};
     }
     PLATE.with(|slot|{
-        let bytes=slot.get_or_init(||{
-            let mut ctx=uzor_render_tiny_skia::TinySkiaCpuRenderContext::new(1440,810,1.);
-            static_plate(&mut Canvas{c:&mut ctx,x:0.,y:0.,scale:1.,hot:None,hits:vec![],geometry:None});
-            ctx.pixmap().data().to_vec()
-        });
+        let Some(bytes)=cached(slot,1440,810,static_plate) else{return static_plate(d);};
         if let Some(t)=d.c.image_painter(){t.draw_image_rgba(bytes,1440,810,0.,0.,1440.,810.);}
     });
 }

@@ -3,6 +3,66 @@ use std::path::PathBuf;
 use uzor_examples::{page_app::PageApp,studio::Studio};
 use uzor_framework::host::native::{DevControlConfig,NativeOptions,run_native};
 
+// Bind the project at launch. Dev edits only in-memory controls and cannot
+// select new local input files, load code, or trigger model downloads.
+fn prepare_sound(args:Vec<std::ffi::OsString>)->Result<(),String>{
+    use std::{io::Write,process::{Command,Stdio}};
+    let [source,out,opts @ ..]=args.as_slice() else{
+        return Err("uzor-studio --sound MIX.wav NEW_DIR --audio-models DIR --sound-models DIR --gestures JSON --detector JSON [--origin SAMPLE] [--sound-bank DIR] [--asr-model DIR --lang CODE] [--open]".into());
+    };
+    let dir=PathBuf::from(out);
+    if dir.exists(){return Err("expected a new sound project".into());}
+    let mut python=Command::new("python");
+    python.args(["-B","-P","-c",r#"
+import sys,json,types
+for name,body in json.load(sys.stdin.buffer):
+    m=types.ModuleType(name)
+    sys.modules[name]=m
+    exec(compile(body,name,'exec'),m.__dict__)
+"#]).arg(source).arg(out);
+    let mut flags=opts.iter();
+    let mut open=false;
+    while let Some(k)=flags.next(){
+        match k.to_str(){
+            Some("--open")=>open=true,
+            Some("--origin"|"--sound-models"|"--audio-models"|"--gestures"|"--detector"|"--asr-model"|"--lang"|"--sound-bank")=>{
+                python.arg(k).arg(flags.next().ok_or("missing sound option")?);
+            }
+            _=>return Err("unknown sound option".into()),
+        }
+    }
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        python.creation_flags(0x08000000);
+    }
+    let modules=[("inspect_audio",include_str!("../studio/inspect_audio.py")),
+        ("speech",include_str!("../studio/speech.py")),
+        ("sources",include_str!("../studio/sound_lab/sources.py")),
+        ("fixtures",include_str!("../studio/sound_lab/fixtures.py")),
+        ("alerts",include_str!("../studio/sound_lab/alerts.py")),
+        ("delivery",include_str!("../studio/sound_lab/delivery.py")),
+        ("learn",include_str!("../studio/sound_lab/learn.py")),
+        ("isolation",include_str!("../studio/sound_lab/isolation.py")),
+        ("layers",include_str!("../studio/sound_lab/layers.py")),
+        ("desk",include_str!("../studio/sound_lab/desk.py")),
+        ("__main__",include_str!("../studio/sound_lab/prepare.py"))];
+    let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
+    let mut process=python.stdin(Stdio::piped()).spawn().map_err(|e|format!("Python 3.11+ required: {e}"))?;
+    let sent=process.stdin.take().ok_or("missing script pipe")?.write_all(&bytes);
+    let status=process.wait().map_err(|e|e.to_string())?;
+    sent.map_err(|e|e.to_string())?;
+    if !status.success()||!dir.join("score.json").is_file(){return Err("sound preparation failed".into());}
+    if open{
+        let library=dir.join("Edits");
+        std::fs::create_dir(&library).map_err(|e|e.to_string())?;
+        let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+        let status=Command::new(exe).arg("--project").arg(&dir).args(["--dev","--library"])
+            .arg(library).status().map_err(|e|e.to_string())?;
+        if !status.success(){return Err("could not open sound desk".into());}
+    }
+    Ok(())
+}
+
 // Ship the analysis adapter in the executable. No checkout or agent session
 // is needed at runtime. Only static modules from this build enter stdin.
 fn inspect(args:Vec<std::ffi::OsString>)->Result<(),String>{
@@ -30,7 +90,7 @@ for name,body in json.load(sys.stdin.buffer):
         match k.to_str(){
             Some("--open")=>open=true,
             Some("--allow-network"|"--allow-loopback"|"--auto-person")=>{python.arg(k);}
-            Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|
+            Some("--start"|"--duration"|"--origin"|"--attach"|"--captions"|"--caption-offset"|"--caption-kind"|"--work-root"|
                  "--local-timeout"|"--audio-models"|"--vision-models"|"--sound-bank"|"--tip-box"|
                  "--chat-log"|"--chat-provider"|"--kick-chat"|"--window-utc"|
                  "--events"|"--chat-box"|"--chat-rows"|"--alert-box"|"--alert-rows"|"--ocr-model"|
@@ -54,6 +114,7 @@ for name,body in json.load(sys.stdin.buffer):
         ("inspect_people",include_str!("../studio/inspect_people.py")),
         ("inspect_chat",include_str!("../studio/inspect_chat.py")),
         ("stream_events",include_str!("../studio/stream_events.py")),
+        ("source_blocks",include_str!("../studio/source_blocks.py")),
         ("media_window",include_str!("../studio/media_window.py")),("__main__",include_str!("../studio/inspect_media.py"))];
     let bytes=serde_json::to_vec(&modules).map_err(|e|e.to_string())?;
     let mut child=python.stdin(Stdio::piped()).spawn().map_err(|e|format!("Python 3.11+ required: {e}"))?;
@@ -130,6 +191,7 @@ $pcm=$buf.ToArray()
 
 fn main()->Result<(),String>{
     let mut args=std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|s|s=="--sound"){return prepare_sound(args.skip(1).collect());}
     #[cfg(windows)]
     if args.peek().is_some_and(|s|s=="--narrate"){return narrate(args.skip(1).collect());}
     if args.peek().is_some_and(|s|s=="--inspect"){return inspect(args.skip(1).collect());}

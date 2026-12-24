@@ -18,16 +18,16 @@ pub trait Page: 'static {
     /// Window title and dock header.
     fn title(&self) -> &str;
     /// Optional JSON state and a page-specific edit command for the native development host.
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn report(&self) -> Option<String> { None }
     /// Accept an edit on the UI thread. A page must opt in explicitly.
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn edit(&mut self, _value: &serde_json::Value) -> Option<Result<serde_json::Value, String>> { None }
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn queries(&self) -> &'static [&'static str] { &[] }
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn query(&self, _name:&str, _params:&serde_json::Value) -> Option<Result<serde_json::Value,String>> { None }
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn cursor(&self, _frame:Option<uzor_framework::automation::CursorFrame>) {}
     /// Browser-only pages can leave window controls to the browser.
     fn show_chrome(&self) -> bool { true }
@@ -37,6 +37,8 @@ pub trait Page: 'static {
     }
     /// Unconsumed keys on the page. Return true to invalidate its next frame.
     fn on_key(&mut self, _key: &uzor_framework::KeyInput) -> bool { false }
+    /// Opt in to host file drops and unconsumed paste. Return the window to repaint.
+    fn on_transfer(&mut self, _intent: &Intent<PageSpec>) -> Option<WindowId> { None }
     /// Chords managed by this page outside text fields, e.g. a media clipboard.
     fn local_shortcuts(&self) -> Vec<uzor::input::KeyboardShortcut> { Vec::new() }
     /// Paint into `cx.rect` (the whole leaf: the panel has no dock header). `now_ms` is the frame clock.
@@ -112,27 +114,27 @@ impl<P: Page> PageApp<P> {
 impl<P: Page> App for PageApp<P> {
     type Spec = PageSpec;
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn automation_state(&self) -> Option<String> { self.page.report() }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn dev_methods(&self) -> Vec<(String, bool)> {
         let mut methods: Vec<_> = self.page.queries().iter().map(|name| (name.to_string(), true)).collect();
         if self.page.report().is_some() { methods.push(("app-command".into(), false)); }
         methods
     }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn dev_rpc(&self, method: &str, params: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         self.page.query(method, params)
     }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn automation_cursor(&self, _win: WindowId, frame: Option<uzor_framework::automation::CursorFrame>) {
         self.page.cursor(frame)
     }
 
-    #[cfg(feature = "studio")]
+    #[cfg(feature = "page-dev")]
     fn automation_command(&mut self, cmd: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         self.page.edit(cmd)
     }
@@ -155,6 +157,14 @@ impl<P: Page> App for PageApp<P> {
     }
 
     fn intent(&mut self, intent: Intent<PageSpec>, cx: &mut IntentCx<'_, PageSpec>) {
+        if matches!(&intent, Intent::Drop(_) | Intent::Unhandled(uzor_framework::UnhandledInput::Paste { .. })) {
+            if let Some(win) = self.page.on_transfer(&intent) {
+                cx.command(AppCommand::Cadence(uzor_framework::CadenceCmd::Invalidate {
+                    win, region: None, bits: uzor::render::InvalidateBits::ALL,
+                }));
+            }
+            return;
+        }
         if let Intent::Unhandled(uzor_framework::UnhandledInput::Key { win, ref key }) = intent {
             if self.page.on_key(key) {
                 cx.command(AppCommand::Cadence(uzor_framework::CadenceCmd::Invalidate {

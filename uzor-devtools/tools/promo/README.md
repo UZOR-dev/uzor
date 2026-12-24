@@ -8,7 +8,7 @@ The [native Uzor Studio](../../../uzor-examples/src/studio/README.md) runs on th
 
 Use Node.js 20 or later, the Uzor source tree, and FFmpeg with ffprobe, libx264, AAC and ebur128. Only image production requires the canvas dependency. The HTML file runs locally in a modern browser with Web Audio, canvas and Web Workers. An optional alpha WebM needs browser support for transparent video. The editor embeds the preview, so handle the document with the same care as the original recording.
 
-From the Uzor checkout in PowerShell, install rasterization into a separate local folder. On workspace use the ignored Flint runtime. The lockfile and package file travel together.
+From the Uzor checkout in PowerShell, install rasterization into a separate local folder. The lockfile and package file travel together.
 
 ```powershell
 $p = (Resolve-Path uzor-devtools/tools/promo).Path

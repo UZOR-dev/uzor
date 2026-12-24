@@ -7,12 +7,15 @@ does not treat rig interpolation, an editing grid or a sound bank as evidence.
 
 ## Open one interval
 
-Start with a local input and a new media directory. Use a continuous interval
-up to 30 seconds. On the Flint workstation the launcher supplies prepared
-models and libraries to its child process.
+Start with a local input and a new review directory. Use a continuous interval
+up to 30 seconds. Set `UZOR_INSPECT_LAUNCHER` to the path of your optional
+Python launcher. It should pass `--work-root` to the native inspector and
+select local models. Use the resulting `localReview/Project` for repeated
+edits, playback and Uzor Dev. Preserve the relative project and report
+links when archiving a review.
 
 ~~~powershell
-$scan = 'cicd/uzor/scripts/studio_inspect.py'
+$scan = $env:UZOR_INSPECT_LAUNCHER
 python -B -P $scan $source $review --start 10 --duration 12 --whisper --lang en --body --face-box 0,0,0.23,0.32 --chat-box 0.0125,0.34167,0.21875,0.16667 --chat-rows 5 --events $log
 python -B -P $scan $music $other --mode mixed --duration 12 --whisper --lang ru
 ~~~
@@ -47,10 +50,59 @@ platform URL as source and `--attach FILE --origin SECONDS`. Supply
   into `withheld`. They stay out of speech events and WebVTT. Check names,
   residual errors and overlaps against `mix.wav`. These checks are heuristic.
 
+## Repeat a local review
+
+The archive holds the original. For off-volume input the native inspector
+reads the blocks requested by FFmpeg, with 512 KiB blocks and a 128 MiB
+cap per source revision. The cache key includes the resolved path, file
+identity, size and modification time. Reuse still checks source metadata.
+Header and tail bytes are included. A file changed in place without any
+metadata change needs a distinct revision. The local adapter uses bounded
+HTTP ranges on loopback. FFmpeg and ffprobe must support both
+`request_size` and `initial_request_size` for this path.
+
+Check `source.localBlocks.archiveBytesRead` in report.json and
+`assetBytesImported` in the launcher receipt. Both should be zero on a
+warm repeat of the same interval. The review still runs inference and
+decoding. Compare project hashes and original timestamps across runs.
+Use a new output directory each time. Fresh platform requests and new
+intervals may require new input. The prepared asset revision is pinned by
+the launcher helper. Advance it deliberately when changing the provisioned
+Python packages or models.
+
+On this workstation the launcher reserves 5 GiB of free space and budgets
+6 GiB for its managed working set. These are preflight estimates. Previous
+reviews, incomplete imports and scratch count toward the working set.
+No automatic eviction runs. Use Marvis Trash for authorized retirement
+after checking the finished archive.
+
+### Rendering boundary
+
+Studio uses `uzor_framework::offscreen` for both native and WASM frame
+readback. `studio` enables `dev-control`, which includes `automation` and
+the URX CPU renderer. `studio-urx` adds the native 3D path. `studio-web`
+retains the web canvas host. The separate `png` feature belongs to eight
+standalone image generators. Keep it out of Studio build commands.
+
+`frame_output.rs` draws at physical pixel dimensions over transparent
+black. Keep premultiplied RGBA8 for measurements and alpha-weighted ASCII.
+Pass owned frames to `encode_png`. Use `straight_rgba` for cached images
+and live buffers, or `unpremultiply` in place before writing raw RGBA.
+Frame queries, checkpoints and scheduled export return rendering errors.
+A failed live render stops that feed and reports `deck.liveError`. An
+unavailable decoration cache or effect pass falls back to the original
+drawing without duplicating interactive areas.
+
+Build with `cargo build -p uzor-examples --features native,studio-urx
+--bin uzor-studio`. For platform dependencies, use
+`cargo tree --locked -p uzor-examples --no-default-features
+--features native,studio-urx --target all --edges normal,build`. Repeat
+with `studio-web` for the browser feature set.
+
 ## Inspect a conversation
 
 The launcher expands `--deep` to local `--audio-models DIR` and
-`--vision-models DIR` in `./media/InspectPeople/Models`.
+`--vision-models DIR` staged from the InspectPeople model collection.
 The adapters are embedded in Studio. Inference uses local CPU runtimes and
 external weights. Keep the weights and generated media outside the source tree.
 
@@ -223,7 +275,7 @@ emotion or intent. Verify before and after frames with the source audio.
 
 ## People on the Source desk
 
-On the prepared Flint workstation, `--deep` in speech or mixed mode looks
+When configured for person detection, `--deep` in speech or mixed mode looks
 for a recurring inset in the corners. With local Face, Pose and Hand tasks
 installed, the launcher requests `--auto-person --face-box auto` and passes
 the models to the native inspector. An explicit `--face`, `--body` or model

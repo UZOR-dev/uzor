@@ -4,6 +4,10 @@ All crates in the workspace share one version.
 
 ## 1.5.60
 
+- Add the `uzor-simulation` crate with fixed-step worlds, procedural geometry and terrain.
+- Include HUS replay, Boring, Studio, 3D assembly examples and the two inspection tools.
+  The Oasis Art example reads its optional artwork from an external directory.
+- Let hosts opt into continuous key events for simulations with `Spec::continuous_key`.
 - Embed Framework overlays into an existing input coordinator with `EmbeddedOverlays`.
   Interactive toasts can capture input, dismiss on Escape and report validated clicks.
   Ordinary notifications remain transparent to input.

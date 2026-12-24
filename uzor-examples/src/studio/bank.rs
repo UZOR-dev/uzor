@@ -98,6 +98,12 @@ pub(super) fn assign(score: &mut Value, k: usize, v: Option<&Value>) -> Result<(
     Ok(())
 }
 
+/// Decode a project-bound one-shot on the common sample clock.
+pub(super) fn one_shot(entry:&Value)->Result<Vec<Stereo>,String>{
+    let (rate,data)=clip(entry)?;
+    Ok(resample(rate,data))
+}
+
 fn clip(entry: &Value) -> Result<(u32, Vec<Stereo>), String> {
     let bytes = STANDARD.decode(entry["wav"].as_str().ok_or("missing WAV")?)
         .map_err(|_| "invalid sample base64")?;

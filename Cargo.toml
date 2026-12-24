@@ -42,6 +42,8 @@ members = [
     "uzor-urx-3d",
     # URX 3D physics (Wave 15+16 — AABB/sphere colliders + dynamics)
     "uzor-urx-physics",
+    # Simulation and procedural asset runtime.
+    "uzor-simulation",
     # URX region mixer (Wave 9b — default MixDispatcher for engine)
     "uzor-urx-region-mixer",
     # URX render adapter — RC→Scene bridge so URX backends live in the
@@ -158,5 +160,6 @@ uzor-urx-physics = { version = "1.5.60", path = "./uzor-urx-physics" }
 uzor-render-urx = { version = "1.5.60", path = "./uzor-render-urx" }
 uzor-proof-harness = { version = "1.5.60", path = "./uzor-proof-harness" }
 uzor-anim-js = { version = "1.5.60", path = "./uzor-anim-js" }
+uzor-simulation = { version = "1.5.60", path = "./uzor-simulation" }
 serde = { version = "1.0", features = ["derive"] }
 

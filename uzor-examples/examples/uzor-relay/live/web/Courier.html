@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Курьер • Ночная смена</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;background:#130f26;color:white;font:16px 'Segoe UI',sans-serif;user-select:none;touch-action:none}
+body{--acid:#daff45;--panel:#120e21e8;--pad:clamp(16px,3vw,54px);font-variant-numeric:tabular-nums}
+canvas,#shade{position:absolute;width:100%;height:100%;inset:0}#shade{background:linear-gradient(180deg,#10081dba,transparent 23%,transparent 62%,#0e071ae0);pointer-events:none}
+header,footer,.group,.actions,.tools{display:flex;align-items:center;gap:12px}
+header,footer{position:absolute;left:var(--pad);right:var(--pad);justify-content:space-between}
+header{top:var(--pad)}footer{bottom:var(--pad)}
+button{border:none;background:#171126db;color:inherit;font:600 15px 'Segoe UI',sans-serif;cursor:pointer;padding:13px 20px;border-radius:9px;white-space:nowrap;box-shadow:inset 0 0 0 1px #ffffff18}
+button:hover{background:#412d55}button:active{transform:translateY(1px)}button.on,#start{background:var(--acid);color:#171126}
+#start{font-size:17px;padding:14px 28px}#start:hover{background:#f1ffad}
+button[disabled]{opacity:.5;pointer-events:none}b{color:var(--acid)}
+.logo{font:italic 1000 clamp(20px,2.4vw,36px) Arial;letter-spacing:-.05em;display:flex;align-items:center;gap:12px}
+.logo:before{content:'';display:block;width:1em;height:.8em;transform:skew(-22deg);background:linear-gradient(90deg,var(--acid) 44%,transparent 44% 56%,var(--acid) 56%)}
+small{font-size:11px;letter-spacing:.15em;font-weight:700;color:#d7cce3}
+#meter{width:clamp(164px,34vw,540px)}
+#meter div{display:flex;justify-content:space-between;align-items:center;font-weight:600;gap:8px;text-shadow:0 1px 5px #10071e}
+#meter i{display:block;width:100%;height:4px;background:#ffffff45;margin-top:8px;border-radius:8px}
+#distance{display:block;width:0;height:100%;background:var(--acid)}
+#shield{letter-spacing:4px;font-style:italic;font-size:19px;color:#ff7287}
+#record:before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff4669;margin-right:10px}
+#record.rec{background:#c91649}#record.rec:before{background:white;border-radius:1px}
+#intro,#guide,#speed{position:absolute;bottom:calc(var(--pad) + 92px);left:var(--pad)}
+#intro{max-width:min(500px,43vw);text-shadow:0 2px 18px #130724}
+#intro:before{content:'';position:absolute;inset:-22% -15% -16% -34%;background:radial-gradient(ellipse at 38% 62%,#120c22b5 5%,#13092755 52%,transparent 73%);z-index:-1}
+#intro{isolation:isolate}#intro small,#guide small{background:var(--acid);display:inline-block;color:#100d23;text-shadow:none;padding:6px 11px;font-size:11px;border-radius:4px}
+h1{font-size:clamp(40px,5vw,86px);font-weight:900;line-height:.96;letter-spacing:-.055em;font-style:italic;margin:14px 0}
+p{font-size:clamp(14px,1.27vw,22px);line-height:1.45;max-width:335px;margin:18px 0 24px;text-shadow:0 1px 5px #0e0417}
+#guide{font-size:26px;font-weight:700;text-shadow:1px 2px 12px #10071d}
+#speed{left:auto;right:var(--pad);text-align:right;font-size:clamp(38px,5vw,82px);font-weight:800;font-style:italic;line-height:1.05;letter-spacing:-.06em;text-shadow:0 3px 20px #0008}
+#speed small{display:block;margin-top:6px}#cams{background:var(--panel);padding:5px;border-radius:12px;gap:3px}
+#cams button{background:transparent;box-shadow:none;padding:11px 15px;color:#ded6ec}
+#cams button.on{color:#140e24;background:var(--acid)}#cams button:hover:not(.on){background:#ffffff1a}
+#help{color:#eee4fc;font-size:14px}kbd{font:700 13px 'Segoe UI';border-radius:5px;background:#f7ecff22;padding:5px 8px}#touch{display:none}
+#alert{position:absolute;left:50%;top:20%;transform:translateX(-50%);font-size:24px;font-weight:900;text-shadow:0 2px 6px black}
+[hidden]{display:none!important}
+@media (max-width:1100px){#help{display:none}#touch{display:flex}button,#cams button{padding:10px 12px}}
+@media (pointer:coarse){#help{display:none}#touch{display:flex}}
+@media (max-width:760px),(max-height:490px){
+body{--pad:12px}#intro{max-width:66vw;bottom:80px}h1{font-size:34px;margin:9px 0}p{font-size:13px;margin:8px 0 12px;max-width:262px}
+#speed,#guide{bottom:78px}#speed{font-size:34px}#guide{font-size:20px}
+button,#cams button,#start{font-size:13px;padding:10px 12px}
+.logo{font-size:0}.logo:before{font-size:25px}#meter{width:42vw;font-size:13px}#shield{letter-spacing:1px;font-size:14px}#reset{display:none}
+#cams .name{display:none}.group,header,footer,.tools,.actions{gap:5px}#touch button{font-size:17px;padding:9px 13px}#record{font-size:12px;padding:10px}
+}
+@media (max-width:510px){.logo{display:none}#meter{width:49vw}#intro{max-width:87vw}#speed,#guide{bottom:88px}#speed{font-size:26px}#intro:not([hidden])~#speed{display:none}#cams button{padding:10px}#touch button{padding:9px 10px}}
+</style>
+<canvas id="world"></canvas><div id="shade"></div>
+<header><div class="logo">КУРЬЕР</div>
+<div id="meter"><div><span><b id="score">0 / 12</b> ⚡</span><span id="metres">426 м</span><span id="shield">▰▰▰</span></div><i><span id="distance"></span></i></div>
+<div class="tools"><button id="record">Запись</button><button id="pause" data-cmd="1" hidden>Пауза</button><button id="reset" data-cmd="5" title="Сначала · R">↺</button></div></header>
+<section id="intro"><small id="tag">UZOR &nbsp; / &nbsp; ЗАЕЗД 01</small><h1 id="title">Ночная<br>смена</h1>
+<p id="info">Собери 8 зарядов и довези посылку. Перепрыгивай барьеры — третий удар сорвёт доставку.</p>
+<div class="actions"><button id="start" data-cmd="1" disabled>Загрузка…</button><button id="demo" data-cmd="7">Демо</button><button id="replay" data-cmd="8" hidden>Повтор</button></div></section>
+<div id="guide" hidden><small id="mode">МАРШРУТ</small><div id="hint"></div></div>
+<div id="speed"><span id="km">00</span><small>КМ/Ч</small></div>
+<div id="alert"></div>
+<footer><div class="group" id="cams"></div>
+<div id="help"><kbd>A</kbd> <kbd>D</kbd> Полоса &nbsp; <kbd>Пробел</kbd> Прыжок &nbsp; <kbd>С</kbd> Камера &nbsp; <kbd>P</kbd> Пауза</div>
+<div class="group" id="touch"><button data-cmd="3">←</button><button data-cmd="2">Прыжок</button><button data-cmd="4">→</button></div></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const canvas=$('world');
+const assets={wasm:'__WASM__',scene:'__GLB__'};
+function decode(data){
+  const decoded=atob(data), result=new Uint8Array(decoded.length);
+  for(let i=0;i<result.length;i++)result[i]=decoded.charCodeAt(i);
+  return result.buffer;
+}
+const plus=(a,b)=>a.map((v,i)=>v+b[i]), minus=(a,b)=>a.map((v,i)=>v-b[i]);
+const norm=a=>{const len=Math.hypot(...a);return a.map(v=>v/len)};
+const cross=([x,y,z],[X,Y,Z])=>[y*Z-z*Y,z*X-x*Z,x*Y-y*X];
+const cos=Math.cos,sin=Math.sin;
+const rx=a=>[1,0,0,0,cos(a),sin(a),0,-sin(a),cos(a)];
+const ry=a=>[cos(a),0,-sin(a),0,1,0,sin(a),0,cos(a)];
+const rz=a=>[cos(a),sin(a),0,-sin(a),cos(a),0,0,0,1];
+const mul=(A,B)=>B.map((_,i)=>{const j=i-i%3,k=i%3;return A[k]*B[j]+A[k+3]*B[j+1]+A[k+6]*B[j+2]});
+__PRESENTATION__
+function renderer(bytes,core){
+  const {create,dimensions,sizeCanvas,checkGL}=UzorPresentation;
+  const size=new DataView(bytes).getUint32(12,true);
+  const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,size)));
+  const parts={};
+  let floats=0,uploaded=false,dirty=true;
+  for(const node of doc.nodes){
+    parts[node.name]=doc.meshes[node.mesh].primitives.map(prim=>{
+      const attr=name=>{
+        const a=doc.accessors[prim.attributes[name]],v=doc.bufferViews[a.bufferView];
+        return new Float32Array(bytes,28+size+(v.byteOffset||0)+(a.byteOffset||0),a.count*3)
+      };
+      const position=attr('POSITION'),normal=attr('NORMAL');
+      const m=doc.materials[prim.material],mat=m.pbrMetallicRoughness;
+      const power=m.extensions?.KHR_materials_emissive_strength?.emissiveStrength||1;
+      const offset=floats,count=position.length/3;
+      if(position.length!==normal.length||count%3)throw Error('Повреждена модель');
+      floats+=count*12;
+      return {offset,count,position,normal,base:mat.baseColorFactor.slice(0,3),
+        metal:mat.metallicFactor,glow:(m.emissiveFactor||[0,0,0]).map(x=>x*power)};
+    });
+  }
+  const port=create(canvas,core,(g,stats,v2)=>{
+    const program=UzorPresentation.program(g,v2,`
+    layout(location=0)in vec3 position;
+    layout(location=1)in vec3 normal;
+    uniform mat3 rotation,view;
+    uniform vec3 move,eye;
+    uniform vec2 lens;
+    uniform int kind;
+    out vec3 n,p;
+    void main(){
+      p=rotation*position+move;
+      n=rotation*normal;
+      if(kind==2){p.xz+=p.y*vec2(.52,.38);p.y=.023;}
+      vec3 v=(p-eye)*view;
+      gl_Position=vec4(v.xy*lens,v.z*1.00016-.12001,v.z);
+    }`,`
+    uniform vec3 eye,albedo,emission;
+    uniform float metal;
+    uniform int kind;
+    in vec3 n,p;
+    out vec4 pixel;
+    void main(){
+      vec3 toEye=eye-p;
+      float d=length(toEye);
+      vec3 V=normalize(toEye);
+      vec3 N=normalize(n);
+      if(dot(V,N)<0.) N=-N;
+      vec3 L=normalize(vec3(-.52,1.,-.38));
+      float fresnel=pow(1.-max(0.,dot(N,V)),3.);
+      vec3 key=vec3(1.34,.83,.61)*max(0.,dot(N,L));
+      vec3 fill=vec3(.26,.41,.82)*max(0.,dot(N,normalize(vec3(.7,.5,.5))));
+      vec3 spec=vec3(.93,.65,.42)*pow(max(0.,dot(N,normalize(L+V))),32.);
+      vec3 light=albedo*(vec3(.32,.23,.47)+key+fill)+emission;
+      light+=spec*(.06+metal*.68)+fresnel*vec3(.026,.015,.048);
+      light=mix(light,vec3(.46,.104,.29),clamp(1.-exp(-.009*max(d-12.,0.)),0.,.89));
+      if(kind==1){
+        float t=clamp(-V.y*1.7,0.,1.);
+        light=mix(vec3(1.,.165,.092),vec3(.041,.009,.118),sqrt(t));
+        vec3 sun=normalize(vec3(-48.,31.,-306.));
+        light+=vec3(1.,.41,.10)*pow(max(dot(-V,sun),0.),38.);
+        if(emission.r>1.5)light=vec3(1.8,1.1,.42);
+      }
+      if(kind==2)light=vec3(.006,.002,.013);
+      pixel=vec4(pow(light,vec3(.4545)),1.);
+    }`,['position','normal']);
+    g.clearColor(.21,.09,.38,1);
+    const u={};
+    for(const k of ['rotation','view','move','eye','lens','kind','albedo','emission','metal'])u[k]=g.getUniformLocation(program,k);
+    function bind(part){
+      for(const [loc,buffer] of part.buffers.entries()){
+        g.bindBuffer(g.ARRAY_BUFFER,buffer);g.vertexAttribPointer(loc,3,g.FLOAT,false,0,0);g.enableVertexAttribArray(loc);
+      }
+    }
+    for(const part of Object.values(parts).flat()){
+      part.buffers=[part.position,part.normal].map(data=>{
+        const buf=g.createBuffer();
+        if(!buf)throw Error('Vertex buffer');
+        g.bindBuffer(g.ARRAY_BUFFER,buf);g.bufferData(g.ARRAY_BUFFER,data,g.STATIC_DRAW);
+        stats.buffers+=data.byteLength;stats.uploaded+=data.byteLength;stats.allocations++;
+        return buf
+      });
+      if(v2){
+        part.vao=g.createVertexArray();if(!part.vao)throw Error('Vertex array');
+        g.bindVertexArray(part.vao);bind(part);
+      }
+    }
+    checkGL(g);
+    return p=>{
+      sizeCanvas(canvas,p.w,p.h);
+      g.viewport(0,0,p.w,p.h);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
+      g.uniform3fv(u.eye,p.eye);g.uniform2f(u.lens,p.fx,p.fy);g.uniformMatrix3fv(u.view,false,p.view);
+      p.scene((name,pos=[0,0,0],rotation=rx(0),kind=0)=>{
+        g.uniform3fv(u.move,pos);g.uniformMatrix3fv(u.rotation,false,rotation);g.uniform1i(u.kind,kind);
+        for(const part of parts[name]){
+          if(v2)g.bindVertexArray(part.vao);else bind(part);
+          g.uniform3fv(u.albedo,part.base);g.uniform3fv(u.emission,part.glow);g.uniform1f(u.metal,part.metal);
+          g.drawArrays(g.TRIANGLES,0,part.count);
+        }
+      });
+    }
+  },()=>new URLSearchParams(location.search).get('renderer'),()=>{dirty=true});
+  function software(p){
+    if(!uploaded){
+      const ptr=core.sw_storage(floats);
+      if(!ptr)throw Error('Слишком большая модель');
+      const v=new Float32Array(core.memory.buffer,ptr,floats);
+      for(const part of Object.values(parts).flat()){
+        for(let i=0,k=part.offset;i<part.count;i++,k+=12){
+          for(let j=0;j<3;j++){
+            v[k+j]=part.position[i*3+j];v[k+3+j]=part.normal[i*3+j];
+            v[k+6+j]=part.base[j];v[k+9+j]=part.glow[j]
+          }
+        }
+      }
+      uploaded=true;
+    }
+    const u=new Float32Array(core.memory.buffer,core.sw_params(),40);
+    u.set(p.eye);u.set(p.view,3);u.set([p.fx,p.fy],12);u[17]=1;
+    p.scene((name,pos=[0,0,0],rotation=rx(0),kind=0)=>{
+      u.set(rotation,24);u.set(pos,33);u[23]=4+kind;
+      for(const {offset,count} of parts[name]){
+        if(!core.sw_part(offset,count*12))throw Error('Некорректная геометрия');
+      }
+    })
+  }
+  window.addEventListener('resize',()=>{dirty=true});
+  function render(s){
+    const cpu=port.select(),[w,h]=dimensions(innerWidth,innerHeight,(cpu?472:1280)*port.stats.scale,cpu);
+    const x=s[3],d=s[4],y=s[5],pos=[x,y,-d];
+    const eye=[s[16],s[18],-s[17]],target=[s[19],s[21],-s[20]];
+    const f=norm(minus(target,eye)),r=norm(cross(f,[0,1,0])),v=cross(r,f);
+    const focal=1/Math.tan(s[22]*Math.PI/360)*Math.max(1,w/h/2.1);
+
+    function scene(draw){
+      draw('Sky',[0,0,-d],rx(0),1);
+      draw('Skyline');draw('Expressway');
+      const bike=mul(mul(ry(-s[8]),rz(-s[6])),rx(s[7]));
+      const tyre=mul(bike,rx(-d/.315-s[7]));
+      const axle=z=>plus(pos,[0,1,2].map(i=>bike[i+3]*.315+bike[i+6]*z));
+      for(const pass of [2,0]){
+        draw('Courier',pos,bike,pass);
+        draw('Rear',axle(.755),tyre,pass);draw('Front',axle(-.72),tyre,pass);
+      }
+      for(let i=0;i<12;i++){
+        const a=i*4+24,D=s[a+1];
+        if(D<d-12)continue;
+        draw('Barrier',[s[a+3],0,-D]);
+        if(d<D)draw('Charge',[s[a],s[a+2],-D],ry(Math.PI/2+.38*sin(i+s[0]*.035)));
+      }
+    }
+    port.present({mode:4,w,h,eye,view:[...r,...v,...f],fx:focal,fy:focal*w/h,scene},software);
+    dirty=false;
+  }
+  render.dirty=()=>dirty;render.output=port.output;render.stats=port.stats;return render
+}
+async function boot(){
+  const {instance:{exports:core}}=await WebAssembly.instantiate(decode(assets.wasm),{});
+  const draw=renderer(decode(assets.scene),core);
+  assets.wasm=assets.scene=null;
+  let stamp=0,frame=null,phase=-1,cam=-1,recording;
+  const cameras=['Погоня','Сбоку','Сверху','От руля'];
+  $('cams').innerHTML=cameras.map((s,i)=>'<button data-cmd="'+(10+i)+'" title="'+s+'">'+(i+1)+'<span class="name"> &nbsp; '+s+'</span></button>').join('');
+  function update(seconds,cmd){
+    const ptr=core.courier_step(seconds,cmd);
+    const s=new Float32Array(core.memory.buffer,ptr,72).slice();
+    if(!draw.dirty()&&frame&&s[0]===frame[0]&&s[1]===phase&&s[2]===cam&&!cmd)return;
+    if(location.hash==='#uzor-room'&&window.parent!==window&&s[10]>0&&frame?.[10]!==s[10]){
+      window.parent.postMessage({kind:'uzor.courier.v1',charges:s[10],tick:s[0]},'*');
+    }
+    frame=s;
+    draw(s);
+    if(phase!==s[1]){
+      phase=s[1];
+      $('intro').hidden=phase===1;
+      $('pause').hidden=phase!==1;
+      $('guide').hidden=phase!==1;
+      $('replay').hidden=phase<2;
+      $('demo').hidden=phase===2;
+      $('start').disabled=false;
+      $('start').textContent=['В путь  ↗','','Продолжить','Ещё раз','Заново'][phase];
+      $('title').innerHTML=['Ночная<br>смена','','Пауза','Доставлено','Срыв заказа'][phase];
+      $('info').textContent=phase>=3?(phase===4?(s[11]>=3?'Три удара. ':'Мало зарядов. '):'')+
+        s[10]+' из 12 зарядов за '+(s[0]/120).toFixed(2)+' с. Выбери камеру и посмотри повтор.':
+        'Собери 8 зарядов и довези посылку. Перепрыгивай барьеры — третий удар сорвёт доставку.';
+      $('tag').textContent=phase>=3?'ИТОГ ЗАЕЗДА':'UZOR   /   ЗАЕЗД 01';
+      if(phase>=3&&recording?.state==='recording')recording.stop();
+    }
+    if(cam!==s[2]){
+      cam=s[2];Array.from($('cams').children).forEach((el,i)=>el.classList.toggle('on',i===cam));
+    }
+    const progress=s[4]/s[23];
+    $('distance').style.width=Math.min(100,progress*100)+'%';
+    $('metres').textContent=Math.max(0,Math.ceil(s[23]-s[4]))+' м';
+    $('score').textContent=s[10]+' / 12';
+    $('shield').textContent='▰'.repeat(3-s[11])+'▱'.repeat(s[11]);
+    $('km').textContent=String(Math.round(s[9]*3.6)).padStart(2,'0');
+    $('mode').textContent=['МАРШРУТ','ДЕМО','ПОВТОР'][s[15]];
+    let i=24;
+    while(i<72&&s[i+1]<=s[4])i+=4;
+    const dist=s[i+1]-s[4];
+    $('hint').textContent=i===72?'Финиш':((s[i+2]>2&&dist<9)?'Прыжок!':(s[i]<0?'← Левая':s[i]>0?'Правая →':'Центр')+'  ·  '+Math.ceil(dist)+' м');
+    $('alert').textContent=s[13]>.15?'УДАР':s[14]>.15?'+1 ⚡':'';
+  }
+  function command(n){update(0,n);return Array.from(frame)}
+  const keys={Enter:1,KeyP:1,Space:2,ArrowLeft:3,KeyA:3,ArrowRight:4,KeyD:4,KeyR:5,KeyC:6,KeyM:7,KeyF:8,Digit1:10,Digit2:11,Digit3:12,Digit4:13};
+  window.addEventListener('keydown',e=>{
+    if(!keys[e.code]||e.ctrlKey||e.altKey||e.metaKey)return;
+    e.preventDefault();if(!e.repeat)command(keys[e.code]);
+  });
+  document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{command(+b.dataset.cmd);b.blur()});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&phase===1)command(1);stamp=0});
+  window.addEventListener('resize',()=>{frame=null;update(0,0)});
+  if(!window.MediaRecorder||!canvas.captureStream||!MediaRecorder.isTypeSupported('video/webm'))$('record').hidden=true;
+  $('record').onclick=()=>{
+    if(recording?.state==='recording'){recording.stop();return}
+    const stream=draw.output().captureStream(30),chunks=[];
+    const type=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    if(!type){$('alert').textContent='Запись WebM недоступна';stream.getTracks().forEach(t=>t.stop());return}
+    recording=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:6500000});
+    recording.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+    recording.onstop=()=>{
+      stream.getTracks().forEach(t=>t.stop());
+      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type}));
+      a.download='Courier-'+Date.now()+'.webm';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      $('record').className='';$('record').textContent='Запись';
+    };
+    recording.start(500);$('record').className='rec';$('record').textContent='Стоп';
+    if(phase!==1)command(phase>=3?8:1);
+  };
+  window.courier={command,render:draw.stats,state:()=>Array.from(frame)};
+  function tick(now){
+    if(document.hidden||window.arcadeInactive){stamp=0;requestAnimationFrame(tick);return}
+    const seconds=stamp?(now-stamp)/1000:0;stamp=now;
+    update(seconds,0);requestAnimationFrame(tick);
+  }
+  update(0,0);requestAnimationFrame(tick);
+}
+boot().catch(err=>{$('info').textContent=err.message;$('title').textContent='Ошибка запуска';console.error(err)});
+</script></html>

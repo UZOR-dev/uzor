@@ -9,10 +9,10 @@ are disposable concept tests. No browser code from them runs the score.
 ## Open, play and inspect
 
 Use a fresh destination for each composition or export. Use the materialized
-Studio and Dev launchers on Flint. For example, in the run directory:
+Studio and Dev launchers. For example, in the run directory:
 
 ```powershell
-$piece = './media\Depth\AnotherTake'
+$piece = Join-Path $env:UZOR_MEDIA 'Depth\AnotherTake'
 .\uzor-studio-dev.exe --compose $piece volt
 .\uzor-studio-dev.exe --score "$piece\score.json" --feed stage --dev
 ```
@@ -90,7 +90,7 @@ The rendering and motion design drew on the
 and [Filament materials](https://google.github.io/filament/Materials.html).
 The implementation is first-party and uses an artistic shading approximation.
 
-## Recorded validation on Flint
+## Recorded validation
 
 The native and web hosts each returned 22 targets on the programme. The
 automatic and steered replays both reproduced the expected hit counts. An
@@ -147,8 +147,8 @@ Rust pass under one integrator. Require a moving proof, a sound check and a
 steered replay before expanding a style. Repeat on independent briefs and
 record generation latency and rework before drawing throughput conclusions.
 
-Local evidence on Flint lives under
-`./media\Depth\Trial`. The table, JSON, original
+Keep the validation output in a separate review directory.
+The table, JSON, original
 brief, source text, harness, strips and playable comparisons stay together.
 The harness reads `<arm>/candidate.js` relative to the script. Restore each
 arm's archived `source.txt` under that name for a rerun in a separate sandbox.

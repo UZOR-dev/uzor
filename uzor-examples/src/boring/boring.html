@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Uzor Boring · Разработка и тестирование интерфейсов</title>
+<style>
+@font-face{font-family:Inter;src:url(data:font/ttf;base64,@FONT@)}
+html,body,#boring{width:100%;height:100%;margin:0;display:block;overflow:hidden;background:#171932;color:#fff;touch-action:none;outline:none;font-family:Inter,sans-serif}
+</style>
+<canvas id="boring" aria-label="Uzor Boring" tabindex="0"></canvas>
+<script type="text/plain" id="boring-project">@PROJECT@</script>
+<script type="text/plain" id="inter-ofl">@LICENSE@</script>
+<script>
+@BINDINGS@
+</script>
+<script>
+// Transport only. All application state, drawing and event routing live in Rust.
+const template='<!doctype html>\n'+document.documentElement.outerHTML;
+const canvas=document.getElementById('boring');
+// An ADE block owns a stable, opaque guest. Rust supplies geometry in logical
+// pixels, including clipping. Moving a guest never reparents its DOM node.
+window.uzorADE=(()=>{
+    const hosts=new Map();
+    let chatModel=false;
+    let pointerScript='',targetScript='',serial=0;
+    let inbox='',attachment;
+    // Same UZCHAT01 byte stream as the native host. Keep File slices in
+    // browser storage. Only one 256 KiB checksum chunk enters WASM at a time.
+    let chatResult='',chatFiles=new Map();
+    const magic='UZCHAT01', textBytes=new TextEncoder(), textOf=new TextDecoder('utf-8',{fatal:true});
+    const number=n=>{const b=new DataView(new ArrayBuffer(4));b.setUint32(0,n,true);return b.buffer};
+    const crc=b=>wasm_bindgen.chat_crc(0,b);
+    async function checksum(blob){
+        let sum=0;
+        for(let i=0;i<blob.size;i+=262144)
+            sum=wasm_bindgen.chat_crc(sum,new Uint8Array(await blob.slice(i,i+262144).arrayBuffer()));
+        return sum;
+    }
+    function finishChat(result){chatResult=typeof result==='string'?result:JSON.stringify(result);wake()}
+    async function downloadChat(chat){
+        chatResult='pending';
+        try{
+            const blobs=[];
+            let total=0;
+            for(const view of chat.views){
+                const host=hosts.get(view.id),f=host?.file;
+                if(!f)continue;
+                const ext=f.name.split('.').pop().toLowerCase();
+                if(!/^[a-z0-9]{1,5}$/.test(ext)||!f.size||(total+=f.size)>8589934592)throw Error();
+                chat.assets.push({id:view.id,ext,size:f.size});
+                blobs.push(f);
+            }
+            const bytes=textBytes.encode(JSON.stringify(chat));
+            if(bytes.length>2097152)throw Error();
+            const parts=[magic,number(bytes.length),bytes,number(crc(bytes))];
+            for(const blob of blobs)parts.push(blob,number(await checksum(blob)));
+            const name='Chat-'+new Date().toISOString().replaceAll(':','').replace('T','-').replace('.','-')+'.uzchat';
+            save(new Blob(parts,{type:'application/octet-stream'}),name);
+            finishChat({name,saved:blobs.length});
+        }catch{finishChat({error:'Не удалось сохранить чат с вложениями'})}
+    }
+    async function uploadChat(file){
+        chatResult='pending';
+        chatFiles.clear();
+        try{
+            const head=new DataView(await file.slice(0,12).arrayBuffer());
+            const n=head.getUint32(8,true);
+            if(n>2097152||textOf.decode(new Uint8Array(head.buffer,0,8))!==magic||file.size>8589934592+2097376)throw Error();
+            const read32=async p=>new DataView(await file.slice(p,p+4).arrayBuffer()).getUint32(0,true);
+            const bytes=new Uint8Array(await file.slice(12,12+n).arrayBuffer());
+            if(crc(bytes)!==await read32(12+n))throw Error();
+            const chat=JSON.parse(textOf.decode(bytes));
+            if(chat.format!=='uzor.bs.chat/1'||!Array.isArray(chat.assets)||chat.assets.length>48)throw Error();
+            let start=n+16;
+            for(const {id,size,ext} of chat.assets){
+                if(!Number.isSafeInteger(size)||size<=0||start+size+4>file.size||!/^[a-z0-9]{1,5}$/.test(ext))throw Error();
+                const data=file.slice(start,start+size);
+                if(await checksum(data)!==await read32(start+size))throw Error();
+                chatFiles.set(id,data);
+                start+=size+4;
+            }
+            if(start!==file.size)throw Error();
+            finishChat({name:file.name,chat});
+        }catch{chatFiles.clear();finishChat({error:'Файл чата повреждён или имеет другой формат'})}
+    }
+    function chatOp(op,data){
+        if(op==='chat-save'){downloadChat(data);return 'pending'}
+        if(op==='chat-result')return chatResult;
+        if(op==='chat-reject'){chatFiles.clear();chatResult='';return ''}
+        if(op==='chat-pick'){
+            chatResult='pending';
+            const picker=document.createElement('input');
+            picker.type='file';picker.accept='.uzchat';
+            picker.oncancel=()=>finishChat('cancel');
+            picker.onchange=()=>picker.files[0]?uploadChat(picker.files[0]):finishChat('cancel');
+            picker.click();
+            return 'pending';
+        }
+        if(op==='chat-bind'){
+            const chat=JSON.parse(chatResult).chat;
+            for(const [id,ms,mark] of data){
+                const h=hosts.get(id);
+                if(!h)continue;
+                if(h.c.kind==='web'&&h.c.url&&mark)h.resumeUrl=mark.url;
+                if(ms)h.seek=ms;
+                const file=chatFiles.get(id);
+                if(!file)continue;
+                const ext=chat.assets.find(a=>a.id===id).ext;
+                const type=({jpg:'jpeg',mp3:'mpeg',m4a:'mp4',m4v:'mp4',oga:'ogg',ogv:'ogg'})[ext]||ext;
+                h.file=new File([file],'media.'+ext,{type:h.c.kind+'/'+type});
+            }
+            chatFiles.clear();chatResult='';
+        }
+        return '';
+    }
+    const transfers=[];
+    window.addEventListener('keydown',e=>{
+        if((e.ctrlKey||e.metaKey)&&!e.altKey&&chatModel&&['KeyS','KeyO'].includes(e.code))e.preventDefault();
+    });
+    // A File cannot travel in a JSON input envelope. Give the automation
+    // client a single-use name for a File it already holds. Staging is inert.
+    const staged=new Map();
+    window.uzorStageFile=file=>{
+        if(!(file instanceof File)||staged.size>=16)throw Error('Expected a browser File or fewer staged files');
+        const key='ade-file-'+crypto.randomUUID();
+        staged.set(key,file);
+        setTimeout(()=>staged.delete(key),60000);
+        return key;
+    };
+    // Keep File objects in the browser. The framework's generic byte reader
+    // would otherwise copy every video into the WASM heap.
+    window.addEventListener('drop',e=>{
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const files=Array.from(e.dataTransfer?.files||[]);
+        if(files.length===1&&/\.json$/i.test(files[0].name)){loadProject(files[0]);return}
+        if(files.length){
+            for(const f of files.slice(0,48-transfers.length))transfers.push(f);
+        }else{
+            const uri=(e.dataTransfer?.getData('text/uri-list')||e.dataTransfer?.getData('text/plain')||'')
+                .split(/\r?\n/).find(s=>s.trim()&&!s.startsWith('#'));
+            if(uri&&transfers.length<48)transfers.push(uri.trim());
+        }
+        wake();
+    },true);
+    let queued=false;
+    function wake(){
+        if(queued)return;
+        queued=true;
+        requestAnimationFrame(()=>{queued=false;wasm_bindgen.ade_repaint?.()});
+    }
+    function attach(id){
+        const file=document.createElement('input');
+        file.type='file';file.accept='image/png,image/jpeg,image/webp,image/gif,video/*,audio/*,.html,.htm,.txt,.md';
+        inbox='pending';
+        file.oncancel=()=>{inbox='';wake()};
+        file.onchange=async()=>{
+            const f=file.files[0];
+            if(!f){inbox='';wake();return}
+            const title=Array.from(f.name).slice(0,35).join('');
+            let content;
+            try{
+                if(f.type.startsWith('video/')||f.type.startsWith('audio/')||['image/png','image/jpeg','image/webp','image/gif'].includes(f.type)){
+                    content={kind:f.type.split('/')[0],title,src:'local'};
+                    attachment={id,file:f};
+                }else if(f.size<=96000&&/\.html?$/i.test(f.name)){
+                    content={kind:'web',title,height:296,scripts:true,html:await f.text(),fallback:'Локальный HTML · '+title};
+                }else if(f.size<=4096&&/\.(md|txt)$/i.test(f.name)){
+                    content={kind:'text',body:await f.text()};
+                }
+                inbox=JSON.stringify({id,content});
+            }catch{inbox='invalid'}
+            wake();
+        };
+        file.click();
+        return 'pending';
+    }
+    function detach(host){
+        if(host.detail)detach(host.detail);
+        if(host.phantom)detach(host.phantom);
+        if(host.node?.tagName==='VIDEO'||host.node?.tagName==='AUDIO')host.node.pause();
+        if(host.blob)URL.revokeObjectURL(host.blob);
+        host.node?.remove();
+    }
+    function bridge(role){
+        let state=null,subscriber,ready=role==='inline';
+        window.openai={
+            view:role,
+            get widgetState(){return state},
+            subscribeWidgetState(listener){
+                if(typeof listener!=='function')return;
+                subscriber=listener;
+                parent.postMessage({type:'ade-bind'},'*');
+            },
+            notifyIntrinsicHeight(height){
+                if(Number.isFinite(height))parent.postMessage({type:'ade-size',height},'*');
+            },
+            setWidgetState(value){
+                if(!ready||role==='phantom')return;
+                const encoded=JSON.stringify(value);
+                if(!encoded||encoded.length>4096)return;
+                state=JSON.parse(encoded);
+                parent.postMessage({type:'ade-state',value:encoded},'*');
+            }
+        };
+        // Only a private guest receives local Uzor pointer coordinates.
+        addEventListener('message',e=>{
+            if(e.source!==parent)return;
+            if(e.data?.type==='ade-update'){
+                state=e.data.value;
+                ready=true;
+                subscriber?.(state);
+            }
+            if(e.data?.type==='ade-cursor')window.__uzorCursor?.(e.data.value);
+            if(e.data?.type==='ade-input'){
+                const [kind,u,v,arg]=e.data.value;
+                if(kind==='text'||kind==='key'){
+                    const input=document.activeElement;
+                    if(kind==='text'&&input?.setRangeText&&typeof u==='string'&&input.selectionStart!==null){
+                        input.setRangeText(u,input.selectionStart,input.selectionEnd,'end');
+                        input.dispatchEvent(new Event('input',{bubbles:true}));
+                    }else if(kind==='key'){
+                        const send=type=>input?.dispatchEvent(new KeyboardEvent(type,{bubbles:true,cancelable:true,key:u,code:u}));
+                        if(send('keydown')&&u==='Backspace'&&input.setRangeText&&input.selectionStart!==null){
+                            const a=input.selectionStart,b=input.selectionEnd;
+                            const prev=[...input.value.slice(0,a)].pop()||'';
+                            input.setRangeText('',a===b?a-prev.length:a,b,'end');
+                            input.dispatchEvent(new Event('input',{bubbles:true}));
+                        }
+                        send('keyup');
+                    }
+                    return;
+                }
+                const x=u*(innerWidth-1),y=v*(innerHeight-1);
+                const el=document.elementFromPoint(x,y);
+                if(kind==='tap'){
+                    const focus=el?.closest('button,input,summary,select,textarea,[role=button],label,[onclick],[data-uzor]')||el;
+                    focus?.focus?.({preventScroll:true});
+                    el?.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:x,clientY:y}));
+                }else if(kind==='wheel')window.scrollBy(0,arg);
+                else if(['move','up','down'].includes(kind)){
+                    const opts={bubbles:true,cancelable:true,clientX:x,clientY:y,buttons:kind==='down'||arg===true?1:0};
+                    el?.dispatchEvent(new PointerEvent('pointer'+kind,opts));
+                    el?.dispatchEvent(new MouseEvent('mouse'+kind,opts));
+                }
+            }
+        });
+        document.addEventListener('click',e=>{
+            if(e.target.closest?.('a[href]'))e.preventDefault();
+        },true);
+    }
+    addEventListener('message',e=>{
+        if(e.origin!=='null'||!['ade-state','ade-size','ade-bind','ade-targets'].includes(e.data?.type))return;
+        for(const h of hosts.values()){
+            if(h.c.kind!=='web'||!h.c.scripts||!h.node)continue;
+            const peers=[h,h.detail,h.phantom].filter(Boolean);
+            const from=peers.find(v=>v.node&&e.source===v.node.contentWindow);
+            if(!from)continue;
+            if(e.data.type==='ade-targets'){
+                if(from!==h||!Array.isArray(e.data.value)||e.data.value.length>64||
+                    !Number.isInteger(e.data.vw)||!Number.isInteger(e.data.vh))return;
+                h.vw=e.data.vw;h.vh=e.data.vh;
+                h.targets=e.data.value.filter(t=>typeof t?.key==='string'&&/^[a-zA-Z0-9._-]{1,48}$/.test(t.key)
+                    &&Array.isArray(t.rect)&&t.rect.length===4&&t.rect.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+                wake();break;
+            }
+            if(e.data.type==='ade-bind'){
+                if(from===h){h.paired=true;wake()}
+                else post(from,{type:'ade-update',value:h.state??null});
+                break;
+            }
+            if(e.data.type==='ade-size'){
+                if(from===h&&!h.side&&Number.isFinite(e.data.height)){
+                    const height=Math.max(72,Math.min(720,Math.ceil(e.data.height)));
+                    if(h.height!==height){h.height=height;wake()}
+                }
+                break;
+            }
+            const data=e.data.value;
+            if(from===h.phantom||typeof data!=='string'||data.length>4096||data===h.encoded)return;
+            try{
+                h.state=JSON.parse(data);h.encoded=data;
+                if(h.paired)for(const peer of peers)if(peer!==from)post(peer,{type:'ade-update',value:h.state});
+                wake();
+            }catch{}
+            break;
+        }
+    });
+    function create(h){
+        const c=h.c;
+        let node;
+        if(c.kind==='web'){
+            node=document.createElement('iframe');
+            node.title=c.title;
+            node.referrerPolicy='no-referrer';
+            node.setAttribute('credentialless','');
+            node.setAttribute('sandbox',c.scripts?'allow-scripts':'');
+            node.setAttribute('allow',"camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
+            if(c.url){
+                let u;
+                try{u=new URL(h.resumeUrl||c.url)}catch{return}
+                if(u.protocol!=='https:'||u.username||u.password||c.scripts)return;
+                node.src=u.href;
+            }else{
+                const policy="default-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; connect-src 'none'; script-src "+(c.scripts?"'unsafe-inline'":"'none'");
+                const styles='<style>:root{color-scheme:dark;--background:#191819;--foreground:#f1f1f2;--card:#252528;--card-foreground:var(--foreground);--muted-foreground:#aba9ac;--border:#38383d;--primary:#73d9c0;--accent:#60b6fb}body{margin:0;color:var(--foreground);background:var(--background);font:14px/1.5 system-ui,sans-serif}*{box-sizing:border-box}img,video,svg{max-width:100%}button,input,select{font:inherit}</style>';
+                const init=c.scripts?'<script>'+pointerScript+'\n;('+bridge.toString()+')('+JSON.stringify(h.role||'inline')+');'+targetScript+'<\/script>':'';
+                node.srcdoc='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+styles+init+c.html;
+            }
+        }else if(c.kind==='image'){
+            node=document.createElement('img');node.alt=c.title;node.style.objectFit='contain';
+            node.onload=wake;
+            node.onerror=()=>{h.error=true;wake()};
+        }else{
+            node=document.createElement(c.kind==='audio'?'audio':'video');node.playsInline=true;node.muted=c.kind!=='audio';
+            node.preload='metadata';node.loop=true;
+            if(h.seek)node.addEventListener('loadedmetadata',()=>{
+                node.pause();node.currentTime=Math.min(h.seek/1000,node.duration);h.seek=0;wake();
+            },{once:true});
+            node.style.objectFit='contain';
+            for(const event of ['loadedmetadata','durationchange','play','pause','seeked'])node.addEventListener(event,wake);
+            node.onerror=()=>{h.error=true;wake()};
+            if(c.src!=='local')node.src=c.src;
+        }
+        if(h.file){
+            const file=h.file
+            h.blob=URL.createObjectURL(file);node.src=h.blob;
+            if(c.kind==='audio'&&file.size<8000000){
+                node.addEventListener('loadedmetadata',async()=>{
+                    if(!(node.duration<120))return;
+                    try{
+                        const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await file.arrayBuffer());
+                        const samples=audio.getChannelData(0),bins=new Array(256).fill(0);
+                        for(let i=0;i<samples.length;i++){
+                            const j=Math.floor(i*256/samples.length);
+                            bins[j]=Math.max(bins[j],Math.abs(samples[i]));
+                        }
+                        const scale=255/Math.max(0.001,...bins);
+                        h.state={peaks:bins.map(x=>Math.round(x*scale))};wake();
+                    }catch{}
+                },{once:true});
+            }
+        }
+        h.node=node;h.instance=++serial;
+        node.dataset.ade=String(h.id);
+        node.dataset.view=h.role||'inline';
+        Object.assign(node.style,{position:'fixed',display:'none',border:'0',padding:'0',margin:'0',zIndex:'1'});
+        document.body.appendChild(node);
+    }
+    function post(h,data){h.node?.contentWindow?.postMessage(data,'*')}
+    function pick(h){
+        const input=document.createElement('input');input.type='file';input.accept=h.c.kind==='image'?'image/png,image/jpeg,image/webp,image/gif':h.c.kind+'/*';
+        h.pending=true;
+        input.oncancel=()=>{h.pending=false;wake()};
+        input.onchange=()=>{
+            h.pending=false;wake();
+            if(!input.files.length||hosts.get(h.id)!==h)return;
+            const v=h.node;
+            v.pause?.();if(h.blob)URL.revokeObjectURL(h.blob);
+            h.error=false;
+            h.file=input.files[0];h.blob=URL.createObjectURL(h.file);
+            v.src=h.blob;
+        };
+        input.click();
+    }
+    // The Rust canvas is below browser-composited guests. Subtract foreground
+    // windows from both the pixels and the pointer hit area of the layers below.
+    function crop(rect,clip,holes){
+        const [x,y,w,h]=rect,[cx,cy,cw,ch]=clip;
+        let pieces=[[cx,cy,cx+cw,cy+ch]];
+        for(const [a,b,u,v] of holes.filter(Boolean)){
+            pieces=pieces.flatMap(([l,t,r,d])=>{
+                const left=Math.max(a,l),top=Math.max(b,t),right=Math.min(r,a+u),bottom=Math.min(d,b+v);
+                if(left>=right||top>=bottom)return [[l,t,r,d]];
+                return [[l,t,r,top],[l,bottom,r,d],[l,top,left,bottom],[right,top,r,bottom]]
+                    .filter(q=>q[0]<q[2]&&q[1]<q[3]);
+            });
+        }
+        if(!pieces.length)return 'inset(100%)';
+        if(pieces.length===1){
+            const [l,t,r,d]=pieces[0];
+            return 'inset('+[t-y,x+w-r,y+h-d,l-x].map(n=>Math.max(0,n)+'px').join(' ')+')';
+        }
+        return "path('"+pieces.map(([l,t,r,d])=>'M'+(l-x)+' '+(t-y)+'H'+(r-x)+'V'+(d-y)+'H'+(l-x)+'Z').join(' ')+"')";
+    }
+    function frame(data){
+        const base=canvas.getBoundingClientRect();
+        const rows=[];
+        function mount(h,slot){
+            const el=h.node;
+            const web=el.tagName==='IFRAME';
+            if(!slot){
+                el.style.display='none';
+                return;
+            }
+            const [x,y,w,g]=slot.rect,[cx,cy,cw,ch]=slot.clip;
+            h.x=x;h.y=y;h.side=slot.side;
+            const holes=slot.ghost?[]:[data.phantom,slot.side?null:data.floating];
+            Object.assign(el.style,{left:(base.left+x)+'px',top:(base.top+y)+'px',width:w+'px',height:g+'px',
+                clipPath:crop(slot.rect,slot.clip,holes),display:'block',zIndex:slot.ghost?'3':slot.side?'2':'1',
+                pointerEvents:web&&!slot.ghost&&!data.down?'auto':'none'});
+            if(web&&h.c.scripts&&!slot.ghost){
+                const p=data.cursor;
+                const inside=p&&p[0]>=cx&&p[0]<cx+cw&&p[1]>=cy&&p[1]<cy+ch;
+                post(h,{type:'ade-cursor',value:inside?[p[0]-x,p[1]-y,w,g,p[2],p[3],true]:null});
+            }
+        }
+        for(const h of hosts.values()){
+            const slots=data.slots.filter(s=>s.id===h.id);
+            const primary=slots.find(s=>!s.ghost&&(!s.side||!h.paired));
+            if(primary&&!h.node)create(h);
+            const el=h.node;
+            if(!el)continue;
+            mount(h,primary);
+            if(el.tagName==='IFRAME'){
+                if(h.paired){
+                    for(const role of ['detail','phantom']){
+                        const slot=slots.find(s=>role==='detail'?s.side:s.ghost);
+                        if(slot&&!h[role]){
+                            h[role]={id:h.id,c:h.c,role};
+                            create(h[role]);
+                        }
+                        if(h[role])mount(h[role],slot);
+                    }
+                }
+                // A reflow can move controls between columns. Never reuse the previous hit map.
+                const current=primary&&Math.abs(primary.rect[2]-h.vw)<1&&Math.abs(primary.rect[3]-h.vh)<1;
+                rows.push([h.id,'mounted',0,0,false,h.state??null,h.height??null,!!h.paired,current?h.targets||[]:[],h.instance]);
+                continue;
+            }
+            if(el.tagName==='IMG'){
+                const status=h.pending?'pending':h.error?'error':el.naturalWidth?'ready':el.src?'loading':'empty';
+                if(status!=='ready')el.style.display='none';
+                rows.push([h.id,status,0,0,false,null,null,false,[],h.instance]);continue;
+            }
+            const duration=Number.isFinite(el.duration)?Math.round(el.duration*1000):0;
+            const status=h.pending?'pending':h.error?'error':duration?'ready':el.src?'loading':'empty';
+            if(!duration||el.tagName==='AUDIO')el.style.display='none';
+            const mediaState=h.c.src==='local'&&el.videoWidth?{width:el.videoWidth,height:el.videoHeight}:h.state??null;
+            rows.push([h.id,status,Math.round(el.currentTime*1000)||0,duration,!el.paused,mediaState,null,false,[],h.instance]);
+        }
+        return JSON.stringify(rows);
+    }
+    return (op,encoded)=>{
+        const data=JSON.parse(encoded);
+        if(op.startsWith('chat-'))return chatOp(op,data);
+        if(op==='attach')return attach(data);
+        if(op==='deliver'){
+            if(staged.has(data)&&transfers.length<48){
+                transfers.push(staged.get(data));staged.delete(data);wake();
+            }
+            return '';
+        }
+        if(op==='drop'){
+            const f=transfers.shift();
+            if(!f)return '';
+            if(typeof f==='string')return 'url:'+f;
+            if(/\.uzchat$/i.test(f.name)){uploadChat(f);return 'chat:'}
+            attachment={id:data,file:f};
+            return f.name;
+        }
+        if(op==='inbox')return inbox;
+        if(op==='reject'){attachment=null;inbox='';return ''}
+        if(op==='clear'){
+            chatModel=false;hosts.forEach(detach);hosts.clear();inbox='';attachment=null;transfers.length=0;staged.clear();
+        }else if(op==='model'){
+            chatModel=data.blocks.length>0;
+            pointerScript=data.cursor;targetScript=data.bridge;
+            const next=new Set();
+            for(const {id,content:c} of data.blocks){
+                if(c.kind!=='web'&&c.kind!=='audio'&&!(c.kind==='image'&&c.src==='local')&&!(c.kind==='video'&&c.src!=='uzor:ridge'))continue;
+                next.add(id);
+                const old=hosts.get(id);
+                if(old&&JSON.stringify(old.c)===JSON.stringify(c))continue;
+                if(old)detach(old);
+                const host={id,c};
+                if(attachment?.id===id&&c.src==='local'){host.file=attachment.file;attachment=null;}
+                hosts.set(id,host);
+            }
+            for(const [id,h] of hosts)if(!next.has(id)){detach(h);hosts.delete(id)}
+        }else if(op==='frame')return frame(data);
+        else{
+            const h=hosts.get(op==='pick'?data:data[0]);
+            if(!h?.node)return '';
+            if(op==='media'){
+                const [kind,arg]=data[1];
+                if(h.c.kind==='web'&&h.c.scripts){
+                    const v=data[1][4]&&h.paired?h.detail:h;
+                    if(v&&v.node.style.display!=='none')post(v,{type:'ade-input',value:data[1]});
+                }else if(h.node.tagName==='VIDEO'||h.node.tagName==='AUDIO'){
+                    if(kind==='play'){if(arg)h.node.play().catch(()=>{h.error=true;wake()});else h.node.pause()}
+                    if(kind==='seek'){h.node.pause();h.node.currentTime=arg/1000}
+                }
+            }
+            if(op==='pick')pick(h);
+        }
+        return '';
+    };
+})();
+// Passive page and local video transports. The layout and controls belong to Uzor.
+let site;
+window.uzorThreadSite=(url,x,y,w,h)=>{
+    if(!url){
+        if(site){site.remove();site=null;}
+        return;
+    }
+    if(!site){
+        const src=new URL(url);
+        if(src.protocol!=='https:'||src.username||src.password)return;
+        site=document.createElement('iframe');
+        site.title='Просмотр ссылки';
+        site.setAttribute('sandbox','');
+        site.setAttribute('credentialless','');
+        site.referrerPolicy='no-referrer';
+        site.src=src.href;
+        document.body.appendChild(site);
+    }
+    Object.assign(site.style,{position:'fixed',border:'0',background:'white',left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+};
+let clip, buffer, lastFrame, waitingForFile=false;
+function releaseClip(){
+    if(clip){clip.pause();URL.revokeObjectURL(clip.src);}
+    clip=buffer=lastFrame=undefined;
+    waitingForFile=false;
+}
+window.uzorThreadClock=duration=>{
+    if(waitingForFile)return -2;
+    if(!clip)return -1;
+    const value=duration?clip.duration:clip.currentTime;
+    return Number.isFinite(value)?value*1000:0;
+};
+window.uzorThreadFile=()=>{
+    const input=document.createElement('input');
+    input.type='file';input.accept='video/*';
+    input.oncancel=()=>{waitingForFile=false;};
+    input.onchange=()=>{
+        if(!input.files.length){waitingForFile=false;return;}
+        releaseClip();
+        const v=clip=document.createElement('video');
+        v.muted=true;v.playsInline=true;v.loop=true;
+        v.src=URL.createObjectURL(input.files[0]);
+        v.onerror=()=>{if(v===clip)releaseClip();};
+        const c=document.createElement('canvas');c.width=480;c.height=270;
+        buffer=c.getContext('2d',{willReadFrequently:true});
+        v.play().catch(()=>{});
+    };
+    waitingForFile=true;
+    input.click();
+};
+window.uzorThreadPlay=(play,ms)=>{
+    if(ms===-2){releaseClip();return;}
+    if(!clip)return;
+    if(ms>=0)clip.currentTime=ms/1000;
+    if(play)clip.play().catch(()=>{});else clip.pause();
+};
+window.uzorThreadFrame=()=>{
+    if(!clip||clip.readyState<2)return lastFrame||new Uint8Array();
+    const scale=Math.min(480/clip.videoWidth,270/clip.videoHeight);
+    const w=clip.videoWidth*scale,h=clip.videoHeight*scale;
+    buffer.fillStyle='#10141e';buffer.fillRect(0,0,480,270);
+    buffer.drawImage(clip,(480-w)/2,(270-h)/2,w,h);
+    lastFrame=new Uint8Array(buffer.getImageData(0,0,480,270).data.buffer);
+    return lastFrame;
+};
+function save(blob,name){
+    const link=document.createElement('a');
+    link.download=name; link.href=URL.createObjectURL(blob); link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+const json=(name,data)=>save(new Blob([data],{type:'application/json'}),name);
+/* HOST_BRIDGE */
+let video;
+window.uzorBoringMedia=(action,data)=>{
+    switch(action){
+    case 'html': {
+        const bytes=new TextEncoder().encode(data);
+        let binary='';
+        for(let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        const tag='id="boring-project">';
+        const start=template.indexOf(tag)+tag.length, end=template.indexOf('<',start);
+        save(new Blob([template.slice(0,start),btoa(binary),template.slice(end)],{type:'text/html'}),'Uzor-App.html');
+        break;
+    }
+    case 'project': json('project.json',data);break;
+    case 'shot': requestAnimationFrame(()=>canvas.toBlob(b=>{if(b)save(b,'screen.png')}));break;
+    case 'start': {
+        const chunks=[];
+        const stream=canvas.captureStream(24);
+        const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});
+        recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+        recorder.onstop=async()=>{
+            stream.getTracks().forEach(t=>t.stop());
+            const movie=new Blob(chunks,{type:'video/webm'});
+            try{
+                if(!movie.size)throw Error('Пустое видео');
+                const bytes=new Uint8Array(await movie.arrayBuffer());
+                const zip=wasm_bindgen.capture_bundle(recorder.trace,bytes);
+                save(new Blob([zip],{type:'application/zip'}),'Uzor-Take.zip');
+            }catch(err){
+                alert('Не удалось сохранить полную запись. '+err);
+                if(movie.size)save(movie,'screen.webm');
+                else json('take.json',recorder.trace);
+            }
+        };
+        recorder.start(1000);video=recorder;break;
+    }
+    case 'stop': video.trace=data;video.stop();video=null;break;
+    }
+};
+function loadProject(file){
+    if(!file||file.size>131072)return alert('Ожидается проект JSON до 128 КБ');
+    file.text().then(text=>{
+        const project=JSON.parse(text);
+        if(!['uzor.bs.app/1','uzor.bs.study/1','uzor.bs.ade/1'].includes(project.format))throw Error('Формат проекта');
+        if(!confirm('Открыть проект и заменить текущий сеанс?'))return;
+        window.name='uzor.bs.open:'+text;
+        location.reload();
+    }).catch(()=>alert('Не удалось прочитать проект'));
+}
+window.addEventListener('dragover',e=>e.preventDefault());
+window.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.code==='KeyO'){
+        e.preventDefault();
+        const file=document.createElement('input');file.type='file';file.accept='.json';
+        file.onchange=()=>loadProject(file.files[0]);file.click();
+    }
+});
+(async()=>{
+    const args=new URLSearchParams(location.search);
+    const prefix='uzor.bs.open:';
+    const embedded=document.getElementById('boring-project').textContent.trim();
+    const importing=window.name.startsWith(prefix);
+    const project=importing?window.name.slice(prefix.length):new TextDecoder().decode(Uint8Array.from(atob(embedded),c=>c.charCodeAt(0)));
+    if(importing)window.name='';
+    const player=!!embedded&&!importing;
+    await document.fonts.load('14px Inter');
+    const bytes=Uint8Array.from(atob('@WASM@'),c=>c.charCodeAt(0));
+    await wasm_bindgen({module_or_path:bytes});
+    const example=args.get('example')==='1'||location.hash==='#example';
+    const play=player||args.get('play')==='1';
+    const view=args.get('template')||location.hash.slice(1);
+    if(view&&typeof wasm_bindgen.open_boring_template==='function'){
+        wasm_bindgen.open_boring_template(project,example,play,view);
+    }else{
+        wasm_bindgen.open_boring(project,example,play);
+    }
+    canvas.focus();
+})().catch(err=>{document.body.textContent=String(err)});
+</script>
+</html>

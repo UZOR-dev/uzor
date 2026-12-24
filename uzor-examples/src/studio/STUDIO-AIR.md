@@ -13,11 +13,11 @@ The Echo variant adds an isolated voice track.
 Use the materialized Studio and Uzor Dev executables. In the directory
 containing this document, with a new output directory on the media drive,
 run the following command. The two executable paths are arguments. The
-example assumes the Flint development run copies and FFmpeg on PATH.
+example assumes the installed Uzor programs and FFmpeg on PATH.
 
 ```powershell
-$bin = "./bin"
-$out = "./media\NightShift\Rehearsal"
+$bin = $env:UZOR_BIN
+$out = Join-Path $env:UZOR_MEDIA 'NightShift\Rehearsal'
 python -B .\air_take.py "$bin\uzor-studio-dev.exe" "$bin\uzor-dev-dev.exe" $out --movie
 ```
 
@@ -97,8 +97,8 @@ and compares the last archive with the master. The printed movie, aligned
 WAVs, per-edit receipts, board and reusable score share the same timeline.
 
 ```powershell
-$bin = "./bin"
-$root = "./media\Echolink"
+$bin = $env:UZOR_BIN
+$root = Join-Path $env:UZOR_MEDIA 'Echolink'
 python -B .\echo_take.py "$bin\uzor-studio-dev.exe" "$bin\uzor-dev-dev.exe" "$root\Repeat" "$root\Voice2\echo.wav" --movie
 ```
 

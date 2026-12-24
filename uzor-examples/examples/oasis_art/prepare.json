@@ -1,0 +1,23 @@
+[
+  {
+    "style": "b",
+    "id": "b",
+    "w": 1600,
+    "h": 1000,
+    "scale": 1.04,
+    "bands": 4,
+    "plates": true,
+    "samples": [
+      [
+        1770,
+        {
+          "hour": 14,
+          "ordinal": 81,
+          "dst": false
+        },
+        1,
+        false
+      ]
+    ]
+  }
+]

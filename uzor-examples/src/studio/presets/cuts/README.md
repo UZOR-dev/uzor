@@ -17,13 +17,13 @@ score with a ten-second output range on the longer Volta 16 source clock.
 
 ## Render and edit
 
-Use the installed development executable on Flint. In the examples below
+Use the installed development executable. In the examples below
 `$root` is an existing, empty runtime session directory, `$app` is the path
 to the executable and `$src` is the Studio source folder.
 
 ~~~powershell
 $src = 'uzor/uzor-examples/src/studio'
-$app = './bin\uzor-studio-dev.exe'
+$app = Join-Path $env:UZOR_BIN 'uzor-studio-dev.exe'
 & $app --compose "$root/relay" relay
 & $app --project "$root/relay" --feed stage --movie "$root/Film" 0 300
 & $app --project "$root/relay" --tracks "$root/Channels" 0 300
@@ -95,7 +95,7 @@ and supplies the canvas, file downloads and audio output. For example, append
 ## Connect the local drum library
 
 ~~~powershell
-$media = 'C:\ProgramData\Akai\MPC\Content'
+$media = Join-Path $env:ProgramData 'Akai\MPC\Content'
 python -B "$src/mpc.py" index $media "$root/Drums.json"
 python -B "$src/mpc.py" bind $media "DnB-Kit-Cr2 DnB Kit 1 174" "$root/relay/score.json" "$root/Local.json" --slots 1 2 3 11 --extra 4 5 6 7 8 12 --index "$root/Drums.json"
 & $app --score "$root/Local.json" --feed desk/atelier/pads --dev

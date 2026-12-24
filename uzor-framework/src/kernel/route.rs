@@ -703,8 +703,7 @@ impl<S: Spec> Kernel<S> {
     }
 
     /// Key precedence (§4.3): text / IME and Tab -> overlay Escape ->
-    /// keymap -> unhandled. Releases that pass text and overlays are
-    /// dropped quietly (a release is not a binding).
+    /// keymap -> unhandled. Only continuous controls receive releases.
     fn route_key(&mut self, now: Seconds, win: WindowId, input: KeyInput) {
         self.trace_push("route::key");
         // F12 toggles the inspector, Shift+F12 pins the box under the pointer.
@@ -723,8 +722,9 @@ impl<S: Spec> Kernel<S> {
         // Step 1: the focused text field's editing chords and text, and
         // Tab / Shift+Tab focus cycling.
         let focus_before = self.input.view().window(win).map(|v| (v.focused.clone(), v.focus_visible));
+        let continuous = input.code != uzor::input::KeyCode::Tab && S::continuous_key(input.code);
         let fx = if input.code != uzor::input::KeyCode::Tab
-            && self.keymap.reserved(&input)
+            && (continuous || self.keymap.reserved(&input))
             && !self.input.view().has_text_focus(win)
         {
             std::iter::once(InputEffect::KeyPassed { win, key: input }).collect()
@@ -793,13 +793,12 @@ impl<S: Spec> Kernel<S> {
                 self.outbox.intents.push(Intent::Action(action));
                 return;
             }
-            // Step 4 (the focused widget's raw key) has no widget-facing
-            // door: the driver method is the input engine's alone (ban
-            // F7). What passes everything is reported.
-            self.outbox
-                .intents
-                .push(Intent::Unhandled(UnhandledInput::Key { win, key }));
+        } else if !continuous {
+            return;
         }
+        // Step 4 (the focused widget's raw key) has no widget-facing
+        // door: the driver method is the input engine's alone (ban F7).
+        self.outbox.intents.push(Intent::Unhandled(UnhandledInput::Key { win, key }));
     }
 
     /// IME events go to the focused text field (through the engine; the
