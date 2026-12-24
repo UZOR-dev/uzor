@@ -273,6 +273,170 @@ fn embedded_click_owner_matches_the_surface_hit_even_over_a_scoped_button() {
     }
 }
 
+fn compose_notices(host: &Host, c: &mut InputCoordinator) {
+    c.begin_frame_widgets_only();
+    c.register("page", Rect::new(0., 0., 400., 300.), Sense::CLICK);
+    host.compose(WIN, c, |entry, c, layer| {
+        let r = entry.rect();
+        c.register(entry.id(), r, Sense::CLICK_AND_DRAG);
+        if entry.kind() == OverlayKind::Toast && !entry.is_transparent() {
+            let close = WidgetId::from(format!("{}-close", entry.id()));
+            c.register_on_layer(close, Rect::new(r.right() - 24., r.y, 24., 24.), Sense::CLICK, layer);
+        }
+    });
+}
+
+fn notice() -> Rect { Rect::new(110., 66., 100., 38.) }
+
+#[test]
+fn interactive_toast_owns_its_close_button_without_dismissing_the_popup_below() {
+    let mut host = pair();
+    let mut c = InputCoordinator::new();
+    let fx = host.open_interactive_toast(WIN, "notice", notice(), Some(Seconds(4.)), Seconds(2.));
+    assert!(matches!(fx.as_slice(), [OverlayEffect::Opened {
+        id: "notice", kind: OverlayKind::Toast, scope: None, modal: false,
+        auto_close_at: Some(Seconds(6.)), ..
+    }]));
+    // A pre-existing, fully specified policy still compiles. A deadline alone
+    // must not make an ordinary toast interactive.
+    open(&mut host, WIN, "tip", OverlayKind::Tooltip, 260.);
+    host.command(OverlayCmd::Open {
+        win: WIN, id: "passive", kind: OverlayKind::Toast, anchor: None,
+        size: OverlaySize::Fixed { width: 260., height: 260. },
+        policy: Some(uzor_framework::OverlayPolicy {
+            modal: false, dismiss_on_outside: false, dismiss_on_escape: false,
+            restore_focus: false, auto_close_after: Some(Seconds(4.)), keymap_scope: false,
+        }),
+    }, Seconds(2.));
+    compose_notices(&host, &mut c);
+    let slot = host.view().get(WIN, "notice").unwrap().slot();
+    let route = PointerRoute::Overlay { id: "notice", slot };
+    let close = WidgetId::from("notice-close");
+    assert_eq!(host.wheel(WIN, &c, scroll(200., 78.)).route, route);
+    assert_eq!(c.hit_test_now(200., 78.), Some(close.clone()));
+    let (press, click) = host.pointer_with_click(WIN, &c, down(200., 78.));
+    assert_eq!((press.route, press.widget, click), (route, Some(close.clone()), None));
+    assert!(press.effects.is_empty());
+    let (release, click) = host.pointer_with_click(WIN, &c, up(200., 78.));
+    assert_eq!((release.route, click), (route, Some(close)));
+    assert!(release.effects.is_empty());
+    host.command(OverlayCmd::Close { win: WIN, id: "notice" }, Seconds(3.));
+    compose_notices(&host, &mut c);
+    assert_eq!(c.hit_test_now(200., 150.), Some(WidgetId::from("child")));
+    assert!(host.view().get(WIN, "editor").is_some());
+    assert!(host.view().get(WIN, "child").is_some());
+}
+
+#[test]
+fn toast_drag_carries_up_beyond_the_window_without_a_click() {
+    let mut host = pair();
+    let mut c = InputCoordinator::new();
+    host.open_interactive_toast(WIN, "notice", notice(), None, Seconds(2.));
+    compose_notices(&host, &mut c);
+    let (start, _) = host.pointer_with_click(WIN, &c, down(125., 84.));
+    assert_eq!(start.widget, Some(WidgetId::from("notice")));
+    let moved = PointerInput::Moved { pos: Point::new(245., 180.), mods: Default::default() };
+    let (motion, click) = host.pointer_with_click(WIN, &c, moved);
+    assert_eq!((motion.route, motion.widget, click), (start.route, start.widget.clone(), None));
+    host.command(OverlayCmd::Move { win: WIN, id: "notice", to: Point::new(230., 162.) }, Seconds(3.));
+    compose_notices(&host, &mut c);
+    assert_eq!(host.view().get(WIN, "notice").unwrap().rect(), Rect::new(230., 162., 100., 38.));
+    let (release, click) = host.pointer_with_click(WIN, &c, up(430., 360.));
+    assert_eq!((release.route, release.widget, click), (start.route, start.widget, None));
+    assert!(release.effects.is_empty());
+    assert_eq!(host.capture(WIN), None);
+    assert_eq!(host.view().len(WIN), 3);
+    // A captured release is not permission to close a different target.
+    host.pointer_with_click(WIN, &c, down(318., 174.));
+    let (release, click) = host.pointer_with_click(WIN, &c, up(248., 174.));
+    assert_eq!(release.widget, Some(WidgetId::from("notice-close")));
+    assert_eq!(click, None);
+}
+
+#[test]
+fn toast_replacement_or_expiry_consumes_the_old_release_even_over_a_live_target() {
+    for replace in [false, true] {
+        let mut host = Host::new();
+        host.viewport(WIN, Rect::new(0., 0., 400., 300.));
+        let mut c = InputCoordinator::new();
+        host.open_interactive_toast(WIN, "notice", notice(), Some(Seconds(1.)), Seconds(1.));
+        let slot = host.view().get(WIN, "notice").unwrap().slot();
+        compose_notices(&host, &mut c);
+        host.pointer_with_click(WIN, &c, down(200., 78.));
+        if replace {
+            host.open_interactive_toast(WIN, "notice", notice(), None, Seconds(1.5));
+            assert!(host.expire(WIN, slot).is_empty());
+        } else {
+            assert!(matches!(host.expire(WIN, slot).as_slice(),
+                [OverlayEffect::Closed { cause: CloseCause::Timer, .. }]));
+        }
+        compose_notices(&host, &mut c);
+        assert!(c.hit_test_now(200., 78.).is_some());
+        let (release, click) = host.pointer_with_click(WIN, &c, up(200., 78.));
+        assert_eq!((release.route, release.widget, click), (PointerRoute::Consumed, None, None));
+        assert!(release.effects.is_empty());
+        assert_eq!(host.capture(WIN), None);
+        if !replace {
+            assert_eq!(host.pointer(WIN, &c, down(200., 78.)).route, PointerRoute::Pass);
+        }
+    }
+}
+
+#[test]
+fn interactive_toasts_stack_without_changing_outside_or_escape_for_lower_layers() {
+    let mut host = pair();
+    let mut c = InputCoordinator::new();
+    for name in ["first", "second"] {
+        host.open_interactive_toast(WIN, name, notice(), None, Seconds(2.));
+    }
+    open(&mut host, WIN, "passive", OverlayKind::Toast, 260.);
+    open(&mut host, WIN, "tip", OverlayKind::Tooltip, 260.);
+    compose_notices(&host, &mut c);
+    assert_eq!(c.hit_test_now(200., 78.), Some(WidgetId::from("second-close")));
+    // Outside both notices, the child still owns input and outside dismiss.
+    assert_eq!(host.wheel(WIN, &c, scroll(200., 150.)).widget, Some(WidgetId::from("child")));
+    assert_eq!(host.pointer(WIN, &c, down(130., 130.)).route, PointerRoute::Consumed);
+    assert!(matches!(host.pointer(WIN, &c, up(130., 130.)).effects.as_slice(),
+        [OverlayEffect::Closed { id: "child", cause: CloseCause::Outside, .. }]));
+    for name in ["second", "first"] {
+        compose_notices(&host, &mut c);
+        assert_eq!(host.pointer(WIN, &c, down(130., 130.)).widget, Some(WidgetId::from("editor")));
+        host.pointer(WIN, &c, up(130., 130.));
+        assert_eq!(host.key(OTHER, esc(KeyState::Down)).route, PointerRoute::Pass);
+        let d = host.key(WIN, esc(KeyState::Down));
+        assert!(matches!(d.effects.as_slice(),
+            [OverlayEffect::Closed { id, cause: CloseCause::Escape, .. }] if *id == name));
+        for state in [KeyState::Repeat, KeyState::Up] {
+            let d = host.key(WIN, esc(state));
+            assert_eq!(d.route, PointerRoute::Consumed);
+            assert!(d.effects.is_empty());
+        }
+    }
+    assert!(host.view().get(WIN, "editor").is_some());
+    assert!(host.view().get(WIN, "passive").unwrap().is_transparent());
+    assert!(host.view().get(WIN, "tip").unwrap().is_transparent());
+}
+
+#[test]
+fn closing_the_modal_does_not_pin_an_old_toast_above_future_notifications() {
+    let mut host = pair();
+    let mut c = InputCoordinator::new();
+    host.open_interactive_toast(WIN, "old", notice(), None, Seconds(2.));
+    let old = host.view().get(WIN, "old").unwrap().slot();
+    host.command(OverlayCmd::Close { win: WIN, id: "editor" }, Seconds(3.));
+    assert_eq!(host.view().len(WIN), 1);
+    host.open_interactive_toast(WIN, "new", notice(), None, Seconds(4.));
+    compose_notices(&host, &mut c);
+    assert_eq!(host.view().stack(WIN).map(|e| e.id()).collect::<Vec<_>>(), ["old", "new"]);
+    assert_eq!(c.hit_test_now(200., 78.), Some(WidgetId::from("new-close")));
+    assert!(matches!(host.key(WIN, esc(KeyState::Down)).effects.as_slice(),
+        [OverlayEffect::Closed { id: "new", cause: CloseCause::Escape, .. }]));
+    host.key(WIN, esc(KeyState::Up));
+    compose_notices(&host, &mut c);
+    assert_eq!(host.view().get(WIN, "old").unwrap().slot(), old);
+    assert_eq!(c.hit_test_now(200., 78.), Some(WidgetId::from("old-close")));
+}
+
 #[test]
 fn one_button_and_one_window_own_the_pending_dismissal() {
     let mut host = pair();
